@@ -7,6 +7,12 @@
     "orientation": "default",
     "userInterfaceStyle": "dark",
     "scheme": "beqtv",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/b010936f-9a52-40ed-b3eb-85751247c9cb"
+    },
     "android": {
       "package": "com.beqtv.mobile",
       "edgeToEdgeEnabled": true,
