@@ -1,0 +1,1204 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  BackHandler,
+  Keyboard,
+  Platform,
+  SafeAreaView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions
+} from "react-native";
+import { useEventListener } from "expo";
+import { File as ExpoFile, Paths } from "expo-file-system";
+import * as ScreenOrientation from "expo-screen-orientation";
+import * as SecureStore from "expo-secure-store";
+import { useVideoPlayer } from "expo-video";
+import { fetchCloudStreamRepo, normalizeRepoUrl } from "./src/cloudstream/repo";
+import { compileJsProvider } from "./src/cloudstream/runtime";
+import { loadCloudStreamState, saveCloudStreamState } from "./src/cloudstream/storage";
+import type {
+  CloudStreamPluginEntry,
+  CloudStreamRepo,
+  InstalledPlugin
+} from "./src/cloudstream/types";
+import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
+import { ErrorBoundary } from "./src/components/ErrorBoundary";
+import { FocusablePressable } from "./src/components/FocusablePressable";
+import { SourceModal } from "./src/components/SourceModal";
+import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
+import { loadPersistedLogoCache, savePersistedLogoCache } from "./src/logoCacheStorage";
+import {
+  hydrateLogoCache,
+  preloadChannelLogos,
+  setAutoResolveLogos
+} from "./src/logoResolver";
+import { Channel, parseM3U } from "./src/playlist";
+import {
+  loadSavedPlaylists,
+  prefixPlaylistChannels,
+  savePlaylists,
+  type SavedPlaylist
+} from "./src/playlistStorage";
+import { DiscoverScreen } from "./src/screens/DiscoverScreen";
+import { HomeHubScreen, type HubSection } from "./src/screens/HomeHubScreen";
+import { LiveTvScreen } from "./src/screens/LiveTvScreen";
+import { PluginsScreen } from "./src/screens/PluginsScreen";
+import { SettingsScreen } from "./src/screens/SettingsScreen";
+import {
+  DEFAULT_APP_SETTINGS,
+  loadAppSettings,
+  saveAppSettings,
+  type AppSettings
+} from "./src/settingsStorage";
+import {
+  COLORS,
+  RADII,
+  THEME_PRESETS,
+  ThemeContext
+} from "./src/theme";
+
+const PLAYLIST_KEY = "beqtv.playlist-url";
+const LOCAL_PLAYLIST_MARKER = "__beqtv_local_playlist__";
+const LOCAL_PLAYLIST_FILE = new ExpoFile(Paths.document, "beqtv-playlist.m3u");
+
+type AppScreen = "home" | HubSection;
+
+const NAV_ITEMS: ReadonlyArray<{ key: AppScreen; label: string; icon: string }> = [
+  { key: "home", label: "Ana Sayfa", icon: "🏠" },
+  { key: "live", label: "Canlı TV", icon: "📺" },
+  { key: "discover", label: "Film ve Diziler", icon: "🎬" },
+  { key: "plugins", label: "Eklentiler", icon: "🧩" },
+  { key: "settings", label: "Ayarlar", icon: "⚙️" }
+];
+
+const SECTION_TITLES: Record<HubSection, string> = {
+  live: "Canlı TV",
+  discover: "Film ve Diziler",
+  plugins: "Eklentiler",
+  settings: "Ayarlar"
+};
+
+export default function App() {
+  const [activeScreen, setActiveScreen] = useState<AppScreen>("home");
+
+  // Live TV multi-playlist state
+  const [playlists, setPlaylists] = useState<SavedPlaylist[]>([]);
+  const [playlistName, setPlaylistName] = useState("");
+  const [playlistUrl, setPlaylistUrl] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("Tümü");
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [loadingSavedPlaylist, setLoadingSavedPlaylist] = useState(true);
+  const [showPlaylistForm, setShowPlaylistForm] = useState(false);
+  const [editingPlaylist, setEditingPlaylist] = useState<SavedPlaylist | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [liveError, setLiveError] = useState("");
+  const [liveNotice, setLiveNotice] = useState("");
+
+  const channels = useMemo(
+    () => playlists.filter(pl => pl.enabled).flatMap(pl => pl.channels),
+    [playlists]
+  );
+
+  const sourceLabel = useMemo(() => {
+    const active = playlists.filter(pl => pl.enabled);
+    if (active.length === 0) return "";
+    if (active.length === 1) return active[0].name;
+    return `${active.length} liste aktif`;
+  }, [playlists]);
+
+  // CloudStream state
+  const [repos, setRepos] = useState<CloudStreamRepo[]>([]);
+  const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
+  const [activePluginId, setActivePluginId] = useState<string | null>(null);
+  const [pluginBusy, setPluginBusy] = useState(false);
+  const [pluginError, setPluginError] = useState("");
+  const [pluginNotice, setPluginNotice] = useState("");
+
+  // Unified playback state
+  const [playbackSource, setPlaybackSource] = useState<PlaybackSource | null>(null);
+  const [manualFullscreen, setManualFullscreen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [playerError, setPlayerError] = useState("");
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+
+  const { width, height } = useWindowDimensions();
+  const isTvLayout = Platform.isTV || (width >= 880 && width > height);
+  const isLandscapePhone = !Platform.isTV && width < 880 && width > height;
+  const isFullscreen = Boolean(playbackSource) && (manualFullscreen || isLandscapePhone);
+
+  const player = useVideoPlayer(null, videoPlayer => {
+    videoPlayer.loop = false;
+    videoPlayer.timeUpdateEventInterval = 0.5;
+  });
+
+  useEffect(() => {
+    try {
+      player.bufferOptions = {
+        preferredForwardBufferDuration: settings.bufferDurationSeconds,
+        minBufferForPlayback: 2,
+        prioritizeTimeOverSizeThreshold: true
+      };
+    } catch {
+      // Ignore on unsupported platforms
+    }
+  }, [player, settings.bufferDurationSeconds]);
+
+  useEventListener(player, "timeUpdate", event => {
+    setCurrentTime(event.currentTime);
+    setDuration(player.duration || 0);
+  });
+
+  useEventListener(player, "statusChange", event => {
+    if (event.status === "loading") {
+      setIsBuffering(true);
+    } else if (event.status === "readyToPlay" || event.status === "idle") {
+      setIsBuffering(false);
+    } else if (event.status === "error") {
+      setIsBuffering(false);
+      setPlayerError(
+        event.error?.message ||
+          "Yayın açılamadı. Bağlantı veya yayın biçimi desteklenmiyor olabilir."
+      );
+    }
+  });
+
+  function goHome() {
+    setDrawerOpen(false);
+    setPlaybackSource(null);
+    setManualFullscreen(false);
+    setActiveScreen("home");
+  }
+
+  useEffect(() => {
+    if (activeScreen === "live") {
+      if (!Platform.isTV && settings.autoLandscapeLiveTv) {
+        void ScreenOrientation.lockAsync(
+          ScreenOrientation.OrientationLock.LANDSCAPE
+        ).catch(() => {});
+      }
+      if (settings.autoPlayFirstChannel && channels.length > 0 && !playbackSource) {
+        const first = channels[0];
+        setPlaybackSource({
+          id: first.id,
+          title: first.name,
+          subtitle: first.category,
+          url: first.url,
+          isLive: true
+        });
+        setManualFullscreen(true);
+      }
+    } else if (!Platform.isTV) {
+      void ScreenOrientation.unlockAsync().catch(() => {});
+    }
+  }, [activeScreen, channels.length, settings.autoLandscapeLiveTv, settings.autoPlayFirstChannel]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (isFullscreen) {
+        if (!drawerOpen && channels.length > 0) {
+          setDrawerOpen(true);
+          return true;
+        }
+        goHome();
+        return true;
+      }
+      if (activeScreen !== "home") {
+        goHome();
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [isFullscreen, drawerOpen, channels.length, activeScreen]);
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function bootstrap() {
+      try {
+        const [savedSource, storedPlaylists, csState, loadedSettings, cachedLogos] =
+          await Promise.all([
+            SecureStore.getItemAsync(PLAYLIST_KEY),
+            loadSavedPlaylists(),
+            loadCloudStreamState(),
+            loadAppSettings(),
+            loadPersistedLogoCache()
+          ]);
+
+        let initialPlaylists = storedPlaylists;
+
+        // Migrate legacy single-playlist storage into multi-playlist list once
+        if (initialPlaylists.length === 0 && savedSource) {
+          if (savedSource === LOCAL_PLAYLIST_MARKER && LOCAL_PLAYLIST_FILE.exists) {
+            const parsed = parseM3U(await LOCAL_PLAYLIST_FILE.text());
+            if (parsed.length > 0) {
+              const id = `pl-${Date.now()}`;
+              initialPlaylists = [
+                {
+                  id,
+                  name: "Yerel M3U",
+                  sourceType: "local",
+                  enabled: true,
+                  channels: prefixPlaylistChannels(id, parsed),
+                  updatedAt: new Date().toISOString()
+                }
+              ];
+              await savePlaylists(initialPlaylists);
+            }
+          } else if (savedSource.startsWith("https://")) {
+            try {
+              const res = await fetch(savedSource, {
+                headers: {
+                  Accept: "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*"
+                }
+              });
+              if (res.ok) {
+                const parsed = parseM3U(await res.text());
+                if (parsed.length > 0) {
+                  const id = `pl-${Date.now()}`;
+                  const host = new URL(savedSource).hostname;
+                  initialPlaylists = [
+                    {
+                      id,
+                      name: host,
+                      sourceType: "url",
+                      url: savedSource,
+                      enabled: true,
+                      channels: prefixPlaylistChannels(id, parsed),
+                      updatedAt: new Date().toISOString()
+                    }
+                  ];
+                  await savePlaylists(initialPlaylists);
+                }
+              }
+            } catch {
+              // Ignore migration fetch error
+            }
+          }
+        }
+
+        if (mounted) {
+          hydrateLogoCache(cachedLogos);
+          setSettings(loadedSettings);
+          setAutoResolveLogos(loadedSettings.autoResolveLogos);
+          setRepos(csState.repos);
+          setInstalledPlugins(csState.installedPlugins);
+          const firstJs = csState.installedPlugins.find(
+            p => p.enabled && p.runtimeType === "js-provider"
+          );
+          if (firstJs) setActivePluginId(firstJs.id);
+
+          setPlaylists(initialPlaylists);
+          const activeChannels = initialPlaylists
+            .filter(pl => pl.enabled)
+            .flatMap(pl => pl.channels);
+          if (activeChannels.length > 0) {
+            setLiveNotice(`${activeChannels.length} kanal otomatik yüklendi.`);
+            void preloadChannelLogos(activeChannels, entries => {
+              void savePersistedLogoCache(entries);
+            });
+          }
+        }
+      } catch {
+        if (mounted) {
+          setLiveError("Kayıtlı kanal listeleri açılamadı.");
+        }
+      } finally {
+        if (mounted) setLoadingSavedPlaylist(false);
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!playbackSource) {
+      try {
+        player.pause();
+      } catch {
+        // Ignore if player released
+      }
+      setIsBuffering(false);
+      setPlayerError("");
+      setCurrentTime(0);
+      setDuration(0);
+      setManualFullscreen(false);
+      return;
+    }
+
+    setPlayerError("");
+    setCurrentTime(0);
+    setDuration(0);
+    setIsBuffering(true);
+    try {
+      const isHls = /\.m3u8(?:$|[?#])/i.test(playbackSource.url);
+      player.replace(
+        isHls
+          ? {
+              uri: playbackSource.url,
+              contentType: "hls",
+              headers: playbackSource.headers
+            }
+          : {
+              uri: playbackSource.url,
+              headers: playbackSource.headers
+            }
+      );
+      player.play();
+    } catch (err) {
+      setIsBuffering(false);
+      setPlayerError(err instanceof Error ? err.message : "Yayın başlatılamadı.");
+    }
+
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // Ignore on unmount
+      }
+    };
+  }, [player, playbackSource]);
+
+  const categories = useMemo(
+    () => ["Tümü", ...Array.from(new Set(channels.map(channel => channel.category)))],
+    [channels]
+  );
+
+  const filteredChannels = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase("tr-TR");
+    return channels.filter(
+      channel =>
+        (selectedCategory === "Tümü" || channel.category === selectedCategory) &&
+        (!query || channel.name.toLocaleLowerCase("tr-TR").includes(query))
+    );
+  }, [channels, search, selectedCategory]);
+
+  async function persistCloudStream(
+    nextRepos: CloudStreamRepo[],
+    nextPlugins: InstalledPlugin[]
+  ) {
+    setRepos(nextRepos);
+    setInstalledPlugins(nextPlugins);
+    await saveCloudStreamState({ repos: nextRepos, installedPlugins: nextPlugins });
+  }
+
+  async function persistPlaylists(nextPlaylists: SavedPlaylist[]) {
+    setPlaylists(nextPlaylists);
+    await savePlaylists(nextPlaylists);
+  }
+
+  async function loadPlaylist(candidateUrl = playlistUrl) {
+    const value = candidateUrl.trim();
+    if (!value) {
+      setLiveError("Önce M3U bağlantısı gir.");
+      return;
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(value);
+    } catch {
+      setLiveError("Geçerli bir HTTPS M3U bağlantısı gir.");
+      return;
+    }
+
+    if (parsedUrl.protocol !== "https:") {
+      setLiveError("Güvenlik için kanal listesi bağlantısı HTTPS olmalı.");
+      return;
+    }
+
+    Keyboard.dismiss();
+    setLoading(true);
+    setLiveError("");
+    setLiveNotice("");
+
+    try {
+      const response = await fetch(parsedUrl.toString(), {
+        headers: { Accept: "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*" }
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const parsedChannels = parseM3U(await response.text());
+      if (parsedChannels.length === 0) {
+        throw new Error("Kanal listesinde geçerli M3U kanalı bulunamadı.");
+      }
+
+      const id = `pl-${Date.now()}`;
+      const label = playlistName.trim() || parsedUrl.hostname;
+      const prefixed = prefixPlaylistChannels(id, parsedChannels);
+      const newPlaylist: SavedPlaylist = {
+        id,
+        name: label,
+        sourceType: "url",
+        url: parsedUrl.toString(),
+        enabled: true,
+        channels: prefixed,
+        updatedAt: new Date().toISOString()
+      };
+
+      const nextPlaylists = [newPlaylist, ...playlists];
+      await persistPlaylists(nextPlaylists);
+      setPlaylistName("");
+      setPlaylistUrl("");
+      setSelectedCategory("Tümü");
+      setSearch("");
+      setShowPlaylistForm(false);
+      setLiveNotice(`${label}: ${parsedChannels.length} kanal eklendi.`);
+      void preloadChannelLogos(prefixed, entries => {
+        void savePersistedLogoCache(entries);
+      });
+    } catch (loadError) {
+      setLiveError(
+        loadError instanceof Error && loadError.message.startsWith("HTTP ")
+          ? `Kanal listesi alınamadı (${loadError.message}).`
+          : loadError instanceof Error && loadError.message.includes("geçerli M3U")
+            ? loadError.message
+            : "Kanal listesi alınamadı. Bağlantıyı ve internet erişimini kontrol et."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function chooseLocalPlaylist() {
+    Keyboard.dismiss();
+    setLoading(true);
+    setLiveError("");
+    setLiveNotice("");
+
+    try {
+      const result = await ExpoFile.pickFileAsync({ mimeTypes: "*/*" });
+      if (result.canceled) return;
+
+      const file = result.result;
+      if (file.size > 10 * 1024 * 1024) {
+        setLiveError("M3U dosyası 10 MB sınırını aşıyor.");
+        return;
+      }
+
+      const contents = await file.text();
+      const parsedChannels = parseM3U(contents);
+      if (parsedChannels.length === 0) {
+        setLiveError("Dosyada geçerli M3U kanalı bulunamadı.");
+        return;
+      }
+
+      const id = `pl-${Date.now()}`;
+      const label = playlistName.trim() || file.name.replace(/\.(m3u8?|txt)$/i, "");
+      const prefixed = prefixPlaylistChannels(id, parsedChannels);
+      const newPlaylist: SavedPlaylist = {
+        id,
+        name: label,
+        sourceType: "local",
+        enabled: true,
+        channels: prefixed,
+        updatedAt: new Date().toISOString()
+      };
+
+      const nextPlaylists = [newPlaylist, ...playlists];
+      await persistPlaylists(nextPlaylists);
+      setPlaylistName("");
+      setPlaylistUrl("");
+      setSelectedCategory("Tümü");
+      setSearch("");
+      setShowPlaylistForm(false);
+      setLiveNotice(`${label}: ${parsedChannels.length} kanal eklendi.`);
+      void preloadChannelLogos(prefixed, entries => {
+        void savePersistedLogoCache(entries);
+      });
+    } catch {
+      setLiveError("Dosya seçilemedi veya okunamadı.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleTogglePlaylist(playlistId: string) {
+    const nextPlaylists = playlists.map(pl =>
+      pl.id === playlistId ? { ...pl, enabled: !pl.enabled } : pl
+    );
+    void persistPlaylists(nextPlaylists);
+    setSelectedCategory("Tümü");
+  }
+
+  function handleRemovePlaylist(playlistId: string) {
+    const nextPlaylists = playlists.filter(pl => pl.id !== playlistId);
+    void persistPlaylists(nextPlaylists);
+    if (nextPlaylists.filter(pl => pl.enabled).length === 0 && playbackSource?.isLive) {
+      setPlaybackSource(null);
+    }
+    setLiveNotice("Liste kaldırıldı.");
+  }
+
+  async function handleSavePlaylistEdit(
+    playlistId: string,
+    rawName: string,
+    rawUrl?: string
+  ) {
+    const target = playlists.find(pl => pl.id === playlistId);
+    if (!target) return;
+
+    const trimmedName = rawName.trim();
+    if (!trimmedName) {
+      setEditError("Liste adı boş olamaz.");
+      return;
+    }
+
+    let nextUrl = target.url;
+    let nextChannels = target.channels;
+
+    if (target.sourceType === "url" && rawUrl !== undefined) {
+      const candidate = rawUrl.trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(candidate);
+      } catch {
+        setEditError("Geçerli bir HTTPS M3U bağlantısı gir.");
+        return;
+      }
+      if (parsed.protocol !== "https:") {
+        setEditError("Güvenlik için bağlantı HTTPS olmalı.");
+        return;
+      }
+      nextUrl = parsed.toString();
+
+      if (nextUrl !== target.url) {
+        setEditSaving(true);
+        setEditError("");
+        try {
+          const response = await fetch(nextUrl, {
+            headers: {
+              Accept: "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*"
+            }
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const parsedChannels = parseM3U(await response.text());
+          if (parsedChannels.length === 0) {
+            throw new Error("Kanal listesinde geçerli M3U kanalı bulunamadı.");
+          }
+          nextChannels = prefixPlaylistChannels(target.id, parsedChannels);
+        } catch (err) {
+          setEditError(
+            err instanceof Error ? err.message : "Yeni M3U bağlantısı yüklenemedi."
+          );
+          setEditSaving(false);
+          return;
+        } finally {
+          setEditSaving(false);
+        }
+      }
+    }
+
+    const nextPlaylists = playlists.map(pl =>
+      pl.id === playlistId
+        ? {
+            ...pl,
+            name: trimmedName,
+            url: nextUrl,
+            channels: nextChannels,
+            updatedAt: new Date().toISOString()
+          }
+        : pl
+    );
+
+    await persistPlaylists(nextPlaylists);
+    setEditingPlaylist(null);
+    setEditError("");
+    setLiveNotice(`${trimmedName} güncellendi.`);
+  }
+
+  async function removeAllPlaylists() {
+    try {
+      await SecureStore.deleteItemAsync(PLAYLIST_KEY);
+      if (LOCAL_PLAYLIST_FILE.exists) LOCAL_PLAYLIST_FILE.delete();
+      await persistPlaylists([]);
+    } catch {
+      setLiveError("Kayıtlı kaynaklar kaldırılamadı.");
+      return;
+    }
+
+    if (playbackSource?.isLive) {
+      setPlaybackSource(null);
+    }
+    setPlaylistUrl("");
+    setLiveNotice("");
+    setLiveError("");
+  }
+
+  async function handleAddRepo(rawUrl: string) {
+    setPluginBusy(true);
+    setPluginError("");
+    setPluginNotice("");
+    try {
+      const repo = await fetchCloudStreamRepo(rawUrl);
+      const nextRepos = [repo, ...repos.filter(r => r.url !== repo.url)];
+      await persistCloudStream(nextRepos, installedPlugins);
+      setPluginNotice(`${repo.name} eklendi (${repo.plugins.length} eklenti).`);
+    } catch (err) {
+      setPluginError(err instanceof Error ? err.message : "Repo eklenemedi.");
+    } finally {
+      setPluginBusy(false);
+    }
+  }
+
+  async function handleRefreshRepo(repo: CloudStreamRepo) {
+    setPluginBusy(true);
+    setPluginError("");
+    setPluginNotice("");
+    try {
+      const updated = await fetchCloudStreamRepo(repo.url);
+      const nextRepos = repos.map(r => (r.id === repo.id ? updated : r));
+      await persistCloudStream(nextRepos, installedPlugins);
+      setPluginNotice(`${updated.name} güncellendi (${updated.plugins.length} eklenti).`);
+    } catch (err) {
+      setPluginError(err instanceof Error ? err.message : "Repo güncellenemedi.");
+    } finally {
+      setPluginBusy(false);
+    }
+  }
+
+  function handleRemoveRepo(repoId: string) {
+    const nextRepos = repos.filter(r => r.id !== repoId);
+    void persistCloudStream(nextRepos, installedPlugins);
+    setPluginNotice("Repo kaldırıldı.");
+  }
+
+  async function handleAddJsProviderUrl(rawUrl: string) {
+    setPluginBusy(true);
+    setPluginError("");
+    setPluginNotice("");
+    try {
+      const normalizedUrl = normalizeRepoUrl(rawUrl);
+      const response = await fetch(normalizedUrl, {
+        headers: { Accept: "application/javascript, application/json, text/plain, */*" }
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const scriptText = await response.text();
+      const host = new URL(normalizedUrl).hostname;
+      const compiled = compileJsProvider(scriptText, host);
+
+      const newPlugin: InstalledPlugin = {
+        id: `js-${Date.now()}`,
+        name: compiled.name || host,
+        internalName: compiled.name || host,
+        description: `Doğrudan eklenen JS/JSON sağlayıcı (${host})`,
+        url: normalizedUrl,
+        version: 1,
+        apiVersion: 1,
+        status: 1,
+        language: compiled.lang,
+        authors: [host],
+        tvTypes: compiled.supportedTypes || ["Movie", "TvSeries"],
+        repositoryUrl: normalizedUrl,
+        runtimeType: "js-provider",
+        installedAt: new Date().toISOString(),
+        enabled: true,
+        repoName: "Özel JS"
+      };
+
+      const nextPlugins = [
+        newPlugin,
+        ...installedPlugins.filter(p => p.url !== normalizedUrl)
+      ];
+      await persistCloudStream(repos, nextPlugins);
+      setActivePluginId(newPlugin.id);
+      setPluginNotice(`${newPlugin.name} yüklendi ve Film ve Diziler sekmesinde hazır.`);
+    } catch (err) {
+      setPluginError(err instanceof Error ? err.message : "JS sağlayıcı eklenemedi.");
+    } finally {
+      setPluginBusy(false);
+    }
+  }
+
+  function handleInstallPlugin(plugin: CloudStreamPluginEntry, repoName: string) {
+    const installed: InstalledPlugin = {
+      ...plugin,
+      installedAt: new Date().toISOString(),
+      enabled: true,
+      repoName
+    };
+    const nextPlugins = [
+      installed,
+      ...installedPlugins.filter(p => p.id !== plugin.id)
+    ];
+    void persistCloudStream(repos, nextPlugins);
+    setActivePluginId(installed.id);
+    setPluginNotice(`${plugin.name} yüklendi.`);
+  }
+
+  function handleUninstallPlugin(pluginId: string) {
+    const nextPlugins = installedPlugins.filter(p => p.id !== pluginId);
+    void persistCloudStream(repos, nextPlugins);
+    if (activePluginId === pluginId) {
+      const fallback = nextPlugins.find(p => p.enabled && p.runtimeType === "js-provider");
+      setActivePluginId(fallback ? fallback.id : null);
+    }
+    setPluginNotice("Eklenti kaldırıldı.");
+  }
+
+  function handlePlayChannel(channel: Channel) {
+    setPlaybackSource({
+      id: channel.id,
+      title: channel.name,
+      subtitle: channel.category,
+      url: channel.url,
+      isLive: true
+    });
+    setManualFullscreen(true);
+  }
+
+  function handleUpdateSettings(patch: Partial<AppSettings>) {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    if (patch.autoResolveLogos !== undefined) {
+      setAutoResolveLogos(patch.autoResolveLogos);
+    }
+    void saveAppSettings(next);
+  }
+
+  function handleClearCloudStreamCache() {
+    setActivePluginId(null);
+    void persistCloudStream([], []);
+  }
+
+  function handleRetryPlayback() {
+    if (!playbackSource) return;
+    setPlaybackSource({ ...playbackSource });
+  }
+
+  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS.cyan;
+
+  if (isFullscreen) {
+    return (
+      <ErrorBoundary>
+        <ThemeContext.Provider value={activeTheme}>
+          <SafeAreaView style={[styles.safeArea, styles.fullscreenSafeArea]}>
+            <VideoPlayerBar
+              player={player}
+              source={playbackSource}
+              playlists={playlists}
+              channels={channels}
+              isFullscreen
+              drawerOpen={drawerOpen}
+              isBuffering={isBuffering}
+              currentTime={currentTime}
+              duration={duration}
+              hudTimeoutSeconds={settings.hudTimeoutSeconds}
+              error={playerError}
+              onTogglePlaylist={handleTogglePlaylist}
+              onSetDrawerOpen={setDrawerOpen}
+              onSelectChannel={handlePlayChannel}
+              onToggleFullscreen={() => setManualFullscreen(false)}
+              onGoHome={goHome}
+              onRetry={handleRetryPlayback}
+              onClose={() => setPlaybackSource(null)}
+            />
+          </SafeAreaView>
+        </ThemeContext.Provider>
+      </ErrorBoundary>
+    );
+  }
+
+  return (
+    <ErrorBoundary>
+      <ThemeContext.Provider value={activeTheme}>
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: activeTheme.background }]}>
+      <StatusBar barStyle="light-content" />
+
+      {activeScreen === "home" ? (
+        <View style={styles.workspace}>
+          <HomeHubScreen
+            isTvLayout={isTvLayout}
+            channelCount={channels.length}
+            repoCount={repos.length}
+            pluginCount={installedPlugins.length}
+            sourceLabel={sourceLabel}
+            onSelectSection={section => setActiveScreen(section)}
+          />
+        </View>
+      ) : (
+        <View style={styles.workspace}>
+          {/* Clean Section Header with Back to Home (no tabs) */}
+          <View style={styles.header}>
+            <FocusablePressable
+              accessibilityLabel="Ana sayfaya dön"
+              onPress={goHome}
+              style={[styles.backHomeBtn, { backgroundColor: activeTheme.surfaceElevated }]}
+            >
+              <Text style={[styles.backHomeArrow, { color: activeTheme.accent }]}>‹</Text>
+              <Text style={styles.backHomeText}>Ana Sayfa</Text>
+            </FocusablePressable>
+
+            <Text style={styles.headerSectionTitle}>
+              {SECTION_TITLES[activeScreen]}
+            </Text>
+
+            {activeScreen === "live" ? (
+              <FocusablePressable
+                accessibilityRole="button"
+                onPress={() => setShowPlaylistForm(true)}
+                style={[styles.headerButton, { backgroundColor: activeTheme.surfaceElevated }]}
+              >
+                <Text style={[styles.headerButtonPlus, { color: activeTheme.accent }]}>+</Text>
+                <Text style={styles.headerButtonText}>M3U</Text>
+              </FocusablePressable>
+            ) : (
+              <View style={styles.headerSpacer} />
+            )}
+          </View>
+
+          {/* Compact Inline Player (only visible when playing) */}
+          {playbackSource && (
+            <VideoPlayerBar
+              player={player}
+              source={playbackSource}
+              playlists={playlists}
+              channels={channels}
+              isFullscreen={false}
+              drawerOpen={false}
+              isBuffering={isBuffering}
+              currentTime={currentTime}
+              duration={duration}
+              hudTimeoutSeconds={settings.hudTimeoutSeconds}
+              error={playerError}
+              onTogglePlaylist={handleTogglePlaylist}
+              onSetDrawerOpen={setDrawerOpen}
+              onSelectChannel={handlePlayChannel}
+              onToggleFullscreen={() => setManualFullscreen(true)}
+              onGoHome={goHome}
+              onRetry={handleRetryPlayback}
+              onClose={() => setPlaybackSource(null)}
+            />
+          )}
+
+          {/* Screen Content */}
+          <View style={styles.mainContent}>
+            {activeScreen === "live" && (
+              <LiveTvScreen
+                isTvLayout={isTvLayout}
+                playlists={playlists}
+                channels={channels}
+                filteredChannels={filteredChannels}
+                categories={categories}
+                selectedCategory={selectedCategory}
+                selectedChannelId={playbackSource?.id}
+                search={search}
+                loadingSavedPlaylist={loadingSavedPlaylist}
+                notice={liveNotice}
+                error={liveError}
+                onTogglePlaylist={handleTogglePlaylist}
+                onSelectCategory={setSelectedCategory}
+                onChangeSearch={setSearch}
+                onSelectChannel={handlePlayChannel}
+                onOpenSourceModal={() => setShowPlaylistForm(true)}
+              />
+            )}
+
+            {activeScreen === "discover" && (
+              <DiscoverScreen
+                installedPlugins={installedPlugins}
+                activePluginId={activePluginId}
+                onSelectPlugin={setActivePluginId}
+                onPlayStream={source => {
+                  setPlaybackSource(source);
+                  if (isTvLayout) setManualFullscreen(true);
+                }}
+                onGoToPlugins={() => setActiveScreen("plugins")}
+              />
+            )}
+
+            {activeScreen === "plugins" && (
+              <PluginsScreen
+                repos={repos}
+                installedPlugins={installedPlugins}
+                busy={pluginBusy}
+                error={pluginError}
+                notice={pluginNotice}
+                onAddRepo={handleAddRepo}
+                onRefreshRepo={handleRefreshRepo}
+                onRemoveRepo={handleRemoveRepo}
+                onAddJsProviderUrl={handleAddJsProviderUrl}
+                onInstallPlugin={handleInstallPlugin}
+                onUninstallPlugin={handleUninstallPlugin}
+                onOpenInDiscover={pluginId => {
+                  setActivePluginId(pluginId);
+                  setActiveScreen("discover");
+                }}
+              />
+            )}
+
+            {activeScreen === "settings" && (
+              <SettingsScreen
+                isTvLayout={isTvLayout}
+                settings={settings}
+                playlists={playlists}
+                sourceLabel={sourceLabel}
+                channelCount={channels.length}
+                repoCount={repos.length}
+                pluginCount={installedPlugins.length}
+                onUpdateSettings={handleUpdateSettings}
+                onClearCloudStreamCache={handleClearCloudStreamCache}
+                onTogglePlaylist={handleTogglePlaylist}
+                onEditPlaylist={pl => {
+                  setEditError("");
+                  setEditingPlaylist(pl);
+                }}
+                onRemoveSinglePlaylist={handleRemovePlaylist}
+                onOpenSourceModal={() => setShowPlaylistForm(true)}
+                onRemovePlaylist={() => void removeAllPlaylists()}
+                onGoToPlugins={() => setActiveScreen("plugins")}
+              />
+            )}
+          </View>
+        </View>
+      )}
+
+      <SourceModal
+        visible={showPlaylistForm}
+        playlistName={playlistName}
+        playlistUrl={playlistUrl}
+        playlists={playlists}
+        loading={loading}
+        notice={liveNotice}
+        error={liveError}
+        onChangeName={setPlaylistName}
+        onChangeUrl={setPlaylistUrl}
+        onLoadUrl={() => void loadPlaylist()}
+        onChooseFile={() => void chooseLocalPlaylist()}
+        onTogglePlaylist={handleTogglePlaylist}
+        onEditPlaylist={pl => {
+          setEditError("");
+          setEditingPlaylist(pl);
+        }}
+        onRemovePlaylist={handleRemovePlaylist}
+        onClose={() => setShowPlaylistForm(false)}
+      />
+
+      <EditPlaylistModal
+        playlist={editingPlaylist}
+        saving={editSaving}
+        error={editError}
+        onSave={(id, name, url) => void handleSavePlaylistEdit(id, name, url)}
+        onClose={() => {
+          setEditingPlaylist(null);
+          setEditError("");
+        }}
+      />
+      </SafeAreaView>
+    </ThemeContext.Provider>
+    </ErrorBoundary>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    paddingTop: Platform.OS === "android" ? StatusBar.currentHeight : 0
+  },
+  fullscreenSafeArea: {
+    paddingTop: 0
+  },
+  rootLayout: {
+    flex: 1
+  },
+  rootLayoutTv: {
+    flexDirection: "row"
+  },
+  tvSidebar: {
+    width: 214,
+    padding: 18,
+    backgroundColor: COLORS.surface,
+    borderRightWidth: 1,
+    borderRightColor: COLORS.border,
+    justifyContent: "space-between"
+  },
+  tvBrandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
+  tvBadge: {
+    color: COLORS.accent,
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 1
+  },
+  tvNavList: {
+    gap: 6,
+    marginVertical: 18,
+    flex: 1
+  },
+  tvNavItem: {
+    height: 46,
+    paddingHorizontal: 14,
+    borderRadius: RADII.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderColor: "transparent"
+  },
+  tvNavItemActive: {
+    backgroundColor: COLORS.active,
+    borderColor: COLORS.activeBorder
+  },
+  tvNavIcon: {
+    fontSize: 15
+  },
+  tvNavLabel: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  tvNavLabelActive: {
+    color: COLORS.accent,
+    fontWeight: "800"
+  },
+  tvSourceBtn: {
+    height: 44,
+    borderRadius: RADII.md,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong
+  },
+  workspace: {
+    flex: 1
+  },
+  header: {
+    height: 52,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexDirection: "row"
+  },
+  backHomeBtn: {
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: RADII.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  backHomeArrow: {
+    color: COLORS.accent,
+    fontSize: 20,
+    lineHeight: 22,
+    fontWeight: "700"
+  },
+  backHomeText: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  headerSectionTitle: {
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  headerSpacer: {
+    width: 72
+  },
+  brandMark: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.accent,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  brandMarkText: {
+    color: COLORS.background,
+    fontSize: 18,
+    fontWeight: "900"
+  },
+  brand: {
+    color: COLORS.text,
+    fontSize: 18,
+    fontWeight: "800",
+    letterSpacing: 0.2
+  },
+  headerButton: {
+    height: 34,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 5,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong
+  },
+  headerButtonPlus: {
+    color: COLORS.accent,
+    fontSize: 17,
+    lineHeight: 19,
+    fontWeight: "600"
+  },
+  headerButtonText: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  mainContent: {
+    flex: 1
+  },
+  tabBar: {
+    flexDirection: "row",
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    gap: 4,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    backgroundColor: COLORS.surface
+  },
+  tabItem: {
+    flex: 1,
+    height: 44,
+    borderRadius: RADII.md,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+    borderWidth: 1,
+    borderColor: "transparent",
+    paddingHorizontal: 2
+  },
+  tabItemActive: {
+    backgroundColor: COLORS.active,
+    borderColor: COLORS.activeBorder
+  },
+  tabIcon: {
+    fontSize: 13
+  },
+  tabLabel: {
+    color: COLORS.muted,
+    fontSize: 9,
+    fontWeight: "700"
+  },
+  tabLabelActive: {
+    color: COLORS.accent,
+    fontWeight: "800"
+  }
+});

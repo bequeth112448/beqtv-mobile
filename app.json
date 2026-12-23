@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "BeqTV",
+    "slug": "beqtv-mobile",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "dark",
+    "scheme": "beqtv",
+    "android": {
+      "package": "com.beqtv.mobile",
+      "edgeToEdgeEnabled": true
+    },
+    "plugins": [
+      "expo-video",
+      "expo-secure-store"
+    ]
+  }
+}

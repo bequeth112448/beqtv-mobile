@@ -1,0 +1,76 @@
+export type Channel = {
+  id: string;
+  name: string;
+  url: string;
+  category: string;
+  logo?: string;
+};
+
+type M3uMetadata = {
+  attributes: Record<string, string>;
+  name: string;
+};
+
+const ATTRIBUTE_PATTERN = /([\w-]+)=(?:"([^"]*)"|'([^']*)')/g;
+
+function makeId(value: string, index: number): string {
+  const slug = value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+  return slug ? `${slug}-${index}` : `channel-${index}`;
+}
+
+export function parseM3U(playlist: string): Channel[] {
+  const channels: Channel[] = [];
+  let metadata: M3uMetadata | null = null;
+
+  for (const rawLine of playlist.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.startsWith("#EXTINF:")) {
+      const commaIndex = line.indexOf(",");
+      const attributesText = commaIndex === -1 ? line : line.slice(0, commaIndex);
+      const name = commaIndex === -1 ? "" : line.slice(commaIndex + 1).trim();
+      const attributes: Record<string, string> = {};
+      let match: RegExpExecArray | null;
+
+      ATTRIBUTE_PATTERN.lastIndex = 0;
+      while ((match = ATTRIBUTE_PATTERN.exec(attributesText)) !== null) {
+        attributes[match[1]] = (match[2] ?? match[3] ?? "").trim();
+      }
+
+      metadata = { attributes, name };
+      continue;
+    }
+
+    if (line.startsWith("#") || !metadata) continue;
+
+    const { attributes, name } = metadata;
+    metadata = null;
+    if (!name) continue;
+
+    let url: URL;
+    try {
+      url = new URL(line);
+    } catch {
+      continue;
+    }
+
+    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+
+    channels.push({
+      id: makeId(attributes["tvg-id"] || name, channels.length),
+      name,
+      url: url.toString(),
+      category: attributes["group-title"]?.trim() || "Diğer",
+      logo: attributes["tvg-logo"]?.trim() || undefined
+    });
+  }
+
+  return channels;
+}

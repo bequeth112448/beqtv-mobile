@@ -1,0 +1,73 @@
+import { File as ExpoFile, Paths } from "expo-file-system";
+import type { ThemePresetKey } from "./theme";
+
+const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
+
+export type AppSettings = {
+  autoLandscapeLiveTv: boolean;
+  autoPlayFirstChannel: boolean;
+  autoResolveLogos: boolean;
+  hudTimeoutSeconds: 3 | 4 | 6;
+  bufferDurationSeconds: 10 | 20 | 30 | 60;
+  themeColor: ThemePresetKey;
+};
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  autoLandscapeLiveTv: true,
+  autoPlayFirstChannel: true,
+  autoResolveLogos: true,
+  hudTimeoutSeconds: 4,
+  bufferDurationSeconds: 20,
+  themeColor: "cyan"
+};
+
+export async function loadAppSettings(): Promise<AppSettings> {
+  try {
+    if (!SETTINGS_FILE.exists) {
+      return DEFAULT_APP_SETTINGS;
+    }
+    const raw = await SETTINGS_FILE.text();
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      autoLandscapeLiveTv:
+        typeof parsed.autoLandscapeLiveTv === "boolean"
+          ? parsed.autoLandscapeLiveTv
+          : DEFAULT_APP_SETTINGS.autoLandscapeLiveTv,
+      autoPlayFirstChannel:
+        typeof parsed.autoPlayFirstChannel === "boolean"
+          ? parsed.autoPlayFirstChannel
+          : DEFAULT_APP_SETTINGS.autoPlayFirstChannel,
+      autoResolveLogos:
+        typeof parsed.autoResolveLogos === "boolean"
+          ? parsed.autoResolveLogos
+          : DEFAULT_APP_SETTINGS.autoResolveLogos,
+      hudTimeoutSeconds:
+        parsed.hudTimeoutSeconds === 3 ||
+        parsed.hudTimeoutSeconds === 4 ||
+        parsed.hudTimeoutSeconds === 6
+          ? parsed.hudTimeoutSeconds
+          : DEFAULT_APP_SETTINGS.hudTimeoutSeconds,
+      bufferDurationSeconds:
+        parsed.bufferDurationSeconds === 10 ||
+        parsed.bufferDurationSeconds === 20 ||
+        parsed.bufferDurationSeconds === 30 ||
+        parsed.bufferDurationSeconds === 60
+          ? parsed.bufferDurationSeconds
+          : DEFAULT_APP_SETTINGS.bufferDurationSeconds,
+      themeColor:
+        parsed.themeColor === "cyan" ||
+        parsed.themeColor === "crimson" ||
+        parsed.themeColor === "emerald" ||
+        parsed.themeColor === "violet" ||
+        parsed.themeColor === "amber"
+          ? parsed.themeColor
+          : DEFAULT_APP_SETTINGS.themeColor
+    };
+  } catch {
+    return DEFAULT_APP_SETTINGS;
+  }
+}
+
+export async function saveAppSettings(settings: AppSettings): Promise<void> {
+  await SETTINGS_FILE.write(JSON.stringify(settings));
+}
