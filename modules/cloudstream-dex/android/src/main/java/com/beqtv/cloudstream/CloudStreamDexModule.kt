@@ -102,7 +102,8 @@ class CloudStreamDexModule : Module() {
             )
           )
         } catch (err: Throwable) {
-          promise.reject("CS3_INSTALL_ERROR", err.message ?: "Eklenti kurulamadı", err)
+          val detail = "${err.javaClass.simpleName}: ${err.message ?: "Eklenti kurulamadı"}"
+          promise.reject("CS3_INSTALL_ERROR", detail, err)
         }
       }
     }

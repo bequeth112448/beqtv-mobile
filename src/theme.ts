@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from "react";
 
-export type ThemePresetKey = "cyan" | "crimson" | "emerald" | "violet" | "amber";
+export type ThemePresetKey = "cyan" | "crimson" | "cobalt" | "emerald" | "violet" | "amber";
 
 export type ThemePreset = {
   key: ThemePresetKey;
@@ -42,6 +42,19 @@ export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
     accentBorder: "rgba(255, 46, 76, 0.42)",
     active: "#2b0d12",
     activeBorder: "#9e1c30"
+  },
+  cobalt: {
+    key: "cobalt",
+    label: "Kobalt Mavi",
+    background: "#050811",
+    surface: "#0a1020",
+    surfaceElevated: "#0f1830",
+    card: "#152242",
+    accent: "#3b82f6",
+    accentSoft: "rgba(59, 130, 246, 0.16)",
+    accentBorder: "rgba(59, 130, 246, 0.42)",
+    active: "#12244a",
+    activeBorder: "#2563eb"
   },
   emerald: {
     key: "emerald",

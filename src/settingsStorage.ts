@@ -57,6 +57,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       themeColor:
         parsed.themeColor === "cyan" ||
         parsed.themeColor === "crimson" ||
+        parsed.themeColor === "cobalt" ||
         parsed.themeColor === "emerald" ||
         parsed.themeColor === "violet" ||
         parsed.themeColor === "amber"

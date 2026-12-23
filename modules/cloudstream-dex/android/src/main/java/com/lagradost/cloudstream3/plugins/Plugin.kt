@@ -16,3 +16,5 @@ open class Plugin {
     registeredApis.add(api)
   }
 }
+
+open class BasePlugin : Plugin()
