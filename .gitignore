@@ -3,5 +3,5 @@ node_modules/
 build-check/
 build-check-2/
 dist/
-android/
-ios/
+/android/
+/ios/
