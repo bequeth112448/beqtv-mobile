@@ -87,6 +87,8 @@ class CloudStreamDexModule : Module() {
           if (!dexFile.exists()) {
             throw IllegalStateException(".cs3 arşivinde classes.dex bulunamadı")
           }
+          // Android 14+ (API 34+) requires dynamically loaded DEX files to be read-only
+          dexFile.setReadOnly()
 
           loadedApis.remove(pluginId)
           val api = loadMainApi(pluginId)
@@ -243,6 +245,7 @@ class CloudStreamDexModule : Module() {
     if (!dexFile.exists()) {
       throw IllegalStateException("Eklenti dosyası bulunamadı. Lütfen yeniden yükleyin.")
     }
+    dexFile.setReadOnly()
 
     val optDir = File(dir, "opt").apply { mkdirs() }
     val loader = DexClassLoader(
