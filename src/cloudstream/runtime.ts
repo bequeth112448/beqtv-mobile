@@ -256,7 +256,7 @@ export function compileJsProvider(scriptSource: string, fallbackName: string): C
 export async function loadProviderFromPlugin(plugin: InstalledPlugin): Promise<CloudStreamJsProvider> {
   if (plugin.runtimeType !== "js-provider") {
     throw new Error(
-      `${plugin.name} (.cs3) derlenmiş Android/Kotlin DEX eklentisidir ve Expo Go içinde doğrudan çalıştırılamaz. Yalnızca JS Sağlayıcı (.js / .csjs / .json) eklentileri çalıştırılabilir.`
+      `${plugin.name} (.cs3) derlenmiş Android/Kotlin DEX eklentisidir. Yalnızca JS Sağlayıcı (.js / .csjs / .json) eklentileri JS motorunda çalıştırılabilir.`
     );
   }
 

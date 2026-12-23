@@ -342,16 +342,20 @@ export default function App() {
     setIsBuffering(true);
     try {
       const isHls = /\.m3u8(?:$|[?#])/i.test(playbackSource.url);
+      const streamHeaders = {
+        "User-Agent": "VLC/3.0.18 LibVLC/3.0.18",
+        ...(playbackSource.headers || {})
+      };
       player.replace(
         isHls
           ? {
               uri: playbackSource.url,
               contentType: "hls",
-              headers: playbackSource.headers
+              headers: streamHeaders
             }
           : {
               uri: playbackSource.url,
-              headers: playbackSource.headers
+              headers: streamHeaders
             }
       );
       player.play();

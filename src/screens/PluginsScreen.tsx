@@ -165,7 +165,7 @@ export function PluginsScreen({
         <Text style={styles.infoTitle}>Çalışma Ortamı Bilgisi</Text>
         <Text style={styles.infoBody}>
           • <Text style={styles.infoHighlight}>JS Sağlayıcı (.js / .json)</Text>: Doğrudan Keşfet sekmesinde çalışır, içerik arar ve video akışlarını oynatır.{"\n"}
-          • <Text style={styles.infoWarn}>Android DEX (.cs3)</Text>: Repo katalogları ve eklenti bilgileri listelenir; derlenmiş Kotlin bytecode olduğu için Expo Go içinde çalıştırılamaz.
+          • <Text style={styles.infoWarn}>Android DEX (.cs3)</Text>: Repo katalogları ve eklenti bilgileri listelenir; derlenmiş Kotlin DEX ikili dosyaları için CloudStream3 native Android DEX modülü gerekir.
         </Text>
       </View>
 
@@ -346,7 +346,7 @@ export function PluginsScreen({
                       <Pressable
                         onPress={() =>
                           setSelectedPluginNotice(
-                            `${plugin.name} bir .cs3 (Android Kotlin DEX) eklentisidir. Repo bilgileri görüntülendi; ancak .cs3 ikili dosyaları Expo Go JS ortamında çalıştırılamaz.`
+                            `${plugin.name} bir .cs3 (Android Kotlin DEX) eklentisidir. Repo bilgileri görüntülendi; ancak .cs3 dosyalarını çalıştırmak için native Android DEX modülü gerekir.`
                           )
                         }
                         style={styles.dexInfoBtn}

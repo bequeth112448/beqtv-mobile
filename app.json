@@ -3,16 +3,22 @@
     "name": "BeqTV",
     "slug": "beqtv-mobile",
     "version": "1.0.0",
+    "icon": "./assets/icon.png",
     "orientation": "default",
     "userInterfaceStyle": "dark",
     "scheme": "beqtv",
     "android": {
       "package": "com.beqtv.mobile",
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#07090e"
+      }
     },
     "plugins": [
       "expo-video",
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/withCleartextTraffic.js"
     ],
     "extra": {
       "eas": {
