@@ -10,6 +10,7 @@ import {
   TextInput,
   View
 } from "react-native";
+import { createNativeCs3Provider, isNativeCs3Supported } from "../cloudstream/nativeBridge";
 import { createCloudStreamBridge, loadProviderFromPlugin } from "../cloudstream/runtime";
 import type {
   CloudStreamJsProvider,
@@ -41,8 +42,9 @@ export function DiscoverScreen({
   onGoToPlugins
 }: DiscoverScreenProps) {
   const theme = useTheme();
+  const nativeCs3Available = isNativeCs3Supported();
   const runnablePlugins = installedPlugins.filter(
-    p => p.enabled && p.runtimeType === "js-provider"
+    p => p.enabled && (p.runtimeType === "js-provider" || (nativeCs3Available && p.runtimeType === "cs3-dex"))
   );
   const activePlugin =
     runnablePlugins.find(p => p.id === activePluginId) || runnablePlugins[0] || null;
@@ -79,7 +81,10 @@ export function DiscoverScreen({
       setSearchQuery("");
 
       try {
-        const compiled = await loadProviderFromPlugin(activePlugin);
+        const compiled =
+          activePlugin.runtimeType === "cs3-dex"
+            ? createNativeCs3Provider(activePlugin)
+            : await loadProviderFromPlugin(activePlugin);
         const pages = await compiled.getMainPage(bridge);
         if (!cancelled) {
           setProvider(compiled);

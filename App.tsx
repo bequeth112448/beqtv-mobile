@@ -15,6 +15,11 @@ import { File as ExpoFile, Paths } from "expo-file-system";
 import * as ScreenOrientation from "expo-screen-orientation";
 import * as SecureStore from "expo-secure-store";
 import { useVideoPlayer } from "expo-video";
+import {
+  installNativeCs3,
+  isNativeCs3Supported,
+  removeNativeCs3
+} from "./src/cloudstream/nativeBridge";
 import { fetchCloudStreamRepo, normalizeRepoUrl } from "./src/cloudstream/repo";
 import { compileJsProvider } from "./src/cloudstream/runtime";
 import { loadCloudStreamState, saveCloudStreamState } from "./src/cloudstream/storage";
@@ -290,10 +295,13 @@ export default function App() {
           setAutoResolveLogos(loadedSettings.autoResolveLogos);
           setRepos(csState.repos);
           setInstalledPlugins(csState.installedPlugins);
-          const firstJs = csState.installedPlugins.find(
-            p => p.enabled && p.runtimeType === "js-provider"
+          const firstRunnable = csState.installedPlugins.find(
+            p =>
+              p.enabled &&
+              (p.runtimeType === "js-provider" ||
+                (isNativeCs3Supported() && p.runtimeType === "cs3-dex"))
           );
-          if (firstJs) setActivePluginId(firstJs.id);
+          if (firstRunnable) setActivePluginId(firstRunnable.id);
 
           setPlaylists(initialPlaylists);
           const activeChannels = initialPlaylists
@@ -728,27 +736,49 @@ export default function App() {
     }
   }
 
-  function handleInstallPlugin(plugin: CloudStreamPluginEntry, repoName: string) {
-    const installed: InstalledPlugin = {
-      ...plugin,
-      installedAt: new Date().toISOString(),
-      enabled: true,
-      repoName
-    };
-    const nextPlugins = [
-      installed,
-      ...installedPlugins.filter(p => p.id !== plugin.id)
-    ];
-    void persistCloudStream(repos, nextPlugins);
-    setActivePluginId(installed.id);
-    setPluginNotice(`${plugin.name} yüklendi.`);
+  async function handleInstallPlugin(plugin: CloudStreamPluginEntry, repoName: string) {
+    setPluginBusy(true);
+    setPluginError("");
+    setPluginNotice("");
+    try {
+      if (plugin.runtimeType === "cs3-dex") {
+        await installNativeCs3(plugin.id, plugin.url);
+      }
+
+      const installed: InstalledPlugin = {
+        ...plugin,
+        installedAt: new Date().toISOString(),
+        enabled: true,
+        repoName
+      };
+      const nextPlugins = [
+        installed,
+        ...installedPlugins.filter(p => p.id !== plugin.id)
+      ];
+      await persistCloudStream(repos, nextPlugins);
+      setActivePluginId(installed.id);
+      setPluginNotice(`${plugin.name} yüklendi.`);
+    } catch (err) {
+      setPluginError(err instanceof Error ? err.message : "Eklenti yüklenemedi.");
+    } finally {
+      setPluginBusy(false);
+    }
   }
 
   function handleUninstallPlugin(pluginId: string) {
+    const target = installedPlugins.find(p => p.id === pluginId);
+    if (target?.runtimeType === "cs3-dex") {
+      void removeNativeCs3(pluginId);
+    }
     const nextPlugins = installedPlugins.filter(p => p.id !== pluginId);
     void persistCloudStream(repos, nextPlugins);
     if (activePluginId === pluginId) {
-      const fallback = nextPlugins.find(p => p.enabled && p.runtimeType === "js-provider");
+      const fallback = nextPlugins.find(
+        p =>
+          p.enabled &&
+          (p.runtimeType === "js-provider" ||
+            (isNativeCs3Supported() && p.runtimeType === "cs3-dex"))
+      );
       setActivePluginId(fallback ? fallback.id : null);
     }
     setPluginNotice("Eklenti kaldırıldı.");
@@ -936,7 +966,7 @@ export default function App() {
                 onRefreshRepo={handleRefreshRepo}
                 onRemoveRepo={handleRemoveRepo}
                 onAddJsProviderUrl={handleAddJsProviderUrl}
-                onInstallPlugin={handleInstallPlugin}
+                onInstallPlugin={(plugin, repoName) => void handleInstallPlugin(plugin, repoName)}
                 onUninstallPlugin={handleUninstallPlugin}
                 onOpenInDiscover={pluginId => {
                   setActivePluginId(pluginId);

@@ -254,9 +254,9 @@ export function compileJsProvider(scriptSource: string, fallbackName: string): C
 }
 
 export async function loadProviderFromPlugin(plugin: InstalledPlugin): Promise<CloudStreamJsProvider> {
-  if (plugin.runtimeType !== "js-provider") {
+  if (plugin.runtimeType === "cs3-dex") {
     throw new Error(
-      `${plugin.name} (.cs3) derlenmiş Android/Kotlin DEX eklentisidir. Yalnızca JS Sağlayıcı (.js / .csjs / .json) eklentileri JS motorunda çalıştırılabilir.`
+      `${plugin.name} (.cs3) derlenmiş Android/Kotlin DEX eklentisidir. Çalıştırmak için derlenmiş BeqTV APK sürümünü kullanın.`
     );
   }
 

@@ -10,6 +10,7 @@ import {
   TextInput,
   View
 } from "react-native";
+import { isNativeCs3Supported } from "../cloudstream/nativeBridge";
 import { formatFileSize, getPluginStatusInfo } from "../cloudstream/repo";
 import type {
   CloudStreamPluginEntry,
@@ -50,6 +51,7 @@ export function PluginsScreen({
   onOpenInDiscover
 }: PluginsScreenProps) {
   const theme = useTheme();
+  const nativeCs3Available = isNativeCs3Supported();
   const [inputUrl, setInputUrl] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PluginFilter>("all");
@@ -79,7 +81,9 @@ export function PluginsScreen({
     }
 
     return allRepoPlugins.filter(({ plugin }) => {
-      if (filter === "js" && plugin.runtimeType !== "js-provider") return false;
+      if (filter === "js" && plugin.runtimeType !== "js-provider" && !nativeCs3Available) {
+        return false;
+      }
       if (!q) return true;
       return (
         plugin.name.toLocaleLowerCase("tr-TR").includes(q) ||
@@ -165,7 +169,10 @@ export function PluginsScreen({
         <Text style={styles.infoTitle}>Çalışma Ortamı Bilgisi</Text>
         <Text style={styles.infoBody}>
           • <Text style={styles.infoHighlight}>JS Sağlayıcı (.js / .json)</Text>: Doğrudan Keşfet sekmesinde çalışır, içerik arar ve video akışlarını oynatır.{"\n"}
-          • <Text style={styles.infoWarn}>Android DEX (.cs3)</Text>: Repo katalogları ve eklenti bilgileri listelenir; derlenmiş Kotlin DEX ikili dosyaları için CloudStream3 native Android DEX modülü gerekir.
+          • <Text style={styles.infoWarn}>Android DEX (.cs3)</Text>:{" "}
+          {nativeCs3Available
+            ? "Native Android DEX motoru aktif; .cs3 eklentilerini yükleyip Film ve Diziler sekmesinde çalıştırabilirsin."
+            : "Derlenmiş Kotlin DEX dosyalarını çalıştırmak için derlenmiş BeqTV APK gerekir (Expo Go'da yalnızca JS sağlayıcılar çalışır)."}
         </Text>
       </View>
 
@@ -318,7 +325,7 @@ export function PluginsScreen({
                   </Text>
 
                   <View style={styles.pluginActions}>
-                    {isJs ? (
+                    {isJs || nativeCs3Available ? (
                       isInstalled ? (
                         <>
                           <Pressable
@@ -336,8 +343,9 @@ export function PluginsScreen({
                         </>
                       ) : (
                         <Pressable
+                          disabled={busy}
                           onPress={() => onInstallPlugin(plugin, repoName)}
-                          style={styles.installBtn}
+                          style={[styles.installBtn, { backgroundColor: theme.accent }]}
                         >
                           <Text style={styles.installBtnText}>Yükle</Text>
                         </Pressable>
@@ -346,7 +354,7 @@ export function PluginsScreen({
                       <Pressable
                         onPress={() =>
                           setSelectedPluginNotice(
-                            `${plugin.name} bir .cs3 (Android Kotlin DEX) eklentisidir. Repo bilgileri görüntülendi; ancak .cs3 dosyalarını çalıştırmak için native Android DEX modülü gerekir.`
+                            `${plugin.name} bir .cs3 (Android Kotlin DEX) eklentisidir. Expo Go'da çalıştırılamaz; derlenmiş BeqTV APK ile çalıştırılabilir.`
                           )
                         }
                         style={styles.dexInfoBtn}
