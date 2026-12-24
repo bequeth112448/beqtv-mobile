@@ -225,6 +225,7 @@ export function ApkUpdateModal({
           <View style={styles.actions}>
             {phase === "ready" && downloadedUri && (
               <FocusablePressable
+                containerStyle={styles.primaryBtnWrap}
                 hasTVPreferredFocus
                 onPress={() => void launchInstaller(downloadedUri)}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
@@ -235,6 +236,7 @@ export function ApkUpdateModal({
 
             {phase === "error" && (
               <FocusablePressable
+                containerStyle={styles.primaryBtnWrap}
                 hasTVPreferredFocus
                 onPress={() => void startDownload()}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
@@ -359,8 +361,12 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 2
   },
-  primaryBtn: {
+  primaryBtnWrap: {
     flex: 1,
+    minWidth: 0
+  },
+  primaryBtn: {
+    width: "100%",
     height: 42,
     borderRadius: RADII.md,
     alignItems: "center",

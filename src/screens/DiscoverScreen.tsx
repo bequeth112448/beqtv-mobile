@@ -1366,6 +1366,8 @@ export function DiscoverScreen({
         {/* Unified Clean Repo / Plugin / Refresh Picker Row */}
         <View style={useCompactBar ? styles.pickerControlsInline : styles.tvFilterBarCompact}>
           <FocusablePressable
+            accessibilityLabel={`Repo seç, seçili: ${selectedRepoName || "Seçilmedi"}`}
+            containerStyle={styles.pickerPillWrap}
             onPress={() => setTvPickerMode("repo")}
             style={[
               styles.pickerPillBtn,
@@ -1373,14 +1375,21 @@ export function DiscoverScreen({
               { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
             ]}
           >
-            <FolderIcon size={13} color={theme.accent} />
-            <Text numberOfLines={1} style={styles.pickerPillText}>
-              {selectedRepoName || "Repo"}
-            </Text>
+            <FolderIcon size={14} color={theme.accent} />
+            <View style={styles.pickerPillMeta}>
+              <Text numberOfLines={1} style={styles.pickerPillLabel}>
+                Repo
+              </Text>
+              <Text numberOfLines={1} style={styles.pickerPillText}>
+                {selectedRepoName || "Seçilmedi"}
+              </Text>
+            </View>
             <ChevronDownIcon size={13} color={theme.accent} />
           </FocusablePressable>
 
           <FocusablePressable
+            accessibilityLabel={`Eklenti seç, seçili: ${activePlugin?.name || "Seçilmedi"}`}
+            containerStyle={styles.pickerPillWrap}
             onPress={() => setTvPickerMode("plugin")}
             style={[
               styles.pickerPillBtn,
@@ -1388,10 +1397,15 @@ export function DiscoverScreen({
               { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
             ]}
           >
-            <EpisodesIcon size={13} color={theme.accent} />
-            <Text numberOfLines={1} style={styles.pickerPillText}>
-              {activePlugin?.name || "Eklenti"}
-            </Text>
+            <EpisodesIcon size={14} color={theme.accent} />
+            <View style={styles.pickerPillMeta}>
+              <Text numberOfLines={1} style={styles.pickerPillLabel}>
+                Eklenti
+              </Text>
+              <Text numberOfLines={1} style={styles.pickerPillText}>
+                {activePlugin?.name || "Seçilmedi"}
+              </Text>
+            </View>
             <ChevronDownIcon size={13} color={theme.accent} />
           </FocusablePressable>
 
@@ -1438,11 +1452,12 @@ export function DiscoverScreen({
               ]}
             >
               <FocusablePressable
+                containerStyle={styles.recentRowWrap}
                 disableFocusScale
                 onPress={() => void handleSearch(true, term)}
                 style={styles.recentRowTouch}
               >
-                <SearchIcon size={13} color={COLORS.muted} />
+                <SearchIcon size={14} color={COLORS.muted} />
                 <Text numberOfLines={1} style={styles.recentRowText}>
                   {term}
                 </Text>
@@ -2773,38 +2788,56 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8
   },
-  pickerPillBtn: {
+  pickerPillWrap: {
     flex: 1,
-    height: 38,
+    minWidth: 0
+  },
+  pickerPillBtn: {
+    height: 44,
     paddingHorizontal: 10,
     borderRadius: RADII.md,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 6,
+    gap: 7,
+    width: "100%",
     minWidth: 0
   },
   pickerPillBtnCompact: {
-    height: 38
+    height: 40,
+    paddingHorizontal: 9
+  },
+  pickerPillMeta: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: "center"
+  },
+  pickerPillLabel: {
+    color: COLORS.muted,
+    fontSize: 9,
+    fontWeight: "800",
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+    lineHeight: 11
   },
   pickerPillText: {
-    flex: 1,
     color: COLORS.text,
     fontSize: 12,
-    fontWeight: "700"
+    fontWeight: "700",
+    lineHeight: 15
   },
   refreshIconBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: RADII.md,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
   refreshIconBtnCompact: {
-    width: 38,
-    height: 38
+    width: 40,
+    height: 40
   },
   recentScroll: {
     flexGrow: 0,
@@ -2872,21 +2905,28 @@ const styles = StyleSheet.create({
   recentListRow: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 6,
     paddingHorizontal: 12,
-    minHeight: 38
+    minHeight: 42
+  },
+  recentRowWrap: {
+    flex: 1,
+    minWidth: 0
   },
   recentRowTouch: {
-    flex: 1,
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingVertical: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 2,
     minWidth: 0
   },
   recentRowText: {
     flex: 1,
+    minWidth: 0,
     color: COLORS.text,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "600"
   },
   recentRowDeleteBtn: {

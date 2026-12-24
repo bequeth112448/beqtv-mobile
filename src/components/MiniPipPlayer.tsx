@@ -51,6 +51,7 @@ export function MiniPipPlayer({
       ]}
     >
       <FocusablePressable
+        containerStyle={styles.videoTouch}
         disableFocusScale
         accessibilityLabel={`${source.title} oynatıcısını büyüt`}
         onPress={onExpand}

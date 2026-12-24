@@ -67,6 +67,7 @@ export function LiveTvScreen({
 
     return (
       <FocusablePressable
+        containerStyle={isTvLayout ? styles.channelRowTvWrap : undefined}
         disableFocusScale
         accessibilityRole="button"
         accessibilityState={{ selected }}
@@ -498,8 +499,12 @@ const styles = StyleSheet.create({
   tvGridRow: {
     gap: 10
   },
-  channelRowTv: {
+  channelRowTvWrap: {
     flex: 1,
+    minWidth: 0
+  },
+  channelRowTv: {
+    width: "100%",
     minHeight: 72
   },
   channelRowSelected: {

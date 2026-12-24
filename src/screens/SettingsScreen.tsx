@@ -287,6 +287,7 @@ export function SettingsScreen({
                 ]}
               >
                 <FocusablePressable
+                  containerStyle={styles.playlistToggleWrap}
                   onPress={() => onTogglePlaylist(pl.id)}
                   style={styles.playlistToggleTouch}
                 >
@@ -599,8 +600,12 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     gap: 10
   },
-  playlistToggleTouch: {
+  playlistToggleWrap: {
     flex: 1,
+    minWidth: 0
+  },
+  playlistToggleTouch: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 10

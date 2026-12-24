@@ -70,6 +70,7 @@ export function RemoteControlBar({
         ]}
       >
         <FocusablePressable
+          containerStyle={styles.flexItem}
           disableFocusScale
           onPress={() => setExpanded(true)}
           style={styles.barInfo}
@@ -276,6 +277,7 @@ export function RemoteControlBar({
             {/* Quick actions */}
             <View style={styles.quickRow}>
               <FocusablePressable
+                containerStyle={styles.flexItem}
                 disableFocusScale
                 onPress={() => onSendCommand({ action: "home" })}
                 style={[styles.quickBtn, { backgroundColor: theme.card }]}
@@ -285,6 +287,7 @@ export function RemoteControlBar({
               </FocusablePressable>
 
               <FocusablePressable
+                containerStyle={styles.flexItem}
                 disableFocusScale
                 onPress={() => onSendCommand({ action: "close_player" })}
                 style={[styles.quickBtn, { backgroundColor: theme.card }]}
@@ -294,6 +297,7 @@ export function RemoteControlBar({
               </FocusablePressable>
 
               <FocusablePressable
+                containerStyle={styles.flexItem}
                 disableFocusScale
                 onPress={() => {
                   setExpanded(false);
@@ -321,8 +325,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     gap: 10
   },
-  barInfo: {
+  flexItem: {
     flex: 1,
+    minWidth: 0
+  },
+  barInfo: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -527,7 +535,7 @@ const styles = StyleSheet.create({
     gap: 8
   },
   quickBtn: {
-    flex: 1,
+    width: "100%",
     height: 40,
     borderRadius: RADII.md,
     flexDirection: "row",

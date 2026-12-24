@@ -92,10 +92,15 @@ export function EditPlaylistModal({
             {!!error && <Text style={styles.errorText}>{error}</Text>}
 
             <View style={styles.actions}>
-              <FocusablePressable onPress={onClose} style={[styles.cancelBtn, { backgroundColor: theme.card }]}>
+              <FocusablePressable
+                containerStyle={styles.actionBtnWrap}
+                onPress={onClose}
+                style={[styles.cancelBtn, { backgroundColor: theme.card }]}
+              >
                 <Text style={styles.cancelText}>İptal</Text>
               </FocusablePressable>
               <FocusablePressable
+                containerStyle={styles.actionBtnWrap}
                 disabled={saving}
                 onPress={() =>
                   onSave(
@@ -187,8 +192,12 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 18
   },
-  cancelBtn: {
+  actionBtnWrap: {
     flex: 1,
+    minWidth: 0
+  },
+  cancelBtn: {
+    width: "100%",
     height: 44,
     borderRadius: RADII.md,
     alignItems: "center",
@@ -202,7 +211,7 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   saveBtn: {
-    flex: 1,
+    width: "100%",
     height: 44,
     borderRadius: RADII.md,
     alignItems: "center",

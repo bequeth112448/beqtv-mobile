@@ -460,6 +460,7 @@ export function PluginsScreen({
             />
             <View style={styles.actionRow}>
               <FocusablePressable
+                containerStyle={styles.actionBtnWrap}
                 disabled={busy}
                 onPress={() => void handleSubmitRepo()}
                 style={[
@@ -475,6 +476,7 @@ export function PluginsScreen({
                 )}
               </FocusablePressable>
               <FocusablePressable
+                containerStyle={styles.actionBtnWrap}
                 disabled={busy}
                 onPress={() => void handleSubmitJsProvider()}
                 style={[
@@ -711,8 +713,12 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 10
   },
-  primaryBtn: {
+  actionBtnWrap: {
     flex: 1,
+    minWidth: 0
+  },
+  primaryBtn: {
+    width: "100%",
     height: 42,
     borderRadius: RADII.md,
     alignItems: "center",
@@ -724,7 +730,7 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   },
   secondaryBtn: {
-    flex: 1,
+    width: "100%",
     height: 42,
     borderRadius: RADII.md,
     alignItems: "center",

@@ -1869,6 +1869,7 @@ export function VideoPlayerBar({
               <View style={styles.drawerFilterBar}>
                 {playlists.length > 0 && (
                   <FocusablePressable
+                    containerStyle={styles.drawerFilterWrap}
                     onPress={() => setPickerMode("playlist")}
                     style={[
                       styles.drawerFilterBtn,
@@ -1887,6 +1888,7 @@ export function VideoPlayerBar({
 
                 {drawerCategories.length > 1 && (
                   <FocusablePressable
+                    containerStyle={styles.drawerFilterWrap}
                     onPress={() => setPickerMode("category")}
                     style={[
                       styles.drawerFilterBtn,
@@ -2962,8 +2964,12 @@ const styles = StyleSheet.create({
     marginTop: 10,
     marginBottom: 10
   },
-  drawerFilterBtn: {
+  drawerFilterWrap: {
     flex: 1,
+    minWidth: 0
+  },
+  drawerFilterBtn: {
+    width: "100%",
     height: 38,
     paddingHorizontal: 10,
     borderRadius: RADII.md,
