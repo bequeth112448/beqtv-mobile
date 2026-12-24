@@ -631,6 +631,143 @@ export function HomeHubScreen({
             </>
           )}
 
+          {/* Continue Watching Responsive Multi-Row Grid */}
+          {hasHistory && (
+            <View
+              style={[
+                styles.historySection,
+                isCompactLandscape && styles.historySectionCompact,
+                isTvMode && { gap: tv.pad(10, 14) }
+              ]}
+            >
+              <Text
+                style={[
+                  styles.historyHeading,
+                  isTvMode && { fontSize: tv.font(13, 21) }
+                ]}
+              >
+                Kaldığın Yerden Devam Et
+              </Text>
+
+              <View style={[styles.historyWrapGrid, { gap: historyGap }]}>
+                {watchHistory.map(item => {
+                  const progress = Math.min(
+                    1,
+                    Math.max(
+                      0.04,
+                      item.durationSeconds > 0 ? item.positionSeconds / item.durationSeconds : 0
+                    )
+                  );
+                  return (
+                    <View key={item.id} style={{ width: historyCardWidth }}>
+                      <FocusablePressable
+                        disableFocusScale
+                        onPress={() => setSelectedHistoryItem(item)}
+                        focusedStyle={{
+                          backgroundColor: theme.active
+                        }}
+                        style={[
+                          styles.historyCard,
+                          isCompactLandscape && styles.historyCardCompact,
+                          isTvMode && {
+                            padding: tv.pad(8, 12),
+                            paddingRight: tv.pad(12, 18),
+                            gap: tv.pad(10, 15)
+                          },
+                          {
+                            backgroundColor: theme.surfaceElevated,
+                            borderColor: COLORS.border
+                          }
+                        ]}
+                      >
+                        {item.posterUrl ? (
+                          <Image
+                            source={{ uri: item.posterUrl }}
+                            style={[
+                              styles.historyPoster,
+                              isCompactLandscape && styles.historyPosterCompact,
+                              isTvMode && {
+                                width: tv.dim(46, 76),
+                                height: tv.dim(64, 108),
+                                borderRadius: 9
+                              }
+                            ]}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.historyPoster,
+                              isCompactLandscape && styles.historyPosterCompact,
+                              isTvMode && {
+                                width: tv.dim(46, 76),
+                                height: tv.dim(64, 108),
+                                borderRadius: 9
+                              },
+                              styles.historyPosterFallback,
+                              { backgroundColor: theme.card }
+                            ]}
+                          >
+                            <PlayIcon size={isTvMode ? 26 : 16} color={COLORS.textSecondary} />
+                          </View>
+                        )}
+
+                        <View style={styles.historyMeta}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.historyTitle,
+                              isTvMode && { fontSize: tv.font(12, 19) }
+                            ]}
+                          >
+                            {item.showTitle || item.title}
+                          </Text>
+                          {!!formatEpisodeBadge(item) && (
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.historyEpisode,
+                                isTvMode && { fontSize: tv.font(10, 15) },
+                                { color: theme.accent }
+                              ]}
+                            >
+                              {formatEpisodeBadge(item)}
+                              {item.episodeName &&
+                              (typeof item.season === "number" || typeof item.episode === "number")
+                                ? ` • ${item.episodeName}`
+                                : ""}
+                            </Text>
+                          )}
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.historySub,
+                              isTvMode && { fontSize: tv.font(10, 14) },
+                              { color: theme.textMuted }
+                            ]}
+                          >
+                            {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
+                          </Text>
+                          <View style={[styles.progressTrack, isTvMode && { height: 5 }]}>
+                            <View
+                              style={[
+                                styles.progressFill,
+                                {
+                                  width: `${Math.round(progress * 100)}%`,
+                                  backgroundColor: theme.accent
+                                }
+                              ]}
+                            />
+                          </View>
+                        </View>
+                      </FocusablePressable>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
           {/* Same-Network Devices (Zero-config auto-discovery by device name — never shows IPs) */}
           {remoteSupported && (
             <View
@@ -846,143 +983,6 @@ export function HomeHubScreen({
                     <ChevronRightIcon size={isTvMode ? 22 : 16} color={COLORS.textSecondary} />
                   </FocusablePressable>
                 ))}
-            </View>
-          )}
-
-          {/* Continue Watching Responsive Multi-Row Grid */}
-          {hasHistory && (
-            <View
-              style={[
-                styles.historySection,
-                isCompactLandscape && styles.historySectionCompact,
-                isTvMode && { gap: tv.pad(10, 14) }
-              ]}
-            >
-              <Text
-                style={[
-                  styles.historyHeading,
-                  isTvMode && { fontSize: tv.font(13, 21) }
-                ]}
-              >
-                Kaldığın Yerden Devam Et
-              </Text>
-
-              <View style={[styles.historyWrapGrid, { gap: historyGap }]}>
-                {watchHistory.map(item => {
-                  const progress = Math.min(
-                    1,
-                    Math.max(
-                      0.04,
-                      item.durationSeconds > 0 ? item.positionSeconds / item.durationSeconds : 0
-                    )
-                  );
-                  return (
-                    <View key={item.id} style={{ width: historyCardWidth }}>
-                      <FocusablePressable
-                        disableFocusScale
-                        onPress={() => setSelectedHistoryItem(item)}
-                        focusedStyle={{
-                          backgroundColor: theme.active
-                        }}
-                        style={[
-                          styles.historyCard,
-                          isCompactLandscape && styles.historyCardCompact,
-                          isTvMode && {
-                            padding: tv.pad(8, 12),
-                            paddingRight: tv.pad(12, 18),
-                            gap: tv.pad(10, 15)
-                          },
-                          {
-                            backgroundColor: theme.surfaceElevated,
-                            borderColor: COLORS.border
-                          }
-                        ]}
-                      >
-                        {item.posterUrl ? (
-                          <Image
-                            source={{ uri: item.posterUrl }}
-                            style={[
-                              styles.historyPoster,
-                              isCompactLandscape && styles.historyPosterCompact,
-                              isTvMode && {
-                                width: tv.dim(46, 76),
-                                height: tv.dim(64, 108),
-                                borderRadius: 9
-                              }
-                            ]}
-                            resizeMode="cover"
-                          />
-                        ) : (
-                          <View
-                            style={[
-                              styles.historyPoster,
-                              isCompactLandscape && styles.historyPosterCompact,
-                              isTvMode && {
-                                width: tv.dim(46, 76),
-                                height: tv.dim(64, 108),
-                                borderRadius: 9
-                              },
-                              styles.historyPosterFallback,
-                              { backgroundColor: theme.card }
-                            ]}
-                          >
-                            <PlayIcon size={isTvMode ? 26 : 16} color={COLORS.textSecondary} />
-                          </View>
-                        )}
-
-                        <View style={styles.historyMeta}>
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.historyTitle,
-                              isTvMode && { fontSize: tv.font(12, 19) }
-                            ]}
-                          >
-                            {item.showTitle || item.title}
-                          </Text>
-                          {!!formatEpisodeBadge(item) && (
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.historyEpisode,
-                                isTvMode && { fontSize: tv.font(10, 15) },
-                                { color: theme.accent }
-                              ]}
-                            >
-                              {formatEpisodeBadge(item)}
-                              {item.episodeName &&
-                              (typeof item.season === "number" || typeof item.episode === "number")
-                                ? ` • ${item.episodeName}`
-                                : ""}
-                            </Text>
-                          )}
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.historySub,
-                              isTvMode && { fontSize: tv.font(10, 14) },
-                              { color: theme.textMuted }
-                            ]}
-                          >
-                            {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
-                          </Text>
-                          <View style={[styles.progressTrack, isTvMode && { height: 5 }]}>
-                            <View
-                              style={[
-                                styles.progressFill,
-                                {
-                                  width: `${Math.round(progress * 100)}%`,
-                                  backgroundColor: theme.accent
-                                }
-                              ]}
-                            />
-                          </View>
-                        </View>
-                      </FocusablePressable>
-                    </View>
-                  );
-                })}
-              </View>
             </View>
           )}
         </Animated.View>
