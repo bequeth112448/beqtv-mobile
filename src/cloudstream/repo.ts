@@ -2,6 +2,7 @@ import type {
   CloudStreamPluginEntry,
   CloudStreamRepo,
   CloudStreamRepoManifest,
+  InstalledPlugin,
   PluginRuntimeType,
   PluginStatus
 } from "./types";
@@ -397,4 +398,113 @@ export function formatFileSize(bytes?: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function cleanResourceUrl(rawUrl?: string): string {
+  if (!rawUrl) return "";
+  return rawUrl.split("?")[0].split("#")[0].trim().replace(/\/+$/, "").toLowerCase();
+}
+
+export function canonicalRepoIdentity(repoUrl?: string): string {
+  const clean = cleanResourceUrl(repoUrl);
+  if (!clean) return "";
+  const ghRaw = clean.match(/^https?:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\//);
+  if (ghRaw) {
+    return `gh:${ghRaw[1]}/${ghRaw[2].replace(/\.git$/, "")}`;
+  }
+  const ghWeb = clean.match(/^https?:\/\/(?:www\.)?github\.com\/([^/]+)\/([^/]+)/);
+  if (ghWeb) {
+    return `gh:${ghWeb[1]}/${ghWeb[2].replace(/\.git$/, "")}`;
+  }
+  return clean;
+}
+
+export function isSameRepo(aUrl?: string, bUrl?: string): boolean {
+  const idA = canonicalRepoIdentity(aUrl);
+  const idB = canonicalRepoIdentity(bUrl);
+  return Boolean(idA && idB && idA === idB);
+}
+
+export function deduplicateRepos(repoList: CloudStreamRepo[]): CloudStreamRepo[] {
+  const seen = new Set<string>();
+  const out: CloudStreamRepo[] = [];
+  for (const repo of repoList) {
+    const key = canonicalRepoIdentity(repo.url) || repo.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(repo);
+  }
+  return out;
+}
+
+export function isSamePlugin(
+  a: { id: string; url?: string },
+  b: { id: string; url?: string }
+): boolean {
+  const baseA = a.id.split("::")[0];
+  const baseB = b.id.split("::")[0];
+  if (baseA === baseB) return true;
+  const urlA = cleanResourceUrl(a.url);
+  const urlB = cleanResourceUrl(b.url);
+  return Boolean(urlA && urlB && urlA === urlB);
+}
+
+export function doesPluginBelongToRepo(
+  plugin: InstalledPlugin,
+  repo: CloudStreamRepo
+): boolean {
+  if (plugin.repoId && plugin.repoId === repo.id) return true;
+  if (plugin.repoUrl && isSameRepo(plugin.repoUrl, repo.url)) return true;
+  if (
+    plugin.repoName &&
+    plugin.repoName.trim().toLowerCase() === repo.name.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  return repo.plugins.some(rp => isSamePlugin(plugin, rp));
+}
+
+/**
+ * Ensures `installedPlugins` stays strictly synchronized with `repos`:
+ * 1. Deduplicates legacy `-0` IDs vs URL-hashed IDs pointing to the same .cs3/.js URL.
+ * 2. Removes orphaned plugins whose parent repository was deleted (preserving direct "Özel JS" URLs).
+ */
+export function pruneOrphanedAndDuplicatePlugins(
+  repos: CloudStreamRepo[],
+  installed: InstalledPlugin[]
+): {
+  validPlugins: InstalledPlugin[];
+  removedBaseIds: string[];
+} {
+  const seenKeys = new Set<string>();
+  const validPlugins: InstalledPlugin[] = [];
+  const keptBaseIds = new Set<string>();
+  const candidateRemovedBaseIds = new Set<string>();
+
+  for (const plugin of installed) {
+    const baseId = plugin.id.split("::")[0];
+    const providerSuffix = plugin.id.includes("::")
+      ? plugin.id.slice(plugin.id.indexOf("::")).toLowerCase()
+      : "";
+    const dedupKey = `${cleanResourceUrl(plugin.url) || baseId}${providerSuffix}`;
+
+    const isCustomDirectJs =
+      plugin.repoName === "Özel JS" && plugin.runtimeType === "js-provider";
+    const hasParentRepo =
+      isCustomDirectJs || repos.some(repo => doesPluginBelongToRepo(plugin, repo));
+
+    if (!hasParentRepo || seenKeys.has(dedupKey)) {
+      candidateRemovedBaseIds.add(baseId);
+      continue;
+    }
+
+    seenKeys.add(dedupKey);
+    keptBaseIds.add(baseId);
+    validPlugins.push(plugin);
+  }
+
+  const removedBaseIds = Array.from(candidateRemovedBaseIds).filter(
+    id => !keptBaseIds.has(id)
+  );
+  return { validPlugins, removedBaseIds };
 }

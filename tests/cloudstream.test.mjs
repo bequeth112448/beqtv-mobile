@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  deduplicateRepos,
   detectRuntimeType,
+  doesPluginBelongToRepo,
+  isSamePlugin,
+  isSameRepo,
   normalizeRepoUrl,
   parsePluginList,
-  parseRepoManifest
+  parseRepoManifest,
+  pruneOrphanedAndDuplicatePlugins
 } from "../src/cloudstream/repo.ts";
 import {
   compileJsProvider,
@@ -165,4 +170,81 @@ test("matches Turkish and case-insensitive queries across İ/I/ı/i and diacriti
   assert.ok(matchesSearchQuery("İçerde", "ICERDE"));
   assert.equal(matchesSearchQuery("Recep İvedik", "kurtlar vadisi"), false);
   assert.ok(buildProviderQueryVariants("recep ivedik").includes("Recep İvedik"));
+});
+
+test("synchronizes installed plugins with repos, deduplicates GitHub branches, and cascades repo removal", () => {
+  assert.ok(
+    isSameRepo(
+      "https://raw.githubusercontent.com/Wiojelt/WioAnime/main/repo.json",
+      "https://raw.githubusercontent.com/Wiojelt/WioAnime/builds/repo.json?t=123"
+    )
+  );
+
+  // Legacy index-based ID matches URL-hashed ID when pointing to same .cs3 URL
+  assert.ok(
+    isSamePlugin(
+      { id: "wiospor-0", url: "https://example.test/WioSpor.cs3?v=1" },
+      { id: "wiospor-abc123", url: "https://example.test/WioSpor.cs3?v=2" }
+    )
+  );
+
+  const repoA = {
+    id: "repo-a",
+    url: "https://raw.githubusercontent.com/Wiojelt/WioSpor/main/repo.json",
+    name: "WioSpor",
+    manifestVersion: 1,
+    pluginLists: [],
+    plugins: [
+      {
+        id: "wiospor-abc123",
+        name: "0 WioSpor",
+        internalName: "WioSpor",
+        url: "https://raw.githubusercontent.com/Wiojelt/WioSpor/builds/WioSpor.cs3?v=99",
+        version: 1,
+        apiVersion: 1,
+        status: 1,
+        authors: [],
+        tvTypes: ["Live"],
+        repositoryUrl: "https://github.com/Wiojelt/WioSpor",
+        runtimeType: "cs3-dex"
+      }
+    ],
+    updatedAt: "2026-12-24T00:00:00Z"
+  };
+
+  const repoADup = {
+    ...repoA,
+    id: "repo-a-dup",
+    url: "https://raw.githubusercontent.com/Wiojelt/WioSpor/builds/repo.json"
+  };
+  assert.equal(deduplicateRepos([repoA, repoADup]).length, 1);
+
+  const installedFromA = {
+    ...repoA.plugins[0],
+    id: "wiospor-0", // even with legacy ID!
+    installedAt: "2026-12-24T00:00:00Z",
+    enabled: true,
+    repoName: "WioSpor"
+  };
+  const orphanFromDeletedRepo = {
+    ...repoA.plugins[0],
+    id: "oldplugin-0",
+    name: "Eski Eklenti",
+    internalName: "OldPlugin",
+    url: "https://example.test/deleted-repo/OldPlugin.cs3",
+    installedAt: "2026-12-24T00:00:00Z",
+    enabled: true,
+    repoName: "Silinmiş Repo"
+  };
+
+  assert.ok(doesPluginBelongToRepo(installedFromA, repoA));
+  assert.equal(doesPluginBelongToRepo(orphanFromDeletedRepo, repoA), false);
+
+  const pruned = pruneOrphanedAndDuplicatePlugins(
+    [repoA],
+    [installedFromA, orphanFromDeletedRepo]
+  );
+  assert.equal(pruned.validPlugins.length, 1);
+  assert.equal(pruned.validPlugins[0].id, "wiospor-0");
+  assert.deepEqual(pruned.removedBaseIds, ["oldplugin-0"]);
 });

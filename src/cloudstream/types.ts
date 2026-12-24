@@ -42,6 +42,8 @@ export type InstalledPlugin = CloudStreamPluginEntry & {
   installedAt: string;
   enabled: boolean;
   repoName: string;
+  repoId?: string;
+  repoUrl?: string;
   inlineScript?: string;
   hasMainApi?: boolean;
 };

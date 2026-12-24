@@ -12,7 +12,11 @@ import {
   View
 } from "react-native";
 import { isNativeCs3Supported } from "../cloudstream/nativeBridge";
-import { formatFileSize, getPluginStatusInfo } from "../cloudstream/repo";
+import {
+  cleanResourceUrl,
+  formatFileSize,
+  getPluginStatusInfo
+} from "../cloudstream/repo";
 import type {
   CloudStreamPluginEntry,
   CloudStreamRepo,
@@ -26,6 +30,7 @@ import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 type PluginsScreenProps = {
   repos: CloudStreamRepo[];
   installedPlugins: InstalledPlugin[];
+  preferredRepoId?: string | null;
   busy: boolean;
   error: string;
   notice: string;
@@ -33,8 +38,12 @@ type PluginsScreenProps = {
   onRefreshRepo: (repo: CloudStreamRepo) => Promise<void>;
   onRemoveRepo: (repoId: string) => void;
   onAddJsProviderUrl: (url: string) => Promise<void>;
-  onInstallPlugin: (plugin: CloudStreamPluginEntry, repoName: string) => void;
-  onUninstallPlugin: (pluginId: string) => void;
+  onInstallPlugin: (
+    plugin: CloudStreamPluginEntry,
+    repoName: string,
+    parentRepo?: CloudStreamRepo
+  ) => void;
+  onUninstallPlugin: (pluginId: string, pluginUrl?: string) => void;
   onOpenInDiscover: (pluginId: string) => void;
 };
 
@@ -42,6 +51,10 @@ type PluginRowItem = {
   key: string;
   plugin: CloudStreamPluginEntry;
   repoName: string;
+  parentRepo?: CloudStreamRepo;
+  isInstalled: boolean;
+  canRunInDiscover: boolean;
+  runTargetId: string;
 };
 
 const INSTALLED_SCOPE = "__installed__";
@@ -49,14 +62,19 @@ const INSTALLED_SCOPE = "__installed__";
 type PluginCardProps = {
   plugin: CloudStreamPluginEntry;
   repoName: string;
+  parentRepo?: CloudStreamRepo;
   isInstalled: boolean;
   canRunInDiscover: boolean;
   runTargetId: string;
   nativeCs3Available: boolean;
   busy: boolean;
   theme: ThemePreset;
-  onInstall: (plugin: CloudStreamPluginEntry, repoName: string) => void;
-  onUninstall: (pluginId: string) => void;
+  onInstall: (
+    plugin: CloudStreamPluginEntry,
+    repoName: string,
+    parentRepo?: CloudStreamRepo
+  ) => void;
+  onUninstall: (pluginId: string, pluginUrl?: string) => void;
   onOpenInDiscover: (pluginId: string) => void;
   onShowDexNotice: (pluginName: string) => void;
 };
@@ -64,6 +82,7 @@ type PluginCardProps = {
 const PluginItemCard = React.memo(function PluginItemCard({
   plugin,
   repoName,
+  parentRepo,
   isInstalled,
   canRunInDiscover,
   runTargetId,
@@ -140,12 +159,20 @@ const PluginItemCard = React.memo(function PluginItemCard({
                     <Text style={styles.runBtnText}>Çalıştır</Text>
                   </FocusablePressable>
                 ) : (
-                  <View style={styles.installedInfoPill}>
-                    <Text style={styles.installedInfoText}>Kuruldu ✓</Text>
-                  </View>
+                  <FocusablePressable
+                    disabled={busy}
+                    onPress={() => onInstall(plugin, repoName, parentRepo)}
+                    style={[
+                      styles.installedInfoPill,
+                      busy && styles.disabled
+                    ]}
+                  >
+                    <Text style={styles.installedInfoText}>Alt Repoları Kur</Text>
+                  </FocusablePressable>
                 )}
                 <FocusablePressable
-                  onPress={() => onUninstall(plugin.id)}
+                  disabled={busy}
+                  onPress={() => onUninstall(plugin.id, plugin.url)}
                   style={styles.removeSmallBtn}
                 >
                   <Text style={styles.removeSmallText}>Kaldır</Text>
@@ -154,7 +181,7 @@ const PluginItemCard = React.memo(function PluginItemCard({
             ) : (
               <FocusablePressable
                 disabled={busy}
-                onPress={() => onInstall(plugin, repoName)}
+                onPress={() => onInstall(plugin, repoName, parentRepo)}
                 style={[
                   styles.installBtn,
                   { backgroundColor: theme.accent },
@@ -181,6 +208,7 @@ const PluginItemCard = React.memo(function PluginItemCard({
 export function PluginsScreen({
   repos,
   installedPlugins,
+  preferredRepoId,
   busy,
   error,
   notice,
@@ -202,6 +230,12 @@ export function PluginsScreen({
   const [search, setSearch] = useState("");
   const [searchAllRepos, setSearchAllRepos] = useState(false);
   const [selectedPluginNotice, setSelectedPluginNotice] = useState("");
+
+  useEffect(() => {
+    if (preferredRepoId && repos.some(r => r.id === preferredRepoId)) {
+      setSelectedScope(preferredRepoId);
+    }
+  }, [preferredRepoId, repos]);
 
   useEffect(() => {
     if (repos.length === 0) {
@@ -227,6 +261,10 @@ export function PluginsScreen({
       if (!map.has(baseId)) {
         map.set(baseId, p);
       }
+      const cleanUrl = cleanResourceUrl(p.url);
+      if (cleanUrl && !map.has(`url:${cleanUrl}`)) {
+        map.set(`url:${cleanUrl}`, p);
+      }
     }
     return map;
   }, [installedPlugins]);
@@ -245,14 +283,44 @@ export function PluginsScreen({
       return matchesSearchQuery(combined, search, tokens);
     };
 
+    const buildRow = (
+      keyPrefix: string,
+      plugin: CloudStreamPluginEntry,
+      repoName: string,
+      parentRepo?: CloudStreamRepo
+    ): PluginRowItem => {
+      const baseId = plugin.id.split("::")[0];
+      const cleanUrl = cleanResourceUrl(plugin.url);
+      const installedEntry =
+        installedLookup.get(plugin.id) ||
+        installedLookup.get(baseId) ||
+        (cleanUrl ? installedLookup.get(`url:${cleanUrl}`) : undefined);
+      const isInstalled = Boolean(installedEntry);
+      const canRunInDiscover = installedEntry?.hasMainApi !== false;
+      const runTargetId = installedEntry?.id || plugin.id;
+
+      return {
+        key: `${keyPrefix}-${plugin.id}`,
+        plugin,
+        repoName,
+        parentRepo,
+        isInstalled,
+        canRunInDiscover,
+        runTargetId
+      };
+    };
+
     if (selectedScope === INSTALLED_SCOPE && !(tokens.length > 0 && searchAllRepos)) {
       return installedPlugins
         .filter(p => matchesEntry(p, p.repoName))
-        .map(p => ({
-          key: `inst-${p.id}`,
-          plugin: p,
-          repoName: p.repoName
-        }));
+        .map(p =>
+          buildRow(
+            "inst",
+            p,
+            p.repoName,
+            repos.find(r => r.id === p.repoId || r.name === p.repoName)
+          )
+        );
     }
 
     if (tokens.length > 0 && searchAllRepos) {
@@ -260,11 +328,7 @@ export function PluginsScreen({
       for (const repo of repos) {
         for (const plugin of repo.plugins) {
           if (matchesEntry(plugin, repo.name)) {
-            results.push({
-              key: `${repo.id}-${plugin.id}`,
-              plugin,
-              repoName: repo.name
-            });
+            results.push(buildRow(repo.id, plugin, repo.name, repo));
           }
         }
       }
@@ -274,12 +338,18 @@ export function PluginsScreen({
     if (!selectedRepo) return [];
     return selectedRepo.plugins
       .filter(plugin => matchesEntry(plugin, selectedRepo.name))
-      .map(plugin => ({
-        key: `${selectedRepo.id}-${plugin.id}`,
-        plugin,
-        repoName: selectedRepo.name
-      }));
-  }, [installedPlugins, repos, search, searchAllRepos, selectedRepo, selectedScope]);
+      .map(plugin =>
+        buildRow(selectedRepo.id, plugin, selectedRepo.name, selectedRepo)
+      );
+  }, [
+    installedLookup,
+    installedPlugins,
+    repos,
+    search,
+    searchAllRepos,
+    selectedRepo,
+    selectedScope
+  ]);
 
   async function handleSubmitRepo() {
     if (!inputUrl.trim()) return;
@@ -304,35 +374,26 @@ export function PluginsScreen({
   }, []);
 
   const renderItem = useCallback(
-    ({ item }: { item: PluginRowItem }) => {
-      const baseId = item.plugin.id.split("::")[0];
-      const installedEntry =
-        installedLookup.get(item.plugin.id) || installedLookup.get(baseId);
-      const isInstalled = Boolean(installedEntry);
-      const canRunInDiscover = installedEntry?.hasMainApi !== false;
-      const runTargetId = installedEntry?.id || item.plugin.id;
-
-      return (
-        <PluginItemCard
-          plugin={item.plugin}
-          repoName={item.repoName}
-          isInstalled={isInstalled}
-          canRunInDiscover={canRunInDiscover}
-          runTargetId={runTargetId}
-          nativeCs3Available={nativeCs3Available}
-          busy={busy}
-          theme={theme}
-          onInstall={onInstallPlugin}
-          onUninstall={onUninstallPlugin}
-          onOpenInDiscover={onOpenInDiscover}
-          onShowDexNotice={handleShowDexNotice}
-        />
-      );
-    },
+    ({ item }: { item: PluginRowItem }) => (
+      <PluginItemCard
+        plugin={item.plugin}
+        repoName={item.repoName}
+        parentRepo={item.parentRepo}
+        isInstalled={item.isInstalled}
+        canRunInDiscover={item.canRunInDiscover}
+        runTargetId={item.runTargetId}
+        nativeCs3Available={nativeCs3Available}
+        busy={busy}
+        theme={theme}
+        onInstall={onInstallPlugin}
+        onUninstall={onUninstallPlugin}
+        onOpenInDiscover={onOpenInDiscover}
+        onShowDexNotice={handleShowDexNotice}
+      />
+    ),
     [
       busy,
       handleShowDexNotice,
-      installedLookup,
       nativeCs3Available,
       onInstallPlugin,
       onOpenInDiscover,
@@ -602,6 +663,7 @@ export function PluginsScreen({
   return (
     <FlatList
       data={visibleItems}
+      extraData={busy}
       keyExtractor={keyExtractor}
       renderItem={renderItem}
       ListHeaderComponent={headerElement}
