@@ -14,6 +14,7 @@ import { useEventListener } from "expo";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import * as ScreenOrientation from "expo-screen-orientation";
 import * as SecureStore from "expo-secure-store";
+import * as Updates from "expo-updates";
 import { useVideoPlayer } from "expo-video";
 import { discoverSubRepoUrlsForPlugin } from "./src/cloudstream/cs3SubRepos";
 import {
@@ -43,6 +44,7 @@ import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { FocusablePressable } from "./src/components/FocusablePressable";
 import { SourceModal } from "./src/components/SourceModal";
+import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
 import { loadPersistedLogoCache, savePersistedLogoCache } from "./src/logoCacheStorage";
 import {
@@ -156,9 +158,15 @@ export default function App() {
   const [duration, setDuration] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [settingsReady, setSettingsReady] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
   const fallbackTypesRef = React.useRef<StreamContentType[]>([]);
   const playbackSourceRef = React.useRef<PlaybackSource | null>(null);
   playbackSourceRef.current = playbackSource;
+  const availableSourcesRef = React.useRef<PlaybackSource[]>([]);
+  availableSourcesRef.current = availableSources;
+  const triedSourceUrlsRef = React.useRef<Set<string>>(new Set());
 
   const { width, height } = useWindowDimensions();
   const isTvLayout = Platform.isTV || (width >= 880 && width > height);
@@ -241,7 +249,26 @@ export default function App() {
           loadStreamWithType(currentSrc, nextType);
           return;
         } catch {
-          // Fall through to showing error
+          // Fall through to source failover / error
+        }
+      }
+
+      // Automatic failover to next untried source if multiple sources exist
+      if (currentSrc && availableSourcesRef.current.length > 1) {
+        triedSourceUrlsRef.current.add(currentSrc.url);
+        const list = availableSourcesRef.current;
+        const nextIdx = list.findIndex(
+          s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
+        );
+        if (nextIdx >= 0) {
+          const nextSrc = list[nextIdx];
+          setPlayerStatusHint(
+            `Kaynak çalışmadı, sonraki kaynak deneniyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
+          );
+          setIsBuffering(true);
+          setPlayerError("");
+          setPlaybackSource({ ...nextSrc });
+          return;
         }
       }
 
@@ -496,8 +523,54 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (__DEV__ || !Updates.isEnabled) return;
+    let mounted = true;
+    Updates.checkForUpdateAsync()
+      .then(result => {
+        if (mounted && result.isAvailable) {
+          setUpdateAvailable(true);
+          setUpdateDismissed(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  async function handleApplyUpdate() {
+    if (isUpdating) return;
+    setIsUpdating(true);
+    try {
+      await Updates.fetchUpdateAsync();
+      await Updates.reloadAsync();
+    } catch {
+      setIsUpdating(false);
+      setUpdateDismissed(false);
+    }
+  }
+
+  async function handleCheckForUpdatesManually(): Promise<string> {
+    if (__DEV__ || !Updates.isEnabled) {
+      return "Expo Go veya geliştirme modunda OTA güncellemesi kapalıdır.";
+    }
+    try {
+      const result = await Updates.checkForUpdateAsync();
+      if (result.isAvailable) {
+        setUpdateAvailable(true);
+        setUpdateDismissed(false);
+        return "Yeni güncelleme bulundu! Üstteki veya aşağıdaki 'Hemen Güncelle' butonuna basabilirsin.";
+      }
+      return "Uygulama zaten güncel.";
+    } catch {
+      return "Güncelleme kontrol edilemedi. İnternet bağlantını kontrol et.";
+    }
+  }
+
+  useEffect(() => {
     if (!playbackSource) {
       fallbackTypesRef.current = [];
+      triedSourceUrlsRef.current.clear();
       try {
         player.pause();
       } catch {
@@ -1149,6 +1222,7 @@ export default function App() {
   }
 
   function handlePlayChannel(channel: Channel) {
+    triedSourceUrlsRef.current.clear();
     setAvailableSources([]);
     setPlaybackSource({
       id: channel.id,
@@ -1219,7 +1293,10 @@ export default function App() {
                 if (activeScreen === "live") setDrawerOpen(open);
               }}
               onSelectChannel={handlePlayChannel}
-              onSelectSource={nextSrc => setPlaybackSource({ ...nextSrc })}
+              onSelectSource={nextSrc => {
+                triedSourceUrlsRef.current.clear();
+                setPlaybackSource({ ...nextSrc });
+              }}
               onToggleFullscreen={() => setManualFullscreen(false)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
@@ -1239,6 +1316,13 @@ export default function App() {
       <ThemeContext.Provider value={activeTheme}>
       <SafeAreaView style={[styles.safeArea, { backgroundColor: activeTheme.background }]}>
       <StatusBar barStyle="light-content" />
+
+      <UpdateBanner
+        visible={updateAvailable && !updateDismissed}
+        updating={isUpdating}
+        onPressUpdate={() => void handleApplyUpdate()}
+        onDismiss={() => setUpdateDismissed(true)}
+      />
 
       {activeScreen === "home" ? (
         <View style={styles.workspace}>
@@ -1303,7 +1387,10 @@ export default function App() {
                 if (activeScreen === "live") setDrawerOpen(open);
               }}
               onSelectChannel={handlePlayChannel}
-              onSelectSource={nextSrc => setPlaybackSource({ ...nextSrc })}
+              onSelectSource={nextSrc => {
+                triedSourceUrlsRef.current.clear();
+                setPlaybackSource({ ...nextSrc });
+              }}
               onToggleFullscreen={() => setManualFullscreen(true)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
@@ -1343,6 +1430,7 @@ export default function App() {
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
                 onPlayStream={(source, allSources) => {
+                  triedSourceUrlsRef.current.clear();
                   setDrawerOpen(false);
                   setAvailableSources(allSources && allSources.length > 0 ? allSources : [source]);
                   setPlaybackSource(source);
@@ -1399,6 +1487,10 @@ export default function App() {
                 onOpenSourceModal={() => setShowPlaylistForm(true)}
                 onRemovePlaylist={() => void removeAllPlaylists()}
                 onGoToPlugins={() => setActiveScreen("plugins")}
+                updateAvailable={updateAvailable}
+                isUpdating={isUpdating}
+                onCheckForUpdate={handleCheckForUpdatesManually}
+                onApplyUpdate={() => void handleApplyUpdate()}
               />
             )}
           </View>

@@ -131,3 +131,33 @@ export function buildStreamHeaders(
 
   return merged;
 }
+
+/**
+ * Ranks extracted playback sources so the most reliable & highest-quality
+ * stream (HLS / direct MP4 with 1080p/720p/4K) is attempted first.
+ */
+export function rankSourcesForPlayback<
+  T extends { url: string; isM3u8?: boolean; quality?: string }
+>(sources: T[]): T[] {
+  const score = (s: T): number => {
+    let total = 0;
+    const lower = (s.url || "").toLowerCase();
+    if (s.isM3u8 || /\.m3u8(?:$|[?#&])/.test(lower)) total += 50;
+    else if (/\.(?:mp4|mkv|webm)(?:$|[?#&])/.test(lower)) total += 40;
+    else if (/\.mpd(?:$|[?#&])/.test(lower)) total += 30;
+    else total += 10;
+
+    if (lower.startsWith("https://")) total += 5;
+
+    const q = (s.quality || "").toLowerCase();
+    if (q.includes("2160") || q.includes("4k")) total += 20;
+    else if (q.includes("1080")) total += 18;
+    else if (q.includes("720")) total += 14;
+    else if (q.includes("480")) total += 10;
+    else if (q.includes("360")) total += 6;
+
+    return total;
+  };
+
+  return [...sources].sort((a, b) => score(b) - score(a));
+}

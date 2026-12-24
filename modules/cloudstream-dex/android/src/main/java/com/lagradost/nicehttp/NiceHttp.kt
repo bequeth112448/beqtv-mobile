@@ -291,9 +291,9 @@ suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont 
 
 open class Requests(
   var baseClient: OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(25, TimeUnit.SECONDS)
-    .readTimeout(30, TimeUnit.SECONDS)
-    .writeTimeout(25, TimeUnit.SECONDS)
+    .connectTimeout(8, TimeUnit.SECONDS)
+    .readTimeout(12, TimeUnit.SECONDS)
+    .writeTimeout(10, TimeUnit.SECONDS)
     .followRedirects(true)
     .followSslRedirects(true)
     .build(),

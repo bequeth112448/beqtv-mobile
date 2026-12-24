@@ -23,6 +23,10 @@ type SettingsScreenProps = {
   onOpenSourceModal: () => void;
   onRemovePlaylist: () => void;
   onGoToPlugins: () => void;
+  updateAvailable?: boolean;
+  isUpdating?: boolean;
+  onCheckForUpdate?: () => Promise<string>;
+  onApplyUpdate?: () => void;
 };
 
 export function SettingsScreen({
@@ -40,11 +44,29 @@ export function SettingsScreen({
   onRemoveSinglePlaylist,
   onOpenSourceModal,
   onRemovePlaylist,
-  onGoToPlugins
+  onGoToPlugins,
+  updateAvailable = false,
+  isUpdating = false,
+  onCheckForUpdate,
+  onApplyUpdate
 }: SettingsScreenProps) {
   const theme = useTheme();
   const [cacheNotice, setCacheNotice] = useState("");
+  const [updateNotice, setUpdateNotice] = useState("");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
+
+  async function handleManualUpdateCheck() {
+    if (!onCheckForUpdate || checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateNotice("Kontrol ediliyor…");
+    try {
+      const msg = await onCheckForUpdate();
+      setUpdateNotice(msg);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
 
   function handleClearLogoCache() {
     clearLogoCache();
@@ -314,6 +336,43 @@ export function SettingsScreen({
           )}
         </View>
       </View>
+
+      {/* Uygulama Güncellemesi */}
+      {onCheckForUpdate && (
+        <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
+          <Text style={styles.cardTitle}>Uygulama Güncellemesi</Text>
+          <Text style={styles.cardDesc}>
+            Yeni özellikler ve düzeltmeler için güncellemeleri kontrol et
+          </Text>
+          <View style={styles.btnRow}>
+            <FocusablePressable
+              disabled={checkingUpdate || isUpdating}
+              onPress={() => void handleManualUpdateCheck()}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: theme.card, borderColor: theme.accentBorder }
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+                {checkingUpdate ? "Kontrol ediliyor…" : "Güncellemeleri Kontrol Et"}
+              </Text>
+            </FocusablePressable>
+
+            {updateAvailable && onApplyUpdate && (
+              <FocusablePressable
+                disabled={isUpdating}
+                onPress={onApplyUpdate}
+                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {isUpdating ? "Güncelleniyor…" : "Hemen Güncelle"}
+                </Text>
+              </FocusablePressable>
+            )}
+          </View>
+          {!!updateNotice && <Text style={styles.noticeText}>{updateNotice}</Text>}
+        </View>
+      )}
 
       {/* CloudStream & Cihaz */}
       <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>

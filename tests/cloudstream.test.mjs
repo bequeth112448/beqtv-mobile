@@ -24,7 +24,8 @@ import {
   buildStreamHeaders,
   getFallbackContentTypes,
   inferInitialContentType,
-  isExtractorFormatError
+  isExtractorFormatError,
+  rankSourcesForPlayback
 } from "../src/streamHelper.ts";
 
 test("normalizes cloudstreamrepo://, cs.repo share links, and GitHub blob URLs", () => {
@@ -279,4 +280,18 @@ test("detects stream content types, fallback order, headers, and extractor error
 
   const liveHeaders = buildStreamHeaders("http://iptv.example/1.ts", true);
   assert.ok(liveHeaders["User-Agent"].includes("VLC"));
+});
+
+test("ranks playback sources prioritizing HLS, HTTPS, and higher resolution", () => {
+  const ranked = rankSourcesForPlayback([
+    { url: "http://example.test/stream/unknown", quality: "480p" },
+    { url: "https://cdn.example/video.mp4", quality: "1080p" },
+    { url: "https://cdn.example/master.m3u8", isM3u8: true, quality: "720p" },
+    { url: "https://cdn.example/4k.m3u8", isM3u8: true, quality: "4K" }
+  ]);
+
+  assert.equal(ranked[0].url, "https://cdn.example/4k.m3u8");
+  assert.equal(ranked[1].url, "https://cdn.example/master.m3u8");
+  assert.equal(ranked[2].url, "https://cdn.example/video.mp4");
+  assert.equal(ranked[3].url, "http://example.test/stream/unknown");
 });

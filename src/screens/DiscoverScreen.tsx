@@ -33,6 +33,7 @@ import {
   matchesSearchQuery,
   tokenizeSearchQuery
 } from "../searchUtils";
+import { rankSourcesForPlayback } from "../streamHelper";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
 type DiscoverScreenProps = {
@@ -313,6 +314,11 @@ export function DiscoverScreen({
   const [selectedEpisodeName, setSelectedEpisodeName] = useState<string>("");
   const [selectedSeason, setSelectedSeason] = useState<number | "all">("all");
   const detailProviderRef = useRef<CloudStreamJsProvider | null>(null);
+  const detailPluginIdRef = useRef<string>("");
+  const detailDataRef = useRef<LoadResponse | null>(null);
+  detailDataRef.current = detailData;
+  const detailPluginNameRef = useRef<string>("");
+  detailPluginNameRef.current = detailPluginName;
 
   const getOrLoadProvider = useCallback(
     async (plugin: InstalledPlugin): Promise<CloudStreamJsProvider> => {
@@ -585,6 +591,35 @@ export function DiscoverScreen({
     cache.set(key, data);
   }, []);
 
+  const buildAndPlayRankedLinks = useCallback(
+    (
+      loadedData: LoadResponse,
+      extractedLinks: ExtractorLink[],
+      epName?: string,
+      pluginName?: string
+    ) => {
+      if (extractedLinks.length === 0) return;
+      const title = epName ? `${loadedData.name} • ${epName}` : loadedData.name;
+      const isLive = loadedData.type === "Live";
+      const mapped: PlaybackSource[] = extractedLinks.map((l, idx) => ({
+        id: `${loadedData.url}-${idx}-${l.url}`,
+        title,
+        subtitle: `${pluginName ? `${pluginName} • ` : ""}${l.source}${l.quality ? ` (${l.quality})` : ""}`,
+        serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+        quality: l.quality,
+        url: l.url,
+        isLive,
+        isM3u8: l.isM3u8,
+        headers: l.headers
+      }));
+      const ranked = rankSourcesForPlayback(mapped);
+      if (ranked.length === 0) return;
+      setDetailVisible(false);
+      onPlayStream(ranked[0], ranked);
+    },
+    [onPlayStream]
+  );
+
   const openItemDetail = useCallback(
     async (item: DiscoverCardItem) => {
       const targetPlugin =
@@ -595,6 +630,7 @@ export function DiscoverScreen({
       const lReqId = ++linksReqIdRef.current;
       const detailKey = `${targetPlugin.id}@@${item.url}`;
 
+      detailPluginIdRef.current = targetPlugin.id;
       setDetailVisible(true);
       setDetailPluginName(targetPlugin.name);
       setDetailError("");
@@ -619,15 +655,16 @@ export function DiscoverScreen({
         setLoadingDetail(true);
       }
 
-      // If cached detail already has dataUrl and cached links, display them instantly
+      // If cached detail already has dataUrl and cached links, auto-open player immediately
       if (cachedDetail && (!cachedDetail.episodes || cachedDetail.episodes.length === 0) && cachedDetail.dataUrl) {
         const cachedLinks = linksCacheRef.current.get(`${targetPlugin.id}@@${cachedDetail.dataUrl}`);
-        if (cachedLinks) {
+        if (cachedLinks && cachedLinks.length > 0) {
           setLinks(cachedLinks);
           setLoadingLinks(false);
-        } else {
-          setLinks([]);
+          buildAndPlayRankedLinks(cachedDetail, cachedLinks, undefined, targetPlugin.name);
+          return;
         }
+        setLinks([]);
       } else {
         setLinks([]);
       }
@@ -648,10 +685,11 @@ export function DiscoverScreen({
         if ((!loaded.episodes || loaded.episodes.length === 0) && loaded.dataUrl) {
           const linksKey = `${targetPlugin.id}@@${loaded.dataUrl}`;
           const existingLinks = linksCacheRef.current.get(linksKey);
-          if (existingLinks) {
+          if (existingLinks && existingLinks.length > 0) {
             if (linksReqIdRef.current === lReqId) {
               setLinks(existingLinks);
               setLoadingLinks(false);
+              buildAndPlayRankedLinks(loaded, existingLinks, undefined, targetPlugin.name);
             }
           } else {
             setLoadingLinks(true);
@@ -662,6 +700,9 @@ export function DiscoverScreen({
               }
               if (linksReqIdRef.current === lReqId) {
                 setLinks(extracted);
+                if (extracted.length > 0) {
+                  buildAndPlayRankedLinks(loaded, extracted, undefined, targetPlugin.name);
+                }
               }
             } finally {
               if (linksReqIdRef.current === lReqId) {
@@ -680,22 +721,30 @@ export function DiscoverScreen({
         }
       }
     },
-    [activePlugin, cacheDetail, cacheLinks, getOrLoadProvider, runnablePlugins]
+    [activePlugin, buildAndPlayRankedLinks, cacheDetail, cacheLinks, getOrLoadProvider, runnablePlugins]
   );
 
   const handleSelectEpisode = useCallback(async (episode: EpisodeItem) => {
     const prov = detailProviderRef.current;
     if (!prov) return;
     const reqId = ++linksReqIdRef.current;
-    const linksKey = `${detailPluginName}@@${episode.data}`;
+    const linksKey = `${detailPluginIdRef.current || detailPluginNameRef.current}@@${episode.data}`;
 
     setSelectedEpisodeName(episode.name);
     setDetailError("");
 
     const cached = linksCacheRef.current.get(linksKey);
-    if (cached) {
+    if (cached && cached.length > 0) {
       setLinks(cached);
       setLoadingLinks(false);
+      if (detailDataRef.current) {
+        buildAndPlayRankedLinks(
+          detailDataRef.current,
+          cached,
+          episode.name,
+          detailPluginNameRef.current
+        );
+      }
       return;
     }
 
@@ -710,6 +759,13 @@ export function DiscoverScreen({
       setLinks(extracted);
       if (extracted.length === 0) {
         setDetailError("Bu bölüm için oynatılabilir akış bulunamadı.");
+      } else if (detailDataRef.current) {
+        buildAndPlayRankedLinks(
+          detailDataRef.current,
+          extracted,
+          episode.name,
+          detailPluginNameRef.current
+        );
       }
     } catch (err) {
       if (linksReqIdRef.current === reqId) {
@@ -722,7 +778,7 @@ export function DiscoverScreen({
         setLoadingLinks(false);
       }
     }
-  }, [cacheLinks, detailPluginName]);
+  }, [buildAndPlayRankedLinks, cacheLinks]);
 
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;
