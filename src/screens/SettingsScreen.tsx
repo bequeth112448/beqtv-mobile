@@ -27,6 +27,9 @@ type SettingsScreenProps = {
   isUpdating?: boolean;
   onCheckForUpdate?: () => Promise<string>;
   onApplyUpdate?: () => void;
+  apkUpdateUrl?: string | null;
+  apkUpdateVersion?: string;
+  onDownloadApkUpdate?: () => void;
 };
 
 export function SettingsScreen({
@@ -48,7 +51,10 @@ export function SettingsScreen({
   updateAvailable = false,
   isUpdating = false,
   onCheckForUpdate,
-  onApplyUpdate
+  onApplyUpdate,
+  apkUpdateUrl,
+  apkUpdateVersion,
+  onDownloadApkUpdate
 }: SettingsScreenProps) {
   const theme = useTheme();
   const [cacheNotice, setCacheNotice] = useState("");
@@ -369,7 +375,23 @@ export function SettingsScreen({
                 </Text>
               </FocusablePressable>
             )}
+
+            {!!apkUpdateUrl && onDownloadApkUpdate && (
+              <FocusablePressable
+                onPress={onDownloadApkUpdate}
+                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.primaryBtnText}>
+                  Yeni APK İndir {apkUpdateVersion ? `(${apkUpdateVersion})` : ""}
+                </Text>
+              </FocusablePressable>
+            )}
           </View>
+          {!!apkUpdateUrl && (
+            <Text style={styles.cardHint}>
+              GitHub üzerinde yeni BeqTV.apk sürümü hazır. İndirip doğrudan kurabilirsin.
+            </Text>
+          )}
           {!!updateNotice && <Text style={styles.noticeText}>{updateNotice}</Text>}
         </View>
       )}

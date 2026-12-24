@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   BackHandler,
   Keyboard,
+  Linking,
   Platform,
   SafeAreaView,
   StatusBar,
@@ -18,8 +19,11 @@ import * as Updates from "expo-updates";
 import { useVideoPlayer } from "expo-video";
 import { discoverSubRepoUrlsForPlugin } from "./src/cloudstream/cs3SubRepos";
 import {
+  createNativeCs3Provider,
+  hasNativeLinkStreaming,
   installNativeCs3,
   isNativeCs3Supported,
+  loadNativeLinksStream,
   removeNativeCs3
 } from "./src/cloudstream/nativeBridge";
 import {
@@ -33,7 +37,11 @@ import {
   normalizeRepoUrl,
   pruneOrphanedAndDuplicatePlugins
 } from "./src/cloudstream/repo";
-import { compileJsProvider } from "./src/cloudstream/runtime";
+import {
+  compileJsProvider,
+  createCloudStreamBridge,
+  loadProviderFromPlugin
+} from "./src/cloudstream/runtime";
 import { loadCloudStreamState, saveCloudStreamState } from "./src/cloudstream/storage";
 import type {
   CloudStreamPluginEntry,
@@ -64,6 +72,7 @@ import {
   getFallbackContentTypes,
   inferInitialContentType,
   isExtractorFormatError,
+  rankSourcesForPlayback,
   type StreamContentType
 } from "./src/streamHelper";
 import {
@@ -100,8 +109,11 @@ const PLAYLIST_KEY = "beqtv.playlist-url";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
 const DEFAULT_GITHUB_PLAYLIST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u8";
+const GITHUB_LATEST_RELEASE_API =
+  "https://api.github.com/repos/bequeth112448/beqtv-mobile/releases/latest";
 const LOCAL_PLAYLIST_MARKER = "__beqtv_local_playlist__";
 const LOCAL_PLAYLIST_FILE = new ExpoFile(Paths.document, "beqtv-playlist.m3u");
+const appBridge = createCloudStreamBridge();
 
 type AppScreen = "home" | HubSection;
 
@@ -180,6 +192,10 @@ export default function App() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [apkUpdateUrl, setApkUpdateUrl] = useState<string | null>(null);
+  const [apkUpdateVersion, setApkUpdateVersion] = useState<string>("");
+  const installedPluginsRef = React.useRef<InstalledPlugin[]>([]);
+  installedPluginsRef.current = installedPlugins;
   const [watchHistory, setWatchHistory] = useState<WatchHistoryItem[]>([]);
   const watchHistoryRef = React.useRef<WatchHistoryItem[]>([]);
   watchHistoryRef.current = watchHistory;
@@ -293,23 +309,181 @@ export default function App() {
     }
   });
 
+  const loadEpisodeDirectly = React.useCallback(async (ep: EpisodeItem) => {
+    const currentSrc = playbackSourceRef.current;
+    const pluginId = currentSrc?.pluginId || activePluginId;
+    const plugin = installedPluginsRef.current.find(p => p.id === pluginId);
+    if (!plugin) {
+      episodeLoaderRef.current?.(ep);
+      return;
+    }
+
+    const raceId = ++sourceRaceIdRef.current;
+    const badge =
+      typeof ep.season === "number" || typeof ep.episode === "number"
+        ? `${typeof ep.season === "number" ? `S${ep.season} ` : ""}${typeof ep.episode === "number" ? `B${ep.episode}` : ""}`.trim()
+        : "";
+    const showName = currentSrc?.showTitle || currentSrc?.title?.split(" • ")[0] || "";
+    const nextTitle = showName
+      ? `${showName} • ${badge ? `${badge} ` : ""}${ep.name}`
+      : ep.name;
+
+    triedSourceUrlsRef.current.clear();
+    setFailedSourceUrls([]);
+    setAvailableSources([]);
+    setPlayerError("");
+    setIsBuffering(true);
+    setPlayerStatusHint("Sonraki bölüm için kaynak aranıyor…");
+    setPlaybackSource({
+      id: `${plugin.id}@@${ep.data}`,
+      title: nextTitle,
+      subtitle: plugin.name,
+      url: "",
+      isLive: false,
+      posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+      showTitle: showName || undefined,
+      season: ep.season,
+      episode: ep.episode,
+      episodeName: ep.name,
+      episodeData: ep.data,
+      pluginId: plugin.id
+    });
+
+    try {
+      let started = false;
+      const seen = new Set<string>();
+      const collected: PlaybackSource[] = [];
+
+      const pushLink = (l: {
+        url: string;
+        name?: string;
+        source?: string;
+        quality?: string;
+        isM3u8?: boolean;
+        headers?: Record<string, string>;
+      }) => {
+        if (!l?.url || seen.has(l.url) || sourceRaceIdRef.current !== raceId) return;
+        seen.add(l.url);
+        const mapped: PlaybackSource = {
+          id: `${plugin.id}@@${ep.data}-${collected.length}`,
+          title: nextTitle,
+          subtitle: `${plugin.name} • ${l.source || ""}${l.quality ? ` (${l.quality})` : ""}`,
+          serverName: l.name || l.source || `Kaynak ${collected.length + 1}`,
+          quality: l.quality,
+          url: l.url,
+          isLive: false,
+          isM3u8: l.isM3u8,
+          headers: l.headers,
+          posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+          showTitle: showName || undefined,
+          season: ep.season,
+          episode: ep.episode,
+          episodeName: ep.name,
+          episodeData: ep.data,
+          pluginId: plugin.id
+        };
+        collected.push(mapped);
+        if (!started) {
+          started = true;
+          setAvailableSources([mapped]);
+          setPlayerStatusHint("");
+          setPlaybackSource(mapped);
+        } else {
+          setAvailableSources(prev => {
+            const existing = new Set(prev.map(s => s.url));
+            return existing.has(mapped.url) ? prev : [...prev, mapped];
+          });
+        }
+      };
+
+      if (plugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
+        const finalLinks = await loadNativeLinksStream(plugin.id, ep.data, pushLink);
+        if (!started && sourceRaceIdRef.current === raceId && finalLinks.length > 0) {
+          const ranked = rankSourcesForPlayback(
+            finalLinks.map((l, idx) => ({
+              id: `${plugin.id}@@${ep.data}-${idx}`,
+              title: nextTitle,
+              subtitle: `${plugin.name} • ${l.source}`,
+              serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+              quality: l.quality,
+              url: l.url,
+              isLive: false,
+              isM3u8: l.isM3u8,
+              headers: l.headers,
+              posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+              showTitle: showName || undefined,
+              season: ep.season,
+              episode: ep.episode,
+              episodeName: ep.name,
+              episodeData: ep.data,
+              pluginId: plugin.id
+            }))
+          );
+          setAvailableSources(ranked);
+          setPlaybackSource(ranked[0]);
+        } else if (!started && sourceRaceIdRef.current === raceId) {
+          setIsBuffering(false);
+          setPlayerStatusHint("");
+          setPlayerError("Bu bölüm için oynatılabilir kaynak bulunamadı.");
+        }
+      } else {
+        const prov =
+          plugin.runtimeType === "cs3-dex"
+            ? createNativeCs3Provider(plugin)
+            : await loadProviderFromPlugin(plugin);
+        const extracted = await prov.loadLinks(ep.data, appBridge);
+        if (sourceRaceIdRef.current !== raceId) return;
+        if (extracted.length === 0) {
+          setIsBuffering(false);
+          setPlayerStatusHint("");
+          setPlayerError("Bu bölüm için oynatılabilir kaynak bulunamadı.");
+          return;
+        }
+        const ranked = rankSourcesForPlayback(
+          extracted.map((l, idx) => ({
+            id: `${plugin.id}@@${ep.data}-${idx}`,
+            title: nextTitle,
+            subtitle: `${plugin.name} • ${l.source}`,
+            serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+            quality: l.quality,
+            url: l.url,
+            isLive: false,
+            isM3u8: l.isM3u8,
+            headers: l.headers,
+            posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+            showTitle: showName || undefined,
+            season: ep.season,
+            episode: ep.episode,
+            episodeName: ep.name,
+            episodeData: ep.data,
+            pluginId: plugin.id
+          }))
+        );
+        setAvailableSources(ranked);
+        setPlayerStatusHint("");
+        setPlaybackSource(ranked[0]);
+      }
+    } catch (err) {
+      if (sourceRaceIdRef.current === raceId) {
+        setIsBuffering(false);
+        setPlayerStatusHint("");
+        setPlayerError(
+          err instanceof Error ? err.message : "Bölüm kaynakları alınamadı."
+        );
+      }
+    }
+  }, [activePluginId]);
+
   useEventListener(player, "playToEnd", () => {
     const currentSrc = playbackSourceRef.current;
     const list = activeEpisodesRef.current;
-    if (
-      !currentSrc ||
-      currentSrc.isLive ||
-      !currentSrc.episodeData ||
-      list.length === 0 ||
-      !episodeLoaderRef.current
-    ) {
+    if (!currentSrc || currentSrc.isLive || !currentSrc.episodeData || list.length === 0) {
       return;
     }
     const idx = list.findIndex(ep => ep.data === currentSrc.episodeData);
     if (idx >= 0 && idx + 1 < list.length) {
       const nextEp = list[idx + 1];
-      setPlayerStatusHint("Sonraki bölüm başlatılıyor…");
-      episodeLoaderRef.current(nextEp);
+      void loadEpisodeDirectly(nextEp);
     }
   });
 
@@ -762,20 +936,46 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (__DEV__ || !Updates.isEnabled) return;
     let mounted = true;
-    Updates.checkForUpdateAsync()
-      .then(result => {
-        if (mounted && result.isAvailable) {
-          setUpdateAvailable(true);
-          setUpdateDismissed(false);
+    // Check GitHub latest release for BeqTV.apk
+    fetch(GITHUB_LATEST_RELEASE_API, {
+      headers: { Accept: "application/vnd.github+json" }
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: { tag_name?: string; assets?: Array<{ name?: string; browser_download_url?: string }> } | null) => {
+        if (!mounted || !data?.assets?.length) return;
+        const apkAsset = data.assets.find(
+          a =>
+            typeof a.name === "string" &&
+            (a.name.toLowerCase() === "beqtv.apk" || a.name.toLowerCase().endsWith(".apk")) &&
+            typeof a.browser_download_url === "string"
+        );
+        if (apkAsset?.browser_download_url) {
+          setApkUpdateUrl(apkAsset.browser_download_url);
+          setApkUpdateVersion(data.tag_name || "Yeni");
         }
       })
       .catch(() => {});
+
+    if (!__DEV__ && Updates.isEnabled) {
+      Updates.checkForUpdateAsync()
+        .then(result => {
+          if (mounted && result.isAvailable) {
+            setUpdateAvailable(true);
+            setUpdateDismissed(false);
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
       mounted = false;
     };
   }, []);
+
+  function handleDownloadApkUpdate() {
+    if (!apkUpdateUrl) return;
+    void Linking.openURL(apkUpdateUrl).catch(() => {});
+  }
 
   async function handleApplyUpdate() {
     if (isUpdating) return;
@@ -1605,10 +1805,7 @@ export default function App() {
                 setPlaybackSource({ ...nextSrc });
               }}
               onSelectEpisode={ep => {
-                if (episodeLoaderRef.current) {
-                  setPlayerStatusHint("Bölüm yükleniyor…");
-                  episodeLoaderRef.current(ep);
-                }
+                void loadEpisodeDirectly(ep);
               }}
               onEnterPip={enterPip}
               onToggleFullscreen={() => setManualFullscreen(false)}
@@ -1707,10 +1904,7 @@ export default function App() {
                 setPlaybackSource({ ...nextSrc });
               }}
               onSelectEpisode={ep => {
-                if (episodeLoaderRef.current) {
-                  setPlayerStatusHint("Bölüm yükleniyor…");
-                  episodeLoaderRef.current(ep);
-                }
+                void loadEpisodeDirectly(ep);
               }}
               onEnterPip={enterPip}
               onToggleFullscreen={() => setManualFullscreen(true)}
@@ -1881,6 +2075,9 @@ export default function App() {
                 isUpdating={isUpdating}
                 onCheckForUpdate={handleCheckForUpdatesManually}
                 onApplyUpdate={() => void handleApplyUpdate()}
+                apkUpdateUrl={apkUpdateUrl}
+                apkUpdateVersion={apkUpdateVersion}
+                onDownloadApkUpdate={handleDownloadApkUpdate}
               />
             )}
           </View>

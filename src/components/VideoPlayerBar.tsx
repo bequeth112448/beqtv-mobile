@@ -46,6 +46,7 @@ export type PlaybackSource = {
   episode?: number;
   episodeName?: string;
   episodeData?: string;
+  pluginId?: string;
 };
 
 type VideoPlayerBarProps = {
@@ -150,6 +151,13 @@ export function VideoPlayerBar({
     if (episodeSeasonFilter === "all" || episodeSeasons.length <= 1) return episodes;
     return episodes.filter(ep => ep.season === episodeSeasonFilter);
   }, [episodeSeasonFilter, episodeSeasons.length, episodes]);
+
+  const nextEpisode = useMemo(() => {
+    if (!source?.episodeData || episodes.length < 2) return null;
+    const idx = episodes.findIndex(ep => ep.data === source.episodeData);
+    if (idx >= 0 && idx + 1 < episodes.length) return episodes[idx + 1];
+    return null;
+  }, [episodes, source?.episodeData]);
   const [isPaused, setIsPaused] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
   const [centerWidth, setCenterWidth] = useState(0);
@@ -694,6 +702,26 @@ export function VideoPlayerBar({
               </View>
 
               <View style={styles.fullscreenTopActions}>
+                {nextEpisode && onSelectEpisode && (
+                  <FocusablePressable
+                    accessibilityLabel="Sonraki bölüm"
+                    onPress={() => {
+                      clearHideTimer();
+                      onSelectEpisode(nextEpisode);
+                    }}
+                    style={[
+                      styles.hudPillBtn,
+                      {
+                        borderColor: theme.accent,
+                        backgroundColor: theme.accent
+                      }
+                    ]}
+                  >
+                    <Text style={[styles.hudPillText, { color: COLORS.background }]}>
+                      Sonraki ⏭
+                    </Text>
+                  </FocusablePressable>
+                )}
                 {onEnterPip && (
                   <FocusablePressable
                     accessibilityLabel="Mini oynatıcıya geç"
@@ -1462,6 +1490,21 @@ export function VideoPlayerBar({
         </View>
 
         <View style={styles.stripControls}>
+          {nextEpisode && onSelectEpisode && (
+            <FocusablePressable
+              accessibilityLabel="Sonraki bölüm"
+              onPress={() => onSelectEpisode(nextEpisode)}
+              style={[
+                styles.stripBtn,
+                styles.stripSourceBtn,
+                { backgroundColor: theme.accent, borderColor: theme.accent }
+              ]}
+            >
+              <Text style={[styles.stripSourceText, { color: COLORS.background }]}>
+                ⏭ Sonraki
+              </Text>
+            </FocusablePressable>
+          )}
           {episodes.length > 0 && onSelectEpisode && (
             <FocusablePressable
               accessibilityLabel="Bölüm seç"

@@ -659,7 +659,8 @@ export function DiscoverScreen({
         season: seasonNum,
         episode: episodeNum,
         episodeName: epName,
-        episodeData: epObj?.data
+        episodeData: epObj?.data,
+        pluginId: detailPluginIdRef.current || undefined
       }));
       const ranked = rankSourcesForPlayback(mapped);
       if (ranked.length === 0) return;
@@ -704,7 +705,8 @@ export function DiscoverScreen({
         season: seasonNum,
         episode: episodeNum,
         episodeName: epName,
-        episodeData: epObj?.data
+        episodeData: epObj?.data,
+        pluginId: detailPluginIdRef.current || undefined
       };
     },
     []
