@@ -102,6 +102,7 @@ export function SettingsScreen({
             return (
               <FocusablePressable
                 key={key}
+                disableFocusScale
                 onPress={() => onUpdateSettings({ themeColor: key })}
                 style={[
                   styles.themePill,

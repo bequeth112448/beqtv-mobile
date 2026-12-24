@@ -6,6 +6,7 @@ import {
   Keyboard,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -107,7 +108,7 @@ type CategoryRowData = {
 const bridge = createCloudStreamBridge();
 const CARD_WIDTH = 124;
 const CARD_GAP = 12;
-const CARD_SLOT = CARD_WIDTH + CARD_GAP;
+const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 12;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
@@ -124,6 +125,8 @@ const PosterCard = React.memo(function PosterCard({
 }) {
   return (
     <FocusablePressable
+      disableFocusScale
+      focusRadius={RADII.md}
       onPress={() => onPress(item)}
       style={styles.posterCard}
     >
@@ -208,7 +211,6 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         initialNumToRender={5}
         maxToRenderPerBatch={5}
         windowSize={3}
-        removeClippedSubviews={Platform.OS === "android"}
         contentContainerStyle={styles.carousel}
       />
     </View>
@@ -1787,21 +1789,24 @@ export function DiscoverScreen({
                 Arama Filtresi ({selectedSearchPluginIds.length}/{runnablePlugins.length})
               </Text>
               <FocusablePressable
+                disableFocusScale
                 onPress={() => setSearchFilterVisible(false)}
                 style={[styles.tvPickerClose, { backgroundColor: theme.card }]}
               >
-                <Text style={styles.tvPickerCloseText}>×</Text>
+                <CloseIcon size={16} color={COLORS.text} />
               </FocusablePressable>
             </View>
 
             <View style={{ flexDirection: "row", gap: 8 }}>
               <FocusablePressable
+                disableFocusScale
                 onPress={() => setSelectedSearchPluginIds(runnablePlugins.map(p => p.id))}
                 style={[styles.refreshMiniBtn, { backgroundColor: theme.card, paddingVertical: 7, paddingHorizontal: 12 }]}
               >
                 <Text style={[styles.refreshMiniText, { color: theme.accent }]}>Tümünü Seç</Text>
               </FocusablePressable>
               <FocusablePressable
+                disableFocusScale
                 onPress={() => setSelectedSearchPluginIds([])}
                 style={[styles.refreshMiniBtn, { backgroundColor: theme.card, paddingVertical: 7, paddingHorizontal: 12 }]}
               >
@@ -1818,6 +1823,7 @@ export function DiscoverScreen({
                 return (
                   <View key={`filter-grp-${group.repoName}`} style={{ gap: 6, marginBottom: 8 }}>
                     <FocusablePressable
+                      disableFocusScale
                       onPress={() => {
                         setSelectedSearchPluginIds(prev => {
                           if (allGroupChecked) {
@@ -1830,18 +1836,31 @@ export function DiscoverScreen({
                         styles.tvPickerRow,
                         {
                           backgroundColor: allGroupChecked ? theme.active : theme.card,
-                          borderColor: allGroupChecked ? theme.accent : COLORS.border
+                          borderColor: allGroupChecked ? theme.accentBorder : COLORS.border
                         }
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.tvPickerRowText,
-                          allGroupChecked && { color: theme.accent, fontWeight: "800" }
-                        ]}
-                      >
-                        {allGroupChecked ? "☑" : "☐"}  {group.repoName} ({group.plugins.length})
-                      </Text>
+                      <View style={styles.tvPickerRowLeft}>
+                        <View
+                          style={[
+                            styles.filterCheckBox,
+                            allGroupChecked && {
+                              backgroundColor: theme.accent,
+                              borderColor: theme.accent
+                            }
+                          ]}
+                        >
+                          {allGroupChecked && <CheckIcon size={11} color="#050506" />}
+                        </View>
+                        <Text
+                          style={[
+                            styles.tvPickerRowText,
+                            allGroupChecked && { color: theme.accent, fontWeight: "800" }
+                          ]}
+                        >
+                          {group.repoName} ({group.plugins.length})
+                        </Text>
+                      </View>
                     </FocusablePressable>
 
                     {group.plugins.map(plugin => {
@@ -1849,6 +1868,7 @@ export function DiscoverScreen({
                       return (
                         <FocusablePressable
                           key={`filter-plg-${plugin.id}`}
+                          disableFocusScale
                           onPress={() => {
                             setSelectedSearchPluginIds(prev =>
                               prev.includes(plugin.id)
@@ -1867,9 +1887,17 @@ export function DiscoverScreen({
                           ]}
                         >
                           <View style={styles.tvPickerRowLeft}>
-                            <Text style={{ color: checked ? theme.accent : COLORS.muted, fontSize: 15 }}>
-                              {checked ? "☑" : "☐"}
-                            </Text>
+                            <View
+                              style={[
+                                styles.filterCheckBox,
+                                checked && {
+                                  backgroundColor: theme.accent,
+                                  borderColor: theme.accent
+                                }
+                              ]}
+                            >
+                              {checked && <CheckIcon size={11} color="#050506" />}
+                            </View>
                             {!!plugin.language && <LanguageFlag language={plugin.language} />}
                             <Text
                               style={[
@@ -1890,6 +1918,7 @@ export function DiscoverScreen({
             </ScrollView>
 
             <FocusablePressable
+              disableFocusScale
               onPress={() => {
                 setSearchFilterVisible(false);
                 if (searchQuery.trim()) {
@@ -1917,8 +1946,9 @@ export function DiscoverScreen({
         onRequestClose={() => setTvPickerMode("none")}
       >
         <View style={styles.tvPickerBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setTvPickerMode("none")} />
           <AnimatedModalCard
-            visible={searchFilterVisible}
+            visible={tvPickerMode !== "none"}
             style={[
               styles.tvPickerCard,
               { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
@@ -1931,10 +1961,11 @@ export function DiscoverScreen({
                   : `${selectedRepoName} Eklentileri`}
               </Text>
               <FocusablePressable
+                disableFocusScale
                 onPress={() => setTvPickerMode("none")}
                 style={[styles.tvPickerClose, { backgroundColor: theme.card }]}
               >
-                <Text style={styles.tvPickerCloseText}>×</Text>
+                <CloseIcon size={16} color={COLORS.text} />
               </FocusablePressable>
             </View>
             <ScrollView contentContainerStyle={styles.tvPickerList}>
@@ -1944,6 +1975,7 @@ export function DiscoverScreen({
                     return (
                       <FocusablePressable
                         key={group.repoName}
+                        disableFocusScale
                         hasTVPreferredFocus={active}
                         onPress={() => {
                           handleSelectRepo(group.repoName);
@@ -1954,7 +1986,7 @@ export function DiscoverScreen({
                           { backgroundColor: theme.card },
                           active && {
                             backgroundColor: theme.active,
-                            borderColor: theme.accent
+                            borderColor: theme.accentBorder
                           }
                         ]}
                       >
@@ -1977,6 +2009,7 @@ export function DiscoverScreen({
                     return (
                       <FocusablePressable
                         key={plugin.id}
+                        disableFocusScale
                         hasTVPreferredFocus={active}
                         onPress={() => {
                           handleSelectProviderChip(plugin.id);
@@ -1987,7 +2020,7 @@ export function DiscoverScreen({
                           { backgroundColor: theme.card },
                           active && {
                             backgroundColor: theme.active,
-                            borderColor: theme.accent
+                            borderColor: theme.accentBorder
                           }
                         ]}
                       >
@@ -2002,11 +2035,7 @@ export function DiscoverScreen({
                             {plugin.name}
                           </Text>
                         </View>
-                        {active && (
-                          <Text style={[styles.tvPickerCount, { color: theme.accent }]}>
-                            ✓ Seçili
-                          </Text>
-                        )}
+                        {active && <CheckIcon size={14} color={theme.accent} />}
                       </FocusablePressable>
                     );
                   })}
@@ -2119,6 +2148,15 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 11,
     fontWeight: "700"
+  },
+  filterCheckBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: COLORS.muted,
+    alignItems: "center",
+    justifyContent: "center"
   },
   container: {
     flex: 1
@@ -2315,10 +2353,13 @@ const styles = StyleSheet.create({
   },
   carousel: {
     paddingHorizontal: 16,
+    paddingVertical: 6,
     gap: CARD_GAP
   },
   posterCard: {
-    width: CARD_WIDTH
+    width: CARD_WIDTH + 6,
+    padding: 3,
+    borderRadius: RADII.md
   },
   posterImageWrap: {
     width: CARD_WIDTH,

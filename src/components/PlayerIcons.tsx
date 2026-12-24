@@ -307,3 +307,79 @@ export function TrashIcon({ size = 14, color = COLORS.error, strokeWidth = 2 }: 
     </Svg>
   );
 }
+
+export function CastIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Circle cx="2.5" cy="19.5" r="1.2" fill={color} />
+    </Svg>
+  );
+}
+
+export function PhoneDeviceIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="6.5" y="2.5" width="11" height="19" rx="2.2" stroke={color} strokeWidth={strokeWidth} />
+      <Line x1="10.5" y1="18.2" x2="13.5" y2="18.2" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function WifiIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M5 12.55a11 11 0 0 1 14.08 0" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Path d="M1.42 9a16 16 0 0 1 21.16 0" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Path d="M8.53 16.11a6 6 0 0 1 6.95 0" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Circle cx="12" cy="19.8" r="1.3" fill={color} />
+    </Svg>
+  );
+}
+
+export function PlusIcon({ size = 16, color = COLORS.text, strokeWidth = 2.4 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Line x1="12" y1="5" x2="12" y2="19" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Line x1="5" y1="12" x2="19" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function StopIcon({ size = 16, color = COLORS.text }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="6" y="6" width="12" height="12" rx="2" fill={color} />
+    </Svg>
+  );
+}
+
+export function RemoteIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="7" y="2.5" width="10" height="19" rx="3" stroke={color} strokeWidth={strokeWidth} />
+      <Circle cx="12" cy="8.5" r="2.2" stroke={color} strokeWidth={strokeWidth} />
+      <Circle cx="10.2" cy="14" r="0.9" fill={color} />
+      <Circle cx="13.8" cy="14" r="0.9" fill={color} />
+      <Circle cx="10.2" cy="17.2" r="0.9" fill={color} />
+      <Circle cx="13.8" cy="17.2" r="0.9" fill={color} />
+    </Svg>
+  );
+}
+
+export function UnlinkIcon({ size = 16, color = COLORS.error, strokeWidth = 2.1 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M18.84 12.25l1.72-1.71a4.5 4.5 0 0 0-6.36-6.36l-1.72 1.71" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Path d="M5.17 11.75l-1.72 1.71a4.5 4.5 0 0 0 6.36 6.36l1.71-1.71" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Line x1="4" y1="4" x2="20" y2="20" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    </Svg>
+  );
+}
+

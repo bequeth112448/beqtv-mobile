@@ -14,9 +14,28 @@ const {
  */
 module.exports = function withCleartextTraffic(config) {
   config = withAndroidManifest(config, modConfig => {
-    const application = modConfig.modResults.manifest.application?.[0];
+    const manifest = modConfig.modResults.manifest;
+    const application = manifest.application?.[0];
     if (application && application.$) {
       application.$["android:usesCleartextTraffic"] = "true";
+    }
+    if (!Array.isArray(manifest["uses-permission"])) {
+      manifest["uses-permission"] = [];
+    }
+    const requiredPerms = [
+      "android.permission.ACCESS_WIFI_STATE",
+      "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+      "android.permission.ACCESS_NETWORK_STATE"
+    ];
+    for (const perm of requiredPerms) {
+      const exists = manifest["uses-permission"].some(
+        p => p?.$?.["android:name"] === perm
+      );
+      if (!exists) {
+        manifest["uses-permission"].push({
+          $: { "android:name": perm }
+        });
+      }
     }
     return modConfig;
   });

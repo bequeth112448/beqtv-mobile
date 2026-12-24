@@ -676,6 +676,12 @@ export function VideoPlayerBar({
   const [centerWidth, setCenterWidth] = useState(0);
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekPreviewTime, setSeekPreviewTime] = useState(0);
+  const [scrubFocused, setScrubFocused] = useState(false);
+  const [scrubStepPulse, setScrubStepPulse] = useState(false);
+  const [dpadScrubActive, setDpadScrubActive] = useState(false);
+  const dpadScrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
   const livePulse = useRef(new Animated.Value(1)).current;
 
   useEventListener(player, "videoTrackChange", event => {
@@ -1046,8 +1052,52 @@ export function VideoPlayerBar({
     }, 240);
   }
 
+  function handleDpadScrub(direction: -1 | 1) {
+    const dur = durationRef.current;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    const step = 15;
+    const base = dpadScrubActive ? seekPreviewRef.current : currentTimeRef.current;
+    const target = Math.max(0, Math.min(dur, base + direction * step));
+    seekPreviewRef.current = target;
+    setSeekPreviewTime(target);
+    setDpadScrubActive(true);
+    try {
+      player.currentTime = target;
+    } catch {
+      // Ignore if seek unsupported
+    }
+    if (dpadScrubTimerRef.current) clearTimeout(dpadScrubTimerRef.current);
+    dpadScrubTimerRef.current = setTimeout(() => {
+      setDpadScrubActive(false);
+    }, 1500);
+    setScrubStepPulse(true);
+    requestAnimationFrame(() => setScrubStepPulse(false));
+    showHudTemporarily();
+  }
+
+  useEffect(() => {
+    if (!hudVisible) {
+      setScrubFocused(false);
+      setDpadScrubActive(false);
+      if (dpadScrubTimerRef.current) {
+        clearTimeout(dpadScrubTimerRef.current);
+        dpadScrubTimerRef.current = null;
+      }
+    }
+  }, [hudVisible]);
+
+  useEffect(() => {
+    return () => {
+      if (dpadScrubTimerRef.current) {
+        clearTimeout(dpadScrubTimerRef.current);
+        dpadScrubTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const hasDuration = Number.isFinite(duration) && duration > 0;
-  const displayedTime = isSeeking ? seekPreviewTime : currentTime;
+  const showScrubPreview = (isSeeking || dpadScrubActive) && hasDuration;
+  const displayedTime = isSeeking || dpadScrubActive ? seekPreviewTime : currentTime;
   const progressRatio = hasDuration
     ? Math.max(0, Math.min(1, displayedTime / duration))
     : 1;
@@ -1568,9 +1618,24 @@ export function VideoPlayerBar({
               )}
             </View>
 
-            {/* BOTTOM SCRUB BAR */}
+            {/* BOTTOM SCRUB BAR (Touch drag + Android TV D-Pad Left/Right scrubbing) */}
             <View style={styles.fullscreenBottomWrap}>
-              <View style={styles.progressRow}>
+              {scrubFocused && hasDuration && (
+                <View pointerEvents="none" style={styles.dpadScrubHintRow}>
+                  <Text style={[styles.dpadScrubHintText, { color: theme.accent }]}>
+                    ◀ -15 sn / +15 sn ▶ • OK Oynat/Duraklat
+                  </Text>
+                </View>
+              )}
+              <View
+                style={[
+                  styles.progressRow,
+                  scrubFocused && [
+                    styles.progressRowFocused,
+                    { borderColor: theme.accent, backgroundColor: "rgba(9, 13, 21, 0.72)" }
+                  ]
+                ]}
+              >
                 {hasDuration ? (
                   <Text style={styles.timeLabel}>{formatTime(displayedTime)}</Text>
                 ) : (
@@ -1585,111 +1650,144 @@ export function VideoPlayerBar({
                   </View>
                 )}
 
-                <View
-                  ref={progressTrackRef}
-                  onLayout={e => {
-                    const w = e.nativeEvent.layout.width;
-                    setTrackWidth(w);
-                    trackWidthRef.current = w;
-                    progressTrackRef.current?.measureInWindow?.((originX: number, _y: number, measuredW: number) => {
-                      trackPageXRef.current = originX;
-                      if (measuredW > 0) trackWidthRef.current = measuredW;
-                    });
+                {hasDuration && scrubFocused && !scrubStepPulse && (
+                  <Pressable
+                    focusable
+                    accessibilityLabel="15 saniye geri sar"
+                    onFocus={() => handleDpadScrub(-1)}
+                    style={styles.scrubCatcher}
+                  />
+                )}
+
+                <Pressable
+                  focusable={hasDuration}
+                  hasTVPreferredFocus={dpadScrubActive && scrubFocused}
+                  accessibilityLabel="İlerleme çubuğu. Sağ veya sol tuşla ileri geri sar"
+                  onFocus={() => {
+                    if (hasDuration) {
+                      setScrubFocused(true);
+                      showHudTemporarily();
+                    }
                   }}
-                  {...seekPanResponder.panHandlers}
-                  style={styles.progressTrackHit}
+                  onBlur={() => setScrubFocused(false)}
+                  onPress={handleTogglePlay}
+                  style={styles.progressFocusableWrap}
                 >
-                  {isSeeking && hasDuration && (() => {
-                    const cardW = 148;
-                    const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
-                    const clampedLeft =
-                      trackWidth > 0
-                        ? Math.max(0, Math.min(Math.max(0, trackWidth - cardW), rawLeft))
-                        : 0;
-                    const deltaSec = Math.round(seekPreviewTime - currentTime);
-                    const deltaLabel =
-                      deltaSec === 0
-                        ? "Şimdi"
-                        : `${deltaSec > 0 ? "+" : "-"}${formatTime(Math.abs(deltaSec))}`;
-                    const currentPct = Math.max(
-                      0,
-                      Math.min(100, Math.round((currentTime / duration) * 100))
-                    );
-                    return (
+                  <View
+                    ref={progressTrackRef}
+                    onLayout={e => {
+                      const w = e.nativeEvent.layout.width;
+                      setTrackWidth(w);
+                      trackWidthRef.current = w;
+                      progressTrackRef.current?.measureInWindow?.((originX: number, _y: number, measuredW: number) => {
+                        trackPageXRef.current = originX;
+                        if (measuredW > 0) trackWidthRef.current = measuredW;
+                      });
+                    }}
+                    {...seekPanResponder.panHandlers}
+                    style={styles.progressTrackHit}
+                  >
+                    {showScrubPreview && (() => {
+                      const cardW = 148;
+                      const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
+                      const clampedLeft =
+                        trackWidth > 0
+                          ? Math.max(0, Math.min(Math.max(0, trackWidth - cardW), rawLeft))
+                          : 0;
+                      const deltaSec = Math.round(seekPreviewTime - currentTime);
+                      const deltaLabel =
+                        deltaSec === 0
+                          ? "Şimdi"
+                          : `${deltaSec > 0 ? "+" : "-"}${formatTime(Math.abs(deltaSec))}`;
+                      const currentPct = Math.max(
+                        0,
+                        Math.min(100, Math.round((currentTime / duration) * 100))
+                      );
+                      return (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.seekPreviewCard,
+                            {
+                              left: clampedLeft,
+                              width: cardW,
+                              borderColor: theme.accentBorder,
+                              backgroundColor: "rgba(9, 13, 21, 0.94)"
+                            }
+                          ]}
+                        >
+                          <View style={styles.seekPreviewBody}>
+                            <Text style={styles.seekPreviewTime}>
+                              {formatTime(seekPreviewTime)}
+                            </Text>
+                            <View style={styles.seekPreviewMetaRow}>
+                              <View
+                                style={[
+                                  styles.seekDeltaPill,
+                                  { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                                ]}
+                              >
+                                <Text style={[styles.seekDeltaText, { color: theme.accent }]}>
+                                  {deltaLabel}
+                                </Text>
+                              </View>
+                              <Text style={styles.seekPctText}>%{progressPct}</Text>
+                            </View>
+                          </View>
+                          <View style={styles.seekPreviewBarTrack}>
+                            <View
+                              style={[
+                                styles.seekPreviewBarFill,
+                                { backgroundColor: theme.accent, width: `${progressPct}%` }
+                              ]}
+                            />
+                            <View
+                              style={[
+                                styles.seekCurrentMarker,
+                                { left: `${currentPct}%` }
+                              ]}
+                            />
+                          </View>
+                        </View>
+                      );
+                    })()}
+
+                    <View pointerEvents="none" style={[styles.progressTrack, scrubFocused && { height: 7, borderRadius: 4 }]}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          {
+                            backgroundColor: source.isLive && !hasDuration ? "#ff3b5c" : theme.accent,
+                            width: `${progressPct}%`
+                          }
+                        ]}
+                      />
+                    </View>
+                    {hasDuration && (
                       <View
                         pointerEvents="none"
                         style={[
-                          styles.seekPreviewCard,
+                          styles.progressThumb,
                           {
-                            left: clampedLeft,
-                            width: cardW,
-                            borderColor: theme.accentBorder,
-                            backgroundColor: "rgba(9, 13, 21, 0.94)"
-                          }
+                            backgroundColor: theme.accent,
+                            shadowColor: theme.accent,
+                            left: `${progressPct}%`
+                          },
+                          (isSeeking || scrubFocused) && styles.progressThumbActive
                         ]}
-                      >
-                        <View style={styles.seekPreviewBody}>
-                          <Text style={styles.seekPreviewTime}>
-                            {formatTime(seekPreviewTime)}
-                          </Text>
-                          <View style={styles.seekPreviewMetaRow}>
-                            <View
-                              style={[
-                                styles.seekDeltaPill,
-                                { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
-                              ]}
-                            >
-                              <Text style={[styles.seekDeltaText, { color: theme.accent }]}>
-                                {deltaLabel}
-                              </Text>
-                            </View>
-                            <Text style={styles.seekPctText}>%{progressPct}</Text>
-                          </View>
-                        </View>
-                        <View style={styles.seekPreviewBarTrack}>
-                          <View
-                            style={[
-                              styles.seekPreviewBarFill,
-                              { backgroundColor: theme.accent, width: `${progressPct}%` }
-                            ]}
-                          />
-                          <View
-                            style={[
-                              styles.seekCurrentMarker,
-                              { left: `${currentPct}%` }
-                            ]}
-                          />
-                        </View>
-                      </View>
-                    );
-                  })()}
-
-                  <View pointerEvents="none" style={styles.progressTrack}>
-                    <View
-                      style={[
-                        styles.progressFill,
-                        {
-                          backgroundColor: source.isLive && !hasDuration ? "#ff3b5c" : theme.accent,
-                          width: `${progressPct}%`
-                        }
-                      ]}
-                    />
+                      />
+                    )}
                   </View>
-                  {hasDuration && (
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.progressThumb,
-                        {
-                          backgroundColor: theme.accent,
-                          shadowColor: theme.accent,
-                          left: `${progressPct}%`
-                        },
-                        isSeeking && styles.progressThumbActive
-                      ]}
-                    />
-                  )}
-                </View>
+                </Pressable>
+
+                {hasDuration && scrubFocused && !scrubStepPulse && (
+                  <Pressable
+                    focusable
+                    accessibilityLabel="15 saniye ileri sar"
+                    onFocus={() => handleDpadScrub(1)}
+                    style={styles.scrubCatcher}
+                  />
+                )}
 
                 <Text style={styles.timeLabel}>
                   {hasDuration ? formatTime(duration) : formatTime(currentTime)}
@@ -2537,12 +2635,37 @@ const styles = StyleSheet.create({
   },
   fullscreenBottomWrap: {
     width: "100%",
-    zIndex: 2
+    zIndex: 2,
+    gap: 6
+  },
+  dpadScrubHintRow: {
+    alignItems: "center"
+  },
+  dpadScrubHintText: {
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.2
   },
   progressRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12
+    gap: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    borderWidth: 2,
+    borderColor: "transparent"
+  },
+  progressRowFocused: {
+    paddingVertical: 6
+  },
+  progressFocusableWrap: {
+    flex: 1,
+    justifyContent: "center"
+  },
+  scrubCatcher: {
+    width: 14,
+    height: 30
   },
   timeLabel: {
     color: COLORS.text,

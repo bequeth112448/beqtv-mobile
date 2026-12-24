@@ -1,0 +1,445 @@
+package com.beqtv.remote
+
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
+import android.net.wifi.WifiManager
+import android.os.Build
+import com.google.gson.Gson
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+class BeqTvRemoteModule : Module() {
+  private val gson = Gson()
+  private val udpPort = 47589
+  private val preferredHttpPort = 47588
+  private val running = AtomicBoolean(false)
+
+  private val peers = ConcurrentHashMap<String, MutableMap<String, Any?>>()
+  private var httpServer: ServerSocket? = null
+  private var udpSocket: DatagramSocket? = null
+  private var multicastLock: WifiManager.MulticastLock? = null
+  private val executor = Executors.newCachedThreadPool()
+
+  @Volatile
+  private var actualHttpPort: Int = preferredHttpPort
+  @Volatile
+  private var localIp: String = ""
+  @Volatile
+  private var deviceId: String = ""
+  @Volatile
+  private var deviceName: String = ""
+  @Volatile
+  private var deviceType: String = "phone"
+  @Volatile
+  private var nowPlayingTitle: String = ""
+  @Volatile
+  private var currentStatusJson: String = "{}"
+  @Volatile
+  private var lastBroadcastHash: String = ""
+
+  private val reactContext: Context
+    get() = appContext.reactContext ?: throw IllegalStateException("React context unavailable")
+
+  private fun initIdentity() {
+    val prefs = reactContext.getSharedPreferences("beqtv_remote", Context.MODE_PRIVATE)
+    var savedId = prefs.getString("device_id", null)
+    if (savedId.isNullOrBlank()) {
+      savedId = "beq-${UUID.randomUUID().toString().take(8)}"
+      prefs.edit().putString("device_id", savedId).apply()
+    }
+    deviceId = savedId
+
+    val uiModeManager = reactContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    val isTv = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    deviceType = if (isTv) "tv" else "phone"
+
+    val model = (Build.MODEL ?: "Cihaz").trim()
+    val manufacturer = (Build.MANUFACTURER ?: "").trim().replaceFirstChar { it.uppercase() }
+    val baseName = if (manufacturer.isNotEmpty() && !model.startsWith(manufacturer, ignoreCase = true)) {
+      "$manufacturer $model"
+    } else {
+      model
+    }
+    deviceName = if (isTv && !baseName.contains("TV", ignoreCase = true)) {
+      "$baseName (TV)"
+    } else {
+      baseName
+    }
+    localIp = resolveLocalIpv4()
+  }
+
+  private fun resolveLocalIpv4(): String {
+    try {
+      val interfaces = NetworkInterface.getNetworkInterfaces() ?: return ""
+      var fallback = ""
+      for (intf in interfaces) {
+        if (!intf.isUp || intf.isLoopback) continue
+        val addrs = intf.inetAddresses
+        while (addrs.hasMoreElements()) {
+          val addr = addrs.nextElement()
+          if (addr is Inet4Address && !addr.isLoopbackAddress) {
+            val host = addr.hostAddress ?: continue
+            if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) {
+              return host
+            }
+            if (fallback.isEmpty()) fallback = host
+          }
+        }
+      }
+      return fallback
+    } catch (_: Throwable) {
+      return ""
+    }
+  }
+
+  private fun resolveBroadcastAddresses(): List<InetAddress> {
+    val result = mutableListOf<InetAddress>()
+    try {
+      result.add(InetAddress.getByName("255.255.255.255"))
+    } catch (_: Throwable) {
+      // ignore
+    }
+    try {
+      val interfaces = NetworkInterface.getNetworkInterfaces() ?: return result
+      for (intf in interfaces) {
+        if (!intf.isUp || intf.isLoopback) continue
+        for (ia in intf.interfaceAddresses) {
+          val bcast = ia.broadcast
+          if (bcast is Inet4Address && !result.any { it.hostAddress == bcast.hostAddress }) {
+            result.add(bcast)
+          }
+        }
+      }
+    } catch (_: Throwable) {
+      // ignore
+    }
+    return result
+  }
+
+  private fun emitPeersChanged() {
+    try {
+      val now = System.currentTimeMillis()
+      val list = peers.values
+        .filter { now - ((it["lastSeen"] as? Long) ?: 0L) <= 14_000L }
+        .sortedBy { (it["name"] as? String) ?: "" }
+      val json = gson.toJson(list)
+      if (json != lastBroadcastHash) {
+        lastBroadcastHash = json
+        sendEvent("onPeersChanged", mapOf("peersJson" to json))
+      }
+    } catch (_: Throwable) {
+      // Event bridge may detach
+    }
+  }
+
+  private fun sendBeacon() {
+    try {
+      val socket = udpSocket ?: return
+      if (socket.isClosed) return
+      localIp = resolveLocalIpv4()
+      val payload = JSONObject().apply {
+        put("type", "beqtv-peer")
+        put("id", deviceId)
+        put("name", deviceName)
+        put("deviceType", deviceType)
+        put("ip", localIp)
+        put("port", actualHttpPort)
+        put("nowPlaying", nowPlayingTitle)
+      }.toString().toByteArray(Charsets.UTF_8)
+
+      for (addr in resolveBroadcastAddresses()) {
+        try {
+          val packet = DatagramPacket(payload, payload.size, addr, udpPort)
+          socket.send(packet)
+        } catch (_: Throwable) {
+          // ignore single interface failure
+        }
+      }
+    } catch (_: Throwable) {
+      // ignore
+    }
+  }
+
+  private fun startHttpServer() {
+    val portsToTry = listOf(preferredHttpPort, 47590, 47591, 0)
+    var server: ServerSocket? = null
+    for (p in portsToTry) {
+      try {
+        server = ServerSocket().apply {
+          reuseAddress = true
+          bind(InetSocketAddress(p))
+        }
+        actualHttpPort = server.localPort
+        break
+      } catch (_: Throwable) {
+        try { server?.close() } catch (_: Throwable) {}
+        server = null
+      }
+    }
+    if (server == null) return
+    httpServer = server
+
+    executor.execute {
+      while (running.get() && !server.isClosed) {
+        try {
+          val client = server.accept()
+          executor.execute { handleHttpClient(client) }
+        } catch (_: Throwable) {
+          if (!running.get()) break
+        }
+      }
+    }
+  }
+
+  private fun writeHttpResponse(socket: Socket, status: String, bodyJson: String) {
+    val bytes = bodyJson.toByteArray(Charsets.UTF_8)
+    val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
+    writer.write("HTTP/1.1 $status\r\n")
+    writer.write("Content-Type: application/json; charset=utf-8\r\n")
+    writer.write("Access-Control-Allow-Origin: *\r\n")
+    writer.write("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+    writer.write("Access-Control-Allow-Headers: Content-Type\r\n")
+    writer.write("Content-Length: ${bytes.size}\r\n")
+    writer.write("Connection: close\r\n\r\n")
+    writer.flush()
+    socket.getOutputStream().write(bytes)
+    socket.getOutputStream().flush()
+  }
+
+  private fun handleHttpClient(client: Socket) {
+    client.use { socket ->
+      try {
+        socket.soTimeout = 4000
+        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+        val requestLine = reader.readLine() ?: return
+        val parts = requestLine.split(" ")
+        if (parts.size < 2) return
+        val method = parts[0].uppercase()
+        val path = parts[1].substringBefore("?")
+
+        var contentLength = 0
+        while (true) {
+          val line = reader.readLine() ?: break
+          if (line.isEmpty()) break
+          if (line.startsWith("Content-Length:", ignoreCase = true)) {
+            contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
+          }
+        }
+
+        if (method == "OPTIONS") {
+          writeHttpResponse(socket, "204 No Content", "{}")
+          return
+        }
+
+        when {
+          method == "GET" && (path == "/ping" || path == "/") -> {
+            localIp = resolveLocalIpv4()
+            val info = mapOf(
+              "id" to deviceId,
+              "name" to deviceName,
+              "deviceType" to deviceType,
+              "ip" to localIp,
+              "port" to actualHttpPort,
+              "nowPlaying" to nowPlayingTitle
+            )
+            writeHttpResponse(socket, "200 OK", gson.toJson(info))
+          }
+          method == "GET" && path == "/status" -> {
+            writeHttpResponse(socket, "200 OK", currentStatusJson)
+          }
+          method == "POST" && path == "/command" -> {
+            val safeLen = contentLength.coerceIn(0, 128 * 1024)
+            val buf = CharArray(safeLen)
+            var readTotal = 0
+            while (readTotal < safeLen) {
+              val n = reader.read(buf, readTotal, safeLen - readTotal)
+              if (n <= 0) break
+              readTotal += n
+            }
+            val body = String(buf, 0, readTotal)
+            if (body.isNotBlank()) {
+              sendEvent("onRemoteCommand", mapOf("commandJson" to body))
+              writeHttpResponse(socket, "200 OK", "{\"ok\":true}")
+            } else {
+              writeHttpResponse(socket, "400 Bad Request", "{\"ok\":false}")
+            }
+          }
+          else -> {
+            writeHttpResponse(socket, "404 Not Found", "{\"error\":\"not_found\"}")
+          }
+        }
+      } catch (_: Throwable) {
+        // ignore broken client socket
+      }
+    }
+  }
+
+  private fun startUdpDiscovery() {
+    try {
+      val wifi = reactContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+      multicastLock = wifi?.createMulticastLock("beqtv_remote_lock")?.apply {
+        setReferenceCounted(false)
+        try { acquire() } catch (_: Throwable) {}
+      }
+    } catch (_: Throwable) {
+      // ignore
+    }
+
+    try {
+      val socket = DatagramSocket(null).apply {
+        reuseAddress = true
+        broadcast = true
+        bind(InetSocketAddress(udpPort))
+        soTimeout = 2000
+      }
+      udpSocket = socket
+
+      // Listener thread
+      executor.execute {
+        val buffer = ByteArray(4096)
+        while (running.get() && !socket.isClosed) {
+          try {
+            val packet = DatagramPacket(buffer, buffer.size)
+            socket.receive(packet)
+            val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+            val json = JSONObject(text)
+            if (json.optString("type") != "beqtv-peer") continue
+            val id = json.optString("id")
+            if (id.isBlank() || id == deviceId) continue
+            val ip = packet.address?.hostAddress?.takeIf { it.isNotBlank() } ?: json.optString("ip")
+            val port = json.optInt("port", preferredHttpPort)
+            if (ip.isBlank() || port <= 0) continue
+
+            peers[id] = mutableMapOf(
+              "id" to id,
+              "name" to json.optString("name", "BeqTV Cihazı"),
+              "deviceType" to json.optString("deviceType", "phone"),
+              "ip" to ip,
+              "port" to port,
+              "nowPlaying" to json.optString("nowPlaying", ""),
+              "lastSeen" to System.currentTimeMillis()
+            )
+            emitPeersChanged()
+          } catch (_: Throwable) {
+            if (!running.get()) break
+            // Prune stale peers on socket timeout tick
+            val now = System.currentTimeMillis()
+            val before = peers.size
+            peers.entries.removeIf { now - ((it.value["lastSeen"] as? Long) ?: 0L) > 14_000L }
+            if (peers.size != before) {
+              emitPeersChanged()
+            }
+          }
+        }
+      }
+
+      // Broadcaster thread
+      executor.execute {
+        while (running.get() && !socket.isClosed) {
+          sendBeacon()
+          try {
+            Thread.sleep(2500L)
+          } catch (_: InterruptedException) {
+            break
+          }
+        }
+      }
+    } catch (_: Throwable) {
+      // UDP port busy or blocked on this device
+    }
+  }
+
+  private fun stopAll() {
+    running.set(false)
+    try { httpServer?.close() } catch (_: Throwable) {}
+    httpServer = null
+    try { udpSocket?.close() } catch (_: Throwable) {}
+    udpSocket = null
+    try {
+      if (multicastLock?.isHeld == true) {
+        multicastLock?.release()
+      }
+    } catch (_: Throwable) {}
+    multicastLock = null
+    peers.clear()
+    lastBroadcastHash = ""
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("BeqTvRemote")
+    Events("onPeersChanged", "onRemoteCommand")
+
+    Function("isAvailable") {
+      true
+    }
+
+    AsyncFunction("startService") { promise: Promise ->
+      try {
+        initIdentity()
+        if (!running.getAndSet(true)) {
+          startHttpServer()
+          startUdpDiscovery()
+        } else {
+          localIp = resolveLocalIpv4()
+          executor.execute { sendBeacon() }
+        }
+        val info = mapOf(
+          "id" to deviceId,
+          "name" to deviceName,
+          "deviceType" to deviceType,
+          "ip" to localIp,
+          "port" to actualHttpPort
+        )
+        promise.resolve(gson.toJson(info))
+      } catch (err: Throwable) {
+        promise.reject("REMOTE_START_ERROR", err.message ?: "Başlatılamadı", err)
+      }
+    }
+
+    AsyncFunction("stopService") { promise: Promise ->
+      stopAll()
+      promise.resolve(true)
+    }
+
+    AsyncFunction("discoverNow") { promise: Promise ->
+      executor.execute {
+        sendBeacon()
+        emitPeersChanged()
+      }
+      val now = System.currentTimeMillis()
+      val list = peers.values.filter { now - ((it["lastSeen"] as? Long) ?: 0L) <= 14_000L }
+      promise.resolve(gson.toJson(list))
+    }
+
+    Function("updateStatus") { statusJson: String, title: String ->
+      currentStatusJson = statusJson
+      nowPlayingTitle = title
+      if (running.get()) {
+        executor.execute { sendBeacon() }
+      }
+    }
+
+    OnDestroy {
+      stopAll()
+      executor.shutdownNow()
+    }
+  }
+}

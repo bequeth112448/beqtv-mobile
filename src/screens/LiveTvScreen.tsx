@@ -67,6 +67,7 @@ export function LiveTvScreen({
 
     return (
       <FocusablePressable
+        disableFocusScale
         accessibilityRole="button"
         accessibilityState={{ selected }}
         onPress={() => onSelectChannel(item)}
@@ -163,7 +164,7 @@ export function LiveTvScreen({
 
   return (
     <View style={styles.screenRoot}>
-      <View style={styles.browseHeader}>
+      <View style={[styles.browseHeader, isTvLayout && { paddingHorizontal: 36 }]}>
         {!!notice && <Text style={styles.notice}>{notice}</Text>}
         {!!error && (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -310,7 +311,10 @@ export function LiveTvScreen({
         maxToRenderPerBatch={16}
         windowSize={5}
         style={styles.channelListContainer}
-        contentContainerStyle={styles.channelList}
+        contentContainerStyle={[
+          styles.channelList,
+          isTvLayout && { paddingHorizontal: 36 }
+        ]}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           <View style={styles.noResults}>

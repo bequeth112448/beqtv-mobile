@@ -57,8 +57,26 @@ import { FocusablePressable } from "./src/components/FocusablePressable";
 import { HomeIcon } from "./src/components/HomeIcon";
 import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
 import { SourceModal } from "./src/components/SourceModal";
+import { PlusIcon } from "./src/components/PlayerIcons";
+import { RemoteControlBar } from "./src/components/RemoteControlBar";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
+import {
+  discoverRemotePeers,
+  fetchRemotePeerStatus,
+  isNativeRemoteSupported,
+  parseHostAndPort,
+  pingRemotePeer,
+  sendRemoteCommand,
+  startRemoteService,
+  subscribeRemoteCommands,
+  subscribeRemotePeers,
+  updateLocalRemoteStatus,
+  type LocalDeviceInfo,
+  type RemoteCommand,
+  type RemotePeer,
+  type RemotePlaybackStatus
+} from "./src/remote/remoteBridge";
 import { loadPersistedLogoCache, savePersistedLogoCache } from "./src/logoCacheStorage";
 import {
   hydrateLogoCache,
@@ -197,6 +215,19 @@ export default function App() {
   const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [localDevice, setLocalDevice] = useState<LocalDeviceInfo | null>(null);
+  const [remotePeers, setRemotePeers] = useState<RemotePeer[]>([]);
+  const [connectedPeer, setConnectedPeer] = useState<RemotePeer | null>(null);
+  const [remoteStatus, setRemoteStatus] = useState<RemotePlaybackStatus | null>(null);
+  const [castToRemote, setCastToRemote] = useState(true);
+  const remoteSupported = useMemo(() => isNativeRemoteSupported(), []);
+  const connectedPeerRef = React.useRef<RemotePeer | null>(null);
+  connectedPeerRef.current = connectedPeer;
+  const castToRemoteRef = React.useRef(true);
+  castToRemoteRef.current = castToRemote;
+  const channelsRef = React.useRef<Channel[]>([]);
+  channelsRef.current = channels;
+  const lastRemotePushRef = React.useRef(0);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [settingsReady, setSettingsReady] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -767,6 +798,188 @@ export default function App() {
     if (Platform.isTV || isTvLayout || src.isLive) {
       setManualFullscreen(true);
     }
+  }
+
+  // Start LAN discovery & HTTP control server when native module is available
+  useEffect(() => {
+    let active = true;
+    const unsubPeers = subscribeRemotePeers(peers => {
+      if (active) setRemotePeers(peers);
+    });
+    const unsubCommands = subscribeRemoteCommands(cmd => {
+      if (!active) return;
+      switch (cmd.action) {
+        case "play_source": {
+          if (cmd.source?.url) {
+            sourceRaceIdRef.current += 1;
+            triedSourceUrlsRef.current.clear();
+            setFailedSourceUrls([]);
+            setIsPip(false);
+            setDrawerOpen(false);
+            setPlayerError("");
+            setPlayerStatusHint("");
+            setIsBuffering(true);
+            setAvailableSources(
+              cmd.availableSources && cmd.availableSources.length > 0
+                ? cmd.availableSources
+                : [cmd.source]
+            );
+            setActiveEpisodes(cmd.episodes && cmd.episodes.length > 0 ? cmd.episodes : []);
+            setPlaybackSource(cmd.source);
+            setManualFullscreen(true);
+          }
+          break;
+        }
+        case "toggle_play":
+          try {
+            if (player.playing) player.pause();
+            else player.play();
+          } catch {
+            // ignore
+          }
+          break;
+        case "play":
+          try {
+            player.play();
+          } catch {
+            // ignore
+          }
+          break;
+        case "pause":
+          try {
+            player.pause();
+          } catch {
+            // ignore
+          }
+          break;
+        case "seek_by":
+          try {
+            player.seekBy(cmd.seconds);
+          } catch {
+            // ignore
+          }
+          break;
+        case "seek_to":
+          try {
+            player.currentTime = Math.max(0, cmd.seconds);
+          } catch {
+            // ignore
+          }
+          break;
+        case "step_channel": {
+          const list = channelsRef.current;
+          const cur = playbackSourceRef.current;
+          if (list.length > 0) {
+            const idx = cur ? list.findIndex(c => c.id === cur.id) : -1;
+            const nextIdx = idx === -1 ? 0 : (idx + cmd.direction + list.length) % list.length;
+            const nextCh = list[nextIdx];
+            if (nextCh) {
+              setPlaybackSource({
+                id: nextCh.id,
+                title: nextCh.name,
+                subtitle: nextCh.category,
+                url: nextCh.url,
+                isLive: true
+              });
+              setManualFullscreen(true);
+            }
+          }
+          break;
+        }
+        case "home":
+          goHome();
+          break;
+        case "close_player":
+          closePlayerCompletely();
+          break;
+        case "navigate":
+          setActiveScreen(cmd.screen);
+          break;
+      }
+    });
+
+    if (isNativeRemoteSupported()) {
+      void startRemoteService().then(info => {
+        if (active && info) setLocalDevice(info);
+      });
+    }
+
+    return () => {
+      active = false;
+      unsubPeers();
+      unsubCommands();
+    };
+  }, [player]);
+
+  // Publish this device's live playback status to connected phones (throttled ~800ms)
+  useEffect(() => {
+    if (!remoteSupported) return;
+    const now = Date.now();
+    if (playbackSource && now - lastRemotePushRef.current < 800) return;
+    lastRemotePushRef.current = now;
+    let isPausedNow = false;
+    try {
+      isPausedNow = Boolean(playbackSource?.url && !player.playing);
+    } catch {
+      // ignore
+    }
+    updateLocalRemoteStatus({
+      title: playbackSource?.title || "",
+      subtitle: playbackSource?.subtitle || "",
+      url: playbackSource?.url || "",
+      isLive: Boolean(playbackSource?.isLive),
+      isPaused: isPausedNow,
+      currentTime,
+      duration,
+      quality: playbackSource?.quality,
+      activeScreen
+    });
+  }, [activeScreen, currentTime, duration, playbackSource, player, remoteSupported]);
+
+  // Poll connected peer's live playback status every 2 seconds
+  useEffect(() => {
+    if (!connectedPeer) {
+      setRemoteStatus(null);
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      const st = await fetchRemotePeerStatus(connectedPeer);
+      if (!cancelled && st) setRemoteStatus(st);
+    };
+    void poll();
+    const id = setInterval(() => void poll(), 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [connectedPeer]);
+
+  async function handleConnectManualPeer(hostPort: string): Promise<string | null> {
+    const parsed = parseHostAndPort(hostPort);
+    if (!parsed) {
+      return "Geçerli bir IP adresi gir (örnek: 192.168.1.42:47588).";
+    }
+    try {
+      const peer = await pingRemotePeer(parsed.ip, parsed.port);
+      setConnectedPeer(peer);
+      setCastToRemote(true);
+      return null;
+    } catch {
+      return "Bu IP adresindeki BeqTV cihazına ulaşılamadı. Aynı Wi-Fi'da olduğunuzdan emin ol.";
+    }
+  }
+
+  function handleSendPeerCommand(cmd: RemoteCommand) {
+    const peer = connectedPeerRef.current;
+    if (!peer) return;
+    void sendRemoteCommand(peer, cmd).then(() => {
+      setTimeout(() => {
+        void fetchRemotePeerStatus(peer).then(st => {
+          if (st && connectedPeerRef.current?.id === peer.id) setRemoteStatus(st);
+        });
+      }, 280);
+    });
   }
 
   // Global auto-landscape lock whenever player is open (unless PiP)
@@ -1880,18 +2093,23 @@ export default function App() {
   }
 
   function handlePlayChannel(channel: Channel) {
-    sourceRaceIdRef.current += 1;
-    triedSourceUrlsRef.current.clear();
-    setFailedSourceUrls([]);
-    setIsPip(false);
-    setAvailableSources([]);
-    setPlaybackSource({
+    const src: PlaybackSource = {
       id: channel.id,
       title: channel.name,
       subtitle: channel.category,
       url: channel.url,
       isLive: true
-    });
+    };
+    if (connectedPeerRef.current && castToRemoteRef.current) {
+      handleSendPeerCommand({ action: "play_source", source: src });
+      return;
+    }
+    sourceRaceIdRef.current += 1;
+    triedSourceUrlsRef.current.clear();
+    setFailedSourceUrls([]);
+    setIsPip(false);
+    setAvailableSources([]);
+    setPlaybackSource(src);
     setManualFullscreen(true);
   }
 
@@ -1953,8 +2171,18 @@ export default function App() {
             pluginId: item.pluginId
           }))
         : [resumedSource];
+    const episodesList = item.episodes && item.episodes.length > 0 ? item.episodes : [];
+    if (connectedPeerRef.current && castToRemoteRef.current) {
+      handleSendPeerCommand({
+        action: "play_source",
+        source: resumedSource,
+        availableSources: sourcesList,
+        episodes: episodesList
+      });
+      return;
+    }
     setAvailableSources(sourcesList);
-    setActiveEpisodes(item.episodes && item.episodes.length > 0 ? item.episodes : []);
+    setActiveEpisodes(episodesList);
     setPlaybackSource(resumedSource);
     if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
       setManualFullscreen(true);
@@ -2088,6 +2316,22 @@ export default function App() {
             pluginCount={installedPlugins.length}
             sourceLabel={sourceLabel}
             watchHistory={watchHistory}
+            localDevice={localDevice}
+            remotePeers={remotePeers}
+            connectedPeer={connectedPeer}
+            remoteSupported={remoteSupported}
+            onRefreshPeers={() => {
+              void discoverRemotePeers().then(list => setRemotePeers(list));
+            }}
+            onConnectPeer={peer => {
+              setConnectedPeer(peer);
+              setCastToRemote(true);
+            }}
+            onConnectManualIp={handleConnectManualPeer}
+            onDisconnectPeer={() => {
+              setConnectedPeer(null);
+              setRemoteStatus(null);
+            }}
             onResumeHistory={handleResumeHistory}
             onRemoveHistory={handleRemoveHistory}
             onSelectSection={section => setActiveScreen(section)}
@@ -2099,10 +2343,12 @@ export default function App() {
           <View
             style={[
               styles.header,
+              isTvLayout && { paddingHorizontal: 36, height: 56 },
               width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
             ]}
           >
             <FocusablePressable
+              disableFocusScale
               accessibilityLabel="Ana sayfaya dön"
               onPress={goHome}
               style={[styles.backHomeBtn, { backgroundColor: activeTheme.surfaceElevated }]}
@@ -2117,11 +2363,12 @@ export default function App() {
 
             {activeScreen === "live" ? (
               <FocusablePressable
+                disableFocusScale
                 accessibilityRole="button"
                 onPress={() => setShowPlaylistForm(true)}
                 style={[styles.headerButton, { backgroundColor: activeTheme.surfaceElevated }]}
               >
-                <Text style={[styles.headerButtonPlus, { color: activeTheme.accent }]}>+</Text>
+                <PlusIcon size={14} color={activeTheme.accent} />
                 <Text style={styles.headerButtonText}>M3U</Text>
               </FocusablePressable>
             ) : (
@@ -2255,14 +2502,23 @@ export default function App() {
                   });
                 }}
                 onPlayStream={(source, allSources, episodesList) => {
+                  const candidates =
+                    allSources && allSources.length > 0 ? allSources : [source];
+                  if (connectedPeerRef.current && castToRemoteRef.current) {
+                    handleSendPeerCommand({
+                      action: "play_source",
+                      source,
+                      availableSources: candidates,
+                      episodes: episodesList
+                    });
+                    return;
+                  }
                   sourceRaceIdRef.current += 1;
                   triedSourceUrlsRef.current.clear();
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   lastSavedAtRef.current = 0;
                   setDrawerOpen(false);
-                  const candidates =
-                    allSources && allSources.length > 0 ? allSources : [source];
                   setAvailableSources(candidates);
                   if (episodesList) {
                     setActiveEpisodes(episodesList);
@@ -2369,6 +2625,20 @@ export default function App() {
           setEditError("");
         }}
       />
+
+      {connectedPeer && (
+        <RemoteControlBar
+          peer={connectedPeer}
+          status={remoteStatus}
+          castMode={castToRemote}
+          onToggleCastMode={() => setCastToRemote(prev => !prev)}
+          onSendCommand={handleSendPeerCommand}
+          onDisconnect={() => {
+            setConnectedPeer(null);
+            setRemoteStatus(null);
+          }}
+        />
+      )}
 
       <ApkUpdateModal
         visible={apkModalVisible}

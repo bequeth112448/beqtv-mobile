@@ -2,6 +2,7 @@ import React from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { COLORS, RADII, useTheme } from "../theme";
 import { FocusablePressable } from "./FocusablePressable";
+import { CloseIcon } from "./PlayerIcons";
 
 type UpdateBannerProps = {
   visible: boolean;
@@ -42,6 +43,7 @@ export function UpdateBanner({
       </View>
 
       <FocusablePressable
+        disableFocusScale
         disabled={updating}
         onPress={onPressUpdate}
         style={[
@@ -59,11 +61,12 @@ export function UpdateBanner({
 
       {!updating && (
         <FocusablePressable
+          disableFocusScale
           accessibilityLabel="Güncelleme uyarısını gizle"
           onPress={onDismiss}
           style={styles.closeBtn}
         >
-          <Text style={styles.closeText}>×</Text>
+          <CloseIcon size={14} color={COLORS.textSecondary} />
         </FocusablePressable>
       )}
     </View>

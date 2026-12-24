@@ -8,12 +8,25 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useWindowDimensions
 } from "react-native";
 import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
+import {
+  CastIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  PhoneDeviceIcon,
+  PlayIcon,
+  RefreshIcon,
+  TvIcon,
+  UnlinkIcon,
+  WifiIcon
+} from "../components/PlayerIcons";
+import type { LocalDeviceInfo, RemotePeer } from "../remote/remoteBridge";
 import {
   formatEpisodeBadge,
   formatRemainingTime,
@@ -30,6 +43,14 @@ type HomeHubScreenProps = {
   pluginCount: number;
   sourceLabel: string;
   watchHistory: WatchHistoryItem[];
+  localDevice?: LocalDeviceInfo | null;
+  remotePeers?: RemotePeer[];
+  connectedPeer?: RemotePeer | null;
+  remoteSupported?: boolean;
+  onRefreshPeers?: () => void;
+  onConnectPeer?: (peer: RemotePeer) => void;
+  onConnectManualIp?: (hostPort: string) => Promise<string | null>;
+  onDisconnectPeer?: () => void;
   onResumeHistory: (item: WatchHistoryItem) => void;
   onRemoveHistory: (id: string) => void;
   onSelectSection: (section: HubSection) => void;
@@ -104,6 +125,14 @@ export function HomeHubScreen({
   pluginCount,
   sourceLabel,
   watchHistory,
+  localDevice = null,
+  remotePeers = [],
+  connectedPeer = null,
+  remoteSupported = false,
+  onRefreshPeers,
+  onConnectPeer,
+  onConnectManualIp,
+  onDisconnectPeer,
   onResumeHistory,
   onRemoveHistory,
   onSelectSection
@@ -115,7 +144,7 @@ export function HomeHubScreen({
   const hasHistory = watchHistory.length > 0;
   const historyCols = isTvLayout && !isCompactLandscape ? 4 : isLandscape ? 3 : 2;
   const historyGap = 10;
-  const sidePad = isTvLayout && !isCompactLandscape ? 42 : isCompactLandscape ? 20 : 16;
+  const sidePad = isTvLayout && !isCompactLandscape ? 38 : isCompactLandscape ? 20 : 16;
   const historyCardWidth = Math.max(
     140,
     Math.floor((width - sidePad * 2 - historyGap * (historyCols - 1)) / historyCols)
@@ -125,6 +154,27 @@ export function HomeHubScreen({
   const slideAnim = useRef(new Animated.Value(10)).current;
   const [selectedHistoryItem, setSelectedHistoryItem] =
     useState<WatchHistoryItem | null>(null);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualIpText, setManualIpText] = useState("");
+  const [manualError, setManualError] = useState("");
+  const [manualBusy, setManualBusy] = useState(false);
+
+  async function handleManualConnect() {
+    if (!onConnectManualIp || !manualIpText.trim() || manualBusy) return;
+    setManualBusy(true);
+    setManualError("");
+    try {
+      const err = await onConnectManualIp(manualIpText.trim());
+      if (err) {
+        setManualError(err);
+      } else {
+        setManualModalOpen(false);
+        setManualIpText("");
+      }
+    } finally {
+      setManualBusy(false);
+    }
+  }
 
   useEffect(() => {
     Animated.parallel([
@@ -246,6 +296,7 @@ export function HomeHubScreen({
               </View>
 
               <FocusablePressable
+                disableFocusScale
                 hasTVPreferredFocus
                 onPress={() => {
                   const target = selectedHistoryItem;
@@ -254,10 +305,11 @@ export function HomeHubScreen({
                 }}
                 style={[
                   styles.historyModalPrimaryBtn,
-                  { backgroundColor: theme.accent }
+                  { backgroundColor: theme.accent, flexDirection: "row", gap: 8 }
                 ]}
               >
-                <Text style={styles.historyModalPrimaryText}>▶  Oynat</Text>
+                <PlayIcon size={15} color={COLORS.background} />
+                <Text style={styles.historyModalPrimaryText}>Oynat</Text>
               </FocusablePressable>
 
               <FocusablePressable
@@ -354,8 +406,7 @@ export function HomeHubScreen({
                 containerStyle={{ flex: 1 }}
                 onPress={() => onSelectSection(card.key)}
                 focusedStyle={{
-                  backgroundColor: theme.active,
-                  borderColor: theme.accent
+                  backgroundColor: theme.active
                 }}
                 style={[
                   styles.landscapeRowCard,
@@ -547,6 +598,130 @@ export function HomeHubScreen({
           </>
         )}
 
+        {/* Same-Network Devices (Phone <-> Android TV Companion) */}
+        {(remotePeers.length > 0 || connectedPeer || onConnectManualIp) && (
+          <View style={[styles.devicesSection, { backgroundColor: theme.surfaceElevated }]}>
+            <View style={styles.devicesHeader}>
+              <View style={styles.devicesTitleRow}>
+                <View style={[styles.devicesIconBadge, { backgroundColor: theme.accentSoft }]}>
+                  <WifiIcon size={14} color={theme.accent} />
+                </View>
+                <View style={{ minWidth: 0, flex: 1 }}>
+                  <Text numberOfLines={1} style={styles.devicesTitle}>
+                    Aynı Ağdaki Cihazlar
+                  </Text>
+                  <Text numberOfLines={1} style={styles.devicesSubtitle}>
+                    {localDevice?.ip
+                      ? `Bu cihaz: ${localDevice.ip}:${localDevice.port}`
+                      : remoteSupported
+                        ? "Aynı Wi-Fi'daki BeqTV cihazları otomatik görünür"
+                        : "IP girerek TV'ye doğrudan bağlanabilirsin"}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.devicesHeaderBtns}>
+                {onRefreshPeers && remoteSupported && (
+                  <FocusablePressable
+                    disableFocusScale
+                    accessibilityLabel="Ağdaki cihazları tara"
+                    onPress={onRefreshPeers}
+                    style={[styles.devicesMiniBtn, { backgroundColor: theme.card }]}
+                  >
+                    <RefreshIcon size={13} color={theme.accent} />
+                    <Text style={[styles.devicesMiniBtnText, { color: theme.accent }]}>
+                      Tara
+                    </Text>
+                  </FocusablePressable>
+                )}
+                {onConnectManualIp && (
+                  <FocusablePressable
+                    disableFocusScale
+                    accessibilityLabel="IP adresi ile bağlan"
+                    onPress={() => {
+                      setManualError("");
+                      setManualModalOpen(true);
+                    }}
+                    style={[styles.devicesMiniBtn, { backgroundColor: theme.card }]}
+                  >
+                    <CastIcon size={13} color={COLORS.text} />
+                    <Text style={styles.devicesMiniBtnText}>IP</Text>
+                  </FocusablePressable>
+                )}
+              </View>
+            </View>
+
+            {connectedPeer && (
+              <View
+                style={[
+                  styles.peerRow,
+                  {
+                    backgroundColor: theme.active,
+                    borderColor: theme.accentBorder
+                  }
+                ]}
+              >
+                <View style={[styles.peerIconWrap, { backgroundColor: theme.accentSoft }]}>
+                  {connectedPeer.deviceType === "tv" ? (
+                    <TvIcon size={17} color={theme.accent} />
+                  ) : (
+                    <PhoneDeviceIcon size={17} color={theme.accent} />
+                  )}
+                </View>
+                <View style={styles.peerCopy}>
+                  <Text numberOfLines={1} style={[styles.peerName, { color: theme.accent }]}>
+                    {connectedPeer.name} • Bağlı
+                  </Text>
+                  <Text numberOfLines={1} style={styles.peerMeta}>
+                    {connectedPeer.nowPlaying
+                      ? `Oynatılıyor: ${connectedPeer.nowPlaying}`
+                      : `${connectedPeer.ip}:${connectedPeer.port}`}
+                  </Text>
+                </View>
+                {onDisconnectPeer && (
+                  <FocusablePressable
+                    disableFocusScale
+                    onPress={onDisconnectPeer}
+                    style={styles.peerDisconnectBtn}
+                  >
+                    <UnlinkIcon size={14} color={COLORS.error} />
+                  </FocusablePressable>
+                )}
+              </View>
+            )}
+
+            {remotePeers
+              .filter(p => !connectedPeer || p.id !== connectedPeer.id)
+              .map(peer => (
+                <FocusablePressable
+                  key={peer.id}
+                  disableFocusScale
+                  onPress={() => onConnectPeer?.(peer)}
+                  style={[styles.peerRow, { backgroundColor: theme.card }]}
+                >
+                  <View style={[styles.peerIconWrap, { backgroundColor: theme.surface }]}>
+                    {peer.deviceType === "tv" ? (
+                      <TvIcon size={17} color={theme.accent} />
+                    ) : (
+                      <PhoneDeviceIcon size={17} color={COLORS.textSecondary} />
+                    )}
+                  </View>
+                  <View style={styles.peerCopy}>
+                    <Text numberOfLines={1} style={styles.peerName}>
+                      {peer.name}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.peerMeta}>
+                      {peer.nowPlaying
+                        ? `Oynatılıyor: ${peer.nowPlaying}`
+                        : `${peer.ip}:${peer.port} • Bağlanmak için dokun`}
+                    </Text>
+                  </View>
+                  <ChevronRightIcon size={16} color={theme.accent} />
+                </FocusablePressable>
+              ))}
+          </View>
+        )}
+
         {/* Continue Watching Responsive Multi-Row Grid (fills remaining space!) */}
         {hasHistory && (
           <View style={[styles.historySection, isCompactLandscape && styles.historySectionCompact]}>
@@ -567,10 +742,10 @@ export function HomeHubScreen({
                     style={{ width: historyCardWidth }}
                   >
                     <FocusablePressable
+                      disableFocusScale
                       onPress={() => setSelectedHistoryItem(item)}
                       focusedStyle={{
-                        backgroundColor: theme.active,
-                        borderColor: theme.accent
+                        backgroundColor: theme.active
                       }}
                       style={[
                         styles.historyCard,
@@ -599,9 +774,7 @@ export function HomeHubScreen({
                             { backgroundColor: theme.card }
                           ]}
                         >
-                          <Text style={[styles.historyPlayGlyph, { color: theme.accent }]}>
-                            ▶
-                          </Text>
+                          <PlayIcon size={16} color={theme.accent} />
                         </View>
                       )}
 
@@ -645,6 +818,74 @@ export function HomeHubScreen({
         )}
       </Animated.View>
 
+      <Modal
+        transparent
+        animationType="fade"
+        visible={manualModalOpen}
+        onRequestClose={() => setManualModalOpen(false)}
+      >
+        <View style={styles.historyModalBackdrop}>
+          <Pressable
+            accessibilityLabel="Kapat"
+            onPress={() => setManualModalOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <AnimatedModalCard
+            visible={manualModalOpen}
+            style={[
+              styles.historyModalCard,
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.accentBorder
+              }
+            ]}
+          >
+            <View style={styles.manualModalHeader}>
+              <Text style={styles.historyModalTitle}>Cihaza Bağlan (IP)</Text>
+              <FocusablePressable
+                disableFocusScale
+                onPress={() => setManualModalOpen(false)}
+                style={[styles.manualCloseBtn, { backgroundColor: theme.card }]}
+              >
+                <CloseIcon size={15} color={COLORS.text} />
+              </FocusablePressable>
+            </View>
+            <Text style={styles.historySub}>
+              Diğer cihazın ana sayfasında yazan IP adresini gir (örnek: 192.168.1.42:47588)
+            </Text>
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="numbers-and-punctuation"
+              value={manualIpText}
+              onChangeText={setManualIpText}
+              placeholder="192.168.1.42:47588"
+              placeholderTextColor={COLORS.muted}
+              style={[styles.manualInput, { backgroundColor: theme.surface }]}
+              onSubmitEditing={() => void handleManualConnect()}
+            />
+            {!!manualError && (
+              <Text style={{ color: COLORS.error, fontSize: 11, fontWeight: "700" }}>
+                {manualError}
+              </Text>
+            )}
+            <FocusablePressable
+              disableFocusScale
+              disabled={manualBusy}
+              onPress={() => void handleManualConnect()}
+              style={[
+                styles.historyModalPrimaryBtn,
+                { backgroundColor: theme.accent, opacity: manualBusy ? 0.65 : 1 }
+              ]}
+            >
+              <Text style={styles.historyModalPrimaryText}>
+                {manualBusy ? "Bağlanıyor…" : "Bağlan"}
+              </Text>
+            </FocusablePressable>
+          </AnimatedModalCard>
+        </View>
+      </Modal>
+
       {historyActionModal}
     </ScrollView>
   );
@@ -668,8 +909,8 @@ const styles = StyleSheet.create({
     justifyContent: "flex-start"
   },
   contentTv: {
-    paddingHorizontal: 42,
-    paddingTop: 28,
+    paddingHorizontal: 38,
+    paddingTop: 24,
     paddingBottom: 28,
     justifyContent: "flex-start"
   },
@@ -1108,5 +1349,123 @@ const styles = StyleSheet.create({
     color: COLORS.error,
     fontSize: 13,
     fontWeight: "800"
+  },
+  devicesSection: {
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    padding: 12,
+    gap: 8
+  },
+  devicesHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10
+  },
+  devicesTitleRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    minWidth: 0
+  },
+  devicesIconBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  devicesTitle: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "800"
+  },
+  devicesSubtitle: {
+    color: COLORS.muted,
+    fontSize: 10,
+    marginTop: 1
+  },
+  devicesHeaderBtns: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
+  },
+  devicesMiniBtn: {
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: RADII.sm,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong
+  },
+  devicesMiniBtnText: {
+    color: COLORS.text,
+    fontSize: 11,
+    fontWeight: "800"
+  },
+  peerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 10,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 10
+  },
+  peerIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  peerCopy: {
+    flex: 1,
+    minWidth: 0
+  },
+  peerName: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "800"
+  },
+  peerMeta: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    marginTop: 1
+  },
+  peerDisconnectBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.errorSoft
+  },
+  manualModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  manualCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  manualInput: {
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    color: COLORS.text,
+    fontSize: 13
   }
 });

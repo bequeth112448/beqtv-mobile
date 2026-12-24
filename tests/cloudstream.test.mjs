@@ -28,6 +28,7 @@ import {
   rankSourcesForPlayback
 } from "../src/streamHelper.ts";
 import { isRemoteVersionNewer } from "../src/versionUtils.ts";
+import { parseHostAndPort } from "../src/remote/remoteBridge.ts";
 
 test("normalizes cloudstreamrepo://, cs.repo share links, and GitHub blob URLs", () => {
   assert.equal(
@@ -310,4 +311,12 @@ test("compares semver tags accurately for mandatory APK update gating", () => {
   assert.equal(isRemoteVersionNewer("v1.2.0", "1.1.9"), true);
   assert.equal(isRemoteVersionNewer("v2.0.0", "1.9.9"), true);
   assert.equal(isRemoteVersionNewer("invalid", "1.0.0"), false);
+});
+
+test("parses LAN remote peer host and port cleanly", () => {
+  assert.deepEqual(parseHostAndPort("192.168.1.42"), { ip: "192.168.1.42", port: 47588 });
+  assert.deepEqual(parseHostAndPort("192.168.1.42:47590"), { ip: "192.168.1.42", port: 47590 });
+  assert.deepEqual(parseHostAndPort("http://10.0.0.5:48000/ping"), { ip: "10.0.0.5", port: 48000 });
+  assert.equal(parseHostAndPort(""), null);
+  assert.equal(parseHostAndPort("192.168.1.42:99999"), null);
 });

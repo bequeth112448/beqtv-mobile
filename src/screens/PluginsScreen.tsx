@@ -308,8 +308,7 @@ export function PluginsScreen({
             setActiveRepoId(repo.id);
           }}
           focusedStyle={{
-            backgroundColor: theme.active,
-            borderColor: theme.accent
+            backgroundColor: theme.active
           }}
           style={[
             styles.repoCard,
