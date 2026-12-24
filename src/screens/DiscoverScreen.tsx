@@ -32,6 +32,15 @@ import type {
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
+import {
+  ChevronDownIcon,
+  CloseIcon,
+  EpisodesIcon,
+  FolderIcon,
+  RefreshIcon,
+  SearchIcon,
+  SlidersIcon
+} from "../components/PlayerIcons";
 import { ShimmerPlaceholder } from "../components/ShimmerPlaceholder";
 import type { PlaybackSource } from "../components/VideoPlayerBar";
 import {
@@ -1238,12 +1247,20 @@ export function DiscoverScreen({
   }
 
   const topControlsHeader = (
-    <View style={styles.topControls}>
-      {/* Top Search Bar + Filter Button (opens Repo/Plugin Checkbox Popup) */}
-      <View style={styles.searchBlock}>
-        <View style={styles.searchRow}>
-          <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
-            <Text style={styles.searchGlyph}>⌕</Text>
+    <View
+      style={[
+        styles.topControlsPinned,
+        useCompactBar && styles.topControlsPinnedCompact,
+        { borderBottomColor: COLORS.border }
+      ]}
+    >
+      <View style={useCompactBar ? styles.compactSingleRow : styles.portraitStack}>
+        {/* Search + Filter */}
+        <View style={useCompactBar ? styles.searchRowCompact : styles.searchRow}>
+          <View style={[styles.searchBox, useCompactBar && styles.searchBoxCompact, { backgroundColor: theme.surfaceElevated }]}>
+            <View style={styles.searchIconWrap}>
+              <SearchIcon size={15} color={COLORS.muted} />
+            </View>
             <TextInput
               onChangeText={text => {
                 setSearchQuery(text);
@@ -1254,8 +1271,8 @@ export function DiscoverScreen({
               onSubmitEditing={() => void handleSearch(true)}
               placeholder={
                 selectedSearchPluginIds.length === runnablePlugins.length
-                  ? `Tüm eklentilerde (${runnablePlugins.length}) film, dizi, kanal ara…`
-                  : `${selectedSearchPluginIds.length} seçili eklentide ara…`
+                  ? `Tüm eklentilerde (${runnablePlugins.length}) ara…`
+                  : `${selectedSearchPluginIds.length} eklentide ara…`
               }
               placeholderTextColor={COLORS.muted}
               returnKeyType="search"
@@ -1264,27 +1281,37 @@ export function DiscoverScreen({
             />
             {!!searchQuery && (
               <FocusablePressable onPress={clearSearch} style={styles.clearTouch}>
-                <Text style={styles.clearText}>×</Text>
+                <CloseIcon size={14} color={COLORS.muted} />
               </FocusablePressable>
             )}
           </View>
+
           <FocusablePressable
+            accessibilityLabel="Eklenti filtresi"
             onPress={() => setSearchFilterVisible(true)}
             style={[
-              styles.searchBtn,
+              styles.filterPillBtn,
+              useCompactBar && styles.filterPillBtnCompact,
               {
                 backgroundColor:
                   selectedSearchPluginIds.length < runnablePlugins.length
                     ? theme.accent
                     : theme.surfaceElevated,
-                borderWidth: 1,
                 borderColor: theme.accentBorder
               }
             ]}
           >
+            <SlidersIcon
+              size={14}
+              color={
+                selectedSearchPluginIds.length < runnablePlugins.length
+                  ? COLORS.background
+                  : theme.accent
+              }
+            />
             <Text
               style={[
-                styles.searchBtnText,
+                styles.filterPillText,
                 {
                   color:
                     selectedSearchPluginIds.length < runnablePlugins.length
@@ -1293,208 +1320,93 @@ export function DiscoverScreen({
                 }
               ]}
             >
-              ⊞ Filtre
+              Filtre
             </Text>
           </FocusablePressable>
         </View>
 
-        {searchResults === null && recentSearches.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 6, paddingTop: 2, paddingBottom: 2 }}
-          >
-            {recentSearches.map(term => (
-              <FocusablePressable
-                key={`recent-${term}`}
-                onPress={() => void handleSearch(true, term)}
-                style={[
-                  styles.refreshMiniBtn,
-                  {
-                    backgroundColor: theme.surfaceElevated,
-                    borderColor: COLORS.border,
-                    paddingVertical: 5,
-                    paddingHorizontal: 10
-                  }
-                ]}
-              >
-                <Text style={[styles.refreshMiniText, { color: COLORS.textSecondary }]}>
-                  ↺ {term}
-                </Text>
-              </FocusablePressable>
-            ))}
-            <FocusablePressable
-              onPress={() => {
-                setRecentSearches([]);
-                void saveSearchHistory([]);
-              }}
-              style={[
-                styles.refreshMiniBtn,
-                {
-                  backgroundColor: COLORS.errorSoft,
-                  borderColor: "transparent",
-                  paddingVertical: 5,
-                  paddingHorizontal: 10
-                }
-              ]}
-            >
-              <Text style={[styles.refreshMiniText, { color: COLORS.error }]}>
-                Temizle
-              </Text>
-            </FocusablePressable>
-          </ScrollView>
-        )}
-      </View>
-
-      {isTvLayout ? (
-        <View style={styles.tvFilterBar}>
+        {/* Unified Clean Repo / Plugin / Refresh Picker Row */}
+        <View style={useCompactBar ? styles.pickerControlsInline : styles.tvFilterBarCompact}>
           <FocusablePressable
             onPress={() => setTvPickerMode("repo")}
             style={[
-              styles.tvFilterBtn,
+              styles.pickerPillBtn,
+              useCompactBar && styles.pickerPillBtnCompact,
               { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
             ]}
           >
-            <Text numberOfLines={1} style={styles.tvFilterText}>
-              📁 Repo: {selectedRepoName || "Seç"}
+            <FolderIcon size={13} color={theme.accent} />
+            <Text numberOfLines={1} style={styles.pickerPillText}>
+              {selectedRepoName || "Repo"}
             </Text>
-            <Text style={[styles.tvFilterArrow, { color: theme.accent }]}>▾</Text>
+            <ChevronDownIcon size={13} color={theme.accent} />
           </FocusablePressable>
 
           <FocusablePressable
             onPress={() => setTvPickerMode("plugin")}
             style={[
-              styles.tvFilterBtn,
+              styles.pickerPillBtn,
+              useCompactBar && styles.pickerPillBtnCompact,
               { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
             ]}
           >
-            <Text numberOfLines={1} style={styles.tvFilterText}>
-              🧩 Eklenti: {activePlugin?.name || "Seç"}
+            <EpisodesIcon size={13} color={theme.accent} />
+            <Text numberOfLines={1} style={styles.pickerPillText}>
+              {activePlugin?.name || "Eklenti"}
             </Text>
-            <Text style={[styles.tvFilterArrow, { color: theme.accent }]}>▾</Text>
+            <ChevronDownIcon size={13} color={theme.accent} />
           </FocusablePressable>
 
           {activePlugin && searchResults === null && (
             <FocusablePressable
+              accessibilityLabel="Kataloğu yenile"
               onPress={() => {
                 homeCacheRef.current.delete(activePlugin.id);
                 setRefreshNonce(n => n + 1);
               }}
               style={[
-                styles.tvRefreshBtn,
+                styles.refreshIconBtn,
+                useCompactBar && styles.refreshIconBtnCompact,
                 { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }
               ]}
             >
-              <Text style={[styles.refreshMiniText, { color: theme.accent }]}>
-                ↻ Yenile
-              </Text>
+              <RefreshIcon size={14} color={theme.accent} />
             </FocusablePressable>
           )}
         </View>
-      ) : (
-        <>
-          {/* Level 1: Repository Selector */}
-          <View style={styles.selectorGroup}>
-            <Text style={styles.selectorLabel}>Repo</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipRow}
-            >
-              {repoGroups.map(group => {
-                const active = group.repoName === selectedRepoName;
-                return (
-                  <FocusablePressable
-                    key={group.repoName}
-                    onPress={() => handleSelectRepo(group.repoName)}
-                    style={[
-                      styles.repoChip,
-                      { backgroundColor: theme.surfaceElevated },
-                      active && {
-                        borderColor: theme.accentBorder,
-                        backgroundColor: theme.active
-                      }
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.repoChipText,
-                        active && { color: theme.accent, fontWeight: "800" }
-                      ]}
-                    >
-                      {group.repoName}
-                    </Text>
-                    <View style={[styles.countPill, { backgroundColor: theme.card }]}>
-                      <Text
-                        style={[
-                          styles.countPillText,
-                          active && { color: theme.accent }
-                        ]}
-                      >
-                        {group.plugins.length}
-                      </Text>
-                    </View>
-                  </FocusablePressable>
-                );
-              })}
-            </ScrollView>
-          </View>
+      </View>
 
-          {/* Level 2: Installed Plugins inside Selected Repository */}
-          <View style={styles.selectorGroup}>
-            <View style={styles.selectorTitleRow}>
-              <Text style={styles.selectorLabel}>
-                {selectedRepoName} Eklentileri ({pluginsInSelectedRepo.length})
-              </Text>
-              {activePlugin && searchResults === null && (
-                <FocusablePressable
-                  onPress={() => {
-                    homeCacheRef.current.delete(activePlugin.id);
-                    setRefreshNonce(n => n + 1);
-                  }}
-                  style={[styles.refreshMiniBtn, { backgroundColor: theme.surfaceElevated }]}
-                >
-                  <Text style={[styles.refreshMiniText, { color: theme.accent }]}>
-                    ↻ Yenile
-                  </Text>
-                </FocusablePressable>
-              )}
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipRow}
+      {searchResults === null && recentSearches.length > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.recentScroll}
+          contentContainerStyle={styles.recentScrollContent}
+        >
+          {recentSearches.map(term => (
+            <FocusablePressable
+              key={`recent-${term}`}
+              disableFocusScale
+              onPress={() => void handleSearch(true, term)}
+              style={[
+                styles.recentChip,
+                { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+              ]}
             >
-              {pluginsInSelectedRepo.map(plugin => {
-                const active = activePlugin?.id === plugin.id;
-                return (
-                  <FocusablePressable
-                    key={plugin.id}
-                    onPress={() => handleSelectProviderChip(plugin.id)}
-                    style={[
-                      styles.providerChip,
-                      { backgroundColor: theme.surfaceElevated },
-                      active && {
-                        borderColor: theme.accentBorder,
-                        backgroundColor: theme.active
-                      }
-                    ]}
-                  >
-                    {!!plugin.language && <LanguageFlag language={plugin.language} />}
-                    <Text
-                      style={[
-                        styles.providerChipText,
-                        active && { color: theme.accent, fontWeight: "800" }
-                      ]}
-                    >
-                      {plugin.name}
-                    </Text>
-                  </FocusablePressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </>
+              <Text style={styles.recentChipText}>{term}</Text>
+            </FocusablePressable>
+          ))}
+          <FocusablePressable
+            disableFocusScale
+            onPress={() => {
+              setRecentSearches([]);
+              void saveSearchHistory([]);
+            }}
+            style={[styles.recentChip, { backgroundColor: COLORS.errorSoft, borderColor: "transparent" }]}
+          >
+            <Text style={[styles.recentChipText, { color: COLORS.error }]}>Temizle</Text>
+          </FocusablePressable>
+        </ScrollView>
       )}
 
       {!!homeError && searchResults === null && (
@@ -1504,10 +1416,10 @@ export function DiscoverScreen({
       )}
 
       {searchResults !== null && (
-        <View style={styles.searchResultsHeader}>
+        <View style={styles.searchResultsHeaderCompact}>
           <View style={styles.searchStatusWrap}>
             <Text style={styles.sectionTitleInline}>
-              Arama Sonuçları ({searchResults.length})
+              Sonuçlar ({searchResults.length})
             </Text>
             {!!searchProgress && (
               <View style={styles.progressRow}>
@@ -1534,6 +1446,8 @@ export function DiscoverScreen({
 
   return (
     <View style={styles.container}>
+      {topControlsHeader}
+
       {searchResults !== null ? (
         <FlatList
           key={`search-grid-${gridColumns}`}
@@ -1542,7 +1456,6 @@ export function DiscoverScreen({
           columnWrapperStyle={gridColumns > 1 ? styles.searchGridRow : undefined}
           keyExtractor={(item, idx) => `${item.pluginId}-${item.url}-${idx}`}
           renderItem={renderSearchCard}
-          ListHeaderComponent={topControlsHeader}
           ListEmptyComponent={
             searching ? (
               <View style={styles.loadingBox}>
@@ -1560,7 +1473,6 @@ export function DiscoverScreen({
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.scrollContent}
         />
@@ -1570,7 +1482,6 @@ export function DiscoverScreen({
           data={loadingHome ? [] : categoryRows}
           keyExtractor={item => item.id}
           renderItem={renderCategoryRow}
-          ListHeaderComponent={topControlsHeader}
           ListEmptyComponent={
             loadingHome ? (
               <View style={styles.loadingBox}>
@@ -1588,7 +1499,6 @@ export function DiscoverScreen({
           initialNumToRender={3}
           maxToRenderPerBatch={3}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.scrollContent}
         />
@@ -2704,5 +2614,129 @@ const styles = StyleSheet.create({
   shimmerLinksWrap: {
     gap: 8,
     marginTop: 4
+  },
+  topControlsPinned: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 10,
+    gap: 8,
+    borderBottomWidth: 1
+  },
+  topControlsPinnedCompact: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 6
+  },
+  portraitStack: {
+    gap: 8
+  },
+  compactSingleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  searchRowCompact: {
+    flex: 1.4,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minWidth: 0
+  },
+  searchBoxCompact: {
+    height: 38
+  },
+  searchIconWrap: {
+    width: 24,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  filterPillBtn: {
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5
+  },
+  filterPillBtnCompact: {
+    height: 38,
+    paddingHorizontal: 10
+  },
+  filterPillText: {
+    fontSize: 12,
+    fontWeight: "800"
+  },
+  pickerControlsInline: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minWidth: 0
+  },
+  tvFilterBarCompact: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  pickerPillBtn: {
+    flex: 1,
+    height: 38,
+    paddingHorizontal: 10,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+    minWidth: 0
+  },
+  pickerPillBtnCompact: {
+    height: 38
+  },
+  pickerPillText: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  refreshIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  refreshIconBtnCompact: {
+    width: 38,
+    height: 38
+  },
+  recentScroll: {
+    flexGrow: 0,
+    flexShrink: 0
+  },
+  recentScrollContent: {
+    gap: 6,
+    paddingVertical: 1
+  },
+  recentChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  recentChipText: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "700"
+  },
+  searchResultsHeaderCompact: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 2
   }
 });

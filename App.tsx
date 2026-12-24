@@ -255,8 +255,8 @@ export default function App() {
   useEffect(() => {
     try {
       player.bufferOptions = {
-        preferredForwardBufferDuration: settings.bufferDurationSeconds,
-        minBufferForPlayback: 2,
+        preferredForwardBufferDuration: Math.max(settings.bufferDurationSeconds || 25, 25),
+        minBufferForPlayback: 4,
         prioritizeTimeOverSizeThreshold: true
       };
     } catch {
@@ -2051,7 +2051,12 @@ export default function App() {
       ) : (
         <View style={styles.workspace}>
           {/* Clean Section Header with HomeIcon + Ana Sayfa */}
-          <View style={styles.header}>
+          <View
+            style={[
+              styles.header,
+              width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
+            ]}
+          >
             <FocusablePressable
               accessibilityLabel="Ana sayfaya dön"
               onPress={goHome}
