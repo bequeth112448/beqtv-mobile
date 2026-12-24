@@ -26,6 +26,7 @@ import type { SavedPlaylist } from "../playlistStorage";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import type { StreamContentType } from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
+import { useTvScale } from "../tvScale";
 import { ChannelLogo } from "./ChannelLogo";
 import { FocusablePressable } from "./FocusablePressable";
 import {
@@ -79,6 +80,7 @@ type VideoPlayerBarProps = {
   playlists: SavedPlaylist[];
   channels: Channel[];
   isFullscreen: boolean;
+  isTvLayout?: boolean;
   drawerOpen: boolean;
   isBuffering: boolean;
   statusHint?: string;
@@ -606,6 +608,7 @@ export function VideoPlayerBar({
   playlists,
   channels,
   isFullscreen,
+  isTvLayout = false,
   drawerOpen,
   isBuffering,
   statusHint = "",
@@ -624,6 +627,9 @@ export function VideoPlayerBar({
   onClose
 }: VideoPlayerBarProps) {
   const theme = useTheme();
+  const isTvUi = Boolean(Platform.isTV || isTvLayout);
+  const tv = useTvScale(isTvUi);
+  const drawerRowHeight = tv.dim(52, 74);
   const drawerListRef = useRef<FlatList<Channel>>(null);
   const videoViewRef = useRef<VideoView>(null);
   const [hudVisible, setHudVisible] = useState(false);
@@ -679,12 +685,13 @@ export function VideoPlayerBar({
   const [seekPreviewTime, setSeekPreviewTime] = useState(0);
   const [scrubFocused, setScrubFocused] = useState(false);
   const [scrubLocked, setScrubLocked] = useState(false);
-  const [scrubLockPulse, setScrubLockPulse] = useState(false);
+  const [scrubCenterPreferFocus, setScrubCenterPreferFocus] = useState(false);
   const [dpadScrubActive, setDpadScrubActive] = useState(false);
   const dpadScrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dpadScrubCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rapidScrubCountRef = useRef(0);
   const lastScrubTapRef = useRef(0);
+  const lastScrubStepAtRef = useRef(0);
   const wasPlayingBeforeScrubRef = useRef(false);
   const lockedScrubBarRef = useRef<any>(null);
   const scrubLockedRef = useRef(false);
@@ -901,7 +908,7 @@ export function VideoPlayerBar({
     ) {
       return;
     }
-    const timeoutSec = Platform.isTV
+    const timeoutSec = isTvUi
       ? Math.max(hudTimeoutSeconds, 8)
       : hudTimeoutSeconds;
     hideTimerRef.current = setTimeout(() => {
@@ -1077,7 +1084,7 @@ export function VideoPlayerBar({
       isTouchTap && locationX < centerWidth / 2 ? "left" : "right";
 
     // Android TV OK while HUD is hidden: immediately pause video and show controls
-    if (Platform.isTV && !hudVisible && !isTouchTap) {
+    if (isTvUi && !hudVisible && !isTouchTap) {
       if (singleTapTimerRef.current) {
         clearTimeout(singleTapTimerRef.current);
         singleTapTimerRef.current = null;
@@ -1118,6 +1125,18 @@ export function VideoPlayerBar({
     }, 240);
   }
 
+  // Whenever scrubCenterPreferFocus flips false while scrub-locked, flip back to true
+  // on the next frame so ReactViewManager.setTVPreferredFocus runs native view.requestFocus().
+  useEffect(() => {
+    if (!scrubLocked || scrubCenterPreferFocus) return;
+    const raf = requestAnimationFrame(() => {
+      if (scrubLockedRef.current) {
+        setScrubCenterPreferFocus(true);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [scrubLocked, scrubCenterPreferFocus]);
+
   function enterScrubLock() {
     const dur = durationRef.current;
     if (!Number.isFinite(dur) || dur <= 0) return;
@@ -1140,20 +1159,21 @@ export function VideoPlayerBar({
     }
     const base = dpadScrubActive ? seekPreviewRef.current : currentTimeRef.current;
     seekPreviewRef.current = base;
+    lastScrubStepAtRef.current = Date.now();
     setSeekPreviewTime(base);
     setDpadScrubActive(true);
     setScrubLocked(true);
+    setScrubCenterPreferFocus(false);
     clearHideTimer();
     setHudVisible(true);
-    requestAnimationFrame(() => {
-      lockedScrubBarRef.current?.focus?.();
-    });
   }
 
   function stepScrubLock(direction: -1 | 1) {
     const dur = durationRef.current;
     if (!Number.isFinite(dur) || dur <= 0) return;
     const now = Date.now();
+    if (now - lastScrubStepAtRef.current < 90) return;
+    lastScrubStepAtRef.current = now;
     if (now - lastScrubTapRef.current < 1000) {
       rapidScrubCountRef.current += 1;
     } else {
@@ -1171,16 +1191,14 @@ export function VideoPlayerBar({
     setSeekPreviewTime(target);
     setDpadScrubActive(true);
     clearHideTimer();
-    setScrubLockPulse(true);
-    requestAnimationFrame(() => {
-      setScrubLockPulse(false);
-      lockedScrubBarRef.current?.focus?.();
-    });
+    // Toggle false -> true so Android native ReactViewManager.setTVPreferredFocus calls requestFocus()
+    setScrubCenterPreferFocus(false);
   }
 
   function commitScrubLock() {
     const target = seekPreviewRef.current;
     setScrubLocked(false);
+    setScrubCenterPreferFocus(false);
     setDpadScrubActive(false);
     rapidScrubCountRef.current = 0;
     try {
@@ -1262,6 +1280,7 @@ export function VideoPlayerBar({
     if (!hudVisible) {
       setScrubFocused(false);
       setScrubLocked(false);
+      setScrubCenterPreferFocus(false);
       setDpadScrubActive(false);
       rapidScrubCountRef.current = 0;
       if (dpadScrubTimerRef.current) {
@@ -1513,18 +1532,45 @@ export function VideoPlayerBar({
 
         {/* Brief pill when zapping channels */}
         {!!zapPillText && !hudVisible && !drawerOpen && (
-          <View pointerEvents="none" style={styles.zapPillContainer}>
-            <View style={styles.zapPill}>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.zapPillContainer,
+              isTvUi && { top: tv.pad(20, 28), left: tv.pad(22, 32) }
+            ]}
+          >
+            <View
+              style={[
+                styles.zapPill,
+                isTvUi && {
+                  maxWidth: tv.dim(320, 560),
+                  paddingHorizontal: tv.pad(14, 22),
+                  paddingVertical: tv.pad(8, 13),
+                  gap: tv.pad(8, 12)
+                }
+              ]}
+            >
               <Animated.View
                 style={[
                   styles.livePulseDot,
+                  isTvUi && {
+                    width: tv.dim(8, 12),
+                    height: tv.dim(8, 12),
+                    borderRadius: tv.dim(4, 6)
+                  },
                   {
                     backgroundColor: source.isLive ? "#ff3b5c" : theme.accent,
                     opacity: source.isLive ? livePulse : 1
                   }
                 ]}
               />
-              <Text numberOfLines={1} style={styles.zapPillText}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.zapPillText,
+                  isTvUi && { fontSize: tv.font(13, 24) }
+                ]}
+              >
                 {zapPillText}
               </Text>
             </View>
@@ -1597,57 +1643,111 @@ export function VideoPlayerBar({
 
             {/* TOP BAR */}
             <View style={styles.fullscreenTopBar}>
-              <View style={styles.fullscreenTopLeft}>
+              <View style={[styles.fullscreenTopLeft, isTvUi && { gap: tv.pad(12, 16) }]}>
                 <FocusablePressable
                   focusable={!scrubLocked}
                   accessibilityLabel="Geri dön"
                   onFocus={showHudTemporarily}
                   onPress={onClose}
-                  style={styles.hudCircleBtn}
+                  style={[
+                    styles.hudCircleBtn,
+                    isTvUi && {
+                      width: tv.dim(40, 54),
+                      height: tv.dim(40, 54),
+                      borderRadius: tv.dim(20, 27)
+                    }
+                  ]}
                 >
-                  <ArrowLeftIcon size={20} color={COLORS.text} />
+                  <ArrowLeftIcon size={isTvUi ? tv.dim(20, 26) : 20} color={COLORS.text} />
                 </FocusablePressable>
 
                 <View style={styles.hudTitleBlock}>
                   <View style={styles.hudTitleRow}>
-                    <Text numberOfLines={1} style={[styles.hudTitle, Platform.isTV && { fontSize: 22 }]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.hudTitle,
+                        isTvUi && { fontSize: tv.font(17, 27) }
+                      ]}
+                    >
                       {source.title}
                     </Text>
                     {source.isLive && (
-                      <View style={styles.liveBadge}>
+                      <View
+                        style={[
+                          styles.liveBadge,
+                          isTvUi && { paddingHorizontal: 11, paddingVertical: 4 }
+                        ]}
+                      >
                         <Animated.View
-                          style={[styles.liveBadgeDot, { opacity: livePulse }]}
+                          style={[
+                            styles.liveBadgeDot,
+                            isTvUi && { width: 8, height: 8, borderRadius: 4 },
+                            { opacity: livePulse }
+                          ]}
                         />
-                        <Text style={styles.liveBadgeText}>CANLI</Text>
+                        <Text
+                          style={[
+                            styles.liveBadgeText,
+                            isTvUi && { fontSize: tv.font(9, 12) }
+                          ]}
+                        >
+                          CANLI
+                        </Text>
                       </View>
                     )}
                     {(actualTrackLabel || source.quality) && (
                       <View
                         style={[
                           styles.metaBadge,
+                          isTvUi && { paddingHorizontal: 9, paddingVertical: 3 },
                           { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
                         ]}
                       >
-                        <Text style={[styles.metaBadgeText, { color: theme.accent }]}>
+                        <Text
+                          style={[
+                            styles.metaBadgeText,
+                            isTvUi && { fontSize: tv.font(10, 13) },
+                            { color: theme.accent }
+                          ]}
+                        >
                           {actualTrackLabel || source.quality}
                         </Text>
                       </View>
                     )}
                     {!!formatLabel && (
-                      <View style={styles.metaBadgeNeutral}>
-                        <Text style={styles.metaBadgeNeutralText}>{formatLabel}</Text>
+                      <View
+                        style={[
+                          styles.metaBadgeNeutral,
+                          isTvUi && { paddingHorizontal: 9, paddingVertical: 3 }
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.metaBadgeNeutralText,
+                            isTvUi && { fontSize: tv.font(10, 13) }
+                          ]}
+                        >
+                          {formatLabel}
+                        </Text>
                       </View>
                     )}
                   </View>
                   {!!subtitleText && (
-                    <Text numberOfLines={1} style={[styles.hudSubtitle, Platform.isTV && { fontSize: 15 }]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.hudSubtitle,
+                        isTvUi && { fontSize: tv.font(12, 17), marginTop: 3 }
+                      ]}
+                    >
                       {subtitleText}
                     </Text>
                   )}
                 </View>
               </View>
 
-              <View style={styles.fullscreenTopActions}>
+              <View style={[styles.fullscreenTopActions, isTvUi && { gap: tv.pad(8, 10) }]}>
                 {source.url ? (
                   <FocusablePressable
                     focusable={!scrubLocked}
@@ -1659,14 +1759,18 @@ export function VideoPlayerBar({
                     }}
                     style={[
                       styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
                       actualTrackLabel && { borderColor: theme.accentBorder }
                     ]}
                   >
-                    <SlidersIcon size={14} color={actualTrackLabel ? theme.accent : COLORS.text} />
+                    <SlidersIcon
+                      size={isTvUi ? tv.dim(14, 18) : 14}
+                      color={actualTrackLabel ? theme.accent : COLORS.text}
+                    />
                     <Text
                       style={[
                         styles.hudActionText,
-                        Platform.isTV && { fontSize: 14 },
+                        isTvUi && { fontSize: tv.font(12, 16) },
                         actualTrackLabel && { color: theme.accent }
                       ]}
                     >
@@ -1685,11 +1789,18 @@ export function VideoPlayerBar({
                     }}
                     style={[
                       styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
                       { backgroundColor: theme.accent, borderColor: theme.accent }
                     ]}
                   >
-                    <SkipForwardIcon size={14} color={COLORS.background} />
-                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }, { color: COLORS.background }]}>
+                    <SkipForwardIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.onAccent} />
+                    <Text
+                      style={[
+                        styles.hudActionText,
+                        isTvUi && { fontSize: tv.font(12, 16) },
+                        { color: theme.onAccent }
+                      ]}
+                    >
                       Sonraki Bölüm
                     </Text>
                   </FocusablePressable>
@@ -1703,10 +1814,20 @@ export function VideoPlayerBar({
                       clearHideTimer();
                       void handleTriggerPip();
                     }}
-                    style={styles.hudActionBtn}
+                    style={[
+                      styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) }
+                    ]}
                   >
-                    <PipIcon size={15} color={COLORS.text} />
-                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }]}>PiP</Text>
+                    <PipIcon size={isTvUi ? tv.dim(15, 19) : 15} color={COLORS.text} />
+                    <Text
+                      style={[
+                        styles.hudActionText,
+                        isTvUi && { fontSize: tv.font(12, 16) }
+                      ]}
+                    >
+                      PiP
+                    </Text>
                   </FocusablePressable>
                 ) : null}
                 {episodes.length > 0 && onSelectEpisode && (
@@ -1723,11 +1844,18 @@ export function VideoPlayerBar({
                     }}
                     style={[
                       styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
                       { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.72)" }
                     ]}
                   >
-                    <EpisodesIcon size={15} color={theme.accent} />
-                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }, { color: theme.accent }]}>
+                    <EpisodesIcon size={isTvUi ? tv.dim(15, 19) : 15} color={theme.accent} />
+                    <Text
+                      style={[
+                        styles.hudActionText,
+                        isTvUi && { fontSize: tv.font(12, 16) },
+                        { color: theme.accent }
+                      ]}
+                    >
                       Bölümler ({episodes.length})
                     </Text>
                   </FocusablePressable>
@@ -1743,11 +1871,18 @@ export function VideoPlayerBar({
                     }}
                     style={[
                       styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
                       { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.72)" }
                     ]}
                   >
-                    <SlidersIcon size={15} color={theme.accent} />
-                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }, { color: theme.accent }]}>
+                    <SlidersIcon size={isTvUi ? tv.dim(15, 19) : 15} color={theme.accent} />
+                    <Text
+                      style={[
+                        styles.hudActionText,
+                        isTvUi && { fontSize: tv.font(12, 16) },
+                        { color: theme.accent }
+                      ]}
+                    >
                       Kaynak ({availableSources.length})
                     </Text>
                   </FocusablePressable>
@@ -1758,26 +1893,46 @@ export function VideoPlayerBar({
                     accessibilityLabel="Kanal listesi"
                     onFocus={showHudTemporarily}
                     onPress={openDrawer}
-                    style={styles.hudActionBtn}
+                    style={[
+                      styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) }
+                    ]}
                   >
-                    <ChannelsIcon size={16} color={COLORS.text} />
-                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }]}>Kanallar</Text>
+                    <ChannelsIcon size={isTvUi ? tv.dim(16, 20) : 16} color={COLORS.text} />
+                    <Text
+                      style={[
+                        styles.hudActionText,
+                        isTvUi && { fontSize: tv.font(12, 16) }
+                      ]}
+                    >
+                      Kanallar
+                    </Text>
                   </FocusablePressable>
                 )}
               </View>
             </View>
 
             {/* CENTER TRANSPORT CONTROLS */}
-            <View pointerEvents="box-none" style={styles.centerTransportRow}>
+            <View
+              pointerEvents="box-none"
+              style={[styles.centerTransportRow, isTvUi && { gap: tv.pad(28, 36) }]}
+            >
               {channels.length > 1 && (
                 <FocusablePressable
                   focusable={!scrubLocked}
                   accessibilityLabel="Önceki kanal"
                   onFocus={showHudTemporarily}
                   onPress={() => handleStepChannel(-1)}
-                  style={styles.centerSecondaryBtn}
+                  style={[
+                    styles.centerSecondaryBtn,
+                    isTvUi && {
+                      width: tv.dim(52, 68),
+                      height: tv.dim(52, 68),
+                      borderRadius: tv.dim(26, 34)
+                    }
+                  ]}
                 >
-                  <SkipBackIcon size={22} color={COLORS.text} />
+                  <SkipBackIcon size={isTvUi ? tv.dim(22, 28) : 22} color={COLORS.text} />
                 </FocusablePressable>
               )}
 
@@ -1787,9 +1942,16 @@ export function VideoPlayerBar({
                   accessibilityLabel="15 saniye geri"
                   onFocus={showHudTemporarily}
                   onPress={() => handleDpadScrub(-1)}
-                  style={styles.centerSecondaryBtn}
+                  style={[
+                    styles.centerSecondaryBtn,
+                    isTvUi && {
+                      width: tv.dim(52, 68),
+                      height: tv.dim(52, 68),
+                      borderRadius: tv.dim(26, 34)
+                    }
+                  ]}
                 >
-                  <Replay15Icon size={26} color={COLORS.text} />
+                  <Replay15Icon size={isTvUi ? tv.dim(26, 34) : 26} color={COLORS.text} />
                 </FocusablePressable>
               )}
 
@@ -1804,6 +1966,11 @@ export function VideoPlayerBar({
                 }}
                 style={[
                   styles.centerPlayBtn,
+                  isTvUi && {
+                    width: tv.dim(72, 92),
+                    height: tv.dim(72, 92),
+                    borderRadius: tv.dim(36, 46)
+                  },
                   {
                     backgroundColor: theme.accent,
                     shadowColor: theme.accent
@@ -1812,10 +1979,10 @@ export function VideoPlayerBar({
               >
                 {isPaused ? (
                   <View style={{ marginLeft: 3 }}>
-                    <PlayIcon size={30} color={COLORS.background} />
+                    <PlayIcon size={isTvUi ? tv.dim(30, 38) : 30} color={theme.onAccent} />
                   </View>
                 ) : (
-                  <PauseIcon size={30} color={COLORS.background} />
+                  <PauseIcon size={isTvUi ? tv.dim(30, 38) : 30} color={theme.onAccent} />
                 )}
               </FocusablePressable>
 
@@ -1825,9 +1992,16 @@ export function VideoPlayerBar({
                   accessibilityLabel="15 saniye ileri"
                   onFocus={showHudTemporarily}
                   onPress={() => handleDpadScrub(1)}
-                  style={styles.centerSecondaryBtn}
+                  style={[
+                    styles.centerSecondaryBtn,
+                    isTvUi && {
+                      width: tv.dim(52, 68),
+                      height: tv.dim(52, 68),
+                      borderRadius: tv.dim(26, 34)
+                    }
+                  ]}
                 >
-                  <Forward15Icon size={26} color={COLORS.text} />
+                  <Forward15Icon size={isTvUi ? tv.dim(26, 34) : 26} color={COLORS.text} />
                 </FocusablePressable>
               )}
 
@@ -1837,21 +2011,34 @@ export function VideoPlayerBar({
                   accessibilityLabel="Sonraki kanal"
                   onFocus={showHudTemporarily}
                   onPress={() => handleStepChannel(1)}
-                  style={styles.centerSecondaryBtn}
+                  style={[
+                    styles.centerSecondaryBtn,
+                    isTvUi && {
+                      width: tv.dim(52, 68),
+                      height: tv.dim(52, 68),
+                      borderRadius: tv.dim(26, 34)
+                    }
+                  ]}
                 >
-                  <SkipForwardIcon size={22} color={COLORS.text} />
+                  <SkipForwardIcon size={isTvUi ? tv.dim(22, 28) : 22} color={COLORS.text} />
                 </FocusablePressable>
               )}
             </View>
 
-            {/* BOTTOM SCRUB BAR (Touch drag + TV OK-to-grab scrub lock + flanking -15/+15 buttons) */}
+            {/* BOTTOM SCRUB BAR (Touch drag + clean TV OK-to-grab scrub lock with visible arrows + native requestFocus bounce) */}
             <View style={styles.fullscreenBottomWrap}>
               {(scrubLocked || scrubFocused) && hasDuration && (
                 <View pointerEvents="none" style={styles.dpadScrubHintRow}>
-                  <Text style={[styles.dpadScrubHintText, Platform.isTV && { fontSize: 14 }, { color: theme.accent }]}>
+                  <Text
+                    style={[
+                      styles.dpadScrubHintText,
+                      isTvUi && { fontSize: tv.font(11, 15) },
+                      { color: scrubLocked ? theme.accent : COLORS.textSecondary }
+                    ]}
+                  >
                     {scrubLocked
-                      ? "◀ Geri  •  OK: Buradan Başlat  •  İleri ▶  (seri basışta +30/+60 sn)"
-                      : "OK tuşuna basıp sarma modunu aç (sağ/sol ile kaydır)"}
+                      ? "◀ Geri  •  OK: Buradan Başlat  •  İleri ▶"
+                      : "OK tuşuna basıp sarma modunu aç"}
                   </Text>
                 </View>
               )}
@@ -1861,16 +2048,21 @@ export function VideoPlayerBar({
                   (scrubFocused || scrubLocked) && [
                     styles.progressRowFocused,
                     {
-                      borderColor: scrubLocked ? theme.accent : theme.accentBorder,
+                      borderColor: scrubLocked ? theme.accent : COLORS.borderStrong,
                       backgroundColor: scrubLocked
-                        ? "rgba(9, 13, 21, 0.92)"
-                        : "rgba(9, 13, 21, 0.78)"
+                        ? "rgba(12, 13, 17, 0.92)"
+                        : "rgba(12, 13, 17, 0.78)"
                     }
                   ]
                 ]}
               >
                 {hasDuration ? (
-                  <Text style={[styles.timeLabel, Platform.isTV && { fontSize: 15, minWidth: 60 }]}>
+                  <Text
+                    style={[
+                      styles.timeLabel,
+                      isTvUi && { fontSize: tv.font(12, 18), minWidth: tv.dim(48, 74) }
+                    ]}
+                  >
                     {formatTime(displayedTime)}
                   </Text>
                 ) : (
@@ -1881,41 +2073,41 @@ export function VideoPlayerBar({
                         { backgroundColor: "#ff3b5c", opacity: livePulse }
                       ]}
                     />
-                    <Text style={styles.liveInlineText}>CANLI</Text>
+                    <Text
+                      style={[
+                        styles.liveInlineText,
+                        isTvUi && { fontSize: tv.font(10, 13) }
+                      ]}
+                    >
+                      CANLI
+                    </Text>
                   </View>
                 )}
 
-                {hasDuration && !scrubLocked && (
-                  <FocusablePressable
-                    accessibilityLabel="Geri sar"
-                    onFocus={() => {
-                      setScrubFocused(true);
-                      clearHideTimer();
-                    }}
-                    onBlur={() => setScrubFocused(false)}
-                    onPress={() => handleDpadScrub(-1)}
-                    style={[
-                      styles.tvScrubStepBtn,
-                      { backgroundColor: "rgba(255,255,255,0.12)", borderColor: COLORS.borderStrong }
-                    ]}
-                  >
-                    <Replay15Icon size={16} color={COLORS.text} />
-                  </FocusablePressable>
-                )}
-
-                {hasDuration && scrubLocked && !scrubLockPulse && (
+                {hasDuration && scrubLocked && (
                   <Pressable
                     focusable
                     accessibilityLabel="Sarma modunda geri"
                     onFocus={() => stepScrubLock(-1)}
-                    style={styles.tvScrubLockCatcher}
-                  />
+                    onPress={() => stepScrubLock(-1)}
+                    style={[
+                      styles.tvScrubArrowBtn,
+                      {
+                        width: tv.dim(42, 52),
+                        height: tv.dim(34, 42),
+                        borderColor: theme.accentBorder,
+                        backgroundColor: theme.card
+                      }
+                    ]}
+                  >
+                    <Replay15Icon size={isTvUi ? tv.dim(18, 22) : 18} color={theme.accent} />
+                  </Pressable>
                 )}
 
                 <Pressable
                   ref={lockedScrubBarRef}
-                  focusable={Platform.isTV && hasDuration}
-                  hasTVPreferredFocus={scrubLocked}
+                  focusable={isTvUi && hasDuration}
+                  hasTVPreferredFocus={scrubLocked && scrubCenterPreferFocus}
                   accessibilityLabel={
                     scrubLocked
                       ? "Sarma modu aktif. Sağ veya sol ile kaydır, OK ile başlat."
@@ -1935,7 +2127,7 @@ export function VideoPlayerBar({
                       handleTogglePlay();
                       return;
                     }
-                    if (Platform.isTV) {
+                    if (isTvUi) {
                       if (scrubLocked) {
                         commitScrubLock();
                       } else {
@@ -1960,10 +2152,10 @@ export function VideoPlayerBar({
                       });
                     }}
                     {...seekPanResponder.panHandlers}
-                    style={styles.progressTrackHit}
+                    style={[styles.progressTrackHit, isTvUi && { height: tv.dim(30, 42) }]}
                   >
                     {showScrubPreview && (() => {
-                      const cardW = Platform.isTV ? 176 : 148;
+                      const cardW = isTvUi ? tv.dim(176, 220) : 148;
                       const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
                       const clampedLeft =
                         trackWidth > 0
@@ -1986,13 +2178,19 @@ export function VideoPlayerBar({
                             {
                               left: clampedLeft,
                               width: cardW,
+                              bottom: isTvUi ? tv.dim(34, 48) : 34,
                               borderColor: theme.accentBorder,
-                              backgroundColor: "rgba(9, 13, 21, 0.94)"
+                              backgroundColor: "rgba(12, 13, 17, 0.96)"
                             }
                           ]}
                         >
                           <View style={styles.seekPreviewBody}>
-                            <Text style={[styles.seekPreviewTime, Platform.isTV && { fontSize: 20 }]}>
+                            <Text
+                              style={[
+                                styles.seekPreviewTime,
+                                isTvUi && { fontSize: tv.font(16, 26) }
+                              ]}
+                            >
                               {formatTime(seekPreviewTime)}
                             </Text>
                             <View style={styles.seekPreviewMetaRow}>
@@ -2002,11 +2200,24 @@ export function VideoPlayerBar({
                                   { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
                                 ]}
                               >
-                                <Text style={[styles.seekDeltaText, { color: theme.accent }]}>
+                                <Text
+                                  style={[
+                                    styles.seekDeltaText,
+                                    isTvUi && { fontSize: tv.font(9, 12) },
+                                    { color: theme.accent }
+                                  ]}
+                                >
                                   {deltaLabel}
                                 </Text>
                               </View>
-                              <Text style={styles.seekPctText}>%{progressPct}</Text>
+                              <Text
+                                style={[
+                                  styles.seekPctText,
+                                  isTvUi && { fontSize: tv.font(10, 13) }
+                                ]}
+                              >
+                                %{progressPct}
+                              </Text>
                             </View>
                           </View>
                           <View style={styles.seekPreviewBarTrack}>
@@ -2031,7 +2242,11 @@ export function VideoPlayerBar({
                       pointerEvents="none"
                       style={[
                         styles.progressTrack,
-                        (scrubFocused || scrubLocked) && { height: scrubLocked ? 9 : 7, borderRadius: 5 }
+                        isTvUi && { height: 7, borderRadius: 4 },
+                        (scrubFocused || scrubLocked) && {
+                          height: scrubLocked ? (isTvUi ? 11 : 9) : isTvUi ? 9 : 7,
+                          borderRadius: 6
+                        }
                       ]}
                     >
                       <View
@@ -2049,6 +2264,12 @@ export function VideoPlayerBar({
                         pointerEvents="none"
                         style={[
                           styles.progressThumb,
+                          isTvUi && {
+                            width: 18,
+                            height: 18,
+                            marginLeft: -9,
+                            borderRadius: 9
+                          },
                           {
                             backgroundColor: theme.accent,
                             shadowColor: theme.accent,
@@ -2061,34 +2282,32 @@ export function VideoPlayerBar({
                   </View>
                 </Pressable>
 
-                {hasDuration && scrubLocked && !scrubLockPulse && (
+                {hasDuration && scrubLocked && (
                   <Pressable
                     focusable
                     accessibilityLabel="Sarma modunda ileri"
                     onFocus={() => stepScrubLock(1)}
-                    style={styles.tvScrubLockCatcher}
-                  />
-                )}
-
-                {hasDuration && !scrubLocked && (
-                  <FocusablePressable
-                    accessibilityLabel="İleri sar"
-                    onFocus={() => {
-                      setScrubFocused(true);
-                      clearHideTimer();
-                    }}
-                    onBlur={() => setScrubFocused(false)}
-                    onPress={() => handleDpadScrub(1)}
+                    onPress={() => stepScrubLock(1)}
                     style={[
-                      styles.tvScrubStepBtn,
-                      { backgroundColor: "rgba(255,255,255,0.12)", borderColor: COLORS.borderStrong }
+                      styles.tvScrubArrowBtn,
+                      {
+                        width: tv.dim(42, 52),
+                        height: tv.dim(34, 42),
+                        borderColor: theme.accentBorder,
+                        backgroundColor: theme.card
+                      }
                     ]}
                   >
-                    <Forward15Icon size={16} color={COLORS.text} />
-                  </FocusablePressable>
+                    <Forward15Icon size={isTvUi ? tv.dim(18, 22) : 18} color={theme.accent} />
+                  </Pressable>
                 )}
 
-                <Text style={[styles.timeLabel, Platform.isTV && { fontSize: 15, minWidth: 60 }]}>
+                <Text
+                  style={[
+                    styles.timeLabel,
+                    isTvUi && { fontSize: tv.font(12, 18), minWidth: tv.dim(48, 74) }
+                  ]}
+                >
                   {hasDuration ? formatTime(duration) : formatTime(currentTime)}
                 </Text>
               </View>
@@ -2099,12 +2318,36 @@ export function VideoPlayerBar({
         {/* Left Side Channel Drawer */}
         {drawerOpen && (
           <View style={styles.drawerBackdrop}>
-            <View style={[styles.drawerPanel, { backgroundColor: "rgba(9, 13, 21, 0.96)" }]}>
+            <View
+              style={[
+                styles.drawerPanel,
+                isTvUi && {
+                  width: tv.dim(300, 420),
+                  maxWidth: "52%",
+                  paddingTop: tv.pad(14, 22),
+                  paddingHorizontal: tv.pad(12, 18)
+                },
+                { backgroundColor: "rgba(12, 13, 17, 0.97)" }
+              ]}
+            >
               <View style={styles.drawerHeader}>
                 <View style={styles.drawerTitleGroup}>
-                  <Text style={styles.drawerTitle}>Kanallar</Text>
+                  <Text
+                    style={[
+                      styles.drawerTitle,
+                      isTvUi && { fontSize: tv.font(16, 23) }
+                    ]}
+                  >
+                    Kanallar
+                  </Text>
                   <View style={[styles.drawerCountPill, { backgroundColor: theme.accentSoft }]}>
-                    <Text style={[styles.drawerCountText, { color: theme.accent }]}>
+                    <Text
+                      style={[
+                        styles.drawerCountText,
+                        isTvUi && { fontSize: tv.font(11, 14) },
+                        { color: theme.accent }
+                      ]}
+                    >
                       {drawerChannels.length}
                     </Text>
                   </View>
@@ -2122,6 +2365,7 @@ export function VideoPlayerBar({
                     }}
                     style={[
                       styles.drawerIconBtn,
+                      isTvUi && { width: tv.dim(32, 42), height: tv.dim(32, 42) },
                       drawerSearchVisible && {
                         backgroundColor: theme.active,
                         borderColor: theme.accentBorder,
@@ -2130,23 +2374,32 @@ export function VideoPlayerBar({
                     ]}
                   >
                     <SearchIcon
-                      size={15}
+                      size={isTvUi ? tv.dim(15, 20) : 15}
                       color={drawerSearchVisible ? theme.accent : COLORS.text}
                     />
                   </FocusablePressable>
                   <FocusablePressable
                     accessibilityLabel="Kanal listesini kapat"
                     onPress={closeDrawer}
-                    style={styles.drawerIconBtn}
+                    style={[
+                      styles.drawerIconBtn,
+                      isTvUi && { width: tv.dim(32, 42), height: tv.dim(32, 42) }
+                    ]}
                   >
-                    <CloseIcon size={16} color={COLORS.text} />
+                    <CloseIcon size={isTvUi ? tv.dim(16, 21) : 16} color={COLORS.text} />
                   </FocusablePressable>
                 </View>
               </View>
 
               {drawerSearchVisible && (
-                <View style={[styles.drawerSearchBox, { backgroundColor: theme.card }]}>
-                  <SearchIcon size={14} color={COLORS.muted} />
+                <View
+                  style={[
+                    styles.drawerSearchBox,
+                    isTvUi && { height: tv.dim(38, 48) },
+                    { backgroundColor: theme.card }
+                  ]}
+                >
+                  <SearchIcon size={isTvUi ? tv.dim(14, 18) : 14} color={COLORS.muted} />
                   <TextInput
                     autoFocus
                     value={drawerSearchQuery}
@@ -2154,7 +2407,10 @@ export function VideoPlayerBar({
                     placeholder="Kanal ara…"
                     placeholderTextColor={COLORS.muted}
                     returnKeyType="search"
-                    style={styles.drawerSearchInput}
+                    style={[
+                      styles.drawerSearchInput,
+                      isTvUi && { fontSize: tv.font(12, 16) }
+                    ]}
                   />
                   {!!drawerSearchQuery && (
                     <Pressable onPress={() => setDrawerSearchQuery("")} hitSlop={8}>
@@ -2172,16 +2428,23 @@ export function VideoPlayerBar({
                     onPress={() => setPickerMode("playlist")}
                     style={[
                       styles.drawerFilterBtn,
+                      isTvUi && { height: tv.dim(38, 48) },
                       { backgroundColor: theme.card, borderColor: COLORS.borderStrong }
                     ]}
                   >
-                    <FolderIcon size={14} color={theme.accent} />
-                    <Text numberOfLines={1} style={styles.drawerFilterText}>
+                    <FolderIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.drawerFilterText,
+                        isTvUi && { fontSize: tv.font(12, 16) }
+                      ]}
+                    >
                       {playlists.filter(p => p.enabled).length === 1
                         ? playlists.find(p => p.enabled)?.name
                         : `${playlists.filter(p => p.enabled).length} Liste`}
                     </Text>
-                    <ChevronDownIcon size={14} color={theme.accent} />
+                    <ChevronDownIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
                   </FocusablePressable>
                 )}
 
@@ -2191,13 +2454,20 @@ export function VideoPlayerBar({
                     onPress={() => setPickerMode("category")}
                     style={[
                       styles.drawerFilterBtn,
+                      isTvUi && { height: tv.dim(38, 48) },
                       { backgroundColor: theme.card, borderColor: COLORS.borderStrong }
                     ]}
                   >
-                    <Text numberOfLines={1} style={styles.drawerFilterText}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.drawerFilterText,
+                        isTvUi && { fontSize: tv.font(12, 16) }
+                      ]}
+                    >
                       {getCategoryIcon(drawerCategory)} {drawerCategory}
                     </Text>
-                    <ChevronDownIcon size={14} color={theme.accent} />
+                    <ChevronDownIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
                   </FocusablePressable>
                 )}
               </View>
@@ -2211,11 +2481,14 @@ export function VideoPlayerBar({
                 maxToRenderPerBatch={8}
                 windowSize={5}
                 removeClippedSubviews
-                getItemLayout={(_, index) => ({
-                  length: 58,
-                  offset: 58 * index,
-                  index
-                })}
+                getItemLayout={(_, index) => {
+                  const slot = drawerRowHeight + 6;
+                  return {
+                    length: slot,
+                    offset: slot * index,
+                    index
+                  };
+                }}
                 onScrollToIndexFailed={() => {}}
                 contentContainerStyle={styles.drawerList}
                 renderItem={({ item }) => {
@@ -2229,21 +2502,41 @@ export function VideoPlayerBar({
                       }}
                       style={[
                         styles.drawerRow,
+                        isTvUi && {
+                          height: drawerRowHeight,
+                          paddingHorizontal: tv.pad(10, 14),
+                          gap: tv.pad(10, 14)
+                        },
                         active && {
                           backgroundColor: theme.active,
                           borderColor: theme.activeBorder
                         }
                       ]}
                     >
-                      <ChannelLogo uri={item.logo} name={item.name} selected={active} size={32} />
+                      <ChannelLogo
+                        uri={item.logo}
+                        name={item.name}
+                        selected={active}
+                        size={isTvUi ? tv.dim(32, 46) : 32}
+                      />
                       <View style={styles.drawerRowText}>
                         <Text
                           numberOfLines={1}
-                          style={[styles.drawerChannelName, active && { color: theme.accent }]}
+                          style={[
+                            styles.drawerChannelName,
+                            isTvUi && { fontSize: tv.font(13, 19) },
+                            active && { color: theme.accent }
+                          ]}
                         >
                           {item.name}
                         </Text>
-                        <Text numberOfLines={1} style={styles.drawerChannelCat}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.drawerChannelCat,
+                            isTvUi && { fontSize: tv.font(10, 14) }
+                          ]}
+                        >
                           {item.category}
                         </Text>
                       </View>
@@ -2972,10 +3265,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  tvScrubLockCatcher: {
-    width: 8,
-    height: 32,
-    opacity: 0.01
+  tvScrubArrowBtn: {
+    borderRadius: RADII.pill,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center"
   },
   timeLabel: {
     color: COLORS.text,

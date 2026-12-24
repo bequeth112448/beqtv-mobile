@@ -28,8 +28,10 @@ import { LanguageFlag } from "../components/LanguageFlag";
 import { CloseIcon, RefreshIcon, SearchIcon } from "../components/PlayerIcons";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
+import { type TvScale, useTvScale } from "../tvScale";
 
 type PluginsScreenProps = {
+  isTvLayout?: boolean;
   repos: CloudStreamRepo[];
   installedPlugins: InstalledPlugin[];
   preferredRepoId?: string | null;
@@ -59,6 +61,7 @@ type PluginCardProps = {
   nativeCs3Available: boolean;
   busy: boolean;
   theme: ThemePreset;
+  tv: TvScale;
   onInstall: (
     plugin: CloudStreamPluginEntry,
     repoName: string,
@@ -79,6 +82,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
   nativeCs3Available,
   busy,
   theme,
+  tv,
   onInstall,
   onUninstall,
   onOpenInDiscover,
@@ -89,13 +93,31 @@ const PluginModalRow = React.memo(function PluginModalRow({
   const sizeText = formatFileSize(plugin.fileSize);
 
   return (
-    <View style={[styles.pluginCard, { backgroundColor: theme.card }]}>
+    <View
+      style={[
+        styles.pluginCard,
+        tv.isTv && { padding: tv.pad(12, 18), gap: 10 },
+        { backgroundColor: theme.card }
+      ]}
+    >
       <View style={styles.pluginTop}>
         {plugin.iconUrl ? (
-          <Image source={{ uri: plugin.iconUrl }} style={styles.pluginIcon} />
+          <Image
+            source={{ uri: plugin.iconUrl }}
+            style={[
+              styles.pluginIcon,
+              tv.isTv && { width: tv.dim(40, 56), height: tv.dim(40, 56), borderRadius: 12 }
+            ]}
+          />
         ) : (
-          <View style={[styles.pluginIcon, styles.pluginIconFallback]}>
-            <Text style={[styles.pluginIconText, { color: theme.accent }]}>
+          <View
+            style={[
+              styles.pluginIcon,
+              tv.isTv && { width: tv.dim(40, 56), height: tv.dim(40, 56), borderRadius: 12 },
+              styles.pluginIconFallback
+            ]}
+          >
+            <Text style={[styles.pluginIconText, tv.isTv && { fontSize: tv.font(13, 18) }, { color: theme.accent }]}>
               {plugin.name.slice(0, 2).toUpperCase()}
             </Text>
           </View>
@@ -103,10 +125,15 @@ const PluginModalRow = React.memo(function PluginModalRow({
 
         <View style={styles.pluginMeta}>
           <View style={styles.pluginTitleRow}>
-            <Text numberOfLines={1} style={styles.pluginName}>
+            <Text
+              numberOfLines={1}
+              style={[styles.pluginName, tv.isTv && { fontSize: tv.font(14, 20) }]}
+            >
               {plugin.name}
             </Text>
-            <Text style={styles.pluginVersion}>v{plugin.version}</Text>
+            <Text style={[styles.pluginVersion, tv.isTv && { fontSize: tv.font(11, 14) }]}>
+              v{plugin.version}
+            </Text>
           </View>
           <View style={styles.badgeRow}>
             {!!plugin.language && <LanguageFlag language={plugin.language} />}
@@ -114,26 +141,42 @@ const PluginModalRow = React.memo(function PluginModalRow({
               <Text
                 style={[
                   styles.runtimeBadgeText,
+                  tv.isTv && { fontSize: tv.font(9, 12) },
                   isJs ? styles.jsBadgeText : styles.dexBadgeText
                 ]}
               >
                 {isJs ? "JS" : ".cs3"}
               </Text>
             </View>
-            <Text style={styles.statusText}>• {statusInfo.label}</Text>
-            {!!sizeText && <Text style={styles.langText}>• {sizeText}</Text>}
+            <Text style={[styles.statusText, tv.isTv && { fontSize: tv.font(10, 14) }]}>
+              • {statusInfo.label}
+            </Text>
+            {!!sizeText && (
+              <Text style={[styles.langText, tv.isTv && { fontSize: tv.font(10, 14) }]}>
+                • {sizeText}
+              </Text>
+            )}
           </View>
         </View>
       </View>
 
       {!!plugin.description && (
-        <Text numberOfLines={2} style={styles.pluginDesc}>
+        <Text
+          numberOfLines={2}
+          style={[
+            styles.pluginDesc,
+            tv.isTv && { fontSize: tv.font(11, 15), lineHeight: 20 }
+          ]}
+        >
           {plugin.description}
         </Text>
       )}
 
       <View style={styles.pluginFooter}>
-        <Text numberOfLines={1} style={styles.repoTag}>
+        <Text
+          numberOfLines={1}
+          style={[styles.repoTag, tv.isTv && { fontSize: tv.font(10, 14) }]}
+        >
           {plugin.tvTypes.length ? plugin.tvTypes.join(", ") : repoName}
         </Text>
 
@@ -144,25 +187,41 @@ const PluginModalRow = React.memo(function PluginModalRow({
                 {canRunInDiscover ? (
                   <FocusablePressable
                     onPress={() => onOpenInDiscover(runTargetId)}
-                    style={styles.runBtn}
+                    style={[
+                      styles.runBtn,
+                      tv.isTv && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(7, 10) }
+                    ]}
                   >
-                    <Text style={styles.runBtnText}>Aç</Text>
+                    <Text style={[styles.runBtnText, tv.isTv && { fontSize: tv.font(11, 15) }]}>
+                      Aç
+                    </Text>
                   </FocusablePressable>
                 ) : (
                   <FocusablePressable
                     disabled={busy}
                     onPress={() => onInstall(plugin, repoName, parentRepo)}
-                    style={[styles.installedInfoPill, busy && styles.disabled]}
+                    style={[
+                      styles.installedInfoPill,
+                      tv.isTv && { paddingHorizontal: tv.pad(12, 16), paddingVertical: tv.pad(7, 10) },
+                      busy && styles.disabled
+                    ]}
                   >
-                    <Text style={styles.installedInfoText}>Alt Repoları Kur</Text>
+                    <Text style={[styles.installedInfoText, tv.isTv && { fontSize: tv.font(11, 15) }]}>
+                      Alt Repoları Kur
+                    </Text>
                   </FocusablePressable>
                 )}
                 <FocusablePressable
                   disabled={busy}
                   onPress={() => onUninstall(plugin.id, plugin.url)}
-                  style={styles.removeSmallBtn}
+                  style={[
+                    styles.removeSmallBtn,
+                    tv.isTv && { paddingHorizontal: tv.pad(12, 16), paddingVertical: tv.pad(7, 10) }
+                  ]}
                 >
-                  <Text style={styles.removeSmallText}>Kaldır</Text>
+                  <Text style={[styles.removeSmallText, tv.isTv && { fontSize: tv.font(11, 15) }]}>
+                    Kaldır
+                  </Text>
                 </FocusablePressable>
               </>
             ) : (
@@ -171,11 +230,20 @@ const PluginModalRow = React.memo(function PluginModalRow({
                 onPress={() => onInstall(plugin, repoName, parentRepo)}
                 style={[
                   styles.installBtn,
+                  tv.isTv && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(7, 10) },
                   { backgroundColor: theme.accent },
                   busy && styles.disabled
                 ]}
               >
-                <Text style={styles.installBtnText}>Yükle</Text>
+                <Text
+                  style={[
+                    styles.installBtnText,
+                    { color: theme.onAccent },
+                    tv.isTv && { fontSize: tv.font(11, 15) }
+                  ]}
+                >
+                  Yükle
+                </Text>
               </FocusablePressable>
             )
           ) : (
@@ -193,6 +261,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
 });
 
 export function PluginsScreen({
+  isTvLayout = false,
   repos,
   installedPlugins,
   busy,
@@ -207,6 +276,7 @@ export function PluginsScreen({
   onOpenInDiscover
 }: PluginsScreenProps) {
   const theme = useTheme();
+  const tv = useTvScale(isTvLayout);
   const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
   const [inputUrl, setInputUrl] = useState("");
   const [showAddForm, setShowAddForm] = useState(() => repos.length === 0);
@@ -312,15 +382,21 @@ export function PluginsScreen({
           }}
           style={[
             styles.repoCard,
+            isTvLayout && { padding: tv.pad(14, 20), gap: tv.pad(12, 16) },
             {
               backgroundColor: theme.surfaceElevated,
-              borderColor: COLORS.borderStrong
+              borderColor: COLORS.border
             }
           ]}
         >
           <View
             style={[
               styles.repoIconBox,
+              isTvLayout && {
+                width: tv.dim(46, 62),
+                height: tv.dim(46, 62),
+                borderRadius: tv.dim(12, 15)
+              },
               {
                 backgroundColor: theme.card,
                 borderColor: installedCount > 0 ? theme.accentBorder : COLORS.border,
@@ -335,28 +411,46 @@ export function PluginsScreen({
                 resizeMode="cover"
               />
             ) : (
-              <Text style={[styles.repoIconText, { color: theme.accent }]}>
+              <Text
+                style={[
+                  styles.repoIconText,
+                  isTvLayout && { fontSize: tv.font(14, 20) },
+                  { color: theme.accent }
+                ]}
+              >
                 {repo.name.slice(0, 2).toUpperCase()}
               </Text>
             )}
           </View>
 
           <View style={styles.repoCardBody}>
-            <Text numberOfLines={1} style={styles.repoCardTitle}>
+            <Text
+              numberOfLines={1}
+              style={[styles.repoCardTitle, isTvLayout && { fontSize: tv.font(15, 22) }]}
+            >
               {repo.name}
             </Text>
-            <Text numberOfLines={1} style={styles.repoCardDesc}>
+            <Text
+              numberOfLines={1}
+              style={[styles.repoCardDesc, isTvLayout && { fontSize: tv.font(11, 16) }]}
+            >
               {repo.description || repo.url}
             </Text>
             <View style={styles.repoBadgeRow}>
               <View style={[styles.infoBadge, { backgroundColor: theme.card }]}>
-                <Text style={styles.infoBadgeText}>
+                <Text style={[styles.infoBadgeText, isTvLayout && { fontSize: tv.font(10, 14) }]}>
                   {repo.plugins.length} eklenti
                 </Text>
               </View>
               {installedCount > 0 && (
                 <View style={[styles.infoBadge, { backgroundColor: theme.accentSoft }]}>
-                  <Text style={[styles.infoBadgeText, { color: theme.accent }]}>
+                  <Text
+                    style={[
+                      styles.infoBadgeText,
+                      isTvLayout && { fontSize: tv.font(10, 14) },
+                      { color: theme.accent }
+                    ]}
+                  >
                     {installedCount} kurulu
                   </Text>
                 </View>
@@ -364,11 +458,19 @@ export function PluginsScreen({
             </View>
           </View>
 
-          <Text style={[styles.repoChevron, { color: theme.accent }]}>›</Text>
+          <Text
+            style={[
+              styles.repoChevron,
+              isTvLayout && { fontSize: tv.font(22, 30) },
+              { color: COLORS.textSecondary }
+            ]}
+          >
+            ›
+          </Text>
         </FocusablePressable>
       );
     },
-    [activeRepo, installedCountByRepo, showAddForm, theme]
+    [activeRepo, installedCountByRepo, isTvLayout, showAddForm, theme, tv]
   );
 
   const renderModalPlugin = useCallback(
@@ -395,6 +497,7 @@ export function PluginsScreen({
           nativeCs3Available={nativeCs3Available}
           busy={busy}
           theme={theme}
+          tv={tv}
           onInstall={onInstallPlugin}
           onUninstall={onUninstallPlugin}
           onOpenInDiscover={handleOpenInDiscoverFromModal}
@@ -411,7 +514,8 @@ export function PluginsScreen({
       nativeCs3Available,
       onInstallPlugin,
       onUninstallPlugin,
-      theme
+      theme,
+      tv
     ]
   );
 
@@ -420,13 +524,22 @@ export function PluginsScreen({
       <View
         style={[
           styles.topCard,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          isTvLayout && { padding: tv.pad(16, 22) },
+          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
         ]}
       >
         <View style={styles.topRow}>
           <View style={styles.topCopy}>
-            <Text style={styles.topTitle}>Repolar ({repos.length})</Text>
-            <Text style={[styles.topSub, { color: theme.textMuted }]}>
+            <Text style={[styles.topTitle, isTvLayout && { fontSize: tv.font(17, 24) }]}>
+              Repolar ({repos.length})
+            </Text>
+            <Text
+              style={[
+                styles.topSub,
+                isTvLayout && { fontSize: tv.font(11, 16) },
+                { color: theme.textMuted }
+              ]}
+            >
               İçindeki eklentileri görmek ve yüklemek için bir repoya tıkla
             </Text>
           </View>
@@ -434,6 +547,7 @@ export function PluginsScreen({
             onPress={() => setShowAddForm(prev => !prev)}
             style={[
               styles.addToggleBtn,
+              isTvLayout && { paddingHorizontal: tv.pad(14, 22), height: tv.dim(36, 48) },
               {
                 backgroundColor: showAddForm ? theme.card : theme.accent,
                 borderColor: showAddForm ? theme.accentBorder : theme.accent
@@ -443,6 +557,7 @@ export function PluginsScreen({
             <Text
               style={[
                 styles.addToggleText,
+                isTvLayout && { fontSize: tv.font(12, 16) },
                 { color: showAddForm ? theme.accent : theme.onAccent }
               ]}
             >
