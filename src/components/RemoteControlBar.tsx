@@ -140,7 +140,7 @@ export function RemoteControlBar({
           styles.bar,
           {
             backgroundColor: theme.surfaceElevated,
-            borderTopColor: theme.accentBorder
+            borderTopColor: theme.borderTint
           }
         ]}
       >
@@ -197,7 +197,7 @@ export function RemoteControlBar({
             accessibilityLabel="Kumandayı aç"
             disableFocusScale
             onPress={() => setExpanded(true)}
-            style={[styles.barSquareBtn, { backgroundColor: theme.card }]}
+            style={[styles.barSquareBtn, { backgroundColor: theme.card, borderColor: theme.borderTint }]}
           >
             <RemoteIcon size={16} color={theme.accent} />
           </FocusablePressable>
@@ -227,7 +227,7 @@ export function RemoteControlBar({
               styles.modalCard,
               {
                 backgroundColor: theme.surfaceElevated,
-                borderColor: theme.accentBorder
+                borderColor: theme.borderTint
               }
             ]}
           >
@@ -252,7 +252,7 @@ export function RemoteControlBar({
                   setShowSources(false);
                   setExpanded(false);
                 }}
-                style={[styles.closeBtn, { backgroundColor: theme.card }]}
+                style={[styles.closeBtn, { backgroundColor: theme.card, borderColor: theme.borderTint }]}
               >
                 <CloseIcon size={16} color={COLORS.text} />
               </FocusablePressable>
@@ -266,7 +266,7 @@ export function RemoteControlBar({
                 styles.castToggleRow,
                 {
                   backgroundColor: castMode ? theme.active : theme.card,
-                  borderColor: castMode ? theme.accentBorder : COLORS.borderStrong
+                  borderColor: castMode ? theme.accentBorder : theme.borderTint
                 }
               ]}
             >
@@ -282,7 +282,12 @@ export function RemoteControlBar({
             </FocusablePressable>
 
             {/* Now playing + interactive seek bar + source switcher button */}
-            <View style={[styles.nowPlayingBox, { backgroundColor: theme.surface }]}>
+            <View
+              style={[
+                styles.nowPlayingBox,
+                { backgroundColor: theme.surface, borderColor: theme.borderTint }
+              ]}
+            >
               <View style={styles.nowPlayingHeaderRow}>
                 <Text style={styles.nowPlayingLabel}>
                   {hasMedia
@@ -393,7 +398,7 @@ export function RemoteControlBar({
                           styles.sourceRow,
                           {
                             backgroundColor: active ? theme.active : theme.card,
-                            borderColor: active ? theme.accentBorder : COLORS.border
+                            borderColor: active ? theme.accentBorder : theme.borderTint
                           }
                         ]}
                       >

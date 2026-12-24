@@ -371,21 +371,21 @@ export function PluginsScreen({
         repo.iconUrl || repo.plugins.find(p => Boolean(p.iconUrl))?.iconUrl;
       return (
         <FocusablePressable
-          hasTVPreferredFocus={index === 0 && !showAddForm && !activeRepo}
+          hasTVPreferredFocus={isTvLayout && index === 0 && !showAddForm && !activeRepo}
           onPress={() => {
             setModalSearch("");
             setDexNotice("");
             setActiveRepoId(repo.id);
           }}
           focusedStyle={{
-            backgroundColor: theme.active
+            borderColor: theme.accent
           }}
           style={[
             styles.repoCard,
             isTvLayout && { padding: tv.pad(14, 20), gap: tv.pad(12, 16) },
             {
               backgroundColor: theme.surfaceElevated,
-              borderColor: COLORS.border
+              borderColor: theme.borderTint
             }
           ]}
         >
@@ -525,7 +525,7 @@ export function PluginsScreen({
         style={[
           styles.topCard,
           isTvLayout && { padding: tv.pad(16, 22) },
-          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <View style={styles.topRow}>
@@ -633,7 +633,12 @@ export function PluginsScreen({
         renderItem={renderRepoCard}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={
-          <View style={[styles.emptyBox, { backgroundColor: theme.surfaceElevated }]}>
+          <View
+            style={[
+              styles.emptyBox,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+            ]}
+          >
             <Text style={styles.emptyTitle}>Henüz repo eklenmedi</Text>
             <Text style={styles.emptyText}>
               Yukarıdaki "+ Repo Ekle" alanına bir CloudStream repo bağlantısı veya kısa kod yazarak başlayabilirsin.
@@ -661,7 +666,7 @@ export function PluginsScreen({
               styles.modalCard,
               {
                 backgroundColor: theme.surfaceElevated,
-                borderColor: COLORS.borderStrong
+                borderColor: theme.borderTint
               }
             ]}
           >
@@ -705,7 +710,7 @@ export function PluginsScreen({
                   </FocusablePressable>
 
                   <FocusablePressable
-                    hasTVPreferredFocus
+                    hasTVPreferredFocus={isTvLayout}
                     accessibilityLabel="Kapat"
                     onPress={() => {
                       setActiveRepoId(null);
@@ -717,7 +722,12 @@ export function PluginsScreen({
                   </FocusablePressable>
                 </View>
 
-                <View style={[styles.searchBox, { backgroundColor: theme.surface }]}>
+                <View
+                  style={[
+                    styles.searchBox,
+                    { backgroundColor: theme.surface, borderColor: theme.borderTint }
+                  ]}
+                >
                   <SearchIcon size={15} color={COLORS.muted} />
                   <TextInput
                     onChangeText={setModalSearch}

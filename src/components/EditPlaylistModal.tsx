@@ -54,7 +54,7 @@ export function EditPlaylistModal({
           <View
             style={[
               styles.card,
-              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
             <View style={styles.header}>
@@ -70,7 +70,7 @@ export function EditPlaylistModal({
               onChangeText={setName}
               placeholder="Liste adı"
               placeholderTextColor={COLORS.muted}
-              style={[styles.input, { backgroundColor: theme.surface }]}
+              style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.borderTint }]}
             />
 
             {playlist.sourceType === "url" && (
@@ -84,7 +84,7 @@ export function EditPlaylistModal({
                   onChangeText={setUrl}
                   placeholder="https://ornek.com/kanallar.m3u"
                   placeholderTextColor={COLORS.muted}
-                  style={[styles.input, { backgroundColor: theme.surface }]}
+                  style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.borderTint }]}
                 />
               </>
             )}

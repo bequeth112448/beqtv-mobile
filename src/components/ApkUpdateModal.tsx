@@ -232,7 +232,7 @@ export function ApkUpdateModal({
             styles.card,
             {
               backgroundColor: theme.surfaceElevated,
-              borderColor: theme.accentBorder
+              borderColor: theme.borderTint
             }
           ]}
         >
@@ -309,7 +309,7 @@ export function ApkUpdateModal({
             {phase === "permission" && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus
+                hasTVPreferredFocus={Platform.isTV}
                 onPress={() => void handleOpenPermissionSettings()}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
               >
@@ -320,7 +320,7 @@ export function ApkUpdateModal({
             {phase === "ready" && downloadedUri && !needsBrowserFallback && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus
+                hasTVPreferredFocus={Platform.isTV}
                 onPress={() => void launchInstaller(downloadedUri)}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
               >
@@ -331,7 +331,7 @@ export function ApkUpdateModal({
             {phase === "ready" && needsBrowserFallback && apkUrl && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus
+                hasTVPreferredFocus={Platform.isTV}
                 onPress={() => void openInBrowser()}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
               >
@@ -342,7 +342,7 @@ export function ApkUpdateModal({
             {phase === "error" && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus
+                hasTVPreferredFocus={Platform.isTV}
                 onPress={() => void startDownload()}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
               >

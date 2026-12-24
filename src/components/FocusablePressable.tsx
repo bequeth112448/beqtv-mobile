@@ -95,7 +95,8 @@ export function FocusablePressable({
                   styles.focusRing,
                   {
                     borderRadius: resolvedRadius,
-                    borderColor: theme.accent
+                    borderColor: theme.accent,
+                    backgroundColor: theme.focusWash
                   }
                 ]}
               />

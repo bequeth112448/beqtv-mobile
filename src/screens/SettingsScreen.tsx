@@ -118,7 +118,7 @@ export function SettingsScreen({
         style={[
           styles.card,
           cardTvStyle,
-          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Renk Teması</Text>
@@ -139,7 +139,7 @@ export function SettingsScreen({
                   pillTvStyle,
                   {
                     backgroundColor: active ? preset.active : theme.card,
-                    borderColor: active ? preset.accent : COLORS.border
+                    borderColor: active ? preset.accent : theme.borderTint
                   }
                 ]}
               >
@@ -172,7 +172,7 @@ export function SettingsScreen({
         style={[
           styles.card,
           cardTvStyle,
-          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Önbellek & Depolama</Text>
@@ -224,7 +224,7 @@ export function SettingsScreen({
         style={[
           styles.card,
           cardTvStyle,
-          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Yayın & Oynatıcı Ayarları</Text>
@@ -330,7 +330,7 @@ export function SettingsScreen({
         style={[
           styles.card,
           cardTvStyle,
-          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>M3U Kanal Listeleri ({playlists.length})</Text>
@@ -348,7 +348,7 @@ export function SettingsScreen({
                 style={[
                   styles.playlistRow,
                   isTvLayout && { padding: tv.pad(10, 14) },
-                  { backgroundColor: theme.card, borderColor: COLORS.border },
+                  { backgroundColor: theme.card, borderColor: theme.borderTint },
                   pl.enabled && { borderColor: theme.accentBorder }
                 ]}
               >
@@ -419,7 +419,7 @@ export function SettingsScreen({
           style={[
             styles.card,
             cardTvStyle,
-            { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
           ]}
         >
           <Text style={[styles.cardTitle, titleTvStyle]}>Uygulama Güncellemesi</Text>
