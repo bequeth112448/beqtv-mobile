@@ -7,6 +7,26 @@ import type {
   SearchResponseItem
 } from "./types";
 
+export type NativeCs3InstallResult = {
+  kind: "provider" | "repo-installer" | "utility";
+  name: string;
+  mainUrl?: string;
+  lang?: string;
+  hasMainApi: boolean;
+  providers?: Array<{
+    name: string;
+    mainUrl: string;
+    lang: string;
+    hasMainPage: boolean;
+    tvTypes: string[];
+  }>;
+  addedRepos?: Array<{
+    name: string;
+    url: string;
+    iconUrl?: string;
+  }>;
+};
+
 type NativeCloudStreamDexModule = {
   isAvailable(): boolean;
   installCs3(pluginId: string, cs3Url: string): Promise<string>;
@@ -45,12 +65,21 @@ export function isNativeCs3Supported(): boolean {
 export async function installNativeCs3(
   pluginId: string,
   cs3Url: string
-): Promise<void> {
+): Promise<NativeCs3InstallResult> {
   const mod = getNativeModule();
   if (!mod) {
     throw new Error("Native .cs3 DEX modülü bu ortamda aktif değil.");
   }
-  await mod.installCs3(pluginId, cs3Url);
+  const raw = await mod.installCs3(pluginId, cs3Url);
+  try {
+    return JSON.parse(raw) as NativeCs3InstallResult;
+  } catch {
+    return {
+      kind: "provider",
+      name: pluginId,
+      hasMainApi: true
+    };
+  }
 }
 
 export async function removeNativeCs3(pluginId: string): Promise<void> {

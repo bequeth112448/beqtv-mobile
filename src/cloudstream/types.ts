@@ -43,6 +43,7 @@ export type InstalledPlugin = CloudStreamPluginEntry & {
   enabled: boolean;
   repoName: string;
   inlineScript?: string;
+  hasMainApi?: boolean;
 };
 
 export type ContentType = "Movie" | "TvSeries" | "Live" | "Anime" | "Other";

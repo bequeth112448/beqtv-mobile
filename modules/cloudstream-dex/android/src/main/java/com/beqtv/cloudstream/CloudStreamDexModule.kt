@@ -1,14 +1,32 @@
 package com.beqtv.cloudstream
 
 import android.content.Context
+import android.content.res.AssetManager
+import android.content.res.Resources
 import com.google.gson.Gson
-import com.lagradost.cloudstream3.ExtractorLink
+import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.CommonActivity
+import com.lagradost.cloudstream3.DubStatus
+import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.LiveStreamLoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TorrentLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.USER_AGENT
+import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.plugins.RepositoryManager
+import com.lagradost.cloudstream3.ui.settings.extensions.RepositoryData
+import com.lagradost.cloudstream3.utils.Coroutines
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.Qualities
+import com.lagradost.cloudstream3.utils.extractorApis
 import dalvik.system.DexClassLoader
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -16,7 +34,14 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -27,20 +52,33 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 class CloudStreamDexModule : Module() {
+  private data class LoadedPluginBundle(
+    val apis: List<MainAPI>,
+    val addedRepos: List<RepositoryData>,
+    val manifestName: String
+  )
+
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val loadMutex = Mutex()
   private val gson = Gson()
-  private val loadedApis = ConcurrentHashMap<String, MainAPI>()
+  private val loadedBundles = ConcurrentHashMap<String, LoadedPluginBundle>()
   private val httpClient = OkHttpClient.Builder()
-    .connectTimeout(20, TimeUnit.SECONDS)
-    .readTimeout(30, TimeUnit.SECONDS)
+    .connectTimeout(25, TimeUnit.SECONDS)
+    .readTimeout(35, TimeUnit.SECONDS)
     .followRedirects(true)
+    .followSslRedirects(true)
     .build()
 
   private val reactContext: Context
     get() = appContext.reactContext ?: throw IllegalStateException("React context unavailable")
 
+  private fun basePluginId(pluginKey: String): String = pluginKey.substringBefore("::")
+
+  private fun providerSelector(pluginKey: String): String? =
+    if (pluginKey.contains("::")) pluginKey.substringAfter("::").takeIf { it.isNotBlank() } else null
+
   private fun pluginDir(pluginId: String): File {
-    val safeId = pluginId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+    val safeId = basePluginId(pluginId).replace(Regex("[^a-zA-Z0-9_-]"), "_")
     return File(reactContext.filesDir, "cs3_plugins/$safeId")
   }
 
@@ -54,27 +92,46 @@ class CloudStreamDexModule : Module() {
     AsyncFunction("installCs3") { pluginId: String, cs3Url: String, promise: Promise ->
       scope.launch {
         try {
-          val dir = pluginDir(pluginId)
+          val cleanId = basePluginId(pluginId)
+          val dir = pluginDir(cleanId)
+          unloadBundle(cleanId)
           if (dir.exists()) dir.deleteRecursively()
           dir.mkdirs()
 
           val request = Request.Builder()
             .url(cs3Url)
-            .header("User-Agent", "BeqTV-CloudStream/1.0")
+            .header("User-Agent", USER_AGENT)
             .build()
+
+          val cs3File = File(dir, "plugin.cs3")
+          var hasResources = false
 
           httpClient.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) {
               throw IllegalStateException("HTTP ${resp.code}")
             }
             val bytes = resp.body?.bytes() ?: throw IllegalStateException("Boş .cs3 dosyası")
+            FileOutputStream(cs3File).use { it.write(bytes) }
+
             ZipInputStream(bytes.inputStream()).use { zis ->
               var entry = zis.nextEntry
               while (entry != null) {
-                if (!entry.isDirectory && (entry.name == "classes.dex" || entry.name == "manifest.json")) {
-                  val outFile = File(dir, entry.name)
-                  FileOutputStream(outFile).use { fos ->
-                    zis.copyTo(fos)
+                val entryName = entry.name
+                if (!entry.isDirectory) {
+                  if (entryName == "resources.arsc") {
+                    hasResources = true
+                  }
+                  if (
+                    entryName == "manifest.json" ||
+                    (entryName.startsWith("classes") && entryName.endsWith(".dex") && !entryName.contains("/"))
+                  ) {
+                    val outFile = File(dir, entryName)
+                    FileOutputStream(outFile).use { fos ->
+                      zis.copyTo(fos)
+                    }
+                    if (entryName.endsWith(".dex")) {
+                      outFile.setReadOnly()
+                    }
                   }
                 }
                 zis.closeEntry()
@@ -83,215 +140,471 @@ class CloudStreamDexModule : Module() {
             }
           }
 
-          val dexFile = File(dir, "classes.dex")
-          if (!dexFile.exists()) {
+          if (hasResources) {
+            File(dir, ".has_resources").writeText("1")
+          }
+          // Android 14+ requires dynamically loaded DEX/APK archives to be read-only
+          cs3File.setReadOnly()
+
+          val dexFiles = dir.listFiles { f -> f.name.startsWith("classes") && f.name.endsWith(".dex") }
+          if (dexFiles.isNullOrEmpty()) {
             throw IllegalStateException(".cs3 arşivinde classes.dex bulunamadı")
           }
-          // Android 14+ (API 34+) requires dynamically loaded DEX files to be read-only
-          dexFile.setReadOnly()
 
-          loadedApis.remove(pluginId)
-          val api = loadMainApi(pluginId)
-          promise.resolve(
-            gson.toJson(
+          val bundle = ensureBundleLoaded(cleanId, awaitAsyncJobs = true)
+          val kind = when {
+            bundle.apis.isNotEmpty() -> "provider"
+            bundle.addedRepos.isNotEmpty() -> "repo-installer"
+            else -> "utility"
+          }
+
+          val primary = bundle.apis.firstOrNull()
+          val payload = mapOf(
+            "kind" to kind,
+            "name" to (primary?.name ?: bundle.manifestName.ifBlank { cleanId }),
+            "mainUrl" to (primary?.mainUrl ?: ""),
+            "lang" to (primary?.lang ?: "tr"),
+            "hasMainApi" to bundle.apis.isNotEmpty(),
+            "providers" to bundle.apis.map { api ->
               mapOf(
                 "name" to api.name,
                 "mainUrl" to api.mainUrl,
-                "lang" to api.lang
+                "lang" to api.lang,
+                "hasMainPage" to api.hasMainPage,
+                "tvTypes" to api.supportedTypes.map { it.name }
               )
-            )
+            },
+            "addedRepos" to bundle.addedRepos.map { repo ->
+              mapOf(
+                "name" to repo.name,
+                "url" to repo.url,
+                "iconUrl" to repo.iconUrl
+              )
+            }
           )
+          promise.resolve(gson.toJson(payload))
         } catch (err: Throwable) {
-          val detail = "${err.javaClass.simpleName}: ${err.message ?: "Eklenti kurulamadı"}"
+          val root = err.cause ?: err
+          val detail = "${root.javaClass.simpleName}: ${root.message ?: err.message ?: "Eklenti kurulamadı"}"
           promise.reject("CS3_INSTALL_ERROR", detail, err)
         }
       }
     }
 
-    AsyncFunction("getMainPage") { pluginId: String, promise: Promise ->
+    AsyncFunction("getMainPage") { pluginKey: String, promise: Promise ->
       scope.launch {
         try {
-          val api = loadMainApi(pluginId)
-          val pages = mutableListOf<Map<String, Any?>>()
-
-          val requests = if (api.mainPage.isNotEmpty()) {
-            api.mainPage.take(4).map { MainPageRequest(it.name, it.data, it.horizontalImages) }
+          val api = resolveMainApi(pluginKey)
+          val validPages = api.mainPage.filter { it.name.isNotBlank() || it.data.isNotBlank() }
+          val requests = if (validPages.isNotEmpty()) {
+            validPages.take(8).map { MainPageRequest(it.name, it.data, it.horizontalImages) }
           } else {
-            listOf(MainPageRequest("Ana Sayfa", api.mainUrl, false))
+            listOf(MainPageRequest(api.name.ifBlank { "Ana Sayfa" }, api.mainUrl, false))
           }
 
-          for (req in requests) {
-            val response = try {
-              api.getMainPage(1, req)
-            } catch (_: Throwable) {
-              null
+          val pages = mutableListOf<Map<String, Any?>>()
+          if (api.sequentialMainPage) {
+            for (req in requests) {
+              val response = try {
+                api.getMainPage(1, req)
+              } catch (_: Throwable) {
+                null
+              }
+              if (response != null) {
+                for (list in response.items) {
+                  if (list.list.isNotEmpty()) {
+                    pages.add(
+                      mapOf(
+                        "name" to list.name,
+                        "list" to list.list.map { serializeSearchItem(it) }
+                      )
+                    )
+                  }
+                }
+              }
+              if (api.sequentialMainPageDelay > 0) {
+                delay(api.sequentialMainPageDelay.coerceAtMost(1500L))
+              }
             }
-            if (response != null) {
-              for (list in response.items) {
-                pages.add(
-                  mapOf(
-                    "name" to list.name,
-                    "list" to list.list.map { serializeSearchItem(it) }
-                  )
-                )
+          } else {
+            val responses = coroutineScope {
+              requests.map { req ->
+                async {
+                  try {
+                    api.getMainPage(1, req)
+                  } catch (_: Throwable) {
+                    null
+                  }
+                }
+              }.awaitAll()
+            }
+            for (response in responses) {
+              if (response != null) {
+                for (list in response.items) {
+                  if (list.list.isNotEmpty()) {
+                    pages.add(
+                      mapOf(
+                        "name" to list.name,
+                        "list" to list.list.map { serializeSearchItem(it) }
+                      )
+                    )
+                  }
+                }
               }
             }
           }
+
           promise.resolve(gson.toJson(pages))
         } catch (err: Throwable) {
-          promise.reject("CS3_HOME_ERROR", err.message ?: "Ana sayfa alınamadı", err)
+          val root = err.cause ?: err
+          promise.reject("CS3_HOME_ERROR", root.message ?: "Ana sayfa alınamadı", err)
         }
       }
     }
 
-    AsyncFunction("search") { pluginId: String, query: String, promise: Promise ->
+    AsyncFunction("search") { pluginKey: String, query: String, promise: Promise ->
       scope.launch {
         try {
-          val api = loadMainApi(pluginId)
-          val results = api.search(query).orEmpty()
+          val api = resolveMainApi(pluginKey)
+          val results = try {
+            api.search(query, 1)?.items
+          } catch (_: NotImplementedError) {
+            api.search(query)
+          } catch (_: Throwable) {
+            api.search(query)
+          }.orEmpty()
           promise.resolve(gson.toJson(results.map { serializeSearchItem(it) }))
         } catch (err: Throwable) {
-          promise.reject("CS3_SEARCH_ERROR", err.message ?: "Arama başarısız", err)
+          val root = err.cause ?: err
+          promise.reject("CS3_SEARCH_ERROR", root.message ?: "Arama başarısız", err)
         }
       }
     }
 
-    AsyncFunction("load") { pluginId: String, url: String, promise: Promise ->
+    AsyncFunction("load") { pluginKey: String, url: String, promise: Promise ->
       scope.launch {
         try {
-          val api = loadMainApi(pluginId)
+          val api = resolveMainApi(pluginKey)
           val loaded = api.load(url) ?: throw IllegalStateException("İçerik yüklenemedi")
+
+          val normalizedType = mapContentType(loaded.type)
+          val ratingStr = loaded.score?.toStringNull(0.1, 10, 1)
 
           val result = mutableMapOf<String, Any?>(
             "name" to loaded.name,
             "url" to loaded.url,
-            "type" to loaded.type.name,
+            "type" to normalizedType,
             "posterUrl" to loaded.posterUrl,
             "backgroundPosterUrl" to loaded.backgroundPosterUrl,
             "plot" to loaded.plot,
             "year" to loaded.year,
-            "rating" to loaded.rating?.toString(),
+            "rating" to ratingStr,
             "tags" to loaded.tags
           )
 
           when (loaded) {
             is MovieLoadResponse -> {
-              result["dataUrl"] = loaded.dataUrl
+              result["dataUrl"] = loaded.dataUrl.ifBlank { loaded.url }
+            }
+            is LiveStreamLoadResponse -> {
+              result["type"] = "Live"
+              result["dataUrl"] = loaded.dataUrl.ifBlank { loaded.url }
+            }
+            is TorrentLoadResponse -> {
+              result["dataUrl"] = loaded.torrent ?: loaded.magnet ?: loaded.url
             }
             is TvSeriesLoadResponse -> {
-              result["episodes"] = loaded.episodes.map { ep ->
-                mapOf(
-                  "name" to (ep.name ?: "Bölüm ${ep.episode ?: ""}".trim()),
-                  "data" to ep.data,
-                  "season" to ep.season,
-                  "episode" to ep.episode,
-                  "posterUrl" to ep.posterUrl,
-                  "description" to ep.description
-                )
+              result["episodes"] = loaded.episodes.mapIndexed { idx, ep ->
+                serializeEpisode(ep, idx + 1, null)
+              }
+            }
+            is AnimeLoadResponse -> {
+              val nonEmptyEntries = loaded.episodes.entries.filter { it.value.isNotEmpty() }
+              val showPrefix = nonEmptyEntries.size > 1
+              val flatEpisodes = mutableListOf<Map<String, Any?>>()
+              for ((status, epList) in nonEmptyEntries) {
+                val prefix = if (!showPrefix) {
+                  null
+                } else {
+                  when (status) {
+                    DubStatus.Dubbed -> "Dublaj"
+                    DubStatus.Subbed -> "Altyazı"
+                    DubStatus.None -> null
+                  }
+                }
+                epList.forEachIndexed { idx, ep ->
+                  flatEpisodes.add(serializeEpisode(ep, idx + 1, prefix))
+                }
+              }
+              if (flatEpisodes.isNotEmpty()) {
+                result["episodes"] = flatEpisodes
+              } else {
+                result["dataUrl"] = loaded.url
               }
             }
           }
 
           promise.resolve(gson.toJson(result))
         } catch (err: Throwable) {
-          promise.reject("CS3_LOAD_ERROR", err.message ?: "Detaylar alınamadı", err)
+          val root = err.cause ?: err
+          promise.reject("CS3_LOAD_ERROR", root.message ?: "Detaylar alınamadı", err)
         }
       }
     }
 
-    AsyncFunction("loadLinks") { pluginId: String, data: String, promise: Promise ->
+    AsyncFunction("loadLinks") { pluginKey: String, data: String, promise: Promise ->
       scope.launch {
         try {
-          val api = loadMainApi(pluginId)
-          val links = mutableListOf<Map<String, Any?>>()
+          val api = resolveMainApi(pluginKey)
+          val seenUrls = ConcurrentHashMap.newKeySet<String>()
+          val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
+
           api.loadLinks(
             data = data,
             isCasting = false,
             subtitleCallback = {},
             callback = { link: ExtractorLink ->
-              links.add(
-                mapOf(
-                  "name" to link.name,
-                  "source" to link.source,
-                  "url" to link.url,
-                  "quality" to if (link.quality > 0) "${link.quality}p" else null,
-                  "isM3u8" to link.isM3u8,
-                  "headers" to link.headers
+              val cleanUrl = link.url.trim()
+              if (cleanUrl.isNotEmpty() && seenUrls.add(cleanUrl)) {
+                val qualityLabel = Qualities.getStringByInt(link.quality).ifBlank { null }
+                links.add(
+                  mapOf(
+                    "name" to link.name.ifBlank { link.source.ifBlank { "Kaynak" } },
+                    "source" to link.source.ifBlank { link.name.ifBlank { api.name } },
+                    "url" to cleanUrl,
+                    "quality" to qualityLabel,
+                    "isM3u8" to link.isM3u8,
+                    "headers" to link.getAllHeaders()
+                  )
                 )
-              )
+              }
             }
           )
-          promise.resolve(gson.toJson(links))
+          promise.resolve(gson.toJson(links.toList()))
         } catch (err: Throwable) {
-          promise.reject("CS3_LINKS_ERROR", err.message ?: "Yayın linkleri alınamadı", err)
+          val root = err.cause ?: err
+          promise.reject("CS3_LINKS_ERROR", root.message ?: "Yayın linkleri alınamadı", err)
         }
       }
     }
 
-    AsyncFunction("removeCs3") { pluginId: String, promise: Promise ->
+    AsyncFunction("removeCs3") { pluginKey: String, promise: Promise ->
       scope.launch {
-        loadedApis.remove(pluginId)
-        val dir = pluginDir(pluginId)
+        val cleanId = basePluginId(pluginKey)
+        unloadBundle(cleanId)
+        val dir = pluginDir(cleanId)
         if (dir.exists()) dir.deleteRecursively()
         promise.resolve(true)
       }
     }
   }
 
-  private fun loadMainApi(pluginId: String): MainAPI {
-    loadedApis[pluginId]?.let { return it }
-
-    val dir = pluginDir(pluginId)
-    val dexFile = File(dir, "classes.dex")
-    if (!dexFile.exists()) {
-      throw IllegalStateException("Eklenti dosyası bulunamadı. Lütfen yeniden yükleyin.")
+  private fun unloadBundle(cleanId: String) {
+    loadedBundles.remove(cleanId)
+    val dir = pluginDir(cleanId)
+    val cs3Path = File(dir, "plugin.cs3").absolutePath
+    APIHolder.allProviders.withLock {
+      val toRemove = filter { it.sourcePlugin == cs3Path }
+      removeAll(toRemove)
+      toRemove.forEach { APIHolder.removePluginMapping(it) }
     }
-    dexFile.setReadOnly()
-
-    val optDir = File(dir, "opt").apply { mkdirs() }
-    val loader = DexClassLoader(
-      dexFile.absolutePath,
-      optDir.absolutePath,
-      null,
-      CloudStreamDexModule::class.java.classLoader
-    )
-
-    val manifestFile = File(dir, "manifest.json")
-    val pluginClassName = if (manifestFile.exists()) {
-      JSONObject(manifestFile.readText()).optString("pluginClassName", "")
-    } else {
-      ""
+    extractorApis.withLock {
+      removeAll { it.sourcePlugin == cs3Path }
     }
+  }
 
-    if (pluginClassName.isBlank()) {
-      throw IllegalStateException("manifest.json içinde pluginClassName bulunamadı")
+  private suspend fun resolveMainApi(pluginKey: String): MainAPI {
+    val cleanId = basePluginId(pluginKey)
+    val selector = providerSelector(pluginKey)
+    val bundle = ensureBundleLoaded(cleanId, awaitAsyncJobs = false)
+    if (bundle.apis.isEmpty()) {
+      throw IllegalStateException("Bu eklenti doğrudan içerik sağlayıcısı (MainAPI) içermiyor.")
     }
-
-    val clazz = loader.loadClass(pluginClassName)
-    val instance = clazz.getDeclaredConstructor().newInstance()
-    if (instance is Plugin) {
-      instance.load(reactContext)
-      val api = instance.registeredApis.firstOrNull()
-        ?: throw IllegalStateException("Eklenti MainAPI kaydetmedi")
-      loadedApis[pluginId] = api
-      return api
+    if (selector != null) {
+      bundle.apis.firstOrNull { it.name.equals(selector, ignoreCase = true) }?.let { return it }
     }
+    return bundle.apis.first()
+  }
 
-    if (instance is MainAPI) {
-      loadedApis[pluginId] = instance
-      return instance
+  private suspend fun ensureBundleLoaded(
+    cleanId: String,
+    awaitAsyncJobs: Boolean
+  ): LoadedPluginBundle {
+    loadedBundles[cleanId]?.let { return it }
+
+    return loadMutex.withLock {
+      loadedBundles[cleanId]?.let { return@withLock it }
+
+      CloudStreamApp.context = reactContext
+      CommonActivity.setActivityInstance(appContext.currentActivity)
+
+      val dir = pluginDir(cleanId)
+      val cs3File = File(dir, "plugin.cs3")
+      val dexFiles = dir
+        .listFiles { f -> f.name.startsWith("classes") && f.name.endsWith(".dex") }
+        ?.sortedBy { f ->
+          f.name.removePrefix("classes").removeSuffix(".dex").toIntOrNull() ?: 1
+        }
+        .orEmpty()
+
+      if (dexFiles.isEmpty() && !cs3File.exists()) {
+        throw IllegalStateException("Eklenti dosyası bulunamadı. Lütfen eklentiyi yeniden yükleyin.")
+      }
+
+      dexFiles.forEach { it.setReadOnly() }
+      if (cs3File.exists()) cs3File.setReadOnly()
+
+      val dexPath = if (dexFiles.isNotEmpty()) {
+        dexFiles.joinToString(File.pathSeparator) { it.absolutePath }
+      } else {
+        cs3File.absolutePath
+      }
+
+      val optDir = File(dir, "opt").apply { mkdirs() }
+      val loader = DexClassLoader(
+        dexPath,
+        optDir.absolutePath,
+        null,
+        CloudStreamDexModule::class.java.classLoader
+      )
+
+      val manifestFile = File(dir, "manifest.json")
+      val manifestJson = if (manifestFile.exists()) JSONObject(manifestFile.readText()) else JSONObject()
+      val pluginClassName = manifestJson.optString("pluginClassName", "").trim()
+      val manifestName = manifestJson.optString("name", "").trim()
+      val requiresResources =
+        manifestJson.optBoolean("requiresResources", false) || File(dir, ".has_resources").exists()
+
+      if (pluginClassName.isBlank()) {
+        throw IllegalStateException("manifest.json içinde pluginClassName bulunamadı")
+      }
+
+      val sourceTag = cs3File.absolutePath
+      // Clean any previous providers from same path
+      APIHolder.allProviders.withLock {
+        val stale = filter { it.sourcePlugin == sourceTag }
+        removeAll(stale)
+        stale.forEach { APIHolder.removePluginMapping(it) }
+      }
+
+      BasePlugin.currentLoadingPluginPath = sourceTag
+      RepositoryManager.beginRepoCapture()
+      if (awaitAsyncJobs) {
+        Coroutines.beginJobTracking()
+      }
+
+      val addedRepos: List<RepositoryData>
+      try {
+        val clazz = loader.loadClass(pluginClassName)
+        val instance = clazz.getDeclaredConstructor().newInstance()
+
+        when (instance) {
+          is Plugin -> {
+            instance.filename = sourceTag
+            if (requiresResources && cs3File.exists()) {
+              instance.resources = buildPluginResources(cs3File)
+            }
+            instance.load(reactContext)
+          }
+          is BasePlugin -> {
+            instance.filename = sourceTag
+            instance.load()
+          }
+          is MainAPI -> {
+            instance.sourcePlugin = sourceTag
+            APIHolder.allProviders.add(instance)
+            APIHolder.addPluginMapping(instance)
+          }
+          else -> {
+            throw IllegalStateException("Desteklenmeyen eklenti sınıfı: $pluginClassName")
+          }
+        }
+
+        if (awaitAsyncJobs) {
+          withTimeoutOrNull(10_000L) {
+            Coroutines.awaitTrackedJobs()
+          }
+        }
+        addedRepos = RepositoryManager.drainCapturedRepos()
+      } finally {
+        BasePlugin.currentLoadingPluginPath = null
+      }
+
+      val registeredApis = APIHolder.allProviders.withLock {
+        filter { it.sourcePlugin == sourceTag }
+      }
+
+      val sortedApis = registeredApis.sortedWith(
+        compareByDescending<MainAPI> { it.hasMainPage }
+          .thenByDescending {
+            manifestName.isNotBlank() && it.name.contains(manifestName, ignoreCase = true)
+          }
+      )
+
+      val bundle = LoadedPluginBundle(
+        apis = sortedApis,
+        addedRepos = addedRepos,
+        manifestName = manifestName
+      )
+      loadedBundles[cleanId] = bundle
+      bundle
     }
+  }
 
-    throw IllegalStateException("Desteklenmeyen eklenti sınıfı: $pluginClassName")
+  private fun buildPluginResources(cs3File: File): Resources? {
+    return try {
+      val assetManager = AssetManager::class.java.getDeclaredConstructor().newInstance()
+      val addAssetPath = AssetManager::class.java.getMethod("addAssetPath", String::class.java)
+      addAssetPath.invoke(assetManager, cs3File.absolutePath)
+      @Suppress("DEPRECATION")
+      Resources(
+        assetManager,
+        reactContext.resources.displayMetrics,
+        reactContext.resources.configuration
+      )
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun mapContentType(type: TvType?): String {
+    return when (type) {
+      TvType.Movie, TvType.AnimeMovie, TvType.Documentary -> "Movie"
+      TvType.TvSeries, TvType.AsianDrama, TvType.Cartoon -> "TvSeries"
+      TvType.Anime, TvType.OVA -> "Anime"
+      TvType.Live -> "Live"
+      else -> "Other"
+    }
   }
 
   private fun serializeSearchItem(item: SearchResponse): Map<String, Any?> {
+    val year = when (item) {
+      is com.lagradost.cloudstream3.MovieSearchResponse -> item.year
+      is com.lagradost.cloudstream3.TvSeriesSearchResponse -> item.year
+      is com.lagradost.cloudstream3.AnimeSearchResponse -> item.year
+      else -> null
+    }
     return mapOf(
       "name" to item.name,
       "url" to item.url,
-      "type" to (item.type?.name ?: "Movie"),
+      "type" to mapContentType(item.type),
       "posterUrl" to item.posterUrl,
-      "quality" to item.quality?.name
+      "quality" to item.quality?.name,
+      "year" to year,
+      "rating" to item.score?.toStringNull(0.1, 10, 1)
+    )
+  }
+
+  private fun serializeEpisode(ep: Episode, fallbackIndex: Int, prefix: String?): Map<String, Any?> {
+    val baseName = ep.name?.takeIf { it.isNotBlank() } ?: "Bölüm ${ep.episode ?: fallbackIndex}"
+    val displayName = if (!prefix.isNullOrBlank()) "[$prefix] $baseName" else baseName
+    return mapOf(
+      "name" to displayName,
+      "data" to ep.data,
+      "season" to ep.season,
+      "episode" to ep.episode,
+      "posterUrl" to ep.posterUrl,
+      "description" to ep.description
     )
   }
 }

@@ -269,6 +269,10 @@ export function PluginsScreen({
         ) : (
           filteredPlugins.map(({ plugin, repoName }) => {
             const isInstalled = installedIds.has(plugin.id);
+            const installedEntry = isInstalled
+              ? installedPlugins.find(p => p.id === plugin.id)
+              : undefined;
+            const canRunInDiscover = installedEntry?.hasMainApi !== false;
             const isJs = plugin.runtimeType === "js-provider";
             const statusInfo = getPluginStatusInfo(plugin.status);
             const sizeText = formatFileSize(plugin.fileSize);
@@ -328,12 +332,14 @@ export function PluginsScreen({
                     {isJs || nativeCs3Available ? (
                       isInstalled ? (
                         <>
-                          <Pressable
-                            onPress={() => onOpenInDiscover(plugin.id)}
-                            style={styles.runBtn}
-                          >
-                            <Text style={styles.runBtnText}>Çalıştır</Text>
-                          </Pressable>
+                          {canRunInDiscover && (
+                            <Pressable
+                              onPress={() => onOpenInDiscover(plugin.id)}
+                              style={styles.runBtn}
+                            >
+                              <Text style={styles.runBtnText}>Çalıştır</Text>
+                            </Pressable>
+                          )}
                           <Pressable
                             onPress={() => onUninstallPlugin(plugin.id)}
                             style={styles.removeSmallBtn}

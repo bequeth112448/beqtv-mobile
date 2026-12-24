@@ -298,6 +298,7 @@ export default function App() {
           const firstRunnable = csState.installedPlugins.find(
             p =>
               p.enabled &&
+              p.hasMainApi !== false &&
               (p.runtimeType === "js-provider" ||
                 (isNativeCs3Supported() && p.runtimeType === "cs3-dex"))
           );
@@ -741,23 +742,61 @@ export default function App() {
     setPluginError("");
     setPluginNotice("");
     try {
+      let hasMainApi = true;
+      let addedRepoCount = 0;
+      let updatedRepos = repos;
+
       if (plugin.runtimeType === "cs3-dex") {
-        await installNativeCs3(plugin.id, plugin.url);
+        const installResult = await installNativeCs3(plugin.id, plugin.url);
+        hasMainApi = installResult.hasMainApi !== false;
+
+        if (installResult.addedRepos && installResult.addedRepos.length > 0) {
+          const existingUrls = new Set(updatedRepos.map(r => r.url));
+          const fetchedRepos = await Promise.all(
+            installResult.addedRepos
+              .filter(r => r.url && !existingUrls.has(r.url))
+              .map(async r => {
+                try {
+                  return await fetchCloudStreamRepo(r.url);
+                } catch {
+                  return null;
+                }
+              })
+          );
+          const validNewRepos = fetchedRepos.filter(
+            (r): r is CloudStreamRepo => r !== null
+          );
+          if (validNewRepos.length > 0) {
+            addedRepoCount = validNewRepos.length;
+            const newUrls = new Set(validNewRepos.map(r => r.url));
+            updatedRepos = [
+              ...validNewRepos,
+              ...updatedRepos.filter(r => !newUrls.has(r.url))
+            ];
+          }
+        }
       }
 
       const installed: InstalledPlugin = {
         ...plugin,
         installedAt: new Date().toISOString(),
         enabled: true,
-        repoName
+        repoName,
+        hasMainApi
       };
       const nextPlugins = [
         installed,
         ...installedPlugins.filter(p => p.id !== plugin.id)
       ];
-      await persistCloudStream(repos, nextPlugins);
-      setActivePluginId(installed.id);
-      setPluginNotice(`${plugin.name} yüklendi.`);
+      await persistCloudStream(updatedRepos, nextPlugins);
+      if (hasMainApi) {
+        setActivePluginId(installed.id);
+      }
+      setPluginNotice(
+        addedRepoCount > 0
+          ? `${plugin.name} yüklendi ve ${addedRepoCount} yeni repo otomatik eklendi.`
+          : `${plugin.name} yüklendi.`
+      );
     } catch (err) {
       setPluginError(err instanceof Error ? err.message : "Eklenti yüklenemedi.");
     } finally {
@@ -776,6 +815,7 @@ export default function App() {
       const fallback = nextPlugins.find(
         p =>
           p.enabled &&
+          p.hasMainApi !== false &&
           (p.runtimeType === "js-provider" ||
             (isNativeCs3Supported() && p.runtimeType === "cs3-dex"))
       );

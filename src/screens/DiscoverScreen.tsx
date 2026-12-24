@@ -44,7 +44,10 @@ export function DiscoverScreen({
   const theme = useTheme();
   const nativeCs3Available = isNativeCs3Supported();
   const runnablePlugins = installedPlugins.filter(
-    p => p.enabled && (p.runtimeType === "js-provider" || (nativeCs3Available && p.runtimeType === "cs3-dex"))
+    p =>
+      p.enabled &&
+      p.hasMainApi !== false &&
+      (p.runtimeType === "js-provider" || (nativeCs3Available && p.runtimeType === "cs3-dex"))
   );
   const activePlugin =
     runnablePlugins.find(p => p.id === activePluginId) || runnablePlugins[0] || null;
