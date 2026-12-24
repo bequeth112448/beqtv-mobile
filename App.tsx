@@ -123,6 +123,7 @@ import {
   THEME_PRESETS,
   ThemeContext
 } from "./src/theme";
+import { useTvScale } from "./src/tvScale";
 import {
   extractReleaseTagFromAtom,
   extractReleaseTagFromUrl,
@@ -279,6 +280,7 @@ export default function App() {
 
   const { width, height } = useWindowDimensions();
   const isTvLayout = Platform.isTV || (width >= 880 && width > height);
+  const tv = useTvScale(isTvLayout);
   const isLandscapeMobile = !Platform.isTV && width > height;
   const isFullscreen =
     Boolean(playbackSource) && !isPip && (manualFullscreen || isLandscapeMobile);
@@ -2872,6 +2874,7 @@ export default function App() {
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen
+              isTvLayout={isTvLayout}
               drawerOpen={activeScreen === "live" ? drawerOpen : false}
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
@@ -2951,11 +2954,11 @@ export default function App() {
             style={[
               styles.header,
               {
-                backgroundColor: activeTheme.surface,
+                backgroundColor: activeTheme.background,
                 borderBottomWidth: 1,
-                borderBottomColor: activeTheme.borderTint
+                borderBottomColor: COLORS.border
               },
-              isTvLayout && { paddingHorizontal: 36, height: 56 },
+              isTvLayout && { paddingHorizontal: tv.pad(14, 36), height: tv.dim(52, 68) },
               width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
             ]}
           >
@@ -2965,17 +2968,24 @@ export default function App() {
               onPress={goHome}
               style={[
                 styles.backHomeBtn,
+                isTvLayout && {
+                  height: tv.dim(34, 46),
+                  paddingHorizontal: tv.pad(10, 16),
+                  gap: 8
+                },
                 {
                   backgroundColor: activeTheme.surfaceElevated,
-                  borderColor: activeTheme.borderTint
+                  borderColor: COLORS.border
                 }
               ]}
             >
-              <HomeIcon size={15} color={activeTheme.accent} />
-              <Text style={styles.backHomeText}>Ana Sayfa</Text>
+              <HomeIcon size={isTvLayout ? tv.dim(15, 20) : 15} color={activeTheme.accent} />
+              <Text style={[styles.backHomeText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
+                Ana Sayfa
+              </Text>
             </FocusablePressable>
 
-            <Text style={styles.headerSectionTitle}>
+            <Text style={[styles.headerSectionTitle, isTvLayout && { fontSize: tv.font(15, 22) }]}>
               {SECTION_TITLES[activeScreen]}
             </Text>
 
@@ -2986,14 +2996,21 @@ export default function App() {
                 onPress={() => setShowPlaylistForm(true)}
                 style={[
                   styles.headerButton,
+                  isTvLayout && {
+                    height: tv.dim(34, 46),
+                    paddingHorizontal: tv.pad(12, 18),
+                    gap: 8
+                  },
                   {
                     backgroundColor: activeTheme.surfaceElevated,
-                    borderColor: activeTheme.borderTint
+                    borderColor: COLORS.border
                   }
                 ]}
               >
-                <PlusIcon size={14} color={activeTheme.accent} />
-                <Text style={styles.headerButtonText}>M3U</Text>
+                <PlusIcon size={isTvLayout ? tv.dim(14, 19) : 14} color={activeTheme.accent} />
+                <Text style={[styles.headerButtonText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
+                  M3U
+                </Text>
               </FocusablePressable>
             ) : (
               <View style={styles.headerSpacer} />
@@ -3010,6 +3027,7 @@ export default function App() {
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen={false}
+              isTvLayout={isTvLayout}
               drawerOpen={false}
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
@@ -3165,6 +3183,7 @@ export default function App() {
 
             {activeScreen === "plugins" && (
               <PluginsScreen
+                isTvLayout={isTvLayout}
                 repos={repos}
                 installedPlugins={installedPlugins}
                 preferredRepoId={preferredRepoId}

@@ -23,6 +23,7 @@ import {
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
+import { useTvScale } from "../tvScale";
 
 type LiveTvScreenProps = {
   isTvLayout: boolean;
@@ -62,6 +63,7 @@ export function LiveTvScreen({
   onOpenSourceModal
 }: LiveTvScreenProps) {
   const theme = useTheme();
+  const tv = useTvScale(isTvLayout);
   function renderChannel({ item }: { item: Channel }) {
     const selected = selectedChannelId === item.id;
 
@@ -74,8 +76,14 @@ export function LiveTvScreen({
         onPress={() => onSelectChannel(item)}
         style={[
           styles.channelRow,
-          isTvLayout && styles.channelRowTv,
-          { backgroundColor: theme.surfaceElevated },
+          isTvLayout && {
+            width: "100%",
+            minHeight: tv.dim(62, 102),
+            paddingHorizontal: tv.pad(11, 20),
+            paddingVertical: tv.pad(8, 13),
+            marginBottom: tv.pad(8, 12)
+          },
+          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border },
           selected && {
             borderColor: theme.activeBorder,
             backgroundColor: theme.active
@@ -86,19 +94,25 @@ export function LiveTvScreen({
           uri={item.logo}
           name={item.name}
           selected={selected}
-          size={isTvLayout ? 56 : 44}
+          size={isTvLayout ? tv.dim(44, 68) : 44}
         />
         <View style={styles.channelText}>
           <Text
             numberOfLines={1}
-            style={[styles.channelName, isTvLayout && { fontSize: 18 }]}
+            style={[
+              styles.channelName,
+              isTvLayout && { fontSize: tv.font(13, 21) }
+            ]}
           >
             {item.name}
           </Text>
           <View style={styles.channelMetaRow}>
             <Text
               numberOfLines={1}
-              style={[styles.channelCategory, isTvLayout && { fontSize: 14 }]}
+              style={[
+                styles.channelCategory,
+                isTvLayout && { fontSize: tv.font(11, 16) }
+              ]}
             >
               {item.category}
             </Text>
@@ -108,7 +122,7 @@ export function LiveTvScreen({
                 <Text
                   style={[
                     styles.playingTag,
-                    isTvLayout && { fontSize: 11 },
+                    isTvLayout && { fontSize: tv.font(9, 13) },
                     { color: theme.accent }
                   ]}
                 >
@@ -121,16 +135,20 @@ export function LiveTvScreen({
         <View
           style={[
             styles.channelPlay,
-            isTvLayout && { width: 40, height: 40, borderRadius: 12 },
+            isTvLayout && {
+              width: tv.dim(32, 48),
+              height: tv.dim(32, 48),
+              borderRadius: tv.dim(10, 14)
+            },
             { backgroundColor: theme.card },
             selected && { backgroundColor: theme.accent, borderColor: theme.accent }
           ]}
         >
           {selected ? (
-            <PauseIcon size={isTvLayout ? 15 : 12} color={COLORS.background} />
+            <PauseIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={theme.onAccent} />
           ) : (
             <View style={{ marginLeft: 1.5 }}>
-              <PlayIcon size={isTvLayout ? 15 : 12} color={COLORS.textSecondary} />
+              <PlayIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={COLORS.textSecondary} />
             </View>
           )}
         </View>
@@ -144,7 +162,9 @@ export function LiveTvScreen({
         {loadingSavedPlaylist ? (
           <View style={styles.restoreState}>
             <ActivityIndicator color={theme.accent} />
-            <Text style={styles.helperText}>Kanal listen kontrol ediliyor…</Text>
+            <Text style={[styles.helperText, isTvLayout && { fontSize: tv.font(12, 17) }]}>
+              Kanal listen kontrol ediliyor…
+            </Text>
           </View>
         ) : (
           <>
@@ -157,24 +177,44 @@ export function LiveTvScreen({
             <View
               style={[
                 styles.emptyIllustration,
-                { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                isTvLayout && { width: tv.dim(68, 92), height: tv.dim(68, 92) },
+                { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
               ]}
             >
-              <TvIcon size={30} color={theme.accent} />
+              <TvIcon size={isTvLayout ? tv.dim(30, 42) : 30} color={theme.accent} />
             </View>
-            <Text style={styles.emptyTitle}>Canlı TV listeni ekle</Text>
-            <Text style={styles.emptyDescription}>
+            <Text style={[styles.emptyTitle, isTvLayout && { fontSize: tv.font(18, 26) }]}>
+              Canlı TV listeni ekle
+            </Text>
+            <Text
+              style={[
+                styles.emptyDescription,
+                isTvLayout && { fontSize: tv.font(12, 17), maxWidth: 480, lineHeight: 24 }
+              ]}
+            >
               HTTPS M3U bağlantısı ekle ya da cihazından .m3u/.m3u8 dosyası seç.
             </Text>
             <FocusablePressable
               accessibilityRole="button"
               hasTVPreferredFocus
               onPress={onOpenSourceModal}
-              style={[styles.emptyAction, { backgroundColor: theme.accent }]}
+              style={[
+                styles.emptyAction,
+                isTvLayout && { maxWidth: 380, height: tv.dim(48, 58) },
+                { backgroundColor: theme.accent }
+              ]}
             >
-              <Text style={styles.emptyActionText}>M3U Kanal Listesi Ekle</Text>
+              <Text
+                style={[
+                  styles.emptyActionText,
+                  { color: theme.onAccent },
+                  isTvLayout && { fontSize: tv.font(13, 18) }
+                ]}
+              >
+                M3U Kanal Listesi Ekle
+              </Text>
               <View style={styles.emptyActionArrowWrap}>
-                <ChevronRightIcon size={18} color={COLORS.background} />
+                <ChevronRightIcon size={isTvLayout ? 22 : 18} color={theme.onAccent} />
               </View>
             </FocusablePressable>
           </>
@@ -185,25 +225,49 @@ export function LiveTvScreen({
 
   return (
     <View style={styles.screenRoot}>
-      <View style={[styles.browseHeader, isTvLayout && { paddingHorizontal: 36 }]}>
-        {!!notice && <Text style={styles.notice}>{notice}</Text>}
+      <View
+        style={[
+          styles.browseHeader,
+          isTvLayout && {
+            paddingHorizontal: tv.pad(16, 36),
+            paddingTop: tv.pad(12, 18)
+          }
+        ]}
+      >
+        {!!notice && <Text style={[styles.notice, isTvLayout && { fontSize: tv.font(11, 14) }]}>{notice}</Text>}
         {!!error && (
-          <Text accessibilityRole="alert" style={styles.error}>
+          <Text accessibilityRole="alert" style={[styles.error, isTvLayout && { fontSize: tv.font(11, 14) }]}>
             {error}
           </Text>
         )}
-        <View style={styles.listHeading}>
+        <View style={[styles.listHeading, isTvLayout && { marginBottom: tv.pad(12, 16) }]}>
           <View>
-            <Text style={styles.sectionTitle}>Kanallar</Text>
-            <Text style={styles.sectionSubtitle}>İzlemek için bir kanal seç</Text>
+            <Text style={[styles.sectionTitle, isTvLayout && { fontSize: tv.font(19, 26) }]}>
+              Kanallar
+            </Text>
+            <Text
+              style={[
+                styles.sectionSubtitle,
+                isTvLayout && { fontSize: tv.font(11, 16) }
+              ]}
+            >
+              İzlemek için bir kanal seç
+            </Text>
           </View>
           <View
             style={[
               styles.countBadge,
-              { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+              isTvLayout && { height: tv.dim(28, 36), paddingHorizontal: tv.pad(10, 14) },
+              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
             ]}
           >
-            <Text style={[styles.countBadgeText, { color: theme.accent }]}>
+            <Text
+              style={[
+                styles.countBadgeText,
+                isTvLayout && { fontSize: tv.font(12, 16) },
+                { color: theme.accent }
+              ]}
+            >
               {filteredChannels.length}
             </Text>
           </View>
@@ -224,7 +288,12 @@ export function LiveTvScreen({
                 onPress={() => onTogglePlaylist(pl.id)}
                 style={[
                   styles.playlistChip,
-                  { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
+                  isTvLayout && {
+                    paddingHorizontal: tv.pad(11, 16),
+                    paddingVertical: tv.pad(7, 10),
+                    gap: 9
+                  },
+                  { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border },
                   pl.enabled && {
                     backgroundColor: theme.active,
                     borderColor: theme.accentBorder
@@ -234,19 +303,21 @@ export function LiveTvScreen({
                 <View
                   style={[
                     styles.playlistCheck,
+                    isTvLayout && { width: 20, height: 20 },
                     pl.enabled && {
                       backgroundColor: theme.accent,
                       borderColor: theme.accent
                     }
                   ]}
                 >
-                  {pl.enabled && <CheckIcon size={10} color={theme.onAccent} />}
+                  {pl.enabled && <CheckIcon size={isTvLayout ? 13 : 10} color={theme.onAccent} />}
                 </View>
                 <Text
                   numberOfLines={1}
                   style={[
                     styles.playlistChipText,
-                    pl.enabled && { color: theme.accent, fontWeight: "800" }
+                    isTvLayout && { fontSize: tv.font(11, 16) },
+                    pl.enabled && { color: theme.accent, fontWeight: "700" }
                   ]}
                 >
                   {pl.name} ({pl.channels.length})
@@ -259,11 +330,12 @@ export function LiveTvScreen({
         <View
           style={[
             styles.searchBox,
-            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+            isTvLayout && { height: tv.dim(46, 56), paddingHorizontal: tv.pad(12, 16) },
+            { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
           ]}
         >
           <View style={styles.searchIconWrap}>
-            <SearchIcon size={16} color={COLORS.muted} />
+            <SearchIcon size={isTvLayout ? tv.dim(16, 22) : 16} color={COLORS.muted} />
           </View>
           <TextInput
             accessibilityLabel="Kanal ara"
@@ -271,7 +343,10 @@ export function LiveTvScreen({
             placeholder="Kanal veya yayın ara…"
             placeholderTextColor={COLORS.muted}
             returnKeyType="search"
-            style={styles.searchInput}
+            style={[
+              styles.searchInput,
+              isTvLayout && { fontSize: tv.font(13, 18) }
+            ]}
             value={search}
           />
           {!!search && (
@@ -280,7 +355,7 @@ export function LiveTvScreen({
               onPress={() => onChangeSearch("")}
               style={styles.clearSearchBtn}
             >
-              <CloseIcon size={15} color={COLORS.muted} />
+              <CloseIcon size={isTvLayout ? 20 : 15} color={COLORS.muted} />
             </FocusablePressable>
           )}
         </View>
@@ -290,7 +365,10 @@ export function LiveTvScreen({
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.horizontalRowScroll}
-            contentContainerStyle={styles.categoryList}
+            contentContainerStyle={[
+              styles.categoryList,
+              isTvLayout && { gap: tv.pad(8, 12), paddingVertical: tv.pad(12, 14) }
+            ]}
           >
             {categories.map(category => {
               const active = selectedCategory === category;
@@ -303,7 +381,11 @@ export function LiveTvScreen({
                   onPress={() => onSelectCategory(category)}
                   style={[
                     styles.categoryChip,
-                    { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
+                    isTvLayout && {
+                      minHeight: tv.dim(36, 46),
+                      paddingHorizontal: tv.pad(16, 22)
+                    },
+                    { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border },
                     active && {
                       borderColor: theme.accentBorder,
                       backgroundColor: theme.active
@@ -314,7 +396,8 @@ export function LiveTvScreen({
                     numberOfLines={1}
                     style={[
                       styles.categoryText,
-                      active && { color: theme.accent, fontWeight: "800" }
+                      isTvLayout && { fontSize: tv.font(11, 16) },
+                      active && { color: theme.accent, fontWeight: "700" }
                     ]}
                   >
                     {getCategoryIcon(category)} {category}
@@ -329,7 +412,7 @@ export function LiveTvScreen({
       <FlatList
         key={isTvLayout ? "tv-grid-2" : "mobile-list"}
         numColumns={isTvLayout ? 2 : 1}
-        columnWrapperStyle={isTvLayout ? styles.tvGridRow : undefined}
+        columnWrapperStyle={isTvLayout ? [styles.tvGridRow, { gap: tv.pad(10, 14) }] : undefined}
         data={filteredChannels}
         keyExtractor={item => item.id}
         renderItem={renderChannel}
@@ -339,13 +422,15 @@ export function LiveTvScreen({
         style={styles.channelListContainer}
         contentContainerStyle={[
           styles.channelList,
-          isTvLayout && { paddingHorizontal: 36 }
+          isTvLayout && { paddingHorizontal: tv.pad(16, 36), paddingTop: tv.pad(6, 12) }
         ]}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           <View style={styles.noResults}>
-            <Text style={styles.noResultsTitle}>Kanal bulunamadı</Text>
-            <Text style={styles.emptyText}>
+            <Text style={[styles.noResultsTitle, isTvLayout && { fontSize: tv.font(14, 20) }]}>
+              Kanal bulunamadı
+            </Text>
+            <Text style={[styles.emptyText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
               Arama kelimesini veya seçili kategoriyi değiştir.
             </Text>
           </View>

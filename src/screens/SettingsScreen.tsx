@@ -7,6 +7,7 @@ import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
 import type { AppSettings } from "../settingsStorage";
 import { COLORS, RADII, THEME_PRESETS, type ThemePresetKey, useTheme } from "../theme";
+import { useTvScale } from "../tvScale";
 
 type SettingsScreenProps = {
   isTvLayout: boolean;
@@ -58,6 +59,7 @@ export function SettingsScreen({
   onDownloadApkUpdate
 }: SettingsScreenProps) {
   const theme = useTheme();
+  const tv = useTvScale(isTvLayout);
   const [cacheNotice, setCacheNotice] = useState("");
   const [updateNotice, setUpdateNotice] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -87,20 +89,43 @@ export function SettingsScreen({
     setCacheNotice("CloudStream repo ve eklenti önbelleği temizlendi.");
   }
 
+  const cardTvStyle = isTvLayout
+    ? { padding: tv.pad(16, 24), borderRadius: tv.dim(16, 18) }
+    : undefined;
+  const titleTvStyle = isTvLayout ? { fontSize: tv.font(15, 22) } : undefined;
+  const descTvStyle = isTvLayout ? { fontSize: tv.font(12, 16), lineHeight: 22 } : undefined;
+  const labelTvStyle = isTvLayout ? { fontSize: tv.font(13, 18) } : undefined;
+  const subTvStyle = isTvLayout ? { fontSize: tv.font(11, 15) } : undefined;
+  const pillTvStyle = isTvLayout
+    ? { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(8, 12) }
+    : undefined;
+  const pillTextTvStyle = isTvLayout ? { fontSize: tv.font(12, 16) } : undefined;
+  const btnTvStyle = isTvLayout
+    ? { paddingHorizontal: tv.pad(14, 22), paddingVertical: tv.pad(10, 14) }
+    : undefined;
+  const btnTextTvStyle = isTvLayout ? { fontSize: tv.font(12, 16) } : undefined;
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[
+        styles.content,
+        isTvLayout && { maxWidth: 1280, padding: tv.pad(16, 32), gap: tv.pad(12, 16) }
+      ]}
+    >
       {/* Renk Temaları */}
       <View
         style={[
           styles.card,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          cardTvStyle,
+          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
         ]}
       >
-        <Text style={styles.cardTitle}>Renk Teması</Text>
-        <Text style={[styles.cardDesc, { color: theme.textMuted }]}>
-          Arka plan ışığı, kart tonları ve vurgu rengini toplu değiştir
+        <Text style={[styles.cardTitle, titleTvStyle]}>Renk Teması</Text>
+        <Text style={[styles.cardDesc, descTvStyle, { color: theme.textMuted }]}>
+          Vurgu ve odak rengini seç
         </Text>
-        <View style={styles.pillRow}>
+        <View style={[styles.pillRow, isTvLayout && { gap: tv.pad(8, 12) }]}>
           {(Object.keys(THEME_PRESETS) as ThemePresetKey[]).map(key => {
             const preset = THEME_PRESETS[key];
             const active = settings.themeColor === key;
@@ -111,39 +136,31 @@ export function SettingsScreen({
                 onPress={() => onUpdateSettings({ themeColor: key })}
                 style={[
                   styles.themePill,
+                  pillTvStyle,
                   {
-                    backgroundColor: preset.surfaceElevated,
-                    borderColor: active ? preset.accent : preset.borderTint
-                  },
-                  active && {
-                    backgroundColor: preset.active
+                    backgroundColor: active ? preset.active : theme.card,
+                    borderColor: active ? preset.accent : COLORS.border
                   }
                 ]}
               >
-                <View style={styles.themeSwatchGroup}>
-                  <View
-                    style={[
-                      styles.themeDot,
-                      { backgroundColor: preset.accent }
-                    ]}
-                  />
-                  <View
-                    style={[
-                      styles.themeDotSecondary,
-                      { backgroundColor: preset.activeBorder }
-                    ]}
-                  />
-                </View>
+                <View
+                  style={[
+                    styles.themeDot,
+                    isTvLayout && { width: 13, height: 13, borderRadius: 7 },
+                    { backgroundColor: preset.accent }
+                  ]}
+                />
                 <Text
                   style={[
                     styles.choicePillText,
+                    pillTextTvStyle,
                     { color: active ? preset.accent : COLORS.textSecondary },
-                    active && { fontWeight: "800" }
+                    active && { fontWeight: "700" }
                   ]}
                 >
                   {preset.label}
                 </Text>
-                {active && <CheckIcon size={13} color={preset.accent} />}
+                {active && <CheckIcon size={isTvLayout ? 16 : 13} color={preset.accent} />}
               </FocusablePressable>
             );
           })}
@@ -154,18 +171,19 @@ export function SettingsScreen({
       <View
         style={[
           styles.card,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          cardTvStyle,
+          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
         ]}
       >
-        <Text style={styles.cardTitle}>Önbellek & Depolama</Text>
-        <Text style={styles.cardDesc}>
-          Bellekteki logo önbelleği: {logoCount} öğe • Kayıtlı repo: {repoCount} • Eklenti: {pluginCount}
+        <Text style={[styles.cardTitle, titleTvStyle]}>Önbellek & Depolama</Text>
+        <Text style={[styles.cardDesc, descTvStyle]}>
+          Logo önbelleği: {logoCount} öğe • Repo: {repoCount} • Eklenti: {pluginCount}
         </Text>
 
         <View style={styles.settingRow}>
           <View style={styles.settingCopy}>
-            <Text style={styles.settingLabel}>Otomatik Logo Bulma</Text>
-            <Text style={styles.settingSub}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>Otomatik Logo Bulma</Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
               M3U içinde logosu olmayan kanallar için internetten logo arar
             </Text>
           </View>
@@ -180,36 +198,41 @@ export function SettingsScreen({
         <View style={styles.btnRow}>
           <FocusablePressable
             onPress={handleClearLogoCache}
-            style={[styles.secondaryBtn, { backgroundColor: theme.card, borderColor: theme.accentBorder }]}
+            style={[
+              styles.secondaryBtn,
+              btnTvStyle,
+              { backgroundColor: theme.card, borderColor: theme.accentBorder }
+            ]}
           >
-            <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+            <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
               Logo Önbelleğini Temizle
             </Text>
           </FocusablePressable>
 
           {(repoCount > 0 || pluginCount > 0) && (
-            <FocusablePressable onPress={handleClearPluginsCache} style={styles.dangerBtn}>
-              <Text style={styles.dangerBtnText}>Eklenti Önbelleğini Sıfırla</Text>
+            <FocusablePressable onPress={handleClearPluginsCache} style={[styles.dangerBtn, btnTvStyle]}>
+              <Text style={[styles.dangerBtnText, btnTextTvStyle]}>Eklenti Önbelleğini Sıfırla</Text>
             </FocusablePressable>
           )}
         </View>
 
-        {!!cacheNotice && <Text style={styles.noticeText}>{cacheNotice}</Text>}
+        {!!cacheNotice && <Text style={[styles.noticeText, subTvStyle]}>{cacheNotice}</Text>}
       </View>
 
       {/* Yayın & Oynatıcı Ayarları */}
       <View
         style={[
           styles.card,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          cardTvStyle,
+          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
         ]}
       >
-        <Text style={styles.cardTitle}>Yayın & Oynatıcı Ayarları</Text>
+        <Text style={[styles.cardTitle, titleTvStyle]}>Yayın & Oynatıcı Ayarları</Text>
 
         <View style={styles.settingRow}>
           <View style={styles.settingCopy}>
-            <Text style={styles.settingLabel}>Oynatıcı Yatay Modda Otomatik Başlatılsın</Text>
-            <Text style={styles.settingSub}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>Oynatıcı Yatay Modda Otomatik Başlatılsın</Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
               Oynatıcı nereden açılırsa açılsın (Canlı TV, Film, Dizi) otomatik yatay tam ekrana geçer
             </Text>
           </View>
@@ -223,8 +246,8 @@ export function SettingsScreen({
 
         <View style={styles.settingRow}>
           <View style={styles.settingCopy}>
-            <Text style={styles.settingLabel}>İlk Kanalı Otomatik Başlat</Text>
-            <Text style={styles.settingSub}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>İlk Kanalı Otomatik Başlat</Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
               Canlı TV'ye girildiğinde ilk kanalı otomatik oynatır
             </Text>
           </View>
@@ -237,8 +260,8 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.timeoutBlock}>
-          <Text style={styles.settingLabel}>Video Önbellek (Önden Yükleme) Süresi</Text>
-          <Text style={styles.settingSub}>
+          <Text style={[styles.settingLabel, labelTvStyle]}>Video Önbellek (Önden Yükleme) Süresi</Text>
+          <Text style={[styles.settingSub, subTvStyle]}>
             Yayının donmaması için ileriye dönük önbelleğe alınacak süre
           </Text>
           <View style={styles.pillRow}>
@@ -250,6 +273,7 @@ export function SettingsScreen({
                   onPress={() => onUpdateSettings({ bufferDurationSeconds: sec })}
                   style={[
                     styles.choicePill,
+                    pillTvStyle,
                     { backgroundColor: theme.card },
                     active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
                   ]}
@@ -257,7 +281,8 @@ export function SettingsScreen({
                   <Text
                     style={[
                       styles.choicePillText,
-                      active && { color: theme.accent, fontWeight: "800" }
+                      pillTextTvStyle,
+                      active && { color: theme.accent, fontWeight: "700" }
                     ]}
                   >
                     {sec} sn
@@ -269,7 +294,7 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.timeoutBlock}>
-          <Text style={styles.settingLabel}>Tam Ekran Kontrol Gizlenme Süresi</Text>
+          <Text style={[styles.settingLabel, labelTvStyle]}>Tam Ekran Kontrol Gizlenme Süresi</Text>
           <View style={styles.pillRow}>
             {([3, 4, 6] as const).map(sec => {
               const active = settings.hudTimeoutSeconds === sec;
@@ -279,6 +304,7 @@ export function SettingsScreen({
                   onPress={() => onUpdateSettings({ hudTimeoutSeconds: sec })}
                   style={[
                     styles.choicePill,
+                    pillTvStyle,
                     { backgroundColor: theme.card },
                     active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
                   ]}
@@ -286,7 +312,8 @@ export function SettingsScreen({
                   <Text
                     style={[
                       styles.choicePillText,
-                      active && { color: theme.accent, fontWeight: "800" }
+                      pillTextTvStyle,
+                      active && { color: theme.accent, fontWeight: "700" }
                     ]}
                   >
                     {sec} saniye
@@ -302,11 +329,12 @@ export function SettingsScreen({
       <View
         style={[
           styles.card,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          cardTvStyle,
+          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
         ]}
       >
-        <Text style={styles.cardTitle}>M3U Kanal Listeleri ({playlists.length})</Text>
-        <Text style={styles.cardDesc}>
+        <Text style={[styles.cardTitle, titleTvStyle]}>M3U Kanal Listeleri ({playlists.length})</Text>
+        <Text style={[styles.cardDesc, descTvStyle]}>
           {channelCount > 0
             ? `Aktif: ${sourceLabel || "İnternet M3U"} (${channelCount} kanal)`
             : "Henüz aktif M3U kanalı yok."}
@@ -319,7 +347,8 @@ export function SettingsScreen({
                 key={pl.id}
                 style={[
                   styles.playlistRow,
-                  { backgroundColor: theme.card, borderColor: theme.borderTint },
+                  isTvLayout && { padding: tv.pad(10, 14) },
+                  { backgroundColor: theme.card, borderColor: COLORS.border },
                   pl.enabled && { borderColor: theme.accentBorder }
                 ]}
               >
@@ -331,19 +360,20 @@ export function SettingsScreen({
                   <View
                     style={[
                       styles.checkbox,
+                      isTvLayout && { width: 26, height: 26 },
                       pl.enabled && {
                         backgroundColor: theme.accent,
                         borderColor: theme.accent
                       }
                     ]}
                   >
-                    {pl.enabled && <CheckIcon size={12} color={theme.onAccent} />}
+                    {pl.enabled && <CheckIcon size={isTvLayout ? 16 : 12} color={theme.onAccent} />}
                   </View>
                   <View style={styles.playlistInfo}>
-                    <Text numberOfLines={1} style={styles.playlistName}>
+                    <Text numberOfLines={1} style={[styles.playlistName, labelTvStyle]}>
                       {pl.name}
                     </Text>
-                    <Text style={styles.playlistMeta}>
+                    <Text style={[styles.playlistMeta, subTvStyle]}>
                       {pl.channels.length} kanal •{" "}
                       {pl.sourceType === "local" ? "Yerel Dosya" : "İnternet"}
                     </Text>
@@ -352,16 +382,16 @@ export function SettingsScreen({
 
                 <FocusablePressable
                   onPress={() => onEditPlaylist(pl)}
-                  style={[styles.editBtn, { borderColor: theme.accentBorder }]}
+                  style={[styles.editBtn, btnTvStyle, { borderColor: theme.accentBorder }]}
                 >
-                  <Text style={[styles.editBtnText, { color: theme.accent }]}>Düzenle</Text>
+                  <Text style={[styles.editBtnText, btnTextTvStyle, { color: theme.accent }]}>Düzenle</Text>
                 </FocusablePressable>
 
                 <FocusablePressable
                   onPress={() => onRemoveSinglePlaylist(pl.id)}
-                  style={styles.dangerBtn}
+                  style={[styles.dangerBtn, btnTvStyle]}
                 >
-                  <Text style={styles.dangerBtnText}>Sil</Text>
+                  <Text style={[styles.dangerBtnText, btnTextTvStyle]}>Sil</Text>
                 </FocusablePressable>
               </View>
             ))}
@@ -371,13 +401,13 @@ export function SettingsScreen({
         <View style={styles.btnRow}>
           <FocusablePressable
             onPress={onOpenSourceModal}
-            style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+            style={[styles.primaryBtn, btnTvStyle, { backgroundColor: theme.accent }]}
           >
-            <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>+ Yeni M3U Listesi Ekle</Text>
+            <Text style={[styles.primaryBtnText, btnTextTvStyle, { color: theme.onAccent }]}>+ Yeni M3U Listesi Ekle</Text>
           </FocusablePressable>
           {playlists.length > 0 && (
-            <FocusablePressable onPress={onRemovePlaylist} style={styles.dangerBtn}>
-              <Text style={styles.dangerBtnText}>Tümünü Kaldır</Text>
+            <FocusablePressable onPress={onRemovePlaylist} style={[styles.dangerBtn, btnTvStyle]}>
+              <Text style={[styles.dangerBtnText, btnTextTvStyle]}>Tümünü Kaldır</Text>
             </FocusablePressable>
           )}
         </View>
@@ -388,11 +418,12 @@ export function SettingsScreen({
         <View
           style={[
             styles.card,
-            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+            cardTvStyle,
+            { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
           ]}
         >
-          <Text style={styles.cardTitle}>Uygulama Güncellemesi</Text>
-          <Text style={styles.cardDesc}>
+          <Text style={[styles.cardTitle, titleTvStyle]}>Uygulama Güncellemesi</Text>
+          <Text style={[styles.cardDesc, descTvStyle]}>
             Yeni özellikler ve düzeltmeler için güncellemeleri kontrol et
           </Text>
           <View style={styles.btnRow}>
@@ -401,10 +432,11 @@ export function SettingsScreen({
               onPress={() => void handleManualUpdateCheck()}
               style={[
                 styles.secondaryBtn,
+                btnTvStyle,
                 { backgroundColor: theme.card, borderColor: theme.accentBorder }
               ]}
             >
-              <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+              <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
                 {checkingUpdate ? "Kontrol ediliyor…" : "Güncellemeleri Kontrol Et"}
               </Text>
             </FocusablePressable>
@@ -413,9 +445,9 @@ export function SettingsScreen({
               <FocusablePressable
                 disabled={isUpdating}
                 onPress={onApplyUpdate}
-                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                style={[styles.primaryBtn, btnTvStyle, { backgroundColor: theme.accent }]}
               >
-                <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                <Text style={[styles.primaryBtnText, btnTextTvStyle, { color: theme.onAccent }]}>
                   {isUpdating ? "Güncelleniyor…" : "Hemen Güncelle"}
                 </Text>
               </FocusablePressable>
@@ -424,9 +456,9 @@ export function SettingsScreen({
             {!!apkUpdateUrl && onDownloadApkUpdate && (
               <FocusablePressable
                 onPress={onDownloadApkUpdate}
-                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                style={[styles.primaryBtn, btnTvStyle, { backgroundColor: theme.accent }]}
               >
-                <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                <Text style={[styles.primaryBtnText, btnTextTvStyle, { color: theme.onAccent }]}>
                   Yeni APK İndir {apkUpdateVersion ? `(${apkUpdateVersion})` : ""}
                 </Text>
               </FocusablePressable>
