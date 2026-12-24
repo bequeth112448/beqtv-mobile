@@ -38,6 +38,7 @@ import { loadCloudStreamState, saveCloudStreamState } from "./src/cloudstream/st
 import type {
   CloudStreamPluginEntry,
   CloudStreamRepo,
+  EpisodeItem,
   InstalledPlugin
 } from "./src/cloudstream/types";
 import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
@@ -159,9 +160,13 @@ export default function App() {
   // Unified playback state
   const [playbackSource, setPlaybackSource] = useState<PlaybackSource | null>(null);
   const [availableSources, setAvailableSources] = useState<PlaybackSource[]>([]);
+  const [activeEpisodes, setActiveEpisodes] = useState<EpisodeItem[]>([]);
   const [failedSourceUrls, setFailedSourceUrls] = useState<string[]>([]);
   const [manualFullscreen, setManualFullscreen] = useState(false);
   const [isPip, setIsPip] = useState(false);
+  const activeEpisodesRef = React.useRef<EpisodeItem[]>([]);
+  activeEpisodesRef.current = activeEpisodes;
+  const episodeLoaderRef = React.useRef<((ep: EpisodeItem) => void) | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [playerError, setPlayerError] = useState("");
   const [playerStatusHint, setPlayerStatusHint] = useState("");
@@ -232,6 +237,10 @@ export default function App() {
       const entry: WatchHistoryItem = {
         id: src.id,
         title: src.title,
+        showTitle: src.showTitle,
+        season: src.season,
+        episode: src.episode,
+        episodeName: src.episodeName,
         subtitle: src.subtitle,
         url: src.url,
         isM3u8: src.isM3u8,
@@ -278,6 +287,26 @@ export default function App() {
         lastSavedAtRef.current = now;
         persistProgressForSource(src, event.currentTime, dur);
       }
+    }
+  });
+
+  useEventListener(player, "playToEnd", () => {
+    const currentSrc = playbackSourceRef.current;
+    const list = activeEpisodesRef.current;
+    if (
+      !currentSrc ||
+      currentSrc.isLive ||
+      !currentSrc.episodeData ||
+      list.length === 0 ||
+      !episodeLoaderRef.current
+    ) {
+      return;
+    }
+    const idx = list.findIndex(ep => ep.data === currentSrc.episodeData);
+    if (idx >= 0 && idx + 1 < list.length) {
+      const nextEp = list[idx + 1];
+      setPlayerStatusHint("Sonraki bölüm başlatılıyor…");
+      episodeLoaderRef.current(nextEp);
     }
   });
 
@@ -388,6 +417,7 @@ export default function App() {
     setIsPip(false);
     setPlaybackSource(null);
     setAvailableSources([]);
+    setActiveEpisodes([]);
     setFailedSourceUrls([]);
     setManualFullscreen(false);
     setPlayerStatusHint("");
@@ -413,13 +443,21 @@ export default function App() {
     }
   }
 
+  // Global auto-landscape lock whenever player is open (unless PiP)
   useEffect(() => {
-    if (activeScreen === "live") {
-      if (!Platform.isTV && settings.autoLandscapeLiveTv) {
+    if (!Platform.isTV) {
+      if (playbackSource && !isPip && settings.autoLandscapePlayer) {
         void ScreenOrientation.lockAsync(
           ScreenOrientation.OrientationLock.LANDSCAPE
         ).catch(() => {});
+      } else {
+        void ScreenOrientation.unlockAsync().catch(() => {});
       }
+    }
+  }, [playbackSource, isPip, settings.autoLandscapePlayer]);
+
+  useEffect(() => {
+    if (activeScreen === "live") {
       if (settings.autoPlayFirstChannel && channels.length > 0 && !playbackSource) {
         const first = channels[0];
         setPlaybackSource({
@@ -431,10 +469,8 @@ export default function App() {
         });
         setManualFullscreen(true);
       }
-    } else if (!Platform.isTV) {
-      void ScreenOrientation.unlockAsync().catch(() => {});
     }
-  }, [activeScreen, channels.length, settings.autoLandscapeLiveTv, settings.autoPlayFirstChannel]);
+  }, [activeScreen, channels.length, settings.autoPlayFirstChannel]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -1474,9 +1510,10 @@ export default function App() {
           }))
         : [resumedSource];
     setAvailableSources(sourcesList);
+    setActiveEpisodes([]);
     setActiveScreen("discover");
     setPlaybackSource(resumedSource);
-    if (Platform.isTV || isTvLayout) {
+    if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
       setManualFullscreen(true);
     }
   }
@@ -1512,6 +1549,7 @@ export default function App() {
               player={player}
               source={playbackSource}
               availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
+              episodes={activeScreen === "live" ? [] : activeEpisodes}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen
@@ -1530,6 +1568,12 @@ export default function App() {
               onSelectSource={nextSrc => {
                 triedSourceUrlsRef.current.clear();
                 setPlaybackSource({ ...nextSrc });
+              }}
+              onSelectEpisode={ep => {
+                if (episodeLoaderRef.current) {
+                  setPlayerStatusHint("Bölüm yükleniyor…");
+                  episodeLoaderRef.current(ep);
+                }
               }}
               onToggleFullscreen={() => setManualFullscreen(false)}
               onGoHome={goHome}
@@ -1606,6 +1650,7 @@ export default function App() {
               player={player}
               source={playbackSource}
               availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
+              episodes={activeScreen === "live" ? [] : activeEpisodes}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen={false}
@@ -1624,6 +1669,12 @@ export default function App() {
               onSelectSource={nextSrc => {
                 triedSourceUrlsRef.current.clear();
                 setPlaybackSource({ ...nextSrc });
+              }}
+              onSelectEpisode={ep => {
+                if (episodeLoaderRef.current) {
+                  setPlayerStatusHint("Bölüm yükleniyor…");
+                  episodeLoaderRef.current(ep);
+                }
               }}
               onToggleFullscreen={() => setManualFullscreen(true)}
               onGoHome={goHome}
@@ -1661,12 +1712,20 @@ export default function App() {
                 installedPlugins={installedPlugins}
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
+                onRegisterEpisodeLoader={fn => {
+                  episodeLoaderRef.current = fn;
+                }}
                 onStartResolvingStream={meta => {
                   triedSourceUrlsRef.current.clear();
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   setDrawerOpen(false);
                   setAvailableSources([]);
+                  if (meta.episodes) {
+                    setActiveEpisodes(meta.episodes);
+                  } else {
+                    setActiveEpisodes([]);
+                  }
                   setPlayerError("");
                   setPlayerStatusHint(meta.statusHint || "Kaynak aranıyor…");
                   setIsBuffering(true);
@@ -1676,9 +1735,14 @@ export default function App() {
                     subtitle: meta.subtitle,
                     url: "",
                     isLive: meta.isLive,
-                    posterUrl: meta.posterUrl
+                    posterUrl: meta.posterUrl,
+                    showTitle: meta.showTitle,
+                    season: meta.season,
+                    episode: meta.episode,
+                    episodeName: meta.episodeName,
+                    episodeData: meta.episodeData
                   });
-                  if (Platform.isTV || isTvLayout) {
+                  if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
                     setManualFullscreen(true);
                   }
                 }}
@@ -1686,6 +1750,7 @@ export default function App() {
                   if (!message) {
                     setPlaybackSource(null);
                     setAvailableSources([]);
+                    setActiveEpisodes([]);
                     setFailedSourceUrls([]);
                     setPlayerStatusHint("");
                     setPlayerError("");
@@ -1696,15 +1761,18 @@ export default function App() {
                   setPlayerStatusHint("");
                   setPlayerError(message);
                 }}
-                onPlayStream={(source, allSources) => {
+                onPlayStream={(source, allSources, episodesList) => {
                   triedSourceUrlsRef.current.clear();
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   lastSavedAtRef.current = 0;
                   setDrawerOpen(false);
                   setAvailableSources(allSources && allSources.length > 0 ? allSources : [source]);
+                  if (episodesList) {
+                    setActiveEpisodes(episodesList);
+                  }
                   setPlaybackSource(source);
-                  if (Platform.isTV || isTvLayout) {
+                  if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
                     setManualFullscreen(true);
                   }
                 }}

@@ -48,9 +48,20 @@ type DiscoverScreenProps = {
     isLive: boolean;
     posterUrl?: string;
     statusHint?: string;
+    showTitle?: string;
+    season?: number;
+    episode?: number;
+    episodeName?: string;
+    episodeData?: string;
+    episodes?: EpisodeItem[];
   }) => void;
   onResolveStreamFailed: (message: string) => void;
-  onPlayStream: (source: PlaybackSource, allSources?: PlaybackSource[]) => void;
+  onPlayStream: (
+    source: PlaybackSource,
+    allSources?: PlaybackSource[],
+    episodes?: EpisodeItem[]
+  ) => void;
+  onRegisterEpisodeLoader?: (loader: (episode: EpisodeItem) => void) => void;
   onGoToPlugins: () => void;
 };
 
@@ -231,6 +242,7 @@ export function DiscoverScreen({
   onStartResolvingStream,
   onResolveStreamFailed,
   onPlayStream,
+  onRegisterEpisodeLoader,
   onGoToPlugins
 }: DiscoverScreenProps) {
   const theme = useTheme();
@@ -609,14 +621,24 @@ export function DiscoverScreen({
     (
       loadedData: LoadResponse,
       extractedLinks: ExtractorLink[],
-      epName?: string,
+      ep?: EpisodeItem | string,
       pluginName?: string
     ) => {
       if (extractedLinks.length === 0) return;
-      const title = epName ? `${loadedData.name} • ${epName}` : loadedData.name;
+      const epObj = typeof ep === "object" ? ep : undefined;
+      const epName = typeof ep === "string" ? ep : epObj?.name;
+      const seasonNum = epObj?.season;
+      const episodeNum = epObj?.episode;
+      const badge =
+        typeof seasonNum === "number" || typeof episodeNum === "number"
+          ? `${typeof seasonNum === "number" ? `S${seasonNum} ` : ""}${typeof episodeNum === "number" ? `B${episodeNum}` : ""}`.trim()
+          : "";
+      const title = epName
+        ? `${loadedData.name} • ${badge ? `${badge} ` : ""}${epName}`
+        : loadedData.name;
       const isLive = loadedData.type === "Live";
       const mapped: PlaybackSource[] = extractedLinks.map((l, idx) => ({
-        id: `${loadedData.url}-${epName || "main"}-${idx}`,
+        id: `${loadedData.url}-${epObj?.data || epName || "main"}-${idx}`,
         title,
         subtitle: `${pluginName ? `${pluginName} • ` : ""}${l.source}${l.quality ? ` (${l.quality})` : ""}`,
         serverName: l.name || l.source || `Kaynak ${idx + 1}`,
@@ -625,12 +647,17 @@ export function DiscoverScreen({
         isLive,
         isM3u8: l.isM3u8,
         headers: l.headers,
-        posterUrl: loadedData.posterUrl
+        posterUrl: loadedData.posterUrl,
+        showTitle: epObj ? loadedData.name : undefined,
+        season: seasonNum,
+        episode: episodeNum,
+        episodeName: epName,
+        episodeData: epObj?.data
       }));
       const ranked = rankSourcesForPlayback(mapped);
       if (ranked.length === 0) return;
       setDetailVisible(false);
-      onPlayStream(ranked[0], ranked);
+      onPlayStream(ranked[0], ranked, loadedData.episodes);
     },
     [onPlayStream]
   );
@@ -823,7 +850,7 @@ export function DiscoverScreen({
         buildAndPlayRankedLinks(
           detailDataRef.current,
           cached,
-          episode.name,
+          episode,
           detailPluginNameRef.current
         );
       }
@@ -833,13 +860,25 @@ export function DiscoverScreen({
     // Open player immediately with "Kaynak aranıyor…" status!
     setDetailVisible(false);
     const activeData = detailDataRef.current;
+    const badge =
+      typeof episode.season === "number" || typeof episode.episode === "number"
+        ? `${typeof episode.season === "number" ? `S${episode.season} ` : ""}${typeof episode.episode === "number" ? `B${episode.episode}` : ""}`.trim()
+        : "";
     onStartResolvingStream({
       id: `${linksKey}`,
-      title: activeData ? `${activeData.name} • ${episode.name}` : episode.name,
+      title: activeData
+        ? `${activeData.name} • ${badge ? `${badge} ` : ""}${episode.name}`
+        : episode.name,
       subtitle: detailPluginNameRef.current,
       isLive: activeData?.type === "Live",
       posterUrl: activeData?.posterUrl,
-      statusHint: "Bölüm için kaynak aranıyor…"
+      statusHint: "Bölüm için kaynak aranıyor…",
+      showTitle: activeData?.name,
+      season: episode.season,
+      episode: episode.episode,
+      episodeName: episode.name,
+      episodeData: episode.data,
+      episodes: activeData?.episodes
     });
 
     setLinks([]);
@@ -857,7 +896,7 @@ export function DiscoverScreen({
         buildAndPlayRankedLinks(
           detailDataRef.current,
           extracted,
-          episode.name,
+          episode,
           detailPluginNameRef.current
         );
       }
@@ -873,6 +912,12 @@ export function DiscoverScreen({
       }
     }
   }, [buildAndPlayRankedLinks, cacheLinks, onResolveStreamFailed, onStartResolvingStream]);
+
+  useEffect(() => {
+    onRegisterEpisodeLoader?.((ep: EpisodeItem) => {
+      void handleSelectEpisode(ep);
+    });
+  }, [handleSelectEpisode, onRegisterEpisodeLoader]);
 
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;

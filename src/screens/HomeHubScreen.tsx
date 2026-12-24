@@ -12,6 +12,7 @@ import {
 import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from "react-native-svg";
 import { FocusablePressable } from "../components/FocusablePressable";
 import {
+  formatEpisodeBadge,
   formatRemainingTime,
   type WatchHistoryItem
 } from "../watchHistoryStorage";
@@ -395,8 +396,20 @@ export function HomeHubScreen({
 
                       <View style={styles.historyMeta}>
                         <Text numberOfLines={1} style={styles.historyTitle}>
-                          {item.title}
+                          {item.showTitle || item.title}
                         </Text>
+                        {!!formatEpisodeBadge(item) && (
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.historyEpisode, { color: theme.accent }]}
+                          >
+                            {formatEpisodeBadge(item)}
+                            {item.episodeName &&
+                            (typeof item.season === "number" || typeof item.episode === "number")
+                              ? ` • ${item.episodeName}`
+                              : ""}
+                          </Text>
+                        )}
                         <Text numberOfLines={1} style={styles.historySub}>
                           {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
                         </Text>
@@ -708,6 +721,10 @@ const styles = StyleSheet.create({
   historyTitle: {
     color: COLORS.text,
     fontSize: 12,
+    fontWeight: "800"
+  },
+  historyEpisode: {
+    fontSize: 10,
     fontWeight: "800"
   },
   historySub: {

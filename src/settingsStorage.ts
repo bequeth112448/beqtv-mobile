@@ -4,7 +4,7 @@ import type { ThemePresetKey } from "./theme";
 const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
 
 export type AppSettings = {
-  autoLandscapeLiveTv: boolean;
+  autoLandscapePlayer: boolean;
   autoPlayFirstChannel: boolean;
   autoResolveLogos: boolean;
   hudTimeoutSeconds: 3 | 4 | 6;
@@ -13,7 +13,7 @@ export type AppSettings = {
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
-  autoLandscapeLiveTv: true,
+  autoLandscapePlayer: true,
   autoPlayFirstChannel: true,
   autoResolveLogos: true,
   hudTimeoutSeconds: 4,
@@ -27,12 +27,16 @@ export async function loadAppSettings(): Promise<AppSettings> {
       return DEFAULT_APP_SETTINGS;
     }
     const raw = await SETTINGS_FILE.text();
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const parsed = JSON.parse(raw) as Partial<AppSettings> & {
+      autoLandscapeLiveTv?: boolean;
+    };
     return {
-      autoLandscapeLiveTv:
-        typeof parsed.autoLandscapeLiveTv === "boolean"
-          ? parsed.autoLandscapeLiveTv
-          : DEFAULT_APP_SETTINGS.autoLandscapeLiveTv,
+      autoLandscapePlayer:
+        typeof parsed.autoLandscapePlayer === "boolean"
+          ? parsed.autoLandscapePlayer
+          : typeof parsed.autoLandscapeLiveTv === "boolean"
+            ? parsed.autoLandscapeLiveTv
+            : DEFAULT_APP_SETTINGS.autoLandscapePlayer,
       autoPlayFirstChannel:
         typeof parsed.autoPlayFirstChannel === "boolean"
           ? parsed.autoPlayFirstChannel

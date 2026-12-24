@@ -168,16 +168,16 @@ export function SettingsScreen({
 
         <View style={styles.settingRow}>
           <View style={styles.settingCopy}>
-            <Text style={styles.settingLabel}>Canlı TV'de Yatay Tam Ekran Kilidi</Text>
+            <Text style={styles.settingLabel}>Oynatıcı Yatay Modda Otomatik Başlatılsın</Text>
             <Text style={styles.settingSub}>
-              Mobilde Canlı TV açıldığında ekranı yatay moda kilitler
+              Oynatıcı nereden açılırsa açılsın (Canlı TV, Film, Dizi) otomatik yatay tam ekrana geçer
             </Text>
           </View>
           <Switch
-            value={settings.autoLandscapeLiveTv}
-            onValueChange={value => onUpdateSettings({ autoLandscapeLiveTv: value })}
+            value={settings.autoLandscapePlayer}
+            onValueChange={value => onUpdateSettings({ autoLandscapePlayer: value })}
             trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.autoLandscapeLiveTv ? theme.accent : COLORS.muted}
+            thumbColor={settings.autoLandscapePlayer ? theme.accent : COLORS.muted}
           />
         </View>
 

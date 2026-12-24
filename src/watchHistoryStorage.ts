@@ -17,6 +17,10 @@ export type WatchHistorySource = {
 export type WatchHistoryItem = {
   id: string;
   title: string;
+  showTitle?: string;
+  season?: number;
+  episode?: number;
+  episodeName?: string;
   subtitle: string;
   url: string;
   isM3u8?: boolean;
@@ -29,6 +33,18 @@ export type WatchHistoryItem = {
   updatedAt: string;
   sources?: WatchHistorySource[];
 };
+
+export function formatEpisodeBadge(item: {
+  season?: number;
+  episode?: number;
+  episodeName?: string;
+}): string {
+  const parts: string[] = [];
+  if (typeof item.season === "number") parts.push(`S${item.season}`);
+  if (typeof item.episode === "number") parts.push(`B${item.episode}`);
+  if (parts.length > 0) return parts.join(" • ");
+  return item.episodeName || "";
+}
 
 export function formatRemainingTime(
   positionSeconds: number,
@@ -87,14 +103,22 @@ export function upsertWatchHistoryItem(
 
   const ratio = entry.positionSeconds / entry.durationSeconds;
   if (ratio >= 0.95) {
-    return current.filter(i => i.id !== entry.id && i.title !== entry.title);
+    return current.filter(
+      i =>
+        i.id !== entry.id &&
+        i.title !== entry.title &&
+        !(entry.showTitle && i.showTitle === entry.showTitle)
+    );
   }
   if (entry.positionSeconds < 5) {
     return current;
   }
 
   const filtered = current.filter(
-    i => i.id !== entry.id && i.url !== entry.url
+    i =>
+      i.id !== entry.id &&
+      i.url !== entry.url &&
+      !(entry.showTitle && i.showTitle === entry.showTitle)
   );
   return [entry, ...filtered].slice(0, MAX_HISTORY_ITEMS);
 }

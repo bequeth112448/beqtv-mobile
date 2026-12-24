@@ -17,6 +17,7 @@ import {
 import { VideoView, type VideoPlayer } from "expo-video";
 import Svg, { Circle, Line, Path, Polyline } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
+import type { EpisodeItem } from "../cloudstream/types";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
@@ -38,12 +39,18 @@ export type PlaybackSource = {
   headers?: Record<string, string>;
   posterUrl?: string;
   resumeAtSeconds?: number;
+  showTitle?: string;
+  season?: number;
+  episode?: number;
+  episodeName?: string;
+  episodeData?: string;
 };
 
 type VideoPlayerBarProps = {
   player: VideoPlayer;
   source: PlaybackSource | null;
   availableSources?: PlaybackSource[];
+  episodes?: EpisodeItem[];
   playlists: SavedPlaylist[];
   channels: Channel[];
   isFullscreen: boolean;
@@ -58,6 +65,7 @@ type VideoPlayerBarProps = {
   onSetDrawerOpen: (open: boolean) => void;
   onSelectChannel: (channel: Channel) => void;
   onSelectSource?: (source: PlaybackSource) => void;
+  onSelectEpisode?: (episode: EpisodeItem) => void;
   onToggleFullscreen: () => void;
   onGoHome: () => void;
   onRetry: () => void;
@@ -78,6 +86,7 @@ export function VideoPlayerBar({
   player,
   source,
   availableSources = [],
+  episodes = [],
   playlists,
   channels,
   isFullscreen,
@@ -92,6 +101,7 @@ export function VideoPlayerBar({
   onSetDrawerOpen,
   onSelectChannel,
   onSelectSource,
+  onSelectEpisode,
   onToggleFullscreen,
   onGoHome,
   onRetry,
@@ -107,7 +117,22 @@ export function VideoPlayerBar({
   const [drawerSearchQuery, setDrawerSearchQuery] = useState("");
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
   const [sourcePickerVisible, setSourcePickerVisible] = useState(false);
+  const [episodePickerVisible, setEpisodePickerVisible] = useState(false);
+  const [episodeSeasonFilter, setEpisodeSeasonFilter] = useState<number | "all">("all");
   const [steppingEdge, setSteppingEdge] = useState(false);
+
+  const episodeSeasons = useMemo(() => {
+    const s = new Set<number>();
+    for (const ep of episodes) {
+      if (typeof ep.season === "number") s.add(ep.season);
+    }
+    return Array.from(s).sort((a, b) => a - b);
+  }, [episodes]);
+
+  const filteredModalEpisodes = useMemo(() => {
+    if (episodeSeasonFilter === "all" || episodeSeasons.length <= 1) return episodes;
+    return episodes.filter(ep => ep.season === episodeSeasonFilter);
+  }, [episodeSeasonFilter, episodeSeasons.length, episodes]);
   const [isPaused, setIsPaused] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
   const [centerWidth, setCenterWidth] = useState(0);
@@ -628,6 +653,26 @@ export function VideoPlayerBar({
               </View>
 
               <View style={styles.fullscreenTopActions}>
+                {episodes.length > 0 && onSelectEpisode && (
+                  <FocusablePressable
+                    accessibilityLabel="Bölüm seç"
+                    onPress={() => {
+                      clearHideTimer();
+                      setEpisodeSeasonFilter(
+                        typeof source.season === "number" ? source.season : "all"
+                      );
+                      setEpisodePickerVisible(true);
+                    }}
+                    style={[
+                      styles.hudPillBtn,
+                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.85)" }
+                    ]}
+                  >
+                    <Text style={[styles.hudPillText, { color: theme.accent }]}>
+                      ≡ Bölümler ({episodes.length})
+                    </Text>
+                  </FocusablePressable>
+                )}
                 {availableSources.length > 1 && onSelectSource && (
                   <FocusablePressable
                     accessibilityLabel="Kaynak değiştir"
@@ -1140,6 +1185,113 @@ export function VideoPlayerBar({
             </View>
           </View>
         </Modal>
+
+        {/* Fullscreen Episode Picker Modal */}
+        <Modal
+          transparent
+          animationType="fade"
+          visible={episodePickerVisible}
+          onRequestClose={() => setEpisodePickerVisible(false)}
+        >
+          <View style={styles.pickerBackdrop}>
+            <View
+              style={[
+                styles.pickerCard,
+                {
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.accentBorder
+                }
+              ]}
+            >
+              <View style={styles.pickerHeader}>
+                <Text style={styles.pickerTitle}>
+                  Bölümler ({filteredModalEpisodes.length})
+                </Text>
+                <FocusablePressable
+                  onPress={() => setEpisodePickerVisible(false)}
+                  style={styles.drawerCloseBtn}
+                >
+                  <Text style={styles.drawerCloseText}>×</Text>
+                </FocusablePressable>
+              </View>
+              {episodeSeasons.length > 1 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6, paddingBottom: 6 }}
+                >
+                  {episodeSeasons.map(s => {
+                    const active = episodeSeasonFilter === s;
+                    return (
+                      <FocusablePressable
+                        key={`ep-season-${s}`}
+                        onPress={() => setEpisodeSeasonFilter(s)}
+                        style={[
+                          styles.hudPillBtn,
+                          {
+                            backgroundColor: active ? theme.active : theme.card,
+                            borderColor: active ? theme.accent : COLORS.border
+                          }
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.hudPillText,
+                            active && { color: theme.accent }
+                          ]}
+                        >
+                          Sezon {s}
+                        </Text>
+                      </FocusablePressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+              <ScrollView contentContainerStyle={styles.pickerList}>
+                {filteredModalEpisodes.map((ep, idx) => {
+                  const active = source.episodeData === ep.data;
+                  return (
+                    <FocusablePressable
+                      key={`${ep.data}-${idx}`}
+                      hasTVPreferredFocus={active}
+                      onPress={() => {
+                        setEpisodePickerVisible(false);
+                        onSelectEpisode?.(ep);
+                      }}
+                      style={[
+                        styles.pickerRow,
+                        { backgroundColor: theme.card },
+                        active && {
+                          backgroundColor: theme.active,
+                          borderColor: theme.accentBorder
+                        }
+                      ]}
+                    >
+                      <View style={styles.sourceOptionCopy}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.pickerRowText,
+                            active && { color: theme.accent, fontWeight: "800" }
+                          ]}
+                        >
+                          {typeof ep.season === "number" ? `S${ep.season} ` : ""}
+                          {typeof ep.episode === "number" ? `B${ep.episode} • ` : ""}
+                          {ep.name}
+                        </Text>
+                      </View>
+                      {active && (
+                        <Text style={[styles.pickerCheckMark, { color: theme.accent }]}>
+                          ▶
+                        </Text>
+                      )}
+                    </FocusablePressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -1220,6 +1372,26 @@ export function VideoPlayerBar({
         </View>
 
         <View style={styles.stripControls}>
+          {episodes.length > 0 && onSelectEpisode && (
+            <FocusablePressable
+              accessibilityLabel="Bölüm seç"
+              onPress={() => {
+                setEpisodeSeasonFilter(
+                  typeof source.season === "number" ? source.season : "all"
+                );
+                setEpisodePickerVisible(true);
+              }}
+              style={[
+                styles.stripBtn,
+                styles.stripSourceBtn,
+                { borderColor: theme.accentBorder }
+              ]}
+            >
+              <Text style={[styles.stripSourceText, { color: theme.accent }]}>
+                ≡ {episodes.length}
+              </Text>
+            </FocusablePressable>
+          )}
           {availableSources.length > 1 && onSelectSource && (
             <FocusablePressable
               accessibilityLabel="Kaynak değiştir"
@@ -1335,6 +1507,112 @@ export function VideoPlayerBar({
                         {item.isM3u8 ? "HLS" : item.contentType ? item.contentType.toUpperCase() : "Otomatik"}
                       </Text>
                     </View>
+                  </FocusablePressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+      {/* Inline Episode Picker Modal */}
+      <Modal
+        transparent
+        animationType="fade"
+        visible={episodePickerVisible}
+        onRequestClose={() => setEpisodePickerVisible(false)}
+      >
+        <View style={styles.pickerBackdrop}>
+          <View
+            style={[
+              styles.pickerCard,
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.accentBorder
+              }
+            ]}
+          >
+            <View style={styles.pickerHeader}>
+              <Text style={styles.pickerTitle}>
+                Bölümler ({filteredModalEpisodes.length})
+              </Text>
+              <FocusablePressable
+                onPress={() => setEpisodePickerVisible(false)}
+                style={styles.drawerCloseBtn}
+              >
+                <Text style={styles.drawerCloseText}>×</Text>
+              </FocusablePressable>
+            </View>
+            {episodeSeasons.length > 1 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingBottom: 6 }}
+              >
+                {episodeSeasons.map(s => {
+                  const active = episodeSeasonFilter === s;
+                  return (
+                    <FocusablePressable
+                      key={`inl-ep-season-${s}`}
+                      onPress={() => setEpisodeSeasonFilter(s)}
+                      style={[
+                        styles.hudPillBtn,
+                        {
+                          backgroundColor: active ? theme.active : theme.card,
+                          borderColor: active ? theme.accent : COLORS.border
+                        }
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.hudPillText,
+                          active && { color: theme.accent }
+                        ]}
+                      >
+                        Sezon {s}
+                      </Text>
+                    </FocusablePressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+            <ScrollView contentContainerStyle={styles.pickerList}>
+              {filteredModalEpisodes.map((ep, idx) => {
+                const active = source.episodeData === ep.data;
+                return (
+                  <FocusablePressable
+                    key={`inl-${ep.data}-${idx}`}
+                    hasTVPreferredFocus={active}
+                    onPress={() => {
+                      setEpisodePickerVisible(false);
+                      onSelectEpisode?.(ep);
+                    }}
+                    style={[
+                      styles.pickerRow,
+                      { backgroundColor: theme.card },
+                      active && {
+                        backgroundColor: theme.active,
+                        borderColor: theme.accentBorder
+                      }
+                    ]}
+                  >
+                    <View style={styles.sourceOptionCopy}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.pickerRowText,
+                          active && { color: theme.accent, fontWeight: "800" }
+                        ]}
+                      >
+                        {typeof ep.season === "number" ? `S${ep.season} ` : ""}
+                        {typeof ep.episode === "number" ? `B${ep.episode} • ` : ""}
+                        {ep.name}
+                      </Text>
+                    </View>
+                    {active && (
+                      <Text style={[styles.pickerCheckMark, { color: theme.accent }]}>
+                        ▶
+                      </Text>
+                    )}
                   </FocusablePressable>
                 );
               })}
