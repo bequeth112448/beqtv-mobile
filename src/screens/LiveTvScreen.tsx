@@ -224,7 +224,7 @@ export function LiveTvScreen({
                 onPress={() => onTogglePlaylist(pl.id)}
                 style={[
                   styles.playlistChip,
-                  { backgroundColor: theme.surfaceElevated },
+                  { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
                   pl.enabled && {
                     backgroundColor: theme.active,
                     borderColor: theme.accentBorder
@@ -240,7 +240,7 @@ export function LiveTvScreen({
                     }
                   ]}
                 >
-                  {pl.enabled && <CheckIcon size={10} color="#050506" />}
+                  {pl.enabled && <CheckIcon size={10} color={theme.onAccent} />}
                 </View>
                 <Text
                   numberOfLines={1}
@@ -256,7 +256,12 @@ export function LiveTvScreen({
           </ScrollView>
         )}
 
-        <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
+        <View
+          style={[
+            styles.searchBox,
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          ]}
+        >
           <View style={styles.searchIconWrap}>
             <SearchIcon size={16} color={COLORS.muted} />
           </View>
@@ -298,7 +303,7 @@ export function LiveTvScreen({
                   onPress={() => onSelectCategory(category)}
                   style={[
                     styles.categoryChip,
-                    { backgroundColor: theme.surfaceElevated },
+                    { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
                     active && {
                       borderColor: theme.accentBorder,
                       backgroundColor: theme.active

@@ -90,10 +90,15 @@ export function SettingsScreen({
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Renk Temaları */}
-      <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
         <Text style={styles.cardTitle}>Renk Teması</Text>
-        <Text style={styles.cardDesc}>
-          Uygulamanın vurgu ve odak rengini seç
+        <Text style={[styles.cardDesc, { color: theme.textMuted }]}>
+          Arka plan ışığı, kart tonları ve vurgu rengini toplu değiştir
         </Text>
         <View style={styles.pillRow}>
           {(Object.keys(THEME_PRESETS) as ThemePresetKey[]).map(key => {
@@ -106,22 +111,39 @@ export function SettingsScreen({
                 onPress={() => onUpdateSettings({ themeColor: key })}
                 style={[
                   styles.themePill,
-                  { backgroundColor: theme.card },
+                  {
+                    backgroundColor: preset.surfaceElevated,
+                    borderColor: active ? preset.accent : preset.borderTint
+                  },
                   active && {
-                    backgroundColor: preset.active,
-                    borderColor: preset.accent
+                    backgroundColor: preset.active
                   }
                 ]}
               >
-                <View style={[styles.themeDot, { backgroundColor: preset.accent }]} />
+                <View style={styles.themeSwatchGroup}>
+                  <View
+                    style={[
+                      styles.themeDot,
+                      { backgroundColor: preset.accent }
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.themeDotSecondary,
+                      { backgroundColor: preset.activeBorder }
+                    ]}
+                  />
+                </View>
                 <Text
                   style={[
                     styles.choicePillText,
-                    active && { color: preset.accent, fontWeight: "800" }
+                    { color: active ? preset.accent : COLORS.textSecondary },
+                    active && { fontWeight: "800" }
                   ]}
                 >
                   {preset.label}
                 </Text>
+                {active && <CheckIcon size={13} color={preset.accent} />}
               </FocusablePressable>
             );
           })}
@@ -129,7 +151,12 @@ export function SettingsScreen({
       </View>
 
       {/* Önbellek & Depolama */}
-      <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
         <Text style={styles.cardTitle}>Önbellek & Depolama</Text>
         <Text style={styles.cardDesc}>
           Bellekteki logo önbelleği: {logoCount} öğe • Kayıtlı repo: {repoCount} • Eklenti: {pluginCount}
@@ -171,7 +198,12 @@ export function SettingsScreen({
       </View>
 
       {/* Yayın & Oynatıcı Ayarları */}
-      <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
         <Text style={styles.cardTitle}>Yayın & Oynatıcı Ayarları</Text>
 
         <View style={styles.settingRow}>
@@ -267,7 +299,12 @@ export function SettingsScreen({
       </View>
 
       {/* M3U Kanal Listeleri */}
-      <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
         <Text style={styles.cardTitle}>M3U Kanal Listeleri ({playlists.length})</Text>
         <Text style={styles.cardDesc}>
           {channelCount > 0
@@ -282,7 +319,7 @@ export function SettingsScreen({
                 key={pl.id}
                 style={[
                   styles.playlistRow,
-                  { backgroundColor: theme.card },
+                  { backgroundColor: theme.card, borderColor: theme.borderTint },
                   pl.enabled && { borderColor: theme.accentBorder }
                 ]}
               >
@@ -300,7 +337,7 @@ export function SettingsScreen({
                       }
                     ]}
                   >
-                    {pl.enabled && <CheckIcon size={12} color="#050506" />}
+                    {pl.enabled && <CheckIcon size={12} color={theme.onAccent} />}
                   </View>
                   <View style={styles.playlistInfo}>
                     <Text numberOfLines={1} style={styles.playlistName}>
@@ -336,7 +373,7 @@ export function SettingsScreen({
             onPress={onOpenSourceModal}
             style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
           >
-            <Text style={styles.primaryBtnText}>+ Yeni M3U Listesi Ekle</Text>
+            <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>+ Yeni M3U Listesi Ekle</Text>
           </FocusablePressable>
           {playlists.length > 0 && (
             <FocusablePressable onPress={onRemovePlaylist} style={styles.dangerBtn}>
@@ -348,7 +385,12 @@ export function SettingsScreen({
 
       {/* Uygulama Güncellemesi */}
       {onCheckForUpdate && (
-        <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          ]}
+        >
           <Text style={styles.cardTitle}>Uygulama Güncellemesi</Text>
           <Text style={styles.cardDesc}>
             Yeni özellikler ve düzeltmeler için güncellemeleri kontrol et
@@ -373,7 +415,7 @@ export function SettingsScreen({
                 onPress={onApplyUpdate}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
               >
-                <Text style={styles.primaryBtnText}>
+                <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
                   {isUpdating ? "Güncelleniyor…" : "Hemen Güncelle"}
                 </Text>
               </FocusablePressable>
@@ -384,7 +426,7 @@ export function SettingsScreen({
                 onPress={onDownloadApkUpdate}
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
               >
-                <Text style={styles.primaryBtnText}>
+                <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
                   Yeni APK İndir {apkUpdateVersion ? `(${apkUpdateVersion})` : ""}
                 </Text>
               </FocusablePressable>
@@ -504,10 +546,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border
   },
+  themeSwatchGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginRight: 1
+  },
   themeDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    zIndex: 2
+  },
+  themeDotSecondary: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    marginLeft: -4,
+    opacity: 0.85
   },
   choicePill: {
     paddingHorizontal: 14,
