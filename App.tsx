@@ -977,8 +977,38 @@ export default function App() {
           }
           break;
         case "step_channel": {
-          const list = channelsRef.current;
           const cur = playbackSourceRef.current;
+          if (cur && !cur.isLive) {
+            const epList = activeEpisodesRef.current;
+            const epIdx = cur.episodeData
+              ? epList.findIndex(ep => ep.data === cur.episodeData)
+              : -1;
+            if (epIdx >= 0 && epList.length > 1) {
+              const targetEp = epList[epIdx + cmd.direction];
+              if (targetEp) {
+                void loadEpisodeDirectly(targetEp);
+                break;
+              }
+            }
+            // Movie or single episode: seek +/-60s instead of switching to Live TV
+            try {
+              const dur = durationRef.current;
+              const delta = cmd.direction * 60;
+              const nextTime = Math.max(
+                0,
+                dur > 0
+                  ? Math.min(dur, currentTimeRef.current + delta)
+                  : currentTimeRef.current + delta
+              );
+              player.currentTime = nextTime;
+              pushStatusNow({ currentTime: nextTime });
+            } catch {
+              // ignore
+            }
+            break;
+          }
+
+          const list = channelsRef.current;
           if (list.length > 0) {
             const idx = cur ? list.findIndex(c => c.id === cur.id) : -1;
             const nextIdx = idx === -1 ? 0 : (idx + cmd.direction + list.length) % list.length;
@@ -1122,6 +1152,31 @@ export default function App() {
     remotePollSeqRef.current += 1;
 
     setRemoteStatus(prev => {
+      if (cmd.action === "play_source" && cmd.source?.url) {
+        const list =
+          cmd.availableSources && cmd.availableSources.length > 0
+            ? cmd.availableSources
+            : [cmd.source];
+        return {
+          title: cmd.source.title,
+          subtitle: cmd.source.subtitle,
+          url: cmd.source.url,
+          isLive: Boolean(cmd.source.isLive),
+          isPaused: false,
+          currentTime: 0,
+          duration: 0,
+          quality: cmd.source.quality,
+          activeScreen: cmd.source.isLive ? "live" : "discover",
+          sources: list
+            .filter(s => Boolean(s.url))
+            .slice(0, 20)
+            .map((s, idx) => ({
+              url: s.url,
+              label: s.serverName || s.subtitle || `Kaynak ${idx + 1}`,
+              quality: s.quality
+            }))
+        };
+      }
       if (!prev) return prev;
       switch (cmd.action) {
         case "toggle_play":
@@ -1192,6 +1247,7 @@ export default function App() {
 
   useEffect(() => {
     if (activeScreen === "live") {
+      if (connectedPeer && castToRemote) return;
       if (settings.autoPlayFirstChannel && channels.length > 0 && !playbackSource) {
         const first = channels[0];
         setPlaybackSource({
@@ -1204,7 +1260,7 @@ export default function App() {
         setManualFullscreen(true);
       }
     }
-  }, [activeScreen, channels.length, settings.autoPlayFirstChannel]);
+  }, [activeScreen, castToRemote, channels.length, connectedPeer, settings.autoPlayFirstChannel]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -2708,6 +2764,9 @@ export default function App() {
                   episodeLoaderRef.current = fn;
                 }}
                 onStartResolvingStream={meta => {
+                  if (connectedPeerRef.current && castToRemoteRef.current) {
+                    return;
+                  }
                   triedSourceUrlsRef.current.clear();
                   setFailedSourceUrls([]);
                   setIsPip(false);
