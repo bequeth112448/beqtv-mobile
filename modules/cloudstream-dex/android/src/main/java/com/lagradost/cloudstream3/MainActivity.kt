@@ -42,6 +42,9 @@ var insecureApp: Requests = Requests(responseParser = jsonResponseParser).apply 
 class MainActivity {
   companion object {
     val reloadHomeEvent = Event<Boolean>()
+    val afterPluginsLoadedEvent = Event<Boolean>()
+    val bookmarksUpdatedEvent = Event<Boolean>()
+    val reloadLibraryEvent = Event<Boolean>()
   }
 }
 

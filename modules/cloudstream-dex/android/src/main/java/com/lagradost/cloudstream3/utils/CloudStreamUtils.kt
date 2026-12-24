@@ -260,6 +260,14 @@ object DataStore {
     return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   }
 
+  fun Context.getDefaultSharedPrefs(): SharedPreferences {
+    return try {
+      androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+    } catch (_: Throwable) {
+      getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+  }
+
   fun setKeyRaw(context: Context, path: String, value: Any?) {
     try {
       val editor = context.getSharedPrefs().edit()

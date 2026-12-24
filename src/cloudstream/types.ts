@@ -53,6 +53,7 @@ export type SearchResponseItem = {
   url: string;
   type: ContentType;
   posterUrl?: string;
+  posterHeaders?: Record<string, string>;
   quality?: string;
   year?: number;
   rating?: string;
@@ -77,6 +78,7 @@ export type LoadResponse = {
   url: string;
   type: ContentType;
   posterUrl?: string;
+  posterHeaders?: Record<string, string>;
   backgroundPosterUrl?: string;
   plot?: string;
   year?: number;

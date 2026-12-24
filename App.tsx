@@ -20,7 +20,11 @@ import {
   isNativeCs3Supported,
   removeNativeCs3
 } from "./src/cloudstream/nativeBridge";
-import { fetchCloudStreamRepo, normalizeRepoUrl } from "./src/cloudstream/repo";
+import {
+  fetchCloudStreamRepo,
+  fetchCloudStreamRepos,
+  normalizeRepoUrl
+} from "./src/cloudstream/repo";
 import { compileJsProvider } from "./src/cloudstream/runtime";
 import { loadCloudStreamState, saveCloudStreamState } from "./src/cloudstream/storage";
 import type {
@@ -670,10 +674,19 @@ export default function App() {
     setPluginError("");
     setPluginNotice("");
     try {
-      const repo = await fetchCloudStreamRepo(rawUrl);
-      const nextRepos = [repo, ...repos.filter(r => r.url !== repo.url)];
+      const addedList = await fetchCloudStreamRepos(rawUrl);
+      const addedUrls = new Set(addedList.map(r => r.url));
+      const nextRepos = [
+        ...addedList,
+        ...repos.filter(r => !addedUrls.has(r.url))
+      ];
       await persistCloudStream(nextRepos, installedPlugins);
-      setPluginNotice(`${repo.name} eklendi (${repo.plugins.length} eklenti).`);
+      const totalPlugins = addedList.reduce((acc, r) => acc + r.plugins.length, 0);
+      setPluginNotice(
+        addedList.length > 1
+          ? `${addedList.length} repo eklendi (toplam ${totalPlugins} eklenti).`
+          : `${addedList[0].name} eklendi (${addedList[0].plugins.length} eklenti).`
+      );
     } catch (err) {
       setPluginError(err instanceof Error ? err.message : "Repo eklenemedi.");
     } finally {
@@ -760,9 +773,12 @@ export default function App() {
       let hasMainApi = true;
       let addedRepoCount = 0;
       let updatedRepos = repos;
+      const baseId = plugin.id.split("::")[0];
+      const nowIso = new Date().toISOString();
+      let newEntries: InstalledPlugin[] = [];
 
       if (plugin.runtimeType === "cs3-dex") {
-        const installResult = await installNativeCs3(plugin.id, plugin.url);
+        const installResult = await installNativeCs3(baseId, plugin.url);
         hasMainApi = installResult.hasMainApi !== false;
 
         if (installResult.addedRepos && installResult.addedRepos.length > 0) {
@@ -790,27 +806,58 @@ export default function App() {
             ];
           }
         }
+
+        const allProviders = installResult.providers || [];
+        const mainPageProviders = allProviders.filter(p => p.hasMainPage);
+        const userProviders =
+          mainPageProviders.length > 1
+            ? mainPageProviders
+            : allProviders.slice(0, 1);
+
+        if (userProviders.length > 1) {
+          newEntries = userProviders.map((prov, idx) => ({
+            ...plugin,
+            id: idx === 0 ? baseId : `${baseId}::${prov.name}`,
+            name: prov.name || plugin.name,
+            language: prov.lang || plugin.language,
+            tvTypes: prov.tvTypes?.length ? prov.tvTypes : plugin.tvTypes,
+            installedAt: nowIso,
+            enabled: true,
+            repoName,
+            hasMainApi: true
+          }));
+        }
       }
 
-      const installed: InstalledPlugin = {
-        ...plugin,
-        installedAt: new Date().toISOString(),
-        enabled: true,
-        repoName,
-        hasMainApi
-      };
+      if (newEntries.length === 0) {
+        newEntries = [
+          {
+            ...plugin,
+            id: baseId,
+            installedAt: nowIso,
+            enabled: true,
+            repoName,
+            hasMainApi
+          }
+        ];
+      }
+
       const nextPlugins = [
-        installed,
-        ...installedPlugins.filter(p => p.id !== plugin.id)
+        ...newEntries,
+        ...installedPlugins.filter(
+          p => p.id !== baseId && !p.id.startsWith(`${baseId}::`)
+        )
       ];
       await persistCloudStream(updatedRepos, nextPlugins);
       if (hasMainApi) {
-        setActivePluginId(installed.id);
+        setActivePluginId(newEntries[0].id);
       }
       setPluginNotice(
         addedRepoCount > 0
-          ? `${plugin.name} yüklendi ve ${addedRepoCount} yeni repo otomatik eklendi.`
-          : `${plugin.name} yüklendi.`
+          ? `${plugin.name} çalıştırıldı ve ${addedRepoCount} yeni repo otomatik eklendi.`
+          : newEntries.length > 1
+            ? `${plugin.name} yüklendi (${newEntries.length} sağlayıcı hazır).`
+            : `${plugin.name} yüklendi.`
       );
     } catch (err) {
       setPluginError(err instanceof Error ? err.message : "Eklenti yüklenemedi.");
@@ -820,13 +867,22 @@ export default function App() {
   }
 
   function handleUninstallPlugin(pluginId: string) {
-    const target = installedPlugins.find(p => p.id === pluginId);
+    const baseId = pluginId.split("::")[0];
+    const target = installedPlugins.find(
+      p => p.id === pluginId || p.id === baseId
+    );
     if (target?.runtimeType === "cs3-dex") {
-      void removeNativeCs3(pluginId);
+      void removeNativeCs3(baseId);
     }
-    const nextPlugins = installedPlugins.filter(p => p.id !== pluginId);
+    const nextPlugins = installedPlugins.filter(
+      p => p.id !== baseId && !p.id.startsWith(`${baseId}::`)
+    );
     void persistCloudStream(repos, nextPlugins);
-    if (activePluginId === pluginId) {
+    if (
+      activePluginId === pluginId ||
+      activePluginId === baseId ||
+      activePluginId?.startsWith(`${baseId}::`)
+    ) {
       const fallback = nextPlugins.find(
         p =>
           p.enabled &&

@@ -16,28 +16,119 @@ function makeSlugId(value: string, suffix: string | number): string {
   return `${slug || "item"}-${suffix}`;
 }
 
+function stableUrlHash(rawUrl: string): string {
+  const clean = rawUrl.split("?")[0].split("#")[0].toLowerCase();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < clean.length; i++) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 export function normalizeRepoUrl(rawInput: string): string {
-  const trimmed = rawInput.trim();
+  let trimmed = rawInput.trim();
   if (!trimmed) {
     throw new Error("Repo veya eklenti bağlantısı boş olamaz.");
   }
 
-  const normalized = trimmed.startsWith("cloudstreamrepo://")
-    ? `https://${trimmed.slice("cloudstreamrepo://".length)}`
-    : trimmed;
+  // Unwrap cloudstreamrepo:// scheme
+  if (trimmed.toLowerCase().startsWith("cloudstreamrepo://")) {
+    const rest = trimmed.slice("cloudstreamrepo://".length);
+    trimmed = /^https?:\/\//i.test(rest) ? rest : `https://${rest}`;
+  }
 
   let parsed: URL;
   try {
-    parsed = new URL(normalized);
+    parsed = new URL(trimmed);
   } catch {
-    throw new Error("Geçerli bir HTTPS veya cloudstreamrepo:// bağlantısı gir.");
+    throw new Error("Geçerli bir HTTPS, cloudstreamrepo:// bağlantısı veya kısa kod gir.");
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("Yalnızca HTTPS, HTTP veya cloudstreamrepo:// bağlantıları desteklenir.");
   }
 
+  // Unwrap cs.repo / cf.cs.repo share links: https://cs.repo/?https://.../repo.json
+  const hostLower = parsed.hostname.toLowerCase();
+  if ((hostLower === "cs.repo" || hostLower.endsWith(".cs.repo")) && parsed.search.length > 1) {
+    const queryRaw = decodeURIComponent(parsed.search.slice(1)).replace(/^url=/i, "").trim();
+    if (queryRaw) {
+      const target = /^https?:\/\//i.test(queryRaw) ? queryRaw : `https://${queryRaw}`;
+      return normalizeRepoUrl(target);
+    }
+  }
+
+  // Convert github.com/<owner>/<repo>/blob/<branch>/<path> to raw.githubusercontent.com
+  if (hostLower === "github.com" || hostLower === "www.github.com") {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length >= 5 && (parts[2] === "blob" || parts[2] === "raw")) {
+      const [owner, repo, , branch, ...filePath] = parts;
+      return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${filePath.join("/")}`;
+    }
+  }
+
   return parsed.toString();
+}
+
+async function resolveInputToCandidateUrls(rawInput: string): Promise<string[]> {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error("Repo veya eklenti bağlantısı boş olamaz.");
+  }
+
+  // CloudStream shortcodes (e.g. "!turksinema", "!turkspor", "megarepo")
+  if (/^!?[a-zA-Z0-9_-]{2,40}$/.test(trimmed)) {
+    const isBang = trimmed.startsWith("!");
+    const code = isBang ? trimmed.slice(1) : trimmed;
+    const redirectEndpoints = isBang
+      ? [`https://py.md/${code}`, `https://cutt.ly/${code}`]
+      : [`https://cutt.ly/${code}`, `https://py.md/${code}`];
+
+    for (const endpoint of redirectEndpoints) {
+      try {
+        const res = await fetch(endpoint, { redirect: "follow" });
+        const finalUrl = res.url || "";
+        if (
+          finalUrl &&
+          !finalUrl.includes("py.md/404") &&
+          !finalUrl.includes("cutt.ly/404") &&
+          finalUrl !== endpoint &&
+          /\.json(?:$|[?#])/i.test(finalUrl)
+        ) {
+          return [normalizeRepoUrl(finalUrl)];
+        }
+      } catch {
+        // Try next shortcode resolver
+      }
+    }
+    throw new Error(`"${trimmed}" kısa kodu çözümlenemedi. Doğrudan repo.json bağlantısı gir.`);
+  }
+
+  const normalized = normalizeRepoUrl(trimmed);
+  const parsed = new URL(normalized);
+  const hostLower = parsed.hostname.toLowerCase();
+
+  // Handle GitHub repository root or /tree/<branch> URLs automatically
+  if (hostLower === "github.com" || hostLower === "www.github.com") {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length === 2) {
+      const [owner, repo] = parts;
+      const cleanRepo = repo.replace(/\.git$/i, "");
+      return [
+        `https://raw.githubusercontent.com/${owner}/${cleanRepo}/builds/repo.json`,
+        `https://raw.githubusercontent.com/${owner}/${cleanRepo}/main/repo.json`,
+        `https://raw.githubusercontent.com/${owner}/${cleanRepo}/master/repo.json`
+      ];
+    }
+    if (parts.length >= 4 && parts[2] === "tree") {
+      const [owner, repo, , branch, ...subPath] = parts;
+      const prefix = subPath.length > 0 ? `${subPath.join("/")}/` : "";
+      return [`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${prefix}repo.json`];
+    }
+  }
+
+  return [normalized];
 }
 
 export function resolvePluginUrl(baseUrl: string, targetUrl: string): string {
@@ -97,6 +188,8 @@ export function parsePluginList(rawData: unknown, repositoryUrl: string): CloudS
   }
 
   const entries: CloudStreamPluginEntry[] = [];
+  const seenIds = new Set<string>();
+
   for (let index = 0; index < rawData.length; index++) {
     const item = rawData[index];
     if (!item || typeof item !== "object") continue;
@@ -125,8 +218,14 @@ export function parsePluginList(rawData: unknown, repositoryUrl: string): CloudS
       ? record.tvTypes.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
       : [];
 
+    let id = makeSlugId(internalName, stableUrlHash(url));
+    if (seenIds.has(id)) {
+      id = `${id}-${index}`;
+    }
+    seenIds.add(id);
+
     entries.push({
-      id: makeSlugId(internalName, `${index}`),
+      id,
       name,
       internalName,
       description: typeof record.description === "string" ? record.description.trim() : undefined,
@@ -161,17 +260,34 @@ async function fetchJson(url: string): Promise<unknown> {
   }
   const text = await response.text();
   try {
-    return JSON.parse(text);
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
     throw new Error("Yanıt geçerli bir JSON değil.");
   }
 }
 
-export async function fetchCloudStreamRepo(rawUrl: string): Promise<CloudStreamRepo> {
-  const repoUrl = normalizeRepoUrl(rawUrl);
-  const rootJson = await fetchJson(repoUrl);
+function extractBulkRepoUrls(rawData: unknown, baseUrl: string): string[] {
+  if (!Array.isArray(rawData) || rawData.length === 0) return [];
+  const urls: string[] = [];
+  for (const item of rawData) {
+    if (typeof item === "string" && item.trim()) {
+      urls.push(resolvePluginUrl(baseUrl, item.trim()));
+    } else if (
+      item &&
+      typeof item === "object" &&
+      !Array.isArray(item) &&
+      typeof (item as Record<string, unknown>).url === "string" &&
+      typeof (item as Record<string, unknown>).name !== "string"
+    ) {
+      urls.push(resolvePluginUrl(baseUrl, String((item as Record<string, unknown>).url).trim()));
+    } else {
+      return [];
+    }
+  }
+  return urls;
+}
 
-  // Support direct plugins.json URLs as well as repo.json manifests
+async function fetchSingleResolvedRepo(repoUrl: string, rootJson: unknown): Promise<CloudStreamRepo> {
   if (Array.isArray(rootJson)) {
     const plugins = parsePluginList(rootJson, repoUrl);
     if (plugins.length === 0) {
@@ -179,7 +295,7 @@ export async function fetchCloudStreamRepo(rawUrl: string): Promise<CloudStreamR
     }
     const host = new URL(repoUrl).hostname;
     return {
-      id: makeSlugId(host, Date.now()),
+      id: makeSlugId(host, stableUrlHash(repoUrl)),
       url: repoUrl,
       name: host,
       description: "Doğrudan eklenti listesi",
@@ -208,7 +324,7 @@ export async function fetchCloudStreamRepo(rawUrl: string): Promise<CloudStreamR
   }
 
   return {
-    id: makeSlugId(manifest.name, Date.now()),
+    id: makeSlugId(manifest.name, stableUrlHash(repoUrl)),
     url: repoUrl,
     name: manifest.name,
     description: manifest.description,
@@ -217,6 +333,47 @@ export async function fetchCloudStreamRepo(rawUrl: string): Promise<CloudStreamR
     plugins,
     updatedAt: new Date().toISOString()
   };
+}
+
+export async function fetchCloudStreamRepos(rawInput: string): Promise<CloudStreamRepo[]> {
+  const candidates = await resolveInputToCandidateUrls(rawInput);
+  let lastErr: unknown = null;
+
+  for (const repoUrl of candidates) {
+    try {
+      const rootJson = await fetchJson(repoUrl);
+
+      // Support bulk repos-db.json lists (like MegaWio repos-db.json or cs-repos)
+      const bulkUrls = extractBulkRepoUrls(rootJson, repoUrl);
+      if (bulkUrls.length > 0) {
+        const settled = await Promise.allSettled(
+          bulkUrls.slice(0, 25).map(async subUrl => {
+            const normSub = normalizeRepoUrl(subUrl);
+            const subJson = await fetchJson(normSub);
+            return fetchSingleResolvedRepo(normSub, subJson);
+          })
+        );
+        const repos = settled
+          .filter((r): r is PromiseFulfilledResult<CloudStreamRepo> => r.status === "fulfilled")
+          .map(r => r.value);
+        if (repos.length === 0) {
+          throw new Error("Toplu repo listesindeki depolar yüklenemedi.");
+        }
+        return repos;
+      }
+
+      return [await fetchSingleResolvedRepo(repoUrl, rootJson)];
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new Error("Repo eklenemedi.");
+}
+
+export async function fetchCloudStreamRepo(rawUrl: string): Promise<CloudStreamRepo> {
+  const repos = await fetchCloudStreamRepos(rawUrl);
+  return repos[0];
 }
 
 export function getPluginStatusInfo(status: PluginStatus): {

@@ -202,9 +202,9 @@ export function DiscoverScreen({
         <View style={styles.emptyBadge}>
           <Text style={styles.emptyBadgeText}>CS</Text>
         </View>
-        <Text style={styles.emptyTitle}>Çalıştırılabilir JS eklentisi yok</Text>
+        <Text style={styles.emptyTitle}>Yüklü içerik eklentisi yok</Text>
         <Text style={styles.emptyDesc}>
-          CloudStream JS/JSON sağlayıcı eklentisi yükleyerek film, dizi ve yayınları doğrudan buradan keşfedebilirsin.
+          CloudStream repo ve eklentilerini (.cs3 veya JS/JSON) yükleyerek film, dizi ve canlı yayınları doğrudan buradan izleyebilirsin.
         </Text>
         <Pressable onPress={onGoToPlugins} style={[styles.ctaBtn, { backgroundColor: theme.accent }]}>
           <Text style={styles.ctaBtnText}>Eklentilere Git</Text>
@@ -360,7 +360,13 @@ export function DiscoverScreen({
               <ScrollView contentContainerStyle={styles.detailScroll}>
                 <View style={styles.detailHeader}>
                   {detailData.posterUrl ? (
-                    <Image source={{ uri: detailData.posterUrl }} style={styles.detailPoster} />
+                    <Image
+                      source={{
+                        uri: detailData.posterUrl,
+                        headers: detailData.posterHeaders
+                      }}
+                      style={styles.detailPoster}
+                    />
                   ) : (
                     <View style={[styles.detailPoster, styles.posterFallback]}>
                       <Text style={styles.posterFallbackText}>CS</Text>
@@ -478,7 +484,13 @@ function PosterCard({
     <Pressable onPress={onPress} style={({ pressed }) => [styles.posterCard, pressed && { opacity: 0.8 }]}>
       <View style={styles.posterImageWrap}>
         {item.posterUrl ? (
-          <Image source={{ uri: item.posterUrl }} style={styles.posterImage} />
+          <Image
+            source={{
+              uri: item.posterUrl,
+              headers: item.posterHeaders
+            }}
+            style={styles.posterImage}
+          />
         ) : (
           <View style={[styles.posterImage, styles.posterFallback]}>
             <Text style={styles.posterFallbackText}>{item.type}</Text>

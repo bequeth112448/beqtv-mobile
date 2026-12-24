@@ -21,6 +21,8 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.USER_AGENT
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.plugins.PluginData
+import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.plugins.RepositoryManager
 import com.lagradost.cloudstream3.ui.settings.extensions.RepositoryData
 import com.lagradost.cloudstream3.utils.Coroutines
@@ -28,6 +30,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.extractorApis
 import dalvik.system.DexClassLoader
+import dalvik.system.PathClassLoader
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -143,6 +146,7 @@ class CloudStreamDexModule : Module() {
           if (hasResources) {
             File(dir, ".has_resources").writeText("1")
           }
+          File(dir, ".source_url").writeText(cs3Url)
           // Android 14+ requires dynamically loaded DEX/APK archives to be read-only
           cs3File.setReadOnly()
 
@@ -292,6 +296,7 @@ class CloudStreamDexModule : Module() {
             "url" to loaded.url,
             "type" to normalizedType,
             "posterUrl" to loaded.posterUrl,
+            "posterHeaders" to loaded.posterHeaders,
             "backgroundPosterUrl" to loaded.backgroundPosterUrl,
             "plot" to loaded.plot,
             "year" to loaded.year,
@@ -398,6 +403,7 @@ class CloudStreamDexModule : Module() {
     loadedBundles.remove(cleanId)
     val dir = pluginDir(cleanId)
     val cs3Path = File(dir, "plugin.cs3").absolutePath
+    PluginManager.unloadPlugin(cs3Path)
     APIHolder.allProviders.withLock {
       val toRemove = filter { it.sourcePlugin == cs3Path }
       removeAll(toRemove)
@@ -449,24 +455,22 @@ class CloudStreamDexModule : Module() {
       dexFiles.forEach { it.setReadOnly() }
       if (cs3File.exists()) cs3File.setReadOnly()
 
-      val dexPath = if (dexFiles.isNotEmpty()) {
-        dexFiles.joinToString(File.pathSeparator) { it.absolutePath }
+      val parentClassLoader = CloudStreamDexModule::class.java.classLoader
+      val loader: ClassLoader = if (cs3File.exists()) {
+        // Match official CloudStream's PathClassLoader on read-only .cs3 archive
+        // so both multi-dex classes*.dex AND embedded archive resources resolve cleanly
+        PathClassLoader(cs3File.absolutePath, parentClassLoader)
       } else {
-        cs3File.absolutePath
+        val dexPath = dexFiles.joinToString(File.pathSeparator) { it.absolutePath }
+        val optDir = File(dir, "opt").apply { mkdirs() }
+        DexClassLoader(dexPath, optDir.absolutePath, null, parentClassLoader)
       }
-
-      val optDir = File(dir, "opt").apply { mkdirs() }
-      val loader = DexClassLoader(
-        dexPath,
-        optDir.absolutePath,
-        null,
-        CloudStreamDexModule::class.java.classLoader
-      )
 
       val manifestFile = File(dir, "manifest.json")
       val manifestJson = if (manifestFile.exists()) JSONObject(manifestFile.readText()) else JSONObject()
       val pluginClassName = manifestJson.optString("pluginClassName", "").trim()
       val manifestName = manifestJson.optString("name", "").trim()
+      val manifestVersion = manifestJson.optInt("version", 1)
       val requiresResources =
         manifestJson.optBoolean("requiresResources", false) || File(dir, ".has_resources").exists()
 
@@ -475,12 +479,23 @@ class CloudStreamDexModule : Module() {
       }
 
       val sourceTag = cs3File.absolutePath
-      // Clean any previous providers from same path
+      val sourceUrl = File(dir, ".source_url").takeIf { it.exists() }?.readText()?.trim()
+
       APIHolder.allProviders.withLock {
         val stale = filter { it.sourcePlugin == sourceTag }
         removeAll(stale)
         stale.forEach { APIHolder.removePluginMapping(it) }
       }
+
+      PluginManager.registerOnlinePluginData(
+        PluginData(
+          internalName = manifestName.ifBlank { cleanId },
+          url = sourceUrl,
+          isOnline = true,
+          filePath = sourceTag,
+          version = manifestVersion
+        )
+      )
 
       BasePlugin.currentLoadingPluginPath = sourceTag
       RepositoryManager.beginRepoCapture()
@@ -490,12 +505,28 @@ class CloudStreamDexModule : Module() {
 
       val addedRepos: List<RepositoryData>
       try {
-        val clazz = loader.loadClass(pluginClassName)
+        val clazz = try {
+          loader.loadClass(pluginClassName)
+        } catch (_: ClassNotFoundException) {
+          if (dexFiles.isNotEmpty()) {
+            val optDir = File(dir, "opt").apply { mkdirs() }
+            val fallbackDex = DexClassLoader(
+              dexFiles.joinToString(File.pathSeparator) { it.absolutePath },
+              optDir.absolutePath,
+              null,
+              parentClassLoader
+            )
+            fallbackDex.loadClass(pluginClassName)
+          } else {
+            throw ClassNotFoundException(pluginClassName)
+          }
+        }
         val instance = clazz.getDeclaredConstructor().newInstance()
 
         when (instance) {
           is Plugin -> {
             instance.filename = sourceTag
+            PluginManager.plugins[sourceTag] = instance
             if (requiresResources && cs3File.exists()) {
               instance.resources = buildPluginResources(cs3File)
             }
@@ -503,6 +534,7 @@ class CloudStreamDexModule : Module() {
           }
           is BasePlugin -> {
             instance.filename = sourceTag
+            PluginManager.plugins[sourceTag] = instance
             instance.load()
           }
           is MainAPI -> {
@@ -516,7 +548,7 @@ class CloudStreamDexModule : Module() {
         }
 
         if (awaitAsyncJobs) {
-          withTimeoutOrNull(10_000L) {
+          withTimeoutOrNull(12_000L) {
             Coroutines.awaitTrackedJobs()
           }
         }
@@ -584,6 +616,7 @@ class CloudStreamDexModule : Module() {
       "url" to item.url,
       "type" to mapContentType(item.type),
       "posterUrl" to item.posterUrl,
+      "posterHeaders" to item.posterHeaders,
       "quality" to item.quality?.name,
       "year" to year,
       "rating" to item.score?.toStringNull(0.1, 10, 1)

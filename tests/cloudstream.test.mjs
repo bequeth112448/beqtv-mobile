@@ -11,10 +11,18 @@ import {
   createCloudStreamBridge
 } from "../src/cloudstream/runtime.ts";
 
-test("normalizes cloudstreamrepo:// URLs to https://", () => {
+test("normalizes cloudstreamrepo://, cs.repo share links, and GitHub blob URLs", () => {
   assert.equal(
     normalizeRepoUrl("cloudstreamrepo://raw.githubusercontent.com/user/repo/main/repo.json"),
     "https://raw.githubusercontent.com/user/repo/main/repo.json"
+  );
+  assert.equal(
+    normalizeRepoUrl("https://cs.repo/?https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json"),
+    "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json"
+  );
+  assert.equal(
+    normalizeRepoUrl("https://github.com/Wiojelt/WioSinema/blob/main/repo.json"),
+    "https://raw.githubusercontent.com/Wiojelt/WioSinema/main/repo.json"
   );
 });
 

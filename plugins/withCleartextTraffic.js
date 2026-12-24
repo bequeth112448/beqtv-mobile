@@ -1,15 +1,59 @@
-const { withAndroidManifest } = require("expo/config-plugins");
+const {
+  withAndroidManifest,
+  withAppBuildGradle,
+  withGradleProperties
+} = require("expo/config-plugins");
 
 /**
- * Enables cleartext (HTTP) traffic on Android release builds so HTTP IPTV
- * and .ts streams work in standalone APKs as well as in Expo Go.
+ * Configures Android release builds for BeqTV:
+ * 1. Enables cleartext (HTTP) traffic for IPTV / .ts streams.
+ * 2. Disables R8 code shrinking/minification in release builds (matching official
+ *    CloudStream's isMinifyEnabled = false) so dynamically loaded .cs3 Kotlin DEX
+ *    plugins can resolve all kotlin.*, kotlinx.*, okhttp3.*, jackson.*, and
+ *    com.lagradost.* classes/methods at runtime without NoClassDefFoundError.
  */
 module.exports = function withCleartextTraffic(config) {
-  return withAndroidManifest(config, modConfig => {
+  config = withAndroidManifest(config, modConfig => {
     const application = modConfig.modResults.manifest.application?.[0];
     if (application && application.$) {
       application.$["android:usesCleartextTraffic"] = "true";
     }
     return modConfig;
   });
+
+  config = withGradleProperties(config, modConfig => {
+    const props = modConfig.modResults;
+    const overrides = {
+      "android.enableMinifyInReleaseBuilds": "false",
+      "android.enableProguardInReleaseBuilds": "false",
+      "android.enableShrinkResourcesInReleaseBuilds": "false"
+    };
+    for (const [key, value] of Object.entries(overrides)) {
+      const existing = props.find(p => p.type === "property" && p.key === key);
+      if (existing) {
+        existing.value = value;
+      } else {
+        props.push({ type: "property", key, value });
+      }
+    }
+    return modConfig;
+  });
+
+  config = withAppBuildGradle(config, modConfig => {
+    if (modConfig.modResults.language === "groovy") {
+      let contents = modConfig.modResults.contents;
+      contents = contents.replace(
+        /minifyEnabled\s+(enableMinifyInReleaseBuilds|enableProguardInReleaseBuilds|true)/g,
+        "minifyEnabled false"
+      );
+      contents = contents.replace(
+        /shrinkResources\s+([^\n]+)/g,
+        "shrinkResources false"
+      );
+      modConfig.modResults.contents = contents;
+    }
+    return modConfig;
+  });
+
+  return config;
 };

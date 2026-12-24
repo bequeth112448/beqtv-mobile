@@ -57,10 +57,14 @@ export function PluginsScreen({
   const [filter, setFilter] = useState<PluginFilter>("all");
   const [selectedPluginNotice, setSelectedPluginNotice] = useState("");
 
-  const installedIds = useMemo(
-    () => new Set(installedPlugins.map(p => p.id)),
-    [installedPlugins]
-  );
+  const installedIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of installedPlugins) {
+      set.add(p.id);
+      set.add(p.id.split("::")[0]);
+    }
+    return set;
+  }, [installedPlugins]);
 
   const allRepoPlugins = useMemo(() => {
     const items: Array<{ plugin: CloudStreamPluginEntry; repoName: string }> = [];
@@ -117,14 +121,14 @@ export function PluginsScreen({
       <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
         <Text style={styles.cardTitle}>CloudStream Repo & Eklenti Ekle</Text>
         <Text style={styles.cardSubtitle}>
-          cloudstreamrepo://, repo.json, plugins.json veya doğrudan .js / .json sağlayıcı bağlantısı gir
+          repo.json, GitHub repo adresi, cloudstreamrepo://, cs.repo bağlantısı, kısa kod (!turksinema) veya .js sağlayıcı gir
         </Text>
         <TextInput
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
           onChangeText={setInputUrl}
-          placeholder="https://.../repo.json veya cloudstreamrepo://..."
+          placeholder="https://.../repo.json, github.com/... veya !kısakod"
           placeholderTextColor={COLORS.muted}
           style={[styles.input, { backgroundColor: theme.surface }]}
           value={inputUrl}
@@ -216,7 +220,10 @@ export function PluginsScreen({
           {(
             [
               { key: "all", label: "Tümü" },
-              { key: "js", label: "Çalıştırılabilir (JS)" },
+              {
+                key: "js",
+                label: nativeCs3Available ? "Çalıştırılabilir" : "Çalıştırılabilir (JS)"
+              },
               { key: "installed", label: `Yüklü (${installedPlugins.length})` }
             ] as const
           ).map(tab => {
@@ -269,8 +276,11 @@ export function PluginsScreen({
         ) : (
           filteredPlugins.map(({ plugin, repoName }) => {
             const isInstalled = installedIds.has(plugin.id);
+            const baseId = plugin.id.split("::")[0];
             const installedEntry = isInstalled
-              ? installedPlugins.find(p => p.id === plugin.id)
+              ? installedPlugins.find(
+                  p => p.id === plugin.id || p.id === baseId || p.id.startsWith(`${baseId}::`)
+                )
               : undefined;
             const canRunInDiscover = installedEntry?.hasMainApi !== false;
             const isJs = plugin.runtimeType === "js-provider";
@@ -332,13 +342,17 @@ export function PluginsScreen({
                     {isJs || nativeCs3Available ? (
                       isInstalled ? (
                         <>
-                          {canRunInDiscover && (
+                          {canRunInDiscover ? (
                             <Pressable
-                              onPress={() => onOpenInDiscover(plugin.id)}
+                              onPress={() => onOpenInDiscover(installedEntry?.id || plugin.id)}
                               style={styles.runBtn}
                             >
                               <Text style={styles.runBtnText}>Çalıştır</Text>
                             </Pressable>
+                          ) : (
+                            <View style={styles.installedInfoPill}>
+                              <Text style={styles.installedInfoText}>Kuruldu ✓</Text>
+                            </View>
                           )}
                           <Pressable
                             onPress={() => onUninstallPlugin(plugin.id)}
@@ -734,6 +748,17 @@ const styles = StyleSheet.create({
   },
   runBtnText: {
     color: COLORS.background,
+    fontSize: 11,
+    fontWeight: "800"
+  },
+  installedInfoPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.greenSoft
+  },
+  installedInfoText: {
+    color: COLORS.green,
     fontSize: 11,
     fontWeight: "800"
   },

@@ -1,8 +1,15 @@
+# Never shrink or obfuscate runtime classpath needed by dynamic .cs3 DEX plugins
+-dontshrink
+-dontobfuscate
+
+-keep class kotlin.** { *; }
+-keep class kotlinx.** { *; }
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
 -keep class com.lagradost.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
 -keep class org.jsoup.** { *; }
 -keep class me.xdrop.fuzzywuzzy.** { *; }
--keep class kotlinx.serialization.** { *; }
 -keep class com.google.android.material.** { *; }
 -keep class androidx.appcompat.** { *; }
 -keep class androidx.preference.** { *; }
