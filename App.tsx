@@ -65,14 +65,11 @@ import {
   discoverRemotePeers,
   fetchRemotePeerStatus,
   isNativeRemoteSupported,
-  parseHostAndPort,
-  pingRemotePeer,
   sendRemoteCommand,
   startRemoteService,
   subscribeRemoteCommands,
   subscribeRemotePeers,
   updateLocalRemoteStatus,
-  type LocalDeviceInfo,
   type RemoteCommand,
   type RemotePeer,
   type RemotePlaybackStatus
@@ -215,7 +212,6 @@ export default function App() {
   const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [localDevice, setLocalDevice] = useState<LocalDeviceInfo | null>(null);
   const [remotePeers, setRemotePeers] = useState<RemotePeer[]>([]);
   const [connectedPeer, setConnectedPeer] = useState<RemotePeer | null>(null);
   const [remoteStatus, setRemoteStatus] = useState<RemotePlaybackStatus | null>(null);
@@ -899,9 +895,7 @@ export default function App() {
     });
 
     if (isNativeRemoteSupported()) {
-      void startRemoteService().then(info => {
-        if (active && info) setLocalDevice(info);
-      });
+      void startRemoteService();
     }
 
     return () => {
@@ -954,21 +948,6 @@ export default function App() {
       clearInterval(id);
     };
   }, [connectedPeer]);
-
-  async function handleConnectManualPeer(hostPort: string): Promise<string | null> {
-    const parsed = parseHostAndPort(hostPort);
-    if (!parsed) {
-      return "Geçerli bir IP adresi gir (örnek: 192.168.1.42:47588).";
-    }
-    try {
-      const peer = await pingRemotePeer(parsed.ip, parsed.port);
-      setConnectedPeer(peer);
-      setCastToRemote(true);
-      return null;
-    } catch {
-      return "Bu IP adresindeki BeqTV cihazına ulaşılamadı. Aynı Wi-Fi'da olduğunuzdan emin ol.";
-    }
-  }
 
   function handleSendPeerCommand(cmd: RemoteCommand) {
     const peer = connectedPeerRef.current;
@@ -2316,7 +2295,6 @@ export default function App() {
             pluginCount={installedPlugins.length}
             sourceLabel={sourceLabel}
             watchHistory={watchHistory}
-            localDevice={localDevice}
             remotePeers={remotePeers}
             connectedPeer={connectedPeer}
             remoteSupported={remoteSupported}
@@ -2327,7 +2305,6 @@ export default function App() {
               setConnectedPeer(peer);
               setCastToRemote(true);
             }}
-            onConnectManualIp={handleConnectManualPeer}
             onDisconnectPeer={() => {
               setConnectedPeer(null);
               setRemoteStatus(null);

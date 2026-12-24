@@ -3,6 +3,8 @@ package com.beqtv.remote
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import com.google.gson.Gson
@@ -30,12 +32,20 @@ class BeqTvRemoteModule : Module() {
   private val gson = Gson()
   private val udpPort = 47589
   private val preferredHttpPort = 47588
+  private val nsdServiceType = "_beqtv._tcp."
   private val running = AtomicBoolean(false)
 
   private val peers = ConcurrentHashMap<String, MutableMap<String, Any?>>()
+  private val nsdResolveQueue = java.util.concurrent.ConcurrentLinkedQueue<NsdServiceInfo>()
+  private val nsdResolving = AtomicBoolean(false)
   private var httpServer: ServerSocket? = null
   private var udpSocket: DatagramSocket? = null
   private var multicastLock: WifiManager.MulticastLock? = null
+  private var nsdManager: NsdManager? = null
+  private var registrationListener: NsdManager.RegistrationListener? = null
+  private var discoveryListener: NsdManager.DiscoveryListener? = null
+  @Volatile
+  private var registeredServiceName: String = ""
   private val executor = Executors.newCachedThreadPool()
 
   @Volatile
@@ -138,7 +148,7 @@ class BeqTvRemoteModule : Module() {
     try {
       val now = System.currentTimeMillis()
       val list = peers.values
-        .filter { now - ((it["lastSeen"] as? Long) ?: 0L) <= 14_000L }
+        .filter { it["nsdName"] != null || now - ((it["lastSeen"] as? Long) ?: 0L) <= 14_000L }
         .sortedBy { (it["name"] as? String) ?: "" }
       val json = gson.toJson(list)
       if (json != lastBroadcastHash) {
@@ -328,6 +338,7 @@ class BeqTvRemoteModule : Module() {
             val port = json.optInt("port", preferredHttpPort)
             if (ip.isBlank() || port <= 0) continue
 
+            val existingNsd = peers[id]?.get("nsdName") as? String
             peers[id] = mutableMapOf(
               "id" to id,
               "name" to json.optString("name", "BeqTV Cihazı"),
@@ -335,6 +346,7 @@ class BeqTvRemoteModule : Module() {
               "ip" to ip,
               "port" to port,
               "nowPlaying" to json.optString("nowPlaying", ""),
+              "nsdName" to existingNsd,
               "lastSeen" to System.currentTimeMillis()
             )
             emitPeersChanged()
@@ -343,7 +355,10 @@ class BeqTvRemoteModule : Module() {
             // Prune stale peers on socket timeout tick
             val now = System.currentTimeMillis()
             val before = peers.size
-            peers.entries.removeIf { now - ((it.value["lastSeen"] as? Long) ?: 0L) > 14_000L }
+            peers.entries.removeIf {
+              it.value["nsdName"] == null &&
+                now - ((it.value["lastSeen"] as? Long) ?: 0L) > 14_000L
+            }
             if (peers.size != before) {
               emitPeersChanged()
             }
@@ -367,8 +382,126 @@ class BeqTvRemoteModule : Module() {
     }
   }
 
+  private fun resolveNextNsdService() {
+    val nsd = nsdManager ?: return
+    if (!running.get() || !nsdResolving.compareAndSet(false, true)) return
+    val next = nsdResolveQueue.poll()
+    if (next == null) {
+      nsdResolving.set(false)
+      return
+    }
+    try {
+      @Suppress("DEPRECATION")
+      nsd.resolveService(next, object : NsdManager.ResolveListener {
+        override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
+          nsdResolving.set(false)
+          resolveNextNsdService()
+        }
+
+        override fun onServiceResolved(resolved: NsdServiceInfo?) {
+          try {
+            if (resolved != null) {
+              val attrs = resolved.attributes
+              val id = attrs["id"]?.toString(Charsets.UTF_8) ?: ""
+              if (id.isNotBlank() && id != deviceId) {
+                @Suppress("DEPRECATION")
+                val ip = resolved.host?.hostAddress ?: ""
+                val port = resolved.port
+                val name = attrs["name"]?.toString(Charsets.UTF_8)
+                  ?: resolved.serviceName
+                val dType = attrs["deviceType"]?.toString(Charsets.UTF_8) ?: "phone"
+                if (ip.isNotBlank() && port > 0) {
+                  peers[id] = mutableMapOf(
+                    "id" to id,
+                    "name" to name,
+                    "deviceType" to dType,
+                    "ip" to ip,
+                    "port" to port,
+                    "nsdName" to resolved.serviceName,
+                    "nowPlaying" to (peers[id]?.get("nowPlaying") as? String ?: ""),
+                    "lastSeen" to System.currentTimeMillis()
+                  )
+                  emitPeersChanged()
+                }
+              }
+            }
+          } catch (_: Throwable) {
+            // ignore malformed resolve payload
+          } finally {
+            nsdResolving.set(false)
+            resolveNextNsdService()
+          }
+        }
+      })
+    } catch (_: Throwable) {
+      nsdResolving.set(false)
+      resolveNextNsdService()
+    }
+  }
+
+  private fun startNsdDiscovery() {
+    try {
+      val nsd = reactContext.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+        ?: return
+      nsdManager = nsd
+
+      val serviceInfo = NsdServiceInfo().apply {
+        serviceName = "BeqTV-$deviceId"
+        serviceType = nsdServiceType
+        port = actualHttpPort
+        setAttribute("id", deviceId)
+        setAttribute("name", deviceName)
+        setAttribute("deviceType", deviceType)
+      }
+
+      val regListener = object : NsdManager.RegistrationListener {
+        override fun onServiceRegistered(info: NsdServiceInfo?) {
+          registeredServiceName = info?.serviceName ?: ""
+        }
+        override fun onRegistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {}
+        override fun onServiceUnregistered(serviceInfo: NsdServiceInfo?) {}
+        override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {}
+      }
+      registrationListener = regListener
+      nsd.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, regListener)
+
+      val discListener = object : NsdManager.DiscoveryListener {
+        override fun onDiscoveryStarted(regType: String?) {}
+        override fun onServiceFound(service: NsdServiceInfo?) {
+          if (service == null || !running.get()) return
+          val foundName = service.serviceName ?: return
+          if (foundName == registeredServiceName || foundName == "BeqTV-$deviceId") return
+          nsdResolveQueue.offer(service)
+          resolveNextNsdService()
+        }
+        override fun onServiceLost(service: NsdServiceInfo?) {
+          val lostName = service?.serviceName ?: return
+          val removed = peers.entries.removeIf { it.value["nsdName"] == lostName }
+          if (removed) emitPeersChanged()
+        }
+        override fun onDiscoveryStopped(serviceType: String?) {}
+        override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
+        override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
+      }
+      discoveryListener = discListener
+      nsd.discoverServices(nsdServiceType, NsdManager.PROTOCOL_DNS_SD, discListener)
+    } catch (_: Throwable) {
+      // NSD may be unavailable on some emulators/ROMs; UDP broadcast still covers discovery
+    }
+  }
+
   private fun stopAll() {
     running.set(false)
+    try {
+      discoveryListener?.let { nsdManager?.stopServiceDiscovery(it) }
+    } catch (_: Throwable) {}
+    discoveryListener = null
+    try {
+      registrationListener?.let { nsdManager?.unregisterService(it) }
+    } catch (_: Throwable) {}
+    registrationListener = null
+    nsdResolveQueue.clear()
+    nsdResolving.set(false)
     try { httpServer?.close() } catch (_: Throwable) {}
     httpServer = null
     try { udpSocket?.close() } catch (_: Throwable) {}
@@ -397,6 +530,7 @@ class BeqTvRemoteModule : Module() {
         if (!running.getAndSet(true)) {
           startHttpServer()
           startUdpDiscovery()
+          startNsdDiscovery()
         } else {
           localIp = resolveLocalIpv4()
           executor.execute { sendBeacon() }
@@ -425,7 +559,9 @@ class BeqTvRemoteModule : Module() {
         emitPeersChanged()
       }
       val now = System.currentTimeMillis()
-      val list = peers.values.filter { now - ((it["lastSeen"] as? Long) ?: 0L) <= 14_000L }
+      val list = peers.values.filter {
+        it["nsdName"] != null || now - ((it["lastSeen"] as? Long) ?: 0L) <= 14_000L
+      }
       promise.resolve(gson.toJson(list))
     }
 

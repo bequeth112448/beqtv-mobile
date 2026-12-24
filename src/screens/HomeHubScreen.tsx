@@ -8,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
   useWindowDimensions
 } from "react-native";
@@ -16,9 +15,7 @@ import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from "react-native-s
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import {
-  CastIcon,
   ChevronRightIcon,
-  CloseIcon,
   PhoneDeviceIcon,
   PlayIcon,
   RefreshIcon,
@@ -26,7 +23,7 @@ import {
   UnlinkIcon,
   WifiIcon
 } from "../components/PlayerIcons";
-import type { LocalDeviceInfo, RemotePeer } from "../remote/remoteBridge";
+import type { RemotePeer } from "../remote/remoteBridge";
 import {
   formatEpisodeBadge,
   formatRemainingTime,
@@ -43,13 +40,11 @@ type HomeHubScreenProps = {
   pluginCount: number;
   sourceLabel: string;
   watchHistory: WatchHistoryItem[];
-  localDevice?: LocalDeviceInfo | null;
   remotePeers?: RemotePeer[];
   connectedPeer?: RemotePeer | null;
   remoteSupported?: boolean;
   onRefreshPeers?: () => void;
   onConnectPeer?: (peer: RemotePeer) => void;
-  onConnectManualIp?: (hostPort: string) => Promise<string | null>;
   onDisconnectPeer?: () => void;
   onResumeHistory: (item: WatchHistoryItem) => void;
   onRemoveHistory: (id: string) => void;
@@ -125,13 +120,11 @@ export function HomeHubScreen({
   pluginCount,
   sourceLabel,
   watchHistory,
-  localDevice = null,
   remotePeers = [],
   connectedPeer = null,
   remoteSupported = false,
   onRefreshPeers,
   onConnectPeer,
-  onConnectManualIp,
   onDisconnectPeer,
   onResumeHistory,
   onRemoveHistory,
@@ -154,27 +147,6 @@ export function HomeHubScreen({
   const slideAnim = useRef(new Animated.Value(10)).current;
   const [selectedHistoryItem, setSelectedHistoryItem] =
     useState<WatchHistoryItem | null>(null);
-  const [manualModalOpen, setManualModalOpen] = useState(false);
-  const [manualIpText, setManualIpText] = useState("");
-  const [manualError, setManualError] = useState("");
-  const [manualBusy, setManualBusy] = useState(false);
-
-  async function handleManualConnect() {
-    if (!onConnectManualIp || !manualIpText.trim() || manualBusy) return;
-    setManualBusy(true);
-    setManualError("");
-    try {
-      const err = await onConnectManualIp(manualIpText.trim());
-      if (err) {
-        setManualError(err);
-      } else {
-        setManualModalOpen(false);
-        setManualIpText("");
-      }
-    } finally {
-      setManualBusy(false);
-    }
-  }
 
   useEffect(() => {
     Animated.parallel([
@@ -598,8 +570,8 @@ export function HomeHubScreen({
           </>
         )}
 
-        {/* Same-Network Devices (Phone <-> Android TV Companion) */}
-        {(remotePeers.length > 0 || connectedPeer || onConnectManualIp) && (
+        {/* Same-Network Devices (Zero-config auto-discovery by device name) */}
+        {remoteSupported && (
           <View style={[styles.devicesSection, { backgroundColor: theme.surfaceElevated }]}>
             <View style={styles.devicesHeader}>
               <View style={styles.devicesTitleRow}>
@@ -608,47 +580,29 @@ export function HomeHubScreen({
                 </View>
                 <View style={{ minWidth: 0, flex: 1 }}>
                   <Text numberOfLines={1} style={styles.devicesTitle}>
-                    Aynı Ağdaki Cihazlar
+                    Yakındaki Cihazlar
                   </Text>
                   <Text numberOfLines={1} style={styles.devicesSubtitle}>
-                    {localDevice?.ip
-                      ? `Bu cihaz: ${localDevice.ip}:${localDevice.port}`
-                      : remoteSupported
-                        ? "Aynı Wi-Fi'daki BeqTV cihazları otomatik görünür"
-                        : "IP girerek TV'ye doğrudan bağlanabilirsin"}
+                    {remotePeers.length > 0 || connectedPeer
+                      ? "Bağlanıp uzaktan kontrol etmek için bir cihaz seç"
+                      : "Aynı Wi-Fi'daki açık BeqTV cihazları burada otomatik görünür"}
                   </Text>
                 </View>
               </View>
 
-              <View style={styles.devicesHeaderBtns}>
-                {onRefreshPeers && remoteSupported && (
-                  <FocusablePressable
-                    disableFocusScale
-                    accessibilityLabel="Ağdaki cihazları tara"
-                    onPress={onRefreshPeers}
-                    style={[styles.devicesMiniBtn, { backgroundColor: theme.card }]}
-                  >
-                    <RefreshIcon size={13} color={theme.accent} />
-                    <Text style={[styles.devicesMiniBtnText, { color: theme.accent }]}>
-                      Tara
-                    </Text>
-                  </FocusablePressable>
-                )}
-                {onConnectManualIp && (
-                  <FocusablePressable
-                    disableFocusScale
-                    accessibilityLabel="IP adresi ile bağlan"
-                    onPress={() => {
-                      setManualError("");
-                      setManualModalOpen(true);
-                    }}
-                    style={[styles.devicesMiniBtn, { backgroundColor: theme.card }]}
-                  >
-                    <CastIcon size={13} color={COLORS.text} />
-                    <Text style={styles.devicesMiniBtnText}>IP</Text>
-                  </FocusablePressable>
-                )}
-              </View>
+              {onRefreshPeers && (
+                <FocusablePressable
+                  disableFocusScale
+                  accessibilityLabel="Ağdaki cihazları yenile"
+                  onPress={onRefreshPeers}
+                  style={[styles.devicesMiniBtn, { backgroundColor: theme.card }]}
+                >
+                  <RefreshIcon size={13} color={theme.accent} />
+                  <Text style={[styles.devicesMiniBtnText, { color: theme.accent }]}>
+                    Tara
+                  </Text>
+                </FocusablePressable>
+              )}
             </View>
 
             {connectedPeer && (
@@ -670,17 +624,18 @@ export function HomeHubScreen({
                 </View>
                 <View style={styles.peerCopy}>
                   <Text numberOfLines={1} style={[styles.peerName, { color: theme.accent }]}>
-                    {connectedPeer.name} • Bağlı
+                    {connectedPeer.name}
                   </Text>
                   <Text numberOfLines={1} style={styles.peerMeta}>
                     {connectedPeer.nowPlaying
-                      ? `Oynatılıyor: ${connectedPeer.nowPlaying}`
-                      : `${connectedPeer.ip}:${connectedPeer.port}`}
+                      ? `Bağlı • Oynatılıyor: ${connectedPeer.nowPlaying}`
+                      : "Bağlı"}
                   </Text>
                 </View>
                 {onDisconnectPeer && (
                   <FocusablePressable
                     disableFocusScale
+                    accessibilityLabel="Bağlantıyı kes"
                     onPress={onDisconnectPeer}
                     style={styles.peerDisconnectBtn}
                   >
@@ -713,7 +668,7 @@ export function HomeHubScreen({
                     <Text numberOfLines={1} style={styles.peerMeta}>
                       {peer.nowPlaying
                         ? `Oynatılıyor: ${peer.nowPlaying}`
-                        : `${peer.ip}:${peer.port} • Bağlanmak için dokun`}
+                        : "Bağlan"}
                     </Text>
                   </View>
                   <ChevronRightIcon size={16} color={theme.accent} />
@@ -817,74 +772,6 @@ export function HomeHubScreen({
           </View>
         )}
       </Animated.View>
-
-      <Modal
-        transparent
-        animationType="fade"
-        visible={manualModalOpen}
-        onRequestClose={() => setManualModalOpen(false)}
-      >
-        <View style={styles.historyModalBackdrop}>
-          <Pressable
-            accessibilityLabel="Kapat"
-            onPress={() => setManualModalOpen(false)}
-            style={StyleSheet.absoluteFill}
-          />
-          <AnimatedModalCard
-            visible={manualModalOpen}
-            style={[
-              styles.historyModalCard,
-              {
-                backgroundColor: theme.surfaceElevated,
-                borderColor: theme.accentBorder
-              }
-            ]}
-          >
-            <View style={styles.manualModalHeader}>
-              <Text style={styles.historyModalTitle}>Cihaza Bağlan (IP)</Text>
-              <FocusablePressable
-                disableFocusScale
-                onPress={() => setManualModalOpen(false)}
-                style={[styles.manualCloseBtn, { backgroundColor: theme.card }]}
-              >
-                <CloseIcon size={15} color={COLORS.text} />
-              </FocusablePressable>
-            </View>
-            <Text style={styles.historySub}>
-              Diğer cihazın ana sayfasında yazan IP adresini gir (örnek: 192.168.1.42:47588)
-            </Text>
-            <TextInput
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="numbers-and-punctuation"
-              value={manualIpText}
-              onChangeText={setManualIpText}
-              placeholder="192.168.1.42:47588"
-              placeholderTextColor={COLORS.muted}
-              style={[styles.manualInput, { backgroundColor: theme.surface }]}
-              onSubmitEditing={() => void handleManualConnect()}
-            />
-            {!!manualError && (
-              <Text style={{ color: COLORS.error, fontSize: 11, fontWeight: "700" }}>
-                {manualError}
-              </Text>
-            )}
-            <FocusablePressable
-              disableFocusScale
-              disabled={manualBusy}
-              onPress={() => void handleManualConnect()}
-              style={[
-                styles.historyModalPrimaryBtn,
-                { backgroundColor: theme.accent, opacity: manualBusy ? 0.65 : 1 }
-              ]}
-            >
-              <Text style={styles.historyModalPrimaryText}>
-                {manualBusy ? "Bağlanıyor…" : "Bağlan"}
-              </Text>
-            </FocusablePressable>
-          </AnimatedModalCard>
-        </View>
-      </Modal>
 
       {historyActionModal}
     </ScrollView>

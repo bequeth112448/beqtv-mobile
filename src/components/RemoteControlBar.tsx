@@ -156,7 +156,7 @@ export function RemoteControlBar({
                     {peer.name}
                   </Text>
                   <Text numberOfLines={1} style={styles.modalSub}>
-                    {peer.ip}:{peer.port} • Bağlı
+                    Aynı ağda bağlı
                   </Text>
                 </View>
               </View>
