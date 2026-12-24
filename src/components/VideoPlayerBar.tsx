@@ -678,11 +678,17 @@ export function VideoPlayerBar({
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekPreviewTime, setSeekPreviewTime] = useState(0);
   const [scrubFocused, setScrubFocused] = useState(false);
+  const [scrubLocked, setScrubLocked] = useState(false);
+  const [scrubLockPulse, setScrubLockPulse] = useState(false);
   const [dpadScrubActive, setDpadScrubActive] = useState(false);
   const dpadScrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dpadScrubCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rapidScrubCountRef = useRef(0);
   const lastScrubTapRef = useRef(0);
+  const wasPlayingBeforeScrubRef = useRef(false);
+  const lockedScrubBarRef = useRef<any>(null);
+  const scrubLockedRef = useRef(false);
+  scrubLockedRef.current = scrubLocked;
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
   const scrubFocusedRef = useRef(scrubFocused);
@@ -889,6 +895,7 @@ export function VideoPlayerBar({
     if (
       isPausedRef.current ||
       scrubFocusedRef.current ||
+      scrubLockedRef.current ||
       isSeekingRef.current ||
       drawerOpenRef.current
     ) {
@@ -901,6 +908,7 @@ export function VideoPlayerBar({
       if (
         isPausedRef.current ||
         scrubFocusedRef.current ||
+        scrubLockedRef.current ||
         isSeekingRef.current ||
         drawerOpenRef.current
       ) {
@@ -1068,6 +1076,24 @@ export function VideoPlayerBar({
     const side: "left" | "right" =
       isTouchTap && locationX < centerWidth / 2 ? "left" : "right";
 
+    // Android TV OK while HUD is hidden: immediately pause video and show controls
+    if (Platform.isTV && !hudVisible && !isTouchTap) {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      try {
+        if (player.playing) {
+          player.pause();
+          setIsPaused(true);
+        }
+      } catch {
+        // Ignore if player not ready
+      }
+      showHudTemporarily();
+      return;
+    }
+
     if (
       isTouchTap &&
       now - lastTapRef.current.time < 280 &&
@@ -1090,6 +1116,83 @@ export function VideoPlayerBar({
       singleTapTimerRef.current = null;
       toggleHud();
     }, 240);
+  }
+
+  function enterScrubLock() {
+    const dur = durationRef.current;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    if (dpadScrubCommitTimerRef.current) {
+      clearTimeout(dpadScrubCommitTimerRef.current);
+      dpadScrubCommitTimerRef.current = null;
+    }
+    if (dpadScrubTimerRef.current) {
+      clearTimeout(dpadScrubTimerRef.current);
+      dpadScrubTimerRef.current = null;
+    }
+    try {
+      wasPlayingBeforeScrubRef.current = Boolean(player.playing);
+      if (player.playing) {
+        player.pause();
+        setIsPaused(true);
+      }
+    } catch {
+      wasPlayingBeforeScrubRef.current = !isPausedRef.current;
+    }
+    const base = dpadScrubActive ? seekPreviewRef.current : currentTimeRef.current;
+    seekPreviewRef.current = base;
+    setSeekPreviewTime(base);
+    setDpadScrubActive(true);
+    setScrubLocked(true);
+    clearHideTimer();
+    setHudVisible(true);
+    requestAnimationFrame(() => {
+      lockedScrubBarRef.current?.focus?.();
+    });
+  }
+
+  function stepScrubLock(direction: -1 | 1) {
+    const dur = durationRef.current;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    const now = Date.now();
+    if (now - lastScrubTapRef.current < 1000) {
+      rapidScrubCountRef.current += 1;
+    } else {
+      rapidScrubCountRef.current = 1;
+    }
+    lastScrubTapRef.current = now;
+    const step =
+      rapidScrubCountRef.current >= 8
+        ? 60
+        : rapidScrubCountRef.current >= 4
+          ? 30
+          : 15;
+    const target = Math.max(0, Math.min(dur, seekPreviewRef.current + direction * step));
+    seekPreviewRef.current = target;
+    setSeekPreviewTime(target);
+    setDpadScrubActive(true);
+    clearHideTimer();
+    setScrubLockPulse(true);
+    requestAnimationFrame(() => {
+      setScrubLockPulse(false);
+      lockedScrubBarRef.current?.focus?.();
+    });
+  }
+
+  function commitScrubLock() {
+    const target = seekPreviewRef.current;
+    setScrubLocked(false);
+    setDpadScrubActive(false);
+    rapidScrubCountRef.current = 0;
+    try {
+      player.currentTime = target;
+      if (wasPlayingBeforeScrubRef.current) {
+        player.play();
+        setIsPaused(false);
+      }
+    } catch {
+      // Ignore if seek/play unsupported
+    }
+    showHudTemporarily();
   }
 
   function commitPendingDpadSeek() {
@@ -1158,6 +1261,7 @@ export function VideoPlayerBar({
   useEffect(() => {
     if (!hudVisible) {
       setScrubFocused(false);
+      setScrubLocked(false);
       setDpadScrubActive(false);
       rapidScrubCountRef.current = 0;
       if (dpadScrubTimerRef.current) {
@@ -1169,12 +1273,12 @@ export function VideoPlayerBar({
 
   useEffect(() => {
     if (!isFullscreen || !hudVisible) return;
-    if (isPaused || scrubFocused) {
+    if (isPaused || scrubFocused || scrubLocked) {
       clearHideTimer();
     } else {
       scheduleHudHide();
     }
-  }, [isFullscreen, hudVisible, isPaused, scrubFocused]);
+  }, [isFullscreen, hudVisible, isPaused, scrubFocused, scrubLocked]);
 
   useEffect(() => {
     return () => {
@@ -1190,8 +1294,8 @@ export function VideoPlayerBar({
   }, []);
 
   const hasDuration = Number.isFinite(duration) && duration > 0;
-  const showScrubPreview = (isSeeking || dpadScrubActive) && hasDuration;
-  const displayedTime = isSeeking || dpadScrubActive ? seekPreviewTime : currentTime;
+  const showScrubPreview = (isSeeking || dpadScrubActive || scrubLocked) && hasDuration;
+  const displayedTime = isSeeking || dpadScrubActive || scrubLocked ? seekPreviewTime : currentTime;
   const progressRatio = hasDuration
     ? Math.max(0, Math.min(1, displayedTime / duration))
     : 1;
@@ -1495,6 +1599,7 @@ export function VideoPlayerBar({
             <View style={styles.fullscreenTopBar}>
               <View style={styles.fullscreenTopLeft}>
                 <FocusablePressable
+                  focusable={!scrubLocked}
                   accessibilityLabel="Geri dön"
                   onFocus={showHudTemporarily}
                   onPress={onClose}
@@ -1505,7 +1610,7 @@ export function VideoPlayerBar({
 
                 <View style={styles.hudTitleBlock}>
                   <View style={styles.hudTitleRow}>
-                    <Text numberOfLines={1} style={styles.hudTitle}>
+                    <Text numberOfLines={1} style={[styles.hudTitle, Platform.isTV && { fontSize: 22 }]}>
                       {source.title}
                     </Text>
                     {source.isLive && (
@@ -1535,7 +1640,7 @@ export function VideoPlayerBar({
                     )}
                   </View>
                   {!!subtitleText && (
-                    <Text numberOfLines={1} style={styles.hudSubtitle}>
+                    <Text numberOfLines={1} style={[styles.hudSubtitle, Platform.isTV && { fontSize: 15 }]}>
                       {subtitleText}
                     </Text>
                   )}
@@ -1545,6 +1650,7 @@ export function VideoPlayerBar({
               <View style={styles.fullscreenTopActions}>
                 {source.url ? (
                   <FocusablePressable
+                    focusable={!scrubLocked}
                     accessibilityLabel="Görüntü kalitesini seç"
                     onFocus={showHudTemporarily}
                     onPress={() => {
@@ -1560,6 +1666,7 @@ export function VideoPlayerBar({
                     <Text
                       style={[
                         styles.hudActionText,
+                        Platform.isTV && { fontSize: 14 },
                         actualTrackLabel && { color: theme.accent }
                       ]}
                     >
@@ -1569,6 +1676,7 @@ export function VideoPlayerBar({
                 ) : null}
                 {nextEpisode && onSelectEpisode && (
                   <FocusablePressable
+                    focusable={!scrubLocked}
                     accessibilityLabel="Sonraki bölüm"
                     onFocus={showHudTemporarily}
                     onPress={() => {
@@ -1581,13 +1689,14 @@ export function VideoPlayerBar({
                     ]}
                   >
                     <SkipForwardIcon size={14} color={COLORS.background} />
-                    <Text style={[styles.hudActionText, { color: COLORS.background }]}>
+                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }, { color: COLORS.background }]}>
                       Sonraki Bölüm
                     </Text>
                   </FocusablePressable>
                 )}
                 {source.url ? (
                   <FocusablePressable
+                    focusable={!scrubLocked}
                     accessibilityLabel="Sistem PiP moduna geç"
                     onFocus={showHudTemporarily}
                     onPress={() => {
@@ -1597,11 +1706,12 @@ export function VideoPlayerBar({
                     style={styles.hudActionBtn}
                   >
                     <PipIcon size={15} color={COLORS.text} />
-                    <Text style={styles.hudActionText}>PiP</Text>
+                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }]}>PiP</Text>
                   </FocusablePressable>
                 ) : null}
                 {episodes.length > 0 && onSelectEpisode && (
                   <FocusablePressable
+                    focusable={!scrubLocked}
                     accessibilityLabel="Bölüm seç"
                     onFocus={showHudTemporarily}
                     onPress={() => {
@@ -1617,13 +1727,14 @@ export function VideoPlayerBar({
                     ]}
                   >
                     <EpisodesIcon size={15} color={theme.accent} />
-                    <Text style={[styles.hudActionText, { color: theme.accent }]}>
+                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }, { color: theme.accent }]}>
                       Bölümler ({episodes.length})
                     </Text>
                   </FocusablePressable>
                 )}
                 {availableSources.length > 1 && onSelectSource && (
                   <FocusablePressable
+                    focusable={!scrubLocked}
                     accessibilityLabel="Kaynak değiştir"
                     onFocus={showHudTemporarily}
                     onPress={() => {
@@ -1636,20 +1747,21 @@ export function VideoPlayerBar({
                     ]}
                   >
                     <SlidersIcon size={15} color={theme.accent} />
-                    <Text style={[styles.hudActionText, { color: theme.accent }]}>
+                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }, { color: theme.accent }]}>
                       Kaynak ({availableSources.length})
                     </Text>
                   </FocusablePressable>
                 )}
                 {channels.length > 0 && (
                   <FocusablePressable
+                    focusable={!scrubLocked}
                     accessibilityLabel="Kanal listesi"
                     onFocus={showHudTemporarily}
                     onPress={openDrawer}
                     style={styles.hudActionBtn}
                   >
                     <ChannelsIcon size={16} color={COLORS.text} />
-                    <Text style={styles.hudActionText}>Kanallar</Text>
+                    <Text style={[styles.hudActionText, Platform.isTV && { fontSize: 14 }]}>Kanallar</Text>
                   </FocusablePressable>
                 )}
               </View>
@@ -1659,6 +1771,7 @@ export function VideoPlayerBar({
             <View pointerEvents="box-none" style={styles.centerTransportRow}>
               {channels.length > 1 && (
                 <FocusablePressable
+                  focusable={!scrubLocked}
                   accessibilityLabel="Önceki kanal"
                   onFocus={showHudTemporarily}
                   onPress={() => handleStepChannel(-1)}
@@ -1670,6 +1783,7 @@ export function VideoPlayerBar({
 
               {!source.isLive && (
                 <FocusablePressable
+                  focusable={!scrubLocked}
                   accessibilityLabel="15 saniye geri"
                   onFocus={showHudTemporarily}
                   onPress={() => handleDpadScrub(-1)}
@@ -1680,7 +1794,8 @@ export function VideoPlayerBar({
               )}
 
               <FocusablePressable
-                hasTVPreferredFocus={hudVisible}
+                focusable={!scrubLocked}
+                hasTVPreferredFocus={hudVisible && !scrubLocked}
                 accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
                 onFocus={showHudTemporarily}
                 onPress={() => {
@@ -1706,6 +1821,7 @@ export function VideoPlayerBar({
 
               {!source.isLive && (
                 <FocusablePressable
+                  focusable={!scrubLocked}
                   accessibilityLabel="15 saniye ileri"
                   onFocus={showHudTemporarily}
                   onPress={() => handleDpadScrub(1)}
@@ -1717,6 +1833,7 @@ export function VideoPlayerBar({
 
               {channels.length > 1 && (
                 <FocusablePressable
+                  focusable={!scrubLocked}
                   accessibilityLabel="Sonraki kanal"
                   onFocus={showHudTemporarily}
                   onPress={() => handleStepChannel(1)}
@@ -1727,26 +1844,35 @@ export function VideoPlayerBar({
               )}
             </View>
 
-            {/* BOTTOM SCRUB BAR (Touch drag + rock-solid always-mounted TV scrub buttons) */}
+            {/* BOTTOM SCRUB BAR (Touch drag + TV OK-to-grab scrub lock + flanking -15/+15 buttons) */}
             <View style={styles.fullscreenBottomWrap}>
-              {scrubFocused && hasDuration && (
+              {(scrubLocked || scrubFocused) && hasDuration && (
                 <View pointerEvents="none" style={styles.dpadScrubHintRow}>
-                  <Text style={[styles.dpadScrubHintText, { color: theme.accent }]}>
-                    −15 / +15 ile hızlı sar (seri basışta +30/+60 sn) • OK Oynat/Duraklat
+                  <Text style={[styles.dpadScrubHintText, Platform.isTV && { fontSize: 14 }, { color: theme.accent }]}>
+                    {scrubLocked
+                      ? "◀ Geri  •  OK: Buradan Başlat  •  İleri ▶  (seri basışta +30/+60 sn)"
+                      : "OK tuşuna basıp sarma modunu aç (sağ/sol ile kaydır)"}
                   </Text>
                 </View>
               )}
               <View
                 style={[
                   styles.progressRow,
-                  scrubFocused && [
+                  (scrubFocused || scrubLocked) && [
                     styles.progressRowFocused,
-                    { borderColor: theme.accentBorder, backgroundColor: "rgba(9, 13, 21, 0.78)" }
+                    {
+                      borderColor: scrubLocked ? theme.accent : theme.accentBorder,
+                      backgroundColor: scrubLocked
+                        ? "rgba(9, 13, 21, 0.92)"
+                        : "rgba(9, 13, 21, 0.78)"
+                    }
                   ]
                 ]}
               >
                 {hasDuration ? (
-                  <Text style={styles.timeLabel}>{formatTime(displayedTime)}</Text>
+                  <Text style={[styles.timeLabel, Platform.isTV && { fontSize: 15, minWidth: 60 }]}>
+                    {formatTime(displayedTime)}
+                  </Text>
                 ) : (
                   <View style={styles.liveInlineTag}>
                     <Animated.View
@@ -1759,7 +1885,7 @@ export function VideoPlayerBar({
                   </View>
                 )}
 
-                {hasDuration && (
+                {hasDuration && !scrubLocked && (
                   <FocusablePressable
                     accessibilityLabel="Geri sar"
                     onFocus={() => {
@@ -1777,19 +1903,48 @@ export function VideoPlayerBar({
                   </FocusablePressable>
                 )}
 
+                {hasDuration && scrubLocked && !scrubLockPulse && (
+                  <Pressable
+                    focusable
+                    accessibilityLabel="Sarma modunda geri"
+                    onFocus={() => stepScrubLock(-1)}
+                    style={styles.tvScrubLockCatcher}
+                  />
+                )}
+
                 <Pressable
+                  ref={lockedScrubBarRef}
                   focusable={Platform.isTV && hasDuration}
-                  accessibilityLabel="İlerleme çubuğu"
+                  hasTVPreferredFocus={scrubLocked}
+                  accessibilityLabel={
+                    scrubLocked
+                      ? "Sarma modu aktif. Sağ veya sol ile kaydır, OK ile başlat."
+                      : "İlerleme çubuğu. OK ile sarma modunu aç."
+                  }
                   onFocus={() => {
                     if (hasDuration) {
                       setScrubFocused(true);
                       clearHideTimer();
                     }
                   }}
-                  onBlur={() => setScrubFocused(false)}
+                  onBlur={() => {
+                    if (!scrubLockedRef.current) setScrubFocused(false);
+                  }}
                   onPress={() => {
-                    commitPendingDpadSeek();
-                    handleTogglePlay();
+                    if (!hasDuration) {
+                      handleTogglePlay();
+                      return;
+                    }
+                    if (Platform.isTV) {
+                      if (scrubLocked) {
+                        commitScrubLock();
+                      } else {
+                        enterScrubLock();
+                      }
+                    } else {
+                      commitPendingDpadSeek();
+                      handleTogglePlay();
+                    }
                   }}
                   style={styles.progressFocusableWrap}
                 >
@@ -1808,7 +1963,7 @@ export function VideoPlayerBar({
                     style={styles.progressTrackHit}
                   >
                     {showScrubPreview && (() => {
-                      const cardW = 148;
+                      const cardW = Platform.isTV ? 176 : 148;
                       const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
                       const clampedLeft =
                         trackWidth > 0
@@ -1837,7 +1992,7 @@ export function VideoPlayerBar({
                           ]}
                         >
                           <View style={styles.seekPreviewBody}>
-                            <Text style={styles.seekPreviewTime}>
+                            <Text style={[styles.seekPreviewTime, Platform.isTV && { fontSize: 20 }]}>
                               {formatTime(seekPreviewTime)}
                             </Text>
                             <View style={styles.seekPreviewMetaRow}>
@@ -1872,7 +2027,13 @@ export function VideoPlayerBar({
                       );
                     })()}
 
-                    <View pointerEvents="none" style={[styles.progressTrack, scrubFocused && { height: 7, borderRadius: 4 }]}>
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.progressTrack,
+                        (scrubFocused || scrubLocked) && { height: scrubLocked ? 9 : 7, borderRadius: 5 }
+                      ]}
+                    >
                       <View
                         style={[
                           styles.progressFill,
@@ -1893,14 +2054,23 @@ export function VideoPlayerBar({
                             shadowColor: theme.accent,
                             left: `${progressPct}%`
                           },
-                          (isSeeking || scrubFocused) && styles.progressThumbActive
+                          (isSeeking || scrubFocused || scrubLocked) && styles.progressThumbActive
                         ]}
                       />
                     )}
                   </View>
                 </Pressable>
 
-                {hasDuration && (
+                {hasDuration && scrubLocked && !scrubLockPulse && (
+                  <Pressable
+                    focusable
+                    accessibilityLabel="Sarma modunda ileri"
+                    onFocus={() => stepScrubLock(1)}
+                    style={styles.tvScrubLockCatcher}
+                  />
+                )}
+
+                {hasDuration && !scrubLocked && (
                   <FocusablePressable
                     accessibilityLabel="İleri sar"
                     onFocus={() => {
@@ -1918,7 +2088,7 @@ export function VideoPlayerBar({
                   </FocusablePressable>
                 )}
 
-                <Text style={styles.timeLabel}>
+                <Text style={[styles.timeLabel, Platform.isTV && { fontSize: 15, minWidth: 60 }]}>
                   {hasDuration ? formatTime(duration) : formatTime(currentTime)}
                 </Text>
               </View>
@@ -2801,6 +2971,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
+  },
+  tvScrubLockCatcher: {
+    width: 8,
+    height: 32,
+    opacity: 0.01
   },
   timeLabel: {
     color: COLORS.text,

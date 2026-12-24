@@ -107,8 +107,11 @@ type CategoryRowData = {
 
 const bridge = createCloudStreamBridge();
 const CARD_WIDTH = 124;
+const TV_CARD_WIDTH = 166;
+const TV_CARD_HEIGHT = 236;
 const CARD_GAP = 12;
 const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
+const TV_CARD_SLOT = TV_CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 12;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
@@ -117,10 +120,12 @@ const GLOBAL_SEARCH_CONCURRENCY = 3;
 const PosterCard = React.memo(function PosterCard({
   item,
   showPluginBadge,
+  isTvLayout = false,
   onPress
 }: {
   item: DiscoverCardItem;
   showPluginBadge?: boolean;
+  isTvLayout?: boolean;
   onPress: (item: DiscoverCardItem) => void;
 }) {
   return (
@@ -128,9 +133,17 @@ const PosterCard = React.memo(function PosterCard({
       disableFocusScale
       focusRadius={RADII.md}
       onPress={() => onPress(item)}
-      style={styles.posterCard}
+      style={[
+        styles.posterCard,
+        isTvLayout && { width: TV_CARD_WIDTH + 6 }
+      ]}
     >
-      <View style={styles.posterImageWrap}>
+      <View
+        style={[
+          styles.posterImageWrap,
+          isTvLayout && { width: TV_CARD_WIDTH, height: TV_CARD_HEIGHT }
+        ]}
+      >
         {item.posterUrl ? (
           <Image
             source={{
@@ -142,24 +155,36 @@ const PosterCard = React.memo(function PosterCard({
           />
         ) : (
           <View style={[styles.posterImage, styles.posterFallback]}>
-            <Text style={styles.posterFallbackText}>{item.type}</Text>
+            <Text style={[styles.posterFallbackText, isTvLayout && { fontSize: 15 }]}>
+              {item.type}
+            </Text>
           </View>
         )}
         {!!item.quality && (
           <View style={styles.qualityBadge}>
-            <Text style={styles.qualityBadgeText}>{item.quality}</Text>
+            <Text style={[styles.qualityBadgeText, isTvLayout && { fontSize: 11 }]}>
+              {item.quality}
+            </Text>
           </View>
         )}
         {!!item.rating && (
           <View style={styles.ratingBadge}>
-            <Text style={styles.ratingBadgeText}>★ {item.rating}</Text>
+            <Text style={[styles.ratingBadgeText, isTvLayout && { fontSize: 12 }]}>
+              ★ {item.rating}
+            </Text>
           </View>
         )}
       </View>
-      <Text numberOfLines={2} style={styles.posterTitle}>
+      <Text
+        numberOfLines={2}
+        style={[styles.posterTitle, isTvLayout && { fontSize: 15, lineHeight: 20 }]}
+      >
         {item.name}
       </Text>
-      <Text numberOfLines={1} style={styles.posterMeta}>
+      <Text
+        numberOfLines={1}
+        style={[styles.posterMeta, isTvLayout && { fontSize: 13 }]}
+      >
         {showPluginBadge
           ? `${item.pluginName} • ${item.type}`
           : `${item.type}${item.year ? ` • ${item.year}` : ""}`}
@@ -170,16 +195,19 @@ const PosterCard = React.memo(function PosterCard({
 
 const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   category,
+  isTvLayout = false,
   onPressItem
 }: {
   category: CategoryRowData;
+  isTvLayout?: boolean;
   onPressItem: (item: DiscoverCardItem) => void;
 }) {
+  const slotSize = isTvLayout ? TV_CARD_SLOT : CARD_SLOT;
   const renderPoster = useCallback(
     ({ item }: { item: DiscoverCardItem }) => (
-      <PosterCard item={item} onPress={onPressItem} />
+      <PosterCard item={item} isTvLayout={isTvLayout} onPress={onPressItem} />
     ),
-    [onPressItem]
+    [isTvLayout, onPressItem]
   );
 
   const keyExtractor = useCallback(
@@ -189,16 +217,19 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
 
   const getItemLayout = useCallback(
     (_: ArrayLike<DiscoverCardItem> | null | undefined, index: number) => ({
-      length: CARD_SLOT,
-      offset: CARD_SLOT * index,
+      length: slotSize,
+      offset: slotSize * index,
       index
     }),
-    []
+    [slotSize]
   );
 
   return (
     <View style={styles.section}>
-      <Text numberOfLines={1} style={styles.sectionTitle}>
+      <Text
+        numberOfLines={1}
+        style={[styles.sectionTitle, isTvLayout && { fontSize: 19, marginBottom: 11 }]}
+      >
         {category.name} ({category.items.length})
       </Text>
       <FlatList
@@ -1224,26 +1255,38 @@ export function DiscoverScreen({
   }, [availableSeasons.length, detailData?.episodes, selectedSeason]);
 
   const gridColumns = useMemo(
-    () => Math.max(2, Math.floor((screenWidth - 20) / (CARD_WIDTH + 12))),
-    [screenWidth]
+    () =>
+      Math.max(
+        2,
+        Math.floor(
+          (screenWidth - (isTvLayout ? 72 : 20)) /
+            ((isTvLayout ? TV_CARD_WIDTH : CARD_WIDTH) + 12)
+        )
+      ),
+    [isTvLayout, screenWidth]
   );
 
   const renderCategoryRow = useCallback(
     ({ item }: { item: CategoryRowData }) => (
-      <CategoryCarouselRow category={item} onPressItem={openItemDetail} />
+      <CategoryCarouselRow
+        category={item}
+        isTvLayout={isTvLayout}
+        onPressItem={openItemDetail}
+      />
     ),
-    [openItemDetail]
+    [isTvLayout, openItemDetail]
   );
 
   const renderSearchCard = useCallback(
     ({ item }: { item: DiscoverCardItem }) => (
       <PosterCard
         item={item}
+        isTvLayout={isTvLayout}
         showPluginBadge={searchGlobal}
         onPress={openItemDetail}
       />
     ),
-    [openItemDetail, searchGlobal]
+    [isTvLayout, openItemDetail, searchGlobal]
   );
 
   const renderEpisodeItem = useCallback(

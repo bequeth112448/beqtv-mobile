@@ -38,6 +38,9 @@ export type RemotePlaybackStatus = {
   quality?: string;
   activeScreen: string;
   sources?: RemoteSourceOption[];
+  isSeries?: boolean;
+  hasPrevEpisode?: boolean;
+  hasNextEpisode?: boolean;
 };
 
 export type RemoteCommand =
