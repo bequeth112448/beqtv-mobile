@@ -1,0 +1,144 @@
+name: Build Android APK & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (leave empty to use v<app.json version>)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Preview APK via EAS & Upload to GitHub Releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install EAS CLI
+        run: npm install -g eas-cli
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          APP_VERSION=$(node -p "require('./app.json').expo.version")
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v${APP_VERSION}"
+          fi
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Building BeqTV APK for version $APP_VERSION (release tag: $TAG)"
+
+      - name: Build Android APK on EAS
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! eas build --platform android --profile preview --non-interactive --wait --json > eas-build.json; then
+            echo "::error::EAS build failed. Raw output:"
+            cat eas-build.json || true
+            exit 1
+          fi
+          APK_URL=$(node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync("eas-build.json", "utf8").trim();
+            let parsed;
+            try {
+              parsed = JSON.parse(raw);
+            } catch {
+              const lines = raw.split(/\r?\n/);
+              for (let i = 0; i < lines.length; i++) {
+                const candidate = lines.slice(i).join("\n").trim();
+                if (candidate.startsWith("[") || candidate.startsWith("{")) {
+                  try {
+                    parsed = JSON.parse(candidate);
+                    break;
+                  } catch {}
+                }
+              }
+            }
+            if (!parsed) {
+              console.error("Unparseable EAS output:", raw.slice(0, 4000));
+              throw new Error("Could not parse JSON output from eas build");
+            }
+            const build = Array.isArray(parsed) ? parsed[0] : parsed;
+            const url = build?.artifacts?.buildUrl || build?.artifacts?.applicationArchiveUrl || "";
+            if (!url) {
+              console.error("EAS build payload:", JSON.stringify(build, null, 2));
+              throw new Error("Missing APK artifact URL in EAS build output");
+            }
+            process.stdout.write(url);
+          ')
+          echo "APK_URL=$APK_URL" >> "$GITHUB_ENV"
+          echo "Built APK URL retrieved successfully."
+
+      - name: Download built APK
+        run: |
+          set -euo pipefail
+          curl -fSL "$APK_URL" -o BeqTV.apk
+          ls -lh BeqTV.apk
+          node -e '
+            const fs = require("fs");
+            const stat = fs.statSync("BeqTV.apk");
+            if (stat.size < 1024 * 1024) {
+              throw new Error("Downloaded APK is unexpectedly small: " + stat.size + " bytes");
+            }
+            const fd = fs.openSync("BeqTV.apk", "r");
+            const magic = Buffer.alloc(4);
+            fs.readSync(fd, magic, 0, 4, 0);
+            fs.closeSync(fd);
+            if (magic[0] !== 0x50 || magic[1] !== 0x4b) {
+              throw new Error("Downloaded file is not a valid APK/ZIP archive");
+            }
+            console.log("Verified APK archive (" + (stat.size / (1024 * 1024)).toFixed(1) + " MB)");
+          '
+
+      - name: Publish BeqTV.apk to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          NOTES=$(cat <<EOF
+          BeqTV Android APK ($TAG) — telefon ve Android TV uyumlu güncel sürüm.
+
+          ### Öne çıkan yenilikler
+          - Aynı ağdaki cihazları IP girmeden otomatik bulma (UDP + Android NSD/mDNS) ve telefondan TV kontrolü
+          - Android TV tam odak (focus) yenilemesi ve kumandayla ilerleme çubuğu sarma (±15 sn)
+          - Gerçek çözünürlük/kalite seçimi (VideoTrack) ve 4K/1080p öncelikli sıralama
+          - Gelişmiş oynatıcı tasarımı, SVG ikon seti ve kesintisiz ilerletme çubuğu
+          - Paralel hızlı kaynak arama ve Kaldığın Yerden Devam Et'te Sonraki Bölüm / Bölümler desteği
+          - Daha kısa native timeout değerleri (OkHttp 8s/12s, loadLinks 7s)
+
+          Kurulu v1.0.0 uygulaması bu sürümü otomatik olarak algılayıp güncelleyebilir.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" BeqTV.apk --clobber
+            gh release edit "$TAG" --title "$TAG" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" BeqTV.apk --title "$TAG" --notes "$NOTES" --latest
+          fi
+          gh release view "$TAG" --json url,tagName,assets
