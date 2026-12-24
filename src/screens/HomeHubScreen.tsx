@@ -172,8 +172,6 @@ export function HomeHubScreen({
     }
   ];
 
-  const allCards = [...primaryCards, ...secondaryCards];
-
   const historyActionModal = (
     <Modal
       transparent
@@ -345,49 +343,133 @@ export function HomeHubScreen({
         ]}
       >
         {isCompactLandscape ? (
-          /* Mobile Landscape: sleek 4-column single row so everything fits with zero clipping */
-          <View style={styles.fourColRow}>
-            {allCards.map((card, index) => (
-              <FocusablePressable
-                key={card.key}
-                hasTVPreferredFocus={index === 0}
-                accessibilityRole="button"
-                onPress={() => onSelectSection(card.key)}
-                focusedStyle={{
-                  backgroundColor: theme.active,
-                  borderColor: theme.accent
-                }}
-                style={[
-                  styles.compactTile,
-                  {
-                    backgroundColor: theme.surfaceElevated,
-                    borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
-                  }
-                ]}
-              >
-                <View
+          /* Mobile Landscape: spacious 2x2 grid with crisp resolution-independent SVG artwork */
+          <View style={styles.compactGrid}>
+            <View style={styles.compactRow}>
+              {primaryCards.map((card, index) => (
+                <FocusablePressable
+                  key={card.key}
+                  hasTVPreferredFocus={index === 0}
+                  accessibilityRole="button"
+                  onPress={() => onSelectSection(card.key)}
+                  focusedStyle={{
+                    backgroundColor: theme.active,
+                    borderColor: theme.accent
+                  }}
                   style={[
-                    styles.compactIconBox,
+                    styles.compactTileWide,
                     {
-                      backgroundColor: card.isLiveCard ? theme.accentSoft : theme.card,
-                      borderColor: card.isLiveCard ? theme.accentBorder : COLORS.border
+                      backgroundColor: theme.surfaceElevated,
+                      borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
                     }
                   ]}
                 >
-                  <HubVectorIcon
-                    section={card.key}
-                    color={card.isLiveCard ? theme.accent : COLORS.text}
-                    size={22}
-                  />
-                </View>
-                <Text numberOfLines={1} style={styles.compactTileTitle}>
-                  {card.key === "plugins" ? "Eklentiler" : card.title}
-                </Text>
-                <Text numberOfLines={1} style={styles.compactTileSub}>
-                  {card.subtitle}
-                </Text>
-              </FocusablePressable>
-            ))}
+                  <View pointerEvents="none" style={styles.cardBgSvg}>
+                    {card.key === "live" ? (
+                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
+                        <Path d="M180 112 A76 76 0 0 1 256 36" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.18" />
+                        <Path d="M204 112 A52 52 0 0 1 256 60" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.28" />
+                        <Path d="M228 112 A28 28 0 0 1 256 84" stroke={theme.accent} strokeWidth="3" strokeLinecap="round" opacity="0.6" />
+                        <Circle cx="256" cy="112" r="6" fill={theme.accent} opacity="0.7" />
+                      </Svg>
+                    ) : (
+                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
+                        <Circle cx="242" cy="86" r="48" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
+                        <Circle cx="242" cy="86" r="28" stroke="#ffffff" strokeWidth="2" opacity="0.26" />
+                        <Circle cx="242" cy="86" r="7" fill={theme.accent} opacity="0.6" />
+                      </Svg>
+                    )}
+                  </View>
+                  <View style={styles.compactTileWideInner}>
+                    <View
+                      style={[
+                        styles.compactIconBox,
+                        {
+                          backgroundColor: card.isLiveCard ? theme.accentSoft : theme.card,
+                          borderColor: card.isLiveCard ? theme.accentBorder : COLORS.border
+                        }
+                      ]}
+                    >
+                      <HubVectorIcon
+                        section={card.key}
+                        color={card.isLiveCard ? theme.accent : COLORS.text}
+                        size={22}
+                      />
+                    </View>
+                    <View style={styles.compactTileCopy}>
+                      <Text numberOfLines={1} style={styles.compactTileTitle}>
+                        {card.title}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.compactTileSub}>
+                        {card.subtitle}
+                      </Text>
+                    </View>
+                    <Text style={[styles.smallChevron, { color: theme.accent }]}>›</Text>
+                  </View>
+                </FocusablePressable>
+              ))}
+            </View>
+
+            <View style={styles.compactRow}>
+              {secondaryCards.map(card => (
+                <FocusablePressable
+                  key={card.key}
+                  accessibilityRole="button"
+                  onPress={() => onSelectSection(card.key)}
+                  focusedStyle={{
+                    backgroundColor: theme.active,
+                    borderColor: theme.accent
+                  }}
+                  style={[
+                    styles.compactTileWide,
+                    {
+                      backgroundColor: theme.surfaceElevated,
+                      borderColor: COLORS.borderStrong
+                    }
+                  ]}
+                >
+                  <View pointerEvents="none" style={styles.cardBgSvg}>
+                    {card.key === "plugins" ? (
+                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
+                        <Rect x="196" y="34" width="28" height="28" rx="7" stroke="#ffffff" strokeWidth="1.8" opacity="0.2" />
+                        <Rect x="232" y="34" width="28" height="28" rx="7" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
+                        <Rect x="196" y="70" width="28" height="28" rx="7" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
+                        <Rect x="232" y="70" width="28" height="28" rx="7" stroke={theme.accent} strokeWidth="2" opacity="0.55" />
+                      </Svg>
+                    ) : (
+                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
+                        <Circle cx="242" cy="82" r="38" stroke="#ffffff" strokeWidth="2" strokeDasharray="6 5" opacity="0.22" />
+                        <Circle cx="242" cy="82" r="20" stroke="#ffffff" strokeWidth="1.8" opacity="0.3" />
+                        <Circle cx="242" cy="82" r="6" fill={theme.accent} opacity="0.55" />
+                      </Svg>
+                    )}
+                  </View>
+                  <View style={styles.compactTileWideInner}>
+                    <View
+                      style={[
+                        styles.compactIconBox,
+                        { backgroundColor: theme.card, borderColor: COLORS.border }
+                      ]}
+                    >
+                      <HubVectorIcon
+                        section={card.key}
+                        color={theme.accent}
+                        size={20}
+                      />
+                    </View>
+                    <View style={styles.compactTileCopy}>
+                      <Text numberOfLines={1} style={styles.compactTileTitle}>
+                        {card.title}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.compactTileSub}>
+                        {card.subtitle}
+                      </Text>
+                    </View>
+                    <Text style={[styles.smallChevron, { color: theme.accent }]}>›</Text>
+                  </View>
+                </FocusablePressable>
+              ))}
+            </View>
           </View>
         ) : (
           /* Portrait Mobile & Large TV Layout */
@@ -415,14 +497,14 @@ export function HomeHubScreen({
                 >
                   <View pointerEvents="none" style={styles.cardBgSvg}>
                     {card.key === "live" ? (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 170" fill="none">
+                      <Svg width="100%" height="100%" viewBox="0 0 280 170" preserveAspectRatio="xMaxYMax slice" fill="none">
                         <Path d="M168 158 A86 86 0 0 1 254 72" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.18" />
                         <Path d="M194 158 A60 60 0 0 1 254 98" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.28" />
                         <Path d="M220 158 A34 34 0 0 1 254 124" stroke={theme.accent} strokeWidth="3" strokeLinecap="round" opacity="0.65" />
                         <Circle cx="254" cy="158" r="8" fill={theme.accent} opacity="0.7" />
                       </Svg>
                     ) : (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 170" fill="none">
+                      <Svg width="100%" height="100%" viewBox="0 0 280 170" preserveAspectRatio="xMaxYMax slice" fill="none">
                         <Circle cx="232" cy="126" r="56" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
                         <Circle cx="232" cy="126" r="34" stroke="#ffffff" strokeWidth="2" opacity="0.26" />
                         <Circle cx="232" cy="126" r="9" fill={theme.accent} opacity="0.65" />
@@ -629,19 +711,21 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 24,
-    justifyContent: "center"
+    paddingTop: 18,
+    paddingBottom: 28,
+    justifyContent: "flex-start"
   },
   contentCompactLandscape: {
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 14,
-    justifyContent: "center"
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 16,
+    justifyContent: "flex-start"
   },
   contentTv: {
     paddingHorizontal: 42,
-    paddingVertical: 22
+    paddingTop: 28,
+    paddingBottom: 28,
+    justifyContent: "flex-start"
   },
   body: {
     gap: 12
@@ -721,37 +805,48 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700"
   },
-  fourColRow: {
+  compactGrid: {
+    gap: 10
+  },
+  compactRow: {
     flexDirection: "row",
     gap: 10
   },
-  compactTile: {
+  compactTileWide: {
     flex: 1,
-    minHeight: 116,
+    height: 92,
     borderRadius: RADII.lg,
     borderWidth: 1,
-    padding: 12,
-    justifyContent: "space-between",
-    alignItems: "flex-start"
+    overflow: "hidden"
+  },
+  compactTileWideInner: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    gap: 12
+  },
+  compactTileCopy: {
+    flex: 1,
+    minWidth: 0
   },
   compactIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 42,
+    height: 42,
+    borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
   compactTileTitle: {
     color: COLORS.text,
-    fontSize: 14,
-    fontWeight: "800",
-    marginTop: 8
+    fontSize: 15,
+    fontWeight: "800"
   },
   compactTileSub: {
     color: COLORS.textSecondary,
-    fontSize: 10,
-    marginTop: 1
+    fontSize: 11,
+    marginTop: 2
   },
   heroRow: {
     flexDirection: "row",

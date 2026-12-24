@@ -1438,15 +1438,16 @@ export default function App() {
     try {
       await SecureStore.deleteItemAsync(PLAYLIST_KEY);
       if (LOCAL_PLAYLIST_FILE.exists) LOCAL_PLAYLIST_FILE.delete();
-      await persistPlaylists([]);
+      const builtInOnly = playlists.filter(pl => pl.id === DEFAULT_GITHUB_PLAYLIST_ID);
+      await persistPlaylists(builtInOnly);
+      if (builtInOnly.length === 0 && playbackSource?.isLive) {
+        setPlaybackSource(null);
+      }
     } catch {
       setLiveError("Kayıtlı kaynaklar kaldırılamadı.");
       return;
     }
 
-    if (playbackSource?.isLive) {
-      setPlaybackSource(null);
-    }
     setPlaylistUrl("");
     setLiveNotice("");
     setLiveError("");
@@ -2205,7 +2206,7 @@ export default function App() {
               <SettingsScreen
                 isTvLayout={isTvLayout}
                 settings={settings}
-                playlists={playlists}
+                playlists={playlists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID)}
                 sourceLabel={sourceLabel}
                 channelCount={channels.length}
                 repoCount={repos.length}
