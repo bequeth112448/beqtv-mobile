@@ -124,9 +124,11 @@ export function VideoPlayerBar({
         return;
       }
     } catch {
-      // Fallback to in-app floating mini-player if system PiP is unavailable
+      // System PiP unavailable on this build/device
     }
-    onEnterPip?.();
+    setZapPillText("Sistem PiP bu cihazda veya sürümde desteklenmiyor");
+    if (zapTimerRef.current) clearTimeout(zapTimerRef.current);
+    zapTimerRef.current = setTimeout(() => setZapPillText(""), 2400);
   };
   const [zapPillText, setZapPillText] = useState("");
   const [seekBadge, setSeekBadge] = useState<{ direction: "back" | "forward"; text: string } | null>(null);
@@ -547,6 +549,7 @@ export function VideoPlayerBar({
             contentFit="contain"
             nativeControls={false}
             allowsPictureInPicture
+            startsPictureInPictureAutomatically
             fullscreenOptions={{ enable: false }}
           />
         ) : null}
@@ -722,18 +725,18 @@ export function VideoPlayerBar({
                     </Text>
                   </FocusablePressable>
                 )}
-                {onEnterPip && (
+                {source.url ? (
                   <FocusablePressable
-                    accessibilityLabel="Mini oynatıcıya geç"
+                    accessibilityLabel="Sistem PiP moduna geç"
                     onPress={() => {
                       clearHideTimer();
                       void handleTriggerPip();
                     }}
                     style={styles.hudPillBtn}
                   >
-                    <Text style={styles.hudPillText}>⧉ Mini</Text>
+                    <Text style={styles.hudPillText}>⧉ PiP</Text>
                   </FocusablePressable>
-                )}
+                ) : null}
                 {episodes.length > 0 && onSelectEpisode && (
                   <FocusablePressable
                     accessibilityLabel="Bölüm seç"
@@ -1389,6 +1392,7 @@ export function VideoPlayerBar({
             contentFit="contain"
             nativeControls={false}
             allowsPictureInPicture
+            startsPictureInPictureAutomatically
             fullscreenOptions={{ enable: false }}
           />
         ) : null}
@@ -1549,15 +1553,15 @@ export function VideoPlayerBar({
             <Text style={styles.stripBtnText}>{isPaused ? "▶" : "Ⅱ"}</Text>
           </FocusablePressable>
 
-          {onEnterPip && (
+          {source.url ? (
             <FocusablePressable
-              accessibilityLabel="Mini oynatıcıya geç"
+              accessibilityLabel="Sistem PiP moduna geç"
               onPress={() => void handleTriggerPip()}
               style={styles.stripBtn}
             >
               <Text style={styles.stripBtnText}>⧉</Text>
             </FocusablePressable>
-          )}
+          ) : null}
 
           <FocusablePressable
             accessibilityLabel="Tam ekran"

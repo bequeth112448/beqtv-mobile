@@ -55,7 +55,6 @@ import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { FocusablePressable } from "./src/components/FocusablePressable";
 import { HomeIcon } from "./src/components/HomeIcon";
 import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
-import { MiniPipPlayer } from "./src/components/MiniPipPlayer";
 import { SourceModal } from "./src/components/SourceModal";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
@@ -218,6 +217,7 @@ export default function App() {
   availableSourcesRef.current = availableSources;
   const triedSourceUrlsRef = React.useRef<Set<string>>(new Set());
   const sourceRaceIdRef = React.useRef<number>(0);
+  const episodeLinksCacheRef = React.useRef<Map<string, PlaybackSource[]>>(new Map());
 
   const visibleAvailableSources = useMemo(() => {
     if (failedSourceUrls.length === 0) return availableSources;
@@ -340,8 +340,20 @@ export default function App() {
 
     triedSourceUrlsRef.current.clear();
     setFailedSourceUrls([]);
-    setAvailableSources([]);
     setPlayerError("");
+
+    // Instant 0ms path: if episode links were already cached/prefetched, start immediately!
+    const cacheKey = `${plugin.id}@@${ep.data}`;
+    const cachedSources = episodeLinksCacheRef.current.get(cacheKey);
+    if (cachedSources && cachedSources.length > 0) {
+      setAvailableSources(cachedSources);
+      setPlayerStatusHint("");
+      setIsBuffering(true);
+      setPlaybackSource(cachedSources[0]);
+      return;
+    }
+
+    setAvailableSources([]);
     setIsBuffering(true);
     setPlayerStatusHint("Sonraki bölüm için kaynak aranıyor…");
     setPlaybackSource({
@@ -393,6 +405,7 @@ export default function App() {
           pluginId: plugin.id
         };
         collected.push(mapped);
+        episodeLinksCacheRef.current.set(cacheKey, [...collected]);
         if (!started) {
           started = true;
           setAvailableSources([mapped]);
@@ -469,6 +482,7 @@ export default function App() {
             pluginId: plugin.id
           }))
         );
+        episodeLinksCacheRef.current.set(cacheKey, ranked);
         setAvailableSources(ranked);
         setPlayerStatusHint("");
         setPlaybackSource(ranked[0]);
@@ -524,6 +538,65 @@ export default function App() {
           player.currentTime = target;
         } catch {
           // Ignore seek error
+        }
+      }
+
+      // Silently prefetch the next episode's links while current episode plays
+      const activeSrc = playbackSourceRef.current;
+      const epList = activeEpisodesRef.current;
+      if (activeSrc && !activeSrc.isLive && activeSrc.episodeData && epList.length > 1) {
+        const curIdx = epList.findIndex(e => e.data === activeSrc.episodeData);
+        if (curIdx >= 0 && curIdx + 1 < epList.length) {
+          const nextEp = epList[curIdx + 1];
+          const pId = activeSrc.pluginId || activePluginId;
+          const plugin = installedPluginsRef.current.find(p => p.id === pId);
+          if (plugin) {
+            const nextKey = `${plugin.id}@@${nextEp.data}`;
+            if (!episodeLinksCacheRef.current.has(nextKey)) {
+              const showName = activeSrc.showTitle || activeSrc.title.split(" • ")[0] || "";
+              const badge =
+                typeof nextEp.season === "number" || typeof nextEp.episode === "number"
+                  ? `${typeof nextEp.season === "number" ? `S${nextEp.season} ` : ""}${typeof nextEp.episode === "number" ? `B${nextEp.episode}` : ""}`.trim()
+                  : "";
+              const nextTitle = showName
+                ? `${showName} • ${badge ? `${badge} ` : ""}${nextEp.name}`
+                : nextEp.name;
+              void (async () => {
+                try {
+                  const prov =
+                    plugin.runtimeType === "cs3-dex"
+                      ? createNativeCs3Provider(plugin)
+                      : await loadProviderFromPlugin(plugin);
+                  const links = await prov.loadLinks(nextEp.data, appBridge);
+                  if (links.length > 0) {
+                    const ranked = rankSourcesForPlayback(
+                      links.map((l, idx) => ({
+                        id: `${plugin.id}@@${nextEp.data}-${idx}`,
+                        title: nextTitle,
+                        subtitle: `${plugin.name} • ${l.source}`,
+                        serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+                        quality: l.quality,
+                        url: l.url,
+                        isLive: false,
+                        isM3u8: l.isM3u8,
+                        headers: l.headers,
+                        posterUrl: nextEp.posterUrl || activeSrc.posterUrl,
+                        showTitle: showName || undefined,
+                        season: nextEp.season,
+                        episode: nextEp.episode,
+                        episodeName: nextEp.name,
+                        episodeData: nextEp.data,
+                        pluginId: plugin.id
+                      }))
+                    );
+                    episodeLinksCacheRef.current.set(nextKey, ranked);
+                  }
+                } catch {
+                  // Ignore background prefetch failure
+                }
+              })();
+            }
+          }
         }
       }
     } else if (event.status === "idle") {
@@ -2206,16 +2279,6 @@ export default function App() {
         apkUrl={apkUpdateUrl}
         onClose={() => setApkModalVisible(false)}
       />
-
-      {playbackSource && isPip && (
-        <MiniPipPlayer
-          player={player}
-          source={playbackSource}
-          isTvLayout={isTvLayout}
-          onExpand={expandPip}
-          onClose={closePlayerCompletely}
-        />
-      )}
       </SafeAreaView>
     </ThemeContext.Provider>
     </ErrorBoundary>
