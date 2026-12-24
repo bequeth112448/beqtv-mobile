@@ -43,6 +43,7 @@ import type {
 import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { FocusablePressable } from "./src/components/FocusablePressable";
+import { MiniPipPlayer } from "./src/components/MiniPipPlayer";
 import { SourceModal } from "./src/components/SourceModal";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
@@ -93,6 +94,9 @@ import {
 } from "./src/theme";
 
 const PLAYLIST_KEY = "beqtv.playlist-url";
+const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
+const DEFAULT_GITHUB_PLAYLIST_URL =
+  "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u8";
 const LOCAL_PLAYLIST_MARKER = "__beqtv_local_playlist__";
 const LOCAL_PLAYLIST_FILE = new ExpoFile(Paths.document, "beqtv-playlist.m3u");
 
@@ -155,7 +159,9 @@ export default function App() {
   // Unified playback state
   const [playbackSource, setPlaybackSource] = useState<PlaybackSource | null>(null);
   const [availableSources, setAvailableSources] = useState<PlaybackSource[]>([]);
+  const [failedSourceUrls, setFailedSourceUrls] = useState<string[]>([]);
   const [manualFullscreen, setManualFullscreen] = useState(false);
+  const [isPip, setIsPip] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [playerError, setPlayerError] = useState("");
   const [playerStatusHint, setPlayerStatusHint] = useState("");
@@ -179,11 +185,17 @@ export default function App() {
   availableSourcesRef.current = availableSources;
   const triedSourceUrlsRef = React.useRef<Set<string>>(new Set());
 
+  const visibleAvailableSources = useMemo(() => {
+    if (failedSourceUrls.length === 0) return availableSources;
+    const failedSet = new Set(failedSourceUrls);
+    return availableSources.filter(s => !failedSet.has(s.url));
+  }, [availableSources, failedSourceUrls]);
+
   const { width, height } = useWindowDimensions();
   const isTvLayout = Platform.isTV || (width >= 880 && width > height);
   const isLandscapeMobile = !Platform.isTV && width > height;
   const isFullscreen =
-    Boolean(playbackSource) && (manualFullscreen || isLandscapeMobile);
+    Boolean(playbackSource) && !isPip && (manualFullscreen || isLandscapeMobile);
   const prevLandscapeRef = React.useRef(width > height);
 
   useEffect(() => {
@@ -323,9 +335,16 @@ export default function App() {
         }
       }
 
+      // Mark this source URL as failed so it is hidden from the source picker list
+      if (currentSrc && currentSrc.url) {
+        triedSourceUrlsRef.current.add(currentSrc.url);
+        setFailedSourceUrls(prev =>
+          prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
+        );
+      }
+
       // Automatic failover to next untried source if multiple sources exist
       if (currentSrc && availableSourcesRef.current.length > 1) {
-        triedSourceUrlsRef.current.add(currentSrc.url);
         const list = availableSourcesRef.current;
         const nextIdx = list.findIndex(
           s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
@@ -363,14 +382,35 @@ export default function App() {
     }
   }
 
+  function closePlayerCompletely() {
+    flushCurrentProgress();
+    setDrawerOpen(false);
+    setIsPip(false);
+    setPlaybackSource(null);
+    setAvailableSources([]);
+    setFailedSourceUrls([]);
+    setManualFullscreen(false);
+    setPlayerStatusHint("");
+  }
+
   function goHome() {
     flushCurrentProgress();
     setDrawerOpen(false);
-    setPlaybackSource(null);
-    setAvailableSources([]);
     setManualFullscreen(false);
-    setPlayerStatusHint("");
+    if (playbackSourceRef.current) {
+      setIsPip(true);
+    }
     setActiveScreen("home");
+  }
+
+  function expandPip() {
+    const src = playbackSourceRef.current;
+    if (!src) return;
+    setIsPip(false);
+    setActiveScreen(src.isLive ? "live" : "discover");
+    if (Platform.isTV || isTvLayout || src.isLive) {
+      setManualFullscreen(true);
+    }
   }
 
   useEffect(() => {
@@ -585,6 +625,48 @@ export default function App() {
           }
 
           setPlaylists(initialPlaylists);
+
+          // Auto-load kanallar.m3u8 from GitHub without overwriting user's extra playlists
+          void (async () => {
+            try {
+              const ghRes = await fetch(DEFAULT_GITHUB_PLAYLIST_URL, {
+                headers: {
+                  Accept:
+                    "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*"
+                }
+              });
+              if (!ghRes.ok) return;
+              const ghChannels = parseM3U(await ghRes.text());
+              if (ghChannels.length === 0 || !mounted) return;
+              const existingGh = initialPlaylists.find(
+                pl => pl.id === DEFAULT_GITHUB_PLAYLIST_ID
+              );
+              const ghPlaylist: SavedPlaylist = {
+                id: DEFAULT_GITHUB_PLAYLIST_ID,
+                name: "BeqTV Kanallar (GitHub)",
+                sourceType: "url",
+                url: DEFAULT_GITHUB_PLAYLIST_URL,
+                enabled: existingGh ? existingGh.enabled : true,
+                channels: prefixPlaylistChannels(DEFAULT_GITHUB_PLAYLIST_ID, ghChannels),
+                updatedAt: new Date().toISOString()
+              };
+              const merged = [
+                ghPlaylist,
+                ...initialPlaylists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID)
+              ];
+              setPlaylists(merged);
+              await savePlaylists(merged);
+              if (ghPlaylist.enabled) {
+                setLiveNotice(`${ghChannels.length} kanal GitHub üzerinden otomatik yüklendi.`);
+                void preloadChannelLogos(ghPlaylist.channels, entries => {
+                  void savePersistedLogoCache(entries);
+                });
+              }
+            } catch {
+              // Ignore if kanallar.m3u8 is not uploaded yet or offline
+            }
+          })();
+
           const activeChannels = initialPlaylists
             .filter(pl => pl.enabled)
             .flatMap(pl => pl.channels);
@@ -1332,6 +1414,8 @@ export default function App() {
 
   function handlePlayChannel(channel: Channel) {
     triedSourceUrlsRef.current.clear();
+    setFailedSourceUrls([]);
+    setIsPip(false);
     setAvailableSources([]);
     setPlaybackSource({
       id: channel.id,
@@ -1365,6 +1449,8 @@ export default function App() {
 
   function handleResumeHistory(item: WatchHistoryItem) {
     triedSourceUrlsRef.current.clear();
+    setFailedSourceUrls([]);
+    setIsPip(false);
     lastSavedAtRef.current = 0;
     const resumedSource: PlaybackSource = {
       id: item.id,
@@ -1425,7 +1511,7 @@ export default function App() {
             <VideoPlayerBar
               player={player}
               source={playbackSource}
-              availableSources={activeScreen === "live" ? [] : availableSources}
+              availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen
@@ -1448,11 +1534,7 @@ export default function App() {
               onToggleFullscreen={() => setManualFullscreen(false)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
-              onClose={() => {
-                flushCurrentProgress();
-                setPlaybackSource(null);
-                setAvailableSources([]);
-              }}
+              onClose={closePlayerCompletely}
             />
           </SafeAreaView>
         </ThemeContext.Provider>
@@ -1518,12 +1600,12 @@ export default function App() {
             )}
           </View>
 
-          {/* Compact Inline Player (only visible when playing) */}
-          {playbackSource && (
+          {/* Compact Inline Player (hidden on Home where floating PiP is used) */}
+          {playbackSource && !isPip && (
             <VideoPlayerBar
               player={player}
               source={playbackSource}
-              availableSources={activeScreen === "live" ? [] : availableSources}
+              availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen={false}
@@ -1546,11 +1628,7 @@ export default function App() {
               onToggleFullscreen={() => setManualFullscreen(true)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
-              onClose={() => {
-                flushCurrentProgress();
-                setPlaybackSource(null);
-                setAvailableSources([]);
-              }}
+              onClose={closePlayerCompletely}
             />
           )}
 
@@ -1579,11 +1657,14 @@ export default function App() {
 
             {activeScreen === "discover" && (
               <DiscoverScreen
+                isTvLayout={isTvLayout}
                 installedPlugins={installedPlugins}
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
                 onStartResolvingStream={meta => {
                   triedSourceUrlsRef.current.clear();
+                  setFailedSourceUrls([]);
+                  setIsPip(false);
                   setDrawerOpen(false);
                   setAvailableSources([]);
                   setPlayerError("");
@@ -1605,6 +1686,7 @@ export default function App() {
                   if (!message) {
                     setPlaybackSource(null);
                     setAvailableSources([]);
+                    setFailedSourceUrls([]);
                     setPlayerStatusHint("");
                     setPlayerError("");
                     setIsBuffering(false);
@@ -1616,6 +1698,8 @@ export default function App() {
                 }}
                 onPlayStream={(source, allSources) => {
                   triedSourceUrlsRef.current.clear();
+                  setFailedSourceUrls([]);
+                  setIsPip(false);
                   lastSavedAtRef.current = 0;
                   setDrawerOpen(false);
                   setAvailableSources(allSources && allSources.length > 0 ? allSources : [source]);
@@ -1714,6 +1798,16 @@ export default function App() {
           setEditError("");
         }}
       />
+
+      {playbackSource && isPip && (
+        <MiniPipPlayer
+          player={player}
+          source={playbackSource}
+          isTvLayout={isTvLayout}
+          onExpand={expandPip}
+          onClose={closePlayerCompletely}
+        />
+      )}
       </SafeAreaView>
     </ThemeContext.Provider>
     </ErrorBoundary>

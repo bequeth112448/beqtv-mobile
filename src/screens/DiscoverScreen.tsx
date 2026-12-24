@@ -37,6 +37,7 @@ import { rankSourcesForPlayback } from "../streamHelper";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
 type DiscoverScreenProps = {
+  isTvLayout?: boolean;
   installedPlugins: InstalledPlugin[];
   activePluginId: string | null;
   onSelectPlugin: (pluginId: string) => void;
@@ -223,6 +224,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
 });
 
 export function DiscoverScreen({
+  isTvLayout = false,
   installedPlugins,
   activePluginId,
   onSelectPlugin,
@@ -234,6 +236,7 @@ export function DiscoverScreen({
   const theme = useTheme();
   const { width: screenWidth } = useWindowDimensions();
   const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
+  const [tvPickerMode, setTvPickerMode] = useState<"none" | "repo" | "plugin">("none");
 
   const runnablePlugins = useMemo(
     () =>
@@ -990,66 +993,44 @@ export function DiscoverScreen({
 
   const topControlsHeader = (
     <View style={styles.topControls}>
-      {/* Level 1: Repository Selector */}
-      <View style={styles.selectorGroup}>
-        <Text style={styles.selectorLabel}>Repo</Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-        >
-          {repoGroups.map(group => {
-            const active = group.repoName === selectedRepoName;
-            return (
-              <FocusablePressable
-                key={group.repoName}
-                onPress={() => handleSelectRepo(group.repoName)}
-                style={[
-                  styles.repoChip,
-                  { backgroundColor: theme.surfaceElevated },
-                  active && {
-                    borderColor: theme.accentBorder,
-                    backgroundColor: theme.active
-                  }
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.repoChipText,
-                    active && { color: theme.accent, fontWeight: "800" }
-                  ]}
-                >
-                  {group.repoName}
-                </Text>
-                <View style={[styles.countPill, { backgroundColor: theme.card }]}>
-                  <Text
-                    style={[
-                      styles.countPillText,
-                      active && { color: theme.accent }
-                    ]}
-                  >
-                    {group.plugins.length}
-                  </Text>
-                </View>
-              </FocusablePressable>
-            );
-          })}
-        </ScrollView>
-      </View>
+      {isTvLayout ? (
+        <View style={styles.tvFilterBar}>
+          <FocusablePressable
+            onPress={() => setTvPickerMode("repo")}
+            style={[
+              styles.tvFilterBtn,
+              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+            ]}
+          >
+            <Text numberOfLines={1} style={styles.tvFilterText}>
+              📁 Repo: {selectedRepoName || "Seç"}
+            </Text>
+            <Text style={[styles.tvFilterArrow, { color: theme.accent }]}>▾</Text>
+          </FocusablePressable>
 
-      {/* Level 2: Installed Plugins inside Selected Repository */}
-      <View style={styles.selectorGroup}>
-        <View style={styles.selectorTitleRow}>
-          <Text style={styles.selectorLabel}>
-            {selectedRepoName} Eklentileri ({pluginsInSelectedRepo.length})
-          </Text>
+          <FocusablePressable
+            onPress={() => setTvPickerMode("plugin")}
+            style={[
+              styles.tvFilterBtn,
+              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+            ]}
+          >
+            <Text numberOfLines={1} style={styles.tvFilterText}>
+              🧩 Eklenti: {activePlugin?.name || "Seç"}
+            </Text>
+            <Text style={[styles.tvFilterArrow, { color: theme.accent }]}>▾</Text>
+          </FocusablePressable>
+
           {activePlugin && searchResults === null && (
             <FocusablePressable
               onPress={() => {
                 homeCacheRef.current.delete(activePlugin.id);
                 setRefreshNonce(n => n + 1);
               }}
-              style={[styles.refreshMiniBtn, { backgroundColor: theme.surfaceElevated }]}
+              style={[
+                styles.tvRefreshBtn,
+                { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }
+              ]}
             >
               <Text style={[styles.refreshMiniText, { color: theme.accent }]}>
                 ↻ Yenile
@@ -1057,40 +1038,111 @@ export function DiscoverScreen({
             </FocusablePressable>
           )}
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-        >
-          {pluginsInSelectedRepo.map(plugin => {
-            const active = activePlugin?.id === plugin.id;
-            return (
-              <FocusablePressable
-                key={plugin.id}
-                onPress={() => handleSelectProviderChip(plugin.id)}
-                style={[
-                  styles.providerChip,
-                  { backgroundColor: theme.surfaceElevated },
-                  active && {
-                    borderColor: theme.accentBorder,
-                    backgroundColor: theme.active
-                  }
-                ]}
-              >
-                {!!plugin.language && <LanguageFlag language={plugin.language} />}
-                <Text
-                  style={[
-                    styles.providerChipText,
-                    active && { color: theme.accent, fontWeight: "800" }
-                  ]}
+      ) : (
+        <>
+          {/* Level 1: Repository Selector */}
+          <View style={styles.selectorGroup}>
+            <Text style={styles.selectorLabel}>Repo</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+            >
+              {repoGroups.map(group => {
+                const active = group.repoName === selectedRepoName;
+                return (
+                  <FocusablePressable
+                    key={group.repoName}
+                    onPress={() => handleSelectRepo(group.repoName)}
+                    style={[
+                      styles.repoChip,
+                      { backgroundColor: theme.surfaceElevated },
+                      active && {
+                        borderColor: theme.accentBorder,
+                        backgroundColor: theme.active
+                      }
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.repoChipText,
+                        active && { color: theme.accent, fontWeight: "800" }
+                      ]}
+                    >
+                      {group.repoName}
+                    </Text>
+                    <View style={[styles.countPill, { backgroundColor: theme.card }]}>
+                      <Text
+                        style={[
+                          styles.countPillText,
+                          active && { color: theme.accent }
+                        ]}
+                      >
+                        {group.plugins.length}
+                      </Text>
+                    </View>
+                  </FocusablePressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          {/* Level 2: Installed Plugins inside Selected Repository */}
+          <View style={styles.selectorGroup}>
+            <View style={styles.selectorTitleRow}>
+              <Text style={styles.selectorLabel}>
+                {selectedRepoName} Eklentileri ({pluginsInSelectedRepo.length})
+              </Text>
+              {activePlugin && searchResults === null && (
+                <FocusablePressable
+                  onPress={() => {
+                    homeCacheRef.current.delete(activePlugin.id);
+                    setRefreshNonce(n => n + 1);
+                  }}
+                  style={[styles.refreshMiniBtn, { backgroundColor: theme.surfaceElevated }]}
                 >
-                  {plugin.name}
-                </Text>
-              </FocusablePressable>
-            );
-          })}
-        </ScrollView>
-      </View>
+                  <Text style={[styles.refreshMiniText, { color: theme.accent }]}>
+                    ↻ Yenile
+                  </Text>
+                </FocusablePressable>
+              )}
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+            >
+              {pluginsInSelectedRepo.map(plugin => {
+                const active = activePlugin?.id === plugin.id;
+                return (
+                  <FocusablePressable
+                    key={plugin.id}
+                    onPress={() => handleSelectProviderChip(plugin.id)}
+                    style={[
+                      styles.providerChip,
+                      { backgroundColor: theme.surfaceElevated },
+                      active && {
+                        borderColor: theme.accentBorder,
+                        backgroundColor: theme.active
+                      }
+                    ]}
+                  >
+                    {!!plugin.language && <LanguageFlag language={plugin.language} />}
+                    <Text
+                      style={[
+                        styles.providerChipText,
+                        active && { color: theme.accent, fontWeight: "800" }
+                      ]}
+                    >
+                      {plugin.name}
+                    </Text>
+                  </FocusablePressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </>
+      )}
 
       {/* Search Bar + Global / Single Plugin Scope Switch */}
       <View style={styles.searchBlock}>
@@ -1495,11 +1547,216 @@ export function DiscoverScreen({
           </View>
         </View>
       </Modal>
+      {/* TV-Friendly Repo / Plugin Selector Popup */}
+      <Modal
+        visible={tvPickerMode !== "none"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setTvPickerMode("none")}
+      >
+        <View style={styles.tvPickerBackdrop}>
+          <View
+            style={[
+              styles.tvPickerCard,
+              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+            ]}
+          >
+            <View style={styles.tvPickerHeader}>
+              <Text style={styles.tvPickerTitle}>
+                {tvPickerMode === "repo"
+                  ? "Repo Seç"
+                  : `${selectedRepoName} Eklentileri`}
+              </Text>
+              <FocusablePressable
+                onPress={() => setTvPickerMode("none")}
+                style={[styles.tvPickerClose, { backgroundColor: theme.card }]}
+              >
+                <Text style={styles.tvPickerCloseText}>×</Text>
+              </FocusablePressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.tvPickerList}>
+              {tvPickerMode === "repo"
+                ? repoGroups.map(group => {
+                    const active = group.repoName === selectedRepoName;
+                    return (
+                      <FocusablePressable
+                        key={group.repoName}
+                        hasTVPreferredFocus={active}
+                        onPress={() => {
+                          handleSelectRepo(group.repoName);
+                          setTvPickerMode("none");
+                        }}
+                        style={[
+                          styles.tvPickerRow,
+                          { backgroundColor: theme.card },
+                          active && {
+                            backgroundColor: theme.active,
+                            borderColor: theme.accent
+                          }
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.tvPickerRowText,
+                            active && { color: theme.accent, fontWeight: "800" }
+                          ]}
+                        >
+                          {group.repoName}
+                        </Text>
+                        <Text style={styles.tvPickerCount}>
+                          {group.plugins.length} eklenti
+                        </Text>
+                      </FocusablePressable>
+                    );
+                  })
+                : pluginsInSelectedRepo.map(plugin => {
+                    const active = activePlugin?.id === plugin.id;
+                    return (
+                      <FocusablePressable
+                        key={plugin.id}
+                        hasTVPreferredFocus={active}
+                        onPress={() => {
+                          handleSelectProviderChip(plugin.id);
+                          setTvPickerMode("none");
+                        }}
+                        style={[
+                          styles.tvPickerRow,
+                          { backgroundColor: theme.card },
+                          active && {
+                            backgroundColor: theme.active,
+                            borderColor: theme.accent
+                          }
+                        ]}
+                      >
+                        <View style={styles.tvPickerRowLeft}>
+                          {!!plugin.language && <LanguageFlag language={plugin.language} />}
+                          <Text
+                            style={[
+                              styles.tvPickerRowText,
+                              active && { color: theme.accent, fontWeight: "800" }
+                            ]}
+                          >
+                            {plugin.name}
+                          </Text>
+                        </View>
+                        {active && (
+                          <Text style={[styles.tvPickerCount, { color: theme.accent }]}>
+                            ✓ Seçili
+                          </Text>
+                        )}
+                      </FocusablePressable>
+                    );
+                  })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  tvFilterBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    gap: 10
+  },
+  tvFilterBtn: {
+    flex: 1,
+    height: 46,
+    paddingHorizontal: 14,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8
+  },
+  tvFilterText: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "800"
+  },
+  tvFilterArrow: {
+    fontSize: 16,
+    fontWeight: "800"
+  },
+  tvRefreshBtn: {
+    height: 46,
+    paddingHorizontal: 16,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  tvPickerBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(3, 4, 7, 0.82)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20
+  },
+  tvPickerCard: {
+    width: "100%",
+    maxWidth: 520,
+    maxHeight: "80%",
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: 16,
+    gap: 12
+  },
+  tvPickerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  tvPickerTitle: {
+    color: COLORS.text,
+    fontSize: 17,
+    fontWeight: "800"
+  },
+  tvPickerClose: {
+    width: 36,
+    height: 36,
+    borderRadius: RADII.sm,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  tvPickerCloseText: {
+    color: COLORS.text,
+    fontSize: 22,
+    lineHeight: 24
+  },
+  tvPickerList: {
+    gap: 8
+  },
+  tvPickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  tvPickerRowLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  tvPickerRowText: {
+    color: COLORS.text,
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  tvPickerCount: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "700"
+  },
   container: {
     flex: 1
   },
