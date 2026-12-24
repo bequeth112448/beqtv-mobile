@@ -53,6 +53,7 @@ import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { FocusablePressable } from "./src/components/FocusablePressable";
 import { HomeIcon } from "./src/components/HomeIcon";
+import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
 import { MiniPipPlayer } from "./src/components/MiniPipPlayer";
 import { SourceModal } from "./src/components/SourceModal";
 import { UpdateBanner } from "./src/components/UpdateBanner";
@@ -104,6 +105,10 @@ import {
   THEME_PRESETS,
   ThemeContext
 } from "./src/theme";
+import { isRemoteVersionNewer } from "./src/versionUtils";
+import appConfig from "./app.json";
+
+const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
 
 const PLAYLIST_KEY = "beqtv.playlist-url";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
@@ -195,6 +200,9 @@ export default function App() {
   const [apkUpdateUrl, setApkUpdateUrl] = useState<string | null>(null);
   const [apkUpdateVersion, setApkUpdateVersion] = useState<string>("");
   const [apkModalVisible, setApkModalVisible] = useState(false);
+  const [mandatoryApkUpdate, setMandatoryApkUpdate] = useState(false);
+  const [mandatoryOtaUpdate, setMandatoryOtaUpdate] = useState(false);
+  const [mandatoryUpdateError, setMandatoryUpdateError] = useState("");
   const installedPluginsRef = React.useRef<InstalledPlugin[]>([]);
   installedPluginsRef.current = installedPlugins;
   const [watchHistory, setWatchHistory] = useState<WatchHistoryItem[]>([]);
@@ -952,8 +960,13 @@ export default function App() {
             typeof a.browser_download_url === "string"
         );
         if (apkAsset?.browser_download_url) {
+          const remoteTag = data.tag_name || "";
           setApkUpdateUrl(apkAsset.browser_download_url);
-          setApkUpdateVersion(data.tag_name || "Yeni");
+          setApkUpdateVersion(remoteTag || "Yeni");
+          if (isRemoteVersionNewer(remoteTag, CURRENT_APP_VERSION)) {
+            setMandatoryApkUpdate(true);
+            setApkModalVisible(true);
+          }
         }
       })
       .catch(() => {});
@@ -964,6 +977,19 @@ export default function App() {
           if (mounted && result.isAvailable) {
             setUpdateAvailable(true);
             setUpdateDismissed(false);
+            setMandatoryOtaUpdate(true);
+            setMandatoryUpdateError("");
+            setIsUpdating(true);
+            Updates.fetchUpdateAsync()
+              .then(() => Updates.reloadAsync())
+              .catch(() => {
+                if (mounted) {
+                  setIsUpdating(false);
+                  setMandatoryUpdateError(
+                    "Güncelleme indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
+                  );
+                }
+              });
           }
         })
         .catch(() => {});
@@ -981,12 +1007,16 @@ export default function App() {
   async function handleApplyUpdate() {
     if (isUpdating) return;
     setIsUpdating(true);
+    setMandatoryUpdateError("");
     try {
       await Updates.fetchUpdateAsync();
       await Updates.reloadAsync();
     } catch {
       setIsUpdating(false);
       setUpdateDismissed(false);
+      setMandatoryUpdateError(
+        "Güncelleme indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
+      );
     }
   }
 
@@ -1773,6 +1803,43 @@ export default function App() {
       <SafeAreaView style={[styles.safeArea, { backgroundColor: "#050506" }]}>
         <StatusBar barStyle="light-content" />
       </SafeAreaView>
+    );
+  }
+
+  // Mandatory blocking update gate: app cannot be used until updated
+  if (mandatoryApkUpdate && apkUpdateUrl) {
+    return (
+      <ErrorBoundary>
+        <ThemeContext.Provider value={activeTheme}>
+          <MandatoryUpdateScreen
+            mode="apk"
+            versionLabel={apkUpdateVersion}
+            updating={apkModalVisible}
+            onAction={() => setApkModalVisible(true)}
+          />
+          <ApkUpdateModal
+            visible={apkModalVisible}
+            version={apkUpdateVersion}
+            apkUrl={apkUpdateUrl}
+            onClose={() => setApkModalVisible(false)}
+          />
+        </ThemeContext.Provider>
+      </ErrorBoundary>
+    );
+  }
+
+  if (mandatoryOtaUpdate) {
+    return (
+      <ErrorBoundary>
+        <ThemeContext.Provider value={activeTheme}>
+          <MandatoryUpdateScreen
+            mode="ota"
+            updating={isUpdating}
+            error={mandatoryUpdateError}
+            onAction={() => void handleApplyUpdate()}
+          />
+        </ThemeContext.Provider>
+      </ErrorBoundary>
     );
   }
 

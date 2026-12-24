@@ -27,6 +27,7 @@ import {
   isExtractorFormatError,
   rankSourcesForPlayback
 } from "../src/streamHelper.ts";
+import { isRemoteVersionNewer } from "../src/versionUtils.ts";
 
 test("normalizes cloudstreamrepo://, cs.repo share links, and GitHub blob URLs", () => {
   assert.equal(
@@ -294,4 +295,14 @@ test("ranks playback sources prioritizing HLS, HTTPS, and higher resolution", ()
   assert.equal(ranked[1].url, "https://cdn.example/master.m3u8");
   assert.equal(ranked[2].url, "https://cdn.example/video.mp4");
   assert.equal(ranked[3].url, "http://example.test/stream/unknown");
+});
+
+test("compares semver tags accurately for mandatory APK update gating", () => {
+  assert.equal(isRemoteVersionNewer("v1.0.0", "1.0.0"), false);
+  assert.equal(isRemoteVersionNewer("1.0.0", "1.0.0"), false);
+  assert.equal(isRemoteVersionNewer("v0.9.9", "1.0.0"), false);
+  assert.equal(isRemoteVersionNewer("v1.0.1", "1.0.0"), true);
+  assert.equal(isRemoteVersionNewer("v1.2.0", "1.1.9"), true);
+  assert.equal(isRemoteVersionNewer("v2.0.0", "1.9.9"), true);
+  assert.equal(isRemoteVersionNewer("invalid", "1.0.0"), false);
 });
