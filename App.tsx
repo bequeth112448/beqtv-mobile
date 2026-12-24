@@ -149,8 +149,21 @@ export default function App() {
 
   const { width, height } = useWindowDimensions();
   const isTvLayout = Platform.isTV || (width >= 880 && width > height);
-  const isLandscapePhone = !Platform.isTV && width < 880 && width > height;
-  const isFullscreen = Boolean(playbackSource) && (manualFullscreen || isLandscapePhone);
+  const isLandscapeMobile = !Platform.isTV && width > height;
+  const isFullscreen =
+    Boolean(playbackSource) && (manualFullscreen || isLandscapeMobile);
+  const prevLandscapeRef = React.useRef(width > height);
+
+  useEffect(() => {
+    const isNowLandscape = width > height;
+    const wasLandscape = prevLandscapeRef.current;
+    prevLandscapeRef.current = isNowLandscape;
+
+    // When rotating back from landscape to portrait on mobile, exit fullscreen to normal view
+    if (!Platform.isTV && wasLandscape && !isNowLandscape && activeScreen !== "live") {
+      setManualFullscreen(false);
+    }
+  }, [width, height, activeScreen]);
 
   const player = useVideoPlayer(null, videoPlayer => {
     videoPlayer.loop = false;
@@ -221,11 +234,17 @@ export default function App() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (isFullscreen) {
-        if (!drawerOpen && channels.length > 0) {
-          setDrawerOpen(true);
+        if (activeScreen === "live") {
+          if (!drawerOpen && channels.length > 0) {
+            setDrawerOpen(true);
+            return true;
+          }
+          goHome();
           return true;
         }
-        goHome();
+        setDrawerOpen(false);
+        setManualFullscreen(false);
+        setPlaybackSource(null);
         return true;
       }
       if (activeScreen !== "home") {
@@ -1130,17 +1149,19 @@ export default function App() {
             <VideoPlayerBar
               player={player}
               source={playbackSource}
-              playlists={playlists}
-              channels={channels}
+              playlists={activeScreen === "live" ? playlists : []}
+              channels={activeScreen === "live" ? channels : []}
               isFullscreen
-              drawerOpen={drawerOpen}
+              drawerOpen={activeScreen === "live" ? drawerOpen : false}
               isBuffering={isBuffering}
               currentTime={currentTime}
               duration={duration}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
               error={playerError}
               onTogglePlaylist={handleTogglePlaylist}
-              onSetDrawerOpen={setDrawerOpen}
+              onSetDrawerOpen={open => {
+                if (activeScreen === "live") setDrawerOpen(open);
+              }}
               onSelectChannel={handlePlayChannel}
               onToggleFullscreen={() => setManualFullscreen(false)}
               onGoHome={goHome}
@@ -1206,8 +1227,8 @@ export default function App() {
             <VideoPlayerBar
               player={player}
               source={playbackSource}
-              playlists={playlists}
-              channels={channels}
+              playlists={activeScreen === "live" ? playlists : []}
+              channels={activeScreen === "live" ? channels : []}
               isFullscreen={false}
               drawerOpen={false}
               isBuffering={isBuffering}
@@ -1216,7 +1237,9 @@ export default function App() {
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
               error={playerError}
               onTogglePlaylist={handleTogglePlaylist}
-              onSetDrawerOpen={setDrawerOpen}
+              onSetDrawerOpen={open => {
+                if (activeScreen === "live") setDrawerOpen(open);
+              }}
               onSelectChannel={handlePlayChannel}
               onToggleFullscreen={() => setManualFullscreen(true)}
               onGoHome={goHome}
@@ -1254,8 +1277,11 @@ export default function App() {
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
                 onPlayStream={source => {
+                  setDrawerOpen(false);
                   setPlaybackSource(source);
-                  if (isTvLayout) setManualFullscreen(true);
+                  if (Platform.isTV || isTvLayout) {
+                    setManualFullscreen(true);
+                  }
                 }}
                 onGoToPlugins={() => setActiveScreen("plugins")}
               />
