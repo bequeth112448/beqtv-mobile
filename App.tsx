@@ -123,7 +123,7 @@ import {
   THEME_PRESETS,
   ThemeContext
 } from "./src/theme";
-import { isRemoteVersionNewer } from "./src/versionUtils";
+import { extractReleaseTagFromUrl, isRemoteVersionNewer } from "./src/versionUtils";
 import appConfig from "./app.json";
 
 const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
@@ -134,8 +134,12 @@ const DEFAULT_CLOUDSTREAM_REPO_URL =
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
 const DEFAULT_GITHUB_PLAYLIST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u8";
+const GITHUB_LATEST_RELEASE_URL =
+  "https://github.com/bequeth112448/beqtv-mobile/releases/latest";
 const GITHUB_LATEST_RELEASE_API =
   "https://api.github.com/repos/bequeth112448/beqtv-mobile/releases/latest";
+const GITHUB_RELEASE_DOWNLOAD_BASE =
+  "https://github.com/bequeth112448/beqtv-mobile/releases/download";
 const LOCAL_PLAYLIST_MARKER = "__beqtv_local_playlist__";
 const LOCAL_PLAYLIST_FILE = new ExpoFile(Paths.document, "beqtv-playlist.m3u");
 const appBridge = createCloudStreamBridge();
@@ -1294,39 +1298,77 @@ export default function App() {
     };
   }, []);
 
+  const checkLatestApkRelease = async (): Promise<{
+    found: boolean;
+    version: string;
+    url: string | null;
+  }> => {
+    // 1. Primary: rate-limit-free GitHub releases/latest redirect URL (HEAD)
+    try {
+      const headRes = await fetch(GITHUB_LATEST_RELEASE_URL, {
+        method: "HEAD",
+        headers: { "Cache-Control": "no-cache" }
+      });
+      const redirectedTag = extractReleaseTagFromUrl(headRes.url || "");
+      if (redirectedTag) {
+        const directUrl = `${GITHUB_RELEASE_DOWNLOAD_BASE}/${encodeURIComponent(redirectedTag)}/BeqTV.apk`;
+        if (isRemoteVersionNewer(redirectedTag, CURRENT_APP_VERSION)) {
+          return { found: true, version: redirectedTag, url: directUrl };
+        }
+        return { found: false, version: redirectedTag, url: null };
+      }
+    } catch {
+      // Fall back to GitHub REST API below
+    }
+
+    // 2. Fallback: GitHub REST API (rate limited to 60 req/hr unauthenticated)
+    const res = await fetch(GITHUB_LATEST_RELEASE_API, {
+      headers: { Accept: "application/vnd.github+json" }
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      tag_name?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    } | null;
+    if (!data?.assets?.length) {
+      return { found: false, version: "", url: null };
+    }
+    const apkAsset = data.assets.find(
+      a =>
+        typeof a.name === "string" &&
+        (a.name.toLowerCase() === "beqtv.apk" || a.name.toLowerCase().endsWith(".apk")) &&
+        typeof a.browser_download_url === "string"
+    );
+    const remoteTag = data.tag_name || "";
+    if (apkAsset?.browser_download_url && isRemoteVersionNewer(remoteTag, CURRENT_APP_VERSION)) {
+      return { found: true, version: remoteTag || "Yeni", url: apkAsset.browser_download_url };
+    }
+    return { found: false, version: remoteTag, url: null };
+  };
+
   useEffect(() => {
     let mounted = true;
 
-    const runUpdateChecks = () => {
-      // Check GitHub latest release for BeqTV.apk (ask user before downloading!)
-      fetch(GITHUB_LATEST_RELEASE_API, {
-        headers: { Accept: "application/vnd.github+json" }
-      })
-        .then(res => (res.ok ? res.json() : null))
-        .then((data: { tag_name?: string; assets?: Array<{ name?: string; browser_download_url?: string }> } | null) => {
-          if (!mounted || !data?.assets?.length) return;
-          const apkAsset = data.assets.find(
-            a =>
-              typeof a.name === "string" &&
-              (a.name.toLowerCase() === "beqtv.apk" || a.name.toLowerCase().endsWith(".apk")) &&
-              typeof a.browser_download_url === "string"
-          );
-          if (apkAsset?.browser_download_url) {
-            const remoteTag = data.tag_name || "";
-            if (isRemoteVersionNewer(remoteTag, CURRENT_APP_VERSION)) {
-              setApkUpdateUrl(apkAsset.browser_download_url);
-              setApkUpdateVersion(remoteTag || "Yeni");
-              setMandatoryApkUpdate(true);
-            } else {
-              setApkUpdateUrl(null);
-              setApkUpdateVersion("");
-              setMandatoryApkUpdate(false);
-            }
+    const runApkCheck = () => {
+      checkLatestApkRelease()
+        .then(result => {
+          if (!mounted) return;
+          if (result.found && result.url) {
+            setApkUpdateUrl(result.url);
+            setApkUpdateVersion(result.version || "Yeni");
+            setMandatoryApkUpdate(true);
+          } else if (!result.found && result.version) {
+            setApkUpdateUrl(null);
+            setApkUpdateVersion("");
+            setMandatoryApkUpdate(false);
           }
         })
         .catch(() => {});
+    };
 
-      // Check OTA update (ask user before downloading/reloading!)
+    const runOtaCheck = () => {
       if (!__DEV__ && Updates.isEnabled) {
         Updates.checkForUpdateAsync()
           .then(result => {
@@ -1341,17 +1383,22 @@ export default function App() {
       }
     };
 
-    runUpdateChecks();
-    const pollInterval = setInterval(runUpdateChecks, 30_000);
+    runApkCheck();
+    runOtaCheck();
+    // Keep APK polling light (10 min) while OTA checks every 60s
+    const apkPollInterval = setInterval(runApkCheck, 10 * 60_000);
+    const otaPollInterval = setInterval(runOtaCheck, 60_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
-        runUpdateChecks();
+        runApkCheck();
+        runOtaCheck();
       }
     });
 
     return () => {
       mounted = false;
-      clearInterval(pollInterval);
+      clearInterval(apkPollInterval);
+      clearInterval(otaPollInterval);
       appStateSub.remove();
     };
   }, []);
@@ -1378,6 +1425,17 @@ export default function App() {
   }
 
   async function handleCheckForUpdatesManually(): Promise<string> {
+    try {
+      const apkResult = await checkLatestApkRelease();
+      if (apkResult.found && apkResult.url) {
+        setApkUpdateUrl(apkResult.url);
+        setApkUpdateVersion(apkResult.version || "Yeni");
+        setMandatoryApkUpdate(true);
+        return `Yeni APK sürümü (${apkResult.version}) bulundu! Güncelleme ekranı açılıyor.`;
+      }
+    } catch {
+      // Continue to OTA check even if GitHub check fails
+    }
     if (__DEV__ || !Updates.isEnabled) {
       return "Expo Go veya geliştirme modunda OTA güncellemesi kapalıdır.";
     }

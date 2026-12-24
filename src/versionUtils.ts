@@ -26,3 +26,17 @@ export function isRemoteVersionNewer(
   }
   return false;
 }
+
+/**
+ * Extracts a release tag (e.g. "v1.1.0") from a GitHub redirected release URL
+ * such as "https://github.com/owner/repo/releases/tag/v1.1.0".
+ */
+export function extractReleaseTagFromUrl(url: string): string | null {
+  const match = (url || "").match(/\/releases\/tag\/([^/?#]+)/i);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
