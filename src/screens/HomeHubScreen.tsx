@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
   Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -117,6 +118,8 @@ export function HomeHubScreen({
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(12)).current;
+  const [selectedHistoryItem, setSelectedHistoryItem] =
+    useState<WatchHistoryItem | null>(null);
 
   useEffect(() => {
     Animated.parallel([
@@ -361,7 +364,7 @@ export function HomeHubScreen({
                     ]}
                   >
                     <FocusablePressable
-                      onPress={() => onResumeHistory(item)}
+                      onPress={() => setSelectedHistoryItem(item)}
                       focusedStyle={{
                         backgroundColor: theme.active,
                         borderColor: theme.accent
@@ -426,14 +429,6 @@ export function HomeHubScreen({
                         </View>
                       </View>
                     </FocusablePressable>
-
-                    <FocusablePressable
-                      accessibilityLabel={`${item.title} geçmişten kaldır`}
-                      onPress={() => onRemoveHistory(item.id)}
-                      style={styles.historyRemoveBtn}
-                    >
-                      <Text style={styles.historyRemoveText}>×</Text>
-                    </FocusablePressable>
                   </View>
                 );
               })}
@@ -444,10 +439,108 @@ export function HomeHubScreen({
     </>
   );
 
+  const historyActionModal = (
+    <Modal
+      transparent
+      animationType="fade"
+      visible={Boolean(selectedHistoryItem)}
+      onRequestClose={() => setSelectedHistoryItem(null)}
+    >
+      <View style={styles.historyModalBackdrop}>
+        <View
+          style={[
+            styles.historyModalCard,
+            {
+              backgroundColor: theme.surfaceElevated,
+              borderColor: theme.accentBorder
+            }
+          ]}
+        >
+          {selectedHistoryItem && (
+            <>
+              <View style={styles.historyModalHeader}>
+                {selectedHistoryItem.posterUrl ? (
+                  <Image
+                    source={{ uri: selectedHistoryItem.posterUrl }}
+                    style={styles.historyModalPoster}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.historyModalPoster,
+                      styles.historyPosterFallback,
+                      { backgroundColor: theme.card }
+                    ]}
+                  >
+                    <Text style={[styles.historyPlayGlyph, { color: theme.accent }]}>
+                      ▶
+                    </Text>
+                  </View>
+                )}
+                <View style={styles.historyModalCopy}>
+                  <Text numberOfLines={2} style={styles.historyModalTitle}>
+                    {selectedHistoryItem.showTitle || selectedHistoryItem.title}
+                  </Text>
+                  {!!formatEpisodeBadge(selectedHistoryItem) && (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.historyEpisode, { color: theme.accent }]}
+                    >
+                      {formatEpisodeBadge(selectedHistoryItem)}
+                      {selectedHistoryItem.episodeName &&
+                      (typeof selectedHistoryItem.season === "number" ||
+                        typeof selectedHistoryItem.episode === "number")
+                        ? ` • ${selectedHistoryItem.episodeName}`
+                        : ""}
+                    </Text>
+                  )}
+                  <Text style={styles.historySub}>
+                    {formatRemainingTime(
+                      selectedHistoryItem.positionSeconds,
+                      selectedHistoryItem.durationSeconds
+                    )}
+                  </Text>
+                </View>
+              </View>
+
+              <FocusablePressable
+                hasTVPreferredFocus
+                onPress={() => {
+                  const target = selectedHistoryItem;
+                  setSelectedHistoryItem(null);
+                  onResumeHistory(target);
+                }}
+                style={[
+                  styles.historyModalPrimaryBtn,
+                  { backgroundColor: theme.accent }
+                ]}
+              >
+                <Text style={styles.historyModalPrimaryText}>▶  Oynat</Text>
+              </FocusablePressable>
+
+              <FocusablePressable
+                onPress={() => {
+                  const removeId = selectedHistoryItem.id;
+                  setSelectedHistoryItem(null);
+                  onRemoveHistory(removeId);
+                }}
+                style={styles.historyModalRemoveBtn}
+              >
+                <Text style={styles.historyModalRemoveText}>Kaldır</Text>
+              </FocusablePressable>
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+
   if (isLandscape) {
     return (
       <View style={[styles.landscapeRoot, isTvLayout && styles.landscapeRootTv]}>
         {innerContent}
+        {historyActionModal}
       </View>
     );
   }
@@ -459,6 +552,7 @@ export function HomeHubScreen({
       showsVerticalScrollIndicator={false}
     >
       {innerContent}
+      {historyActionModal}
     </ScrollView>
   );
 }
@@ -694,7 +788,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     padding: 8,
-    paddingRight: 28,
+    paddingRight: 12,
     borderRadius: RADII.md,
     borderWidth: 1,
     gap: 10
@@ -743,21 +837,64 @@ const styles = StyleSheet.create({
     height: "100%",
     borderRadius: 2
   },
-  historyRemoveBtn: {
-    position: "absolute",
-    top: 4,
-    right: 4,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+  historyModalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(3, 4, 7, 0.82)",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.45)"
+    padding: 20
   },
-  historyRemoveText: {
-    color: COLORS.textSecondary,
+  historyModalCard: {
+    width: "100%",
+    maxWidth: 360,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: 18,
+    gap: 10
+  },
+  historyModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 6
+  },
+  historyModalPoster: {
+    width: 52,
+    height: 74,
+    borderRadius: 8,
+    backgroundColor: COLORS.card
+  },
+  historyModalCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4
+  },
+  historyModalTitle: {
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  historyModalPrimaryBtn: {
+    height: 46,
+    borderRadius: RADII.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  historyModalPrimaryText: {
+    color: COLORS.background,
     fontSize: 14,
-    lineHeight: 16,
-    fontWeight: "700"
+    fontWeight: "900"
+  },
+  historyModalRemoveBtn: {
+    height: 44,
+    borderRadius: RADII.md,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.errorSoft
+  },
+  historyModalRemoveText: {
+    color: COLORS.error,
+    fontSize: 13,
+    fontWeight: "800"
   }
 });
