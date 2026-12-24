@@ -827,18 +827,35 @@ export default function App() {
           quality: s.quality
         }));
 
+    const buildRemoteEpisodeMeta = (src: PlaybackSource | null, eps: EpisodeItem[]) => {
+      if (!src || src.isLive || eps.length < 2 || !src.episodeData) {
+        return { isSeries: false, hasPrevEpisode: false, hasNextEpisode: false };
+      }
+      const idx = eps.findIndex(ep => ep.data === src.episodeData);
+      if (idx < 0) {
+        return { isSeries: false, hasPrevEpisode: false, hasNextEpisode: false };
+      }
+      return {
+        isSeries: true,
+        hasPrevEpisode: idx > 0,
+        hasNextEpisode: idx + 1 < eps.length
+      };
+    };
+
     const pushStatusNow = (overrides?: {
       isPaused?: boolean;
       currentTime?: number;
       duration?: number;
       source?: PlaybackSource | null;
       sources?: PlaybackSource[];
+      episodes?: EpisodeItem[];
       activeScreen?: AppScreen;
     }) => {
       if (!remoteSupported) return;
       const src =
         overrides?.source !== undefined ? overrides.source : playbackSourceRef.current;
       const list = overrides?.sources ?? availableSourcesRef.current;
+      const epList = overrides?.episodes ?? activeEpisodesRef.current;
       let pausedNow = overrides?.isPaused;
       if (pausedNow === undefined) {
         try {
@@ -860,7 +877,8 @@ export default function App() {
           overrides?.duration !== undefined ? overrides.duration : durationRef.current,
         quality: src?.quality,
         activeScreen: overrides?.activeScreen ?? activeScreenRef.current,
-        sources: buildRemoteSources(list)
+        sources: buildRemoteSources(list),
+        ...buildRemoteEpisodeMeta(src, epList)
       });
     };
 
@@ -884,14 +902,16 @@ export default function App() {
               cmd.availableSources && cmd.availableSources.length > 0
                 ? cmd.availableSources
                 : [cmd.source];
+            const nextEps = cmd.episodes && cmd.episodes.length > 0 ? cmd.episodes : [];
             setAvailableSources(nextSources);
-            setActiveEpisodes(cmd.episodes && cmd.episodes.length > 0 ? cmd.episodes : []);
+            setActiveEpisodes(nextEps);
             setPlaybackSource(cmd.source);
             setManualFullscreen(true);
             isPlayerPausedRef.current = false;
             pushStatusNow({
               source: cmd.source,
               sources: nextSources,
+              episodes: nextEps,
               isPaused: false,
               currentTime: 0
             });
@@ -987,24 +1007,9 @@ export default function App() {
               const targetEp = epList[epIdx + cmd.direction];
               if (targetEp) {
                 void loadEpisodeDirectly(targetEp);
-                break;
               }
             }
-            // Movie or single episode: seek +/-60s instead of switching to Live TV
-            try {
-              const dur = durationRef.current;
-              const delta = cmd.direction * 60;
-              const nextTime = Math.max(
-                0,
-                dur > 0
-                  ? Math.min(dur, currentTimeRef.current + delta)
-                  : currentTimeRef.current + delta
-              );
-              player.currentTime = nextTime;
-              pushStatusNow({ currentTime: nextTime });
-            } catch {
-              // ignore
-            }
+            // Standalone movie or out-of-range episode: never jump to Live TV or seek ±60s
             break;
           }
 
@@ -1024,7 +1029,13 @@ export default function App() {
               setPlaybackSource(nextSrc);
               setManualFullscreen(true);
               isPlayerPausedRef.current = false;
-              pushStatusNow({ source: nextSrc, isPaused: false, currentTime: 0, duration: 0 });
+              pushStatusNow({
+                source: nextSrc,
+                episodes: [],
+                isPaused: false,
+                currentTime: 0,
+                duration: 0
+              });
             }
           }
           break;
@@ -1036,7 +1047,7 @@ export default function App() {
         case "close_player":
           closePlayerCompletely();
           isPlayerPausedRef.current = false;
-          pushStatusNow({ source: null, sources: [], isPaused: false, currentTime: 0, duration: 0 });
+          pushStatusNow({ source: null, sources: [], episodes: [], isPaused: false, currentTime: 0, duration: 0 });
           break;
         case "navigate":
           setActiveScreen(cmd.screen);
@@ -1063,6 +1074,11 @@ export default function App() {
     if (!remoteSupported) return;
     lastRemotePushRef.current = Date.now();
     const src = playbackSourceRef.current;
+    const epList = activeEpisodesRef.current;
+    const epIdx =
+      src && !src.isLive && epList.length > 1 && src.episodeData
+        ? epList.findIndex(ep => ep.data === src.episodeData)
+        : -1;
     updateLocalRemoteStatus({
       title: src?.title || "",
       subtitle: src?.subtitle || "",
@@ -1080,7 +1096,10 @@ export default function App() {
           url: s.url,
           label: s.serverName || s.subtitle || `Kaynak ${idx + 1}`,
           quality: s.quality
-        }))
+        })),
+      isSeries: epIdx >= 0,
+      hasPrevEpisode: epIdx > 0,
+      hasNextEpisode: epIdx >= 0 && epIdx + 1 < epList.length
     });
   });
 
@@ -1102,6 +1121,10 @@ export default function App() {
     } catch {
       // ignore
     }
+    const epIdx =
+      playbackSource && !playbackSource.isLive && activeEpisodes.length > 1 && playbackSource.episodeData
+        ? activeEpisodes.findIndex(ep => ep.data === playbackSource.episodeData)
+        : -1;
     updateLocalRemoteStatus({
       title: playbackSource?.title || "",
       subtitle: playbackSource?.subtitle || "",
@@ -1119,9 +1142,12 @@ export default function App() {
           url: s.url,
           label: s.serverName || s.subtitle || `Kaynak ${idx + 1}`,
           quality: s.quality
-        }))
+        })),
+      isSeries: epIdx >= 0,
+      hasPrevEpisode: epIdx > 0,
+      hasNextEpisode: epIdx >= 0 && epIdx + 1 < activeEpisodes.length
     });
-  }, [activeScreen, availableSources, currentTime, duration, playbackSource, player, remoteSupported]);
+  }, [activeEpisodes, activeScreen, availableSources, currentTime, duration, playbackSource, player, remoteSupported]);
 
   // Poll connected peer's live playback status every 1 second (sequence-guarded against stale responses)
   useEffect(() => {

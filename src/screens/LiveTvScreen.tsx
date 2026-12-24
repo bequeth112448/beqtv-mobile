@@ -82,19 +82,38 @@ export function LiveTvScreen({
           }
         ]}
       >
-        <ChannelLogo uri={item.logo} name={item.name} selected={selected} />
+        <ChannelLogo
+          uri={item.logo}
+          name={item.name}
+          selected={selected}
+          size={isTvLayout ? 56 : 44}
+        />
         <View style={styles.channelText}>
-          <Text numberOfLines={1} style={styles.channelName}>
+          <Text
+            numberOfLines={1}
+            style={[styles.channelName, isTvLayout && { fontSize: 18 }]}
+          >
             {item.name}
           </Text>
           <View style={styles.channelMetaRow}>
-            <Text numberOfLines={1} style={styles.channelCategory}>
+            <Text
+              numberOfLines={1}
+              style={[styles.channelCategory, isTvLayout && { fontSize: 14 }]}
+            >
               {item.category}
             </Text>
             {selected && (
               <View style={[styles.playingPill, { backgroundColor: theme.accentSoft }]}>
                 <View style={[styles.playingDot, { backgroundColor: theme.accent }]} />
-                <Text style={[styles.playingTag, { color: theme.accent }]}>Oynatılıyor</Text>
+                <Text
+                  style={[
+                    styles.playingTag,
+                    isTvLayout && { fontSize: 11 },
+                    { color: theme.accent }
+                  ]}
+                >
+                  Oynatılıyor
+                </Text>
               </View>
             )}
           </View>
@@ -102,15 +121,16 @@ export function LiveTvScreen({
         <View
           style={[
             styles.channelPlay,
+            isTvLayout && { width: 40, height: 40, borderRadius: 12 },
             { backgroundColor: theme.card },
             selected && { backgroundColor: theme.accent, borderColor: theme.accent }
           ]}
         >
           {selected ? (
-            <PauseIcon size={12} color={COLORS.background} />
+            <PauseIcon size={isTvLayout ? 15 : 12} color={COLORS.background} />
           ) : (
             <View style={{ marginLeft: 1.5 }}>
-              <PlayIcon size={12} color={COLORS.textSecondary} />
+              <PlayIcon size={isTvLayout ? 15 : 12} color={COLORS.textSecondary} />
             </View>
           )}
         </View>
@@ -302,8 +322,8 @@ export function LiveTvScreen({
       </View>
 
       <FlatList
-        key={isTvLayout ? "tv-grid" : "mobile-list"}
-        numColumns={isTvLayout ? 3 : 1}
+        key={isTvLayout ? "tv-grid-2" : "mobile-list"}
+        numColumns={isTvLayout ? 2 : 1}
         columnWrapperStyle={isTvLayout ? styles.tvGridRow : undefined}
         data={filteredChannels}
         keyExtractor={item => item.id}
@@ -505,7 +525,8 @@ const styles = StyleSheet.create({
   },
   channelRowTv: {
     width: "100%",
-    minHeight: 72
+    minHeight: 88,
+    paddingHorizontal: 16
   },
   channelRowSelected: {
     borderColor: COLORS.activeBorder,

@@ -135,8 +135,8 @@ export function HomeHubScreen({
   const isLandscape = width > height;
   const isCompactLandscape = isLandscape && height < 520;
   const hasHistory = watchHistory.length > 0;
-  const historyCols = isTvLayout && !isCompactLandscape ? 4 : isLandscape ? 3 : 2;
-  const historyGap = 10;
+  const historyCols = isTvLayout && !isCompactLandscape ? 3 : isLandscape ? 3 : 2;
+  const historyGap = isTvLayout && !isCompactLandscape ? 14 : 10;
   const sidePad = isTvLayout && !isCompactLandscape ? 38 : isCompactLandscape ? 20 : 16;
   const historyCardWidth = Math.max(
     140,
@@ -383,7 +383,7 @@ export function HomeHubScreen({
                 style={[
                   styles.landscapeRowCard,
                   {
-                    height: isCompactLandscape ? 114 : 148,
+                    height: isCompactLandscape ? 114 : 176,
                     backgroundColor: theme.surfaceElevated,
                     borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
                   }
@@ -426,6 +426,7 @@ export function HomeHubScreen({
                   <View
                     style={[
                       styles.compactIconBox,
+                      !isCompactLandscape && { width: 54, height: 54, borderRadius: 15 },
                       {
                         backgroundColor: card.isLiveCard ? theme.accentSoft : theme.card,
                         borderColor: card.isLiveCard ? theme.accentBorder : COLORS.border
@@ -435,7 +436,7 @@ export function HomeHubScreen({
                     <HubVectorIcon
                       section={card.key}
                       color={card.isLiveCard ? theme.accent : COLORS.text}
-                      size={isCompactLandscape ? 22 : 26}
+                      size={isCompactLandscape ? 22 : 32}
                     />
                   </View>
                   <Text
@@ -716,7 +717,8 @@ export function HomeHubScreen({
                           source={{ uri: item.posterUrl }}
                           style={[
                             styles.historyPoster,
-                            isCompactLandscape && styles.historyPosterCompact
+                            isCompactLandscape && styles.historyPosterCompact,
+                            isTvLayout && !isCompactLandscape && { width: 64, height: 90, borderRadius: 9 }
                           ]}
                           resizeMode="cover"
                         />
@@ -725,22 +727,33 @@ export function HomeHubScreen({
                           style={[
                             styles.historyPoster,
                             isCompactLandscape && styles.historyPosterCompact,
+                            isTvLayout && !isCompactLandscape && { width: 64, height: 90, borderRadius: 9 },
                             styles.historyPosterFallback,
                             { backgroundColor: theme.card }
                           ]}
                         >
-                          <PlayIcon size={16} color={theme.accent} />
+                          <PlayIcon size={isTvLayout && !isCompactLandscape ? 22 : 16} color={theme.accent} />
                         </View>
                       )}
 
                       <View style={styles.historyMeta}>
-                        <Text numberOfLines={1} style={styles.historyTitle}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.historyTitle,
+                            isTvLayout && !isCompactLandscape && { fontSize: 16 }
+                          ]}
+                        >
                           {item.showTitle || item.title}
                         </Text>
                         {!!formatEpisodeBadge(item) && (
                           <Text
                             numberOfLines={1}
-                            style={[styles.historyEpisode, { color: theme.accent }]}
+                            style={[
+                              styles.historyEpisode,
+                              isTvLayout && !isCompactLandscape && { fontSize: 13 },
+                              { color: theme.accent }
+                            ]}
                           >
                             {formatEpisodeBadge(item)}
                             {item.episodeName &&
@@ -749,7 +762,13 @@ export function HomeHubScreen({
                               : ""}
                           </Text>
                         )}
-                        <Text numberOfLines={1} style={styles.historySub}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.historySub,
+                            isTvLayout && !isCompactLandscape && { fontSize: 12 }
+                          ]}
+                        >
                           {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
                         </Text>
                         <View style={styles.progressTrack}>
@@ -906,7 +925,7 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   },
   landscapeRowTitleTv: {
-    fontSize: 18
+    fontSize: 22
   },
   compactGrid: {
     gap: 10
