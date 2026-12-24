@@ -31,4 +31,4 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           COMMIT_MSG=$(git log -1 --pretty=%s)
-          eas update --channel preview --non-interactive --message "$COMMIT_MSG"
+          eas update --channel preview --environment preview --non-interactive --message "$COMMIT_MSG"
