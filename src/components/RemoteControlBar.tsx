@@ -418,14 +418,25 @@ export function RemoteControlBar({
 
             {/* Transport Controls */}
             <View style={styles.transportRow}>
-              <FocusablePressable
-                accessibilityLabel="Önceki kanal"
-                disableFocusScale
-                onPress={() => onSendCommand({ action: "step_channel", direction: -1 })}
-                style={[styles.ctrlBtn, { backgroundColor: theme.card }]}
-              >
-                <SkipBackIcon size={20} color={COLORS.text} />
-              </FocusablePressable>
+              {hasMedia && !isLive ? (
+                <FocusablePressable
+                  accessibilityLabel="1 dakika geri"
+                  disableFocusScale
+                  onPress={() => onSendCommand({ action: "seek_by", seconds: -60 })}
+                  style={[styles.ctrlBtn, { backgroundColor: theme.card }]}
+                >
+                  <Text style={styles.seekMinText}>-1 dk</Text>
+                </FocusablePressable>
+              ) : (
+                <FocusablePressable
+                  accessibilityLabel="Önceki kanal"
+                  disableFocusScale
+                  onPress={() => onSendCommand({ action: "step_channel", direction: -1 })}
+                  style={[styles.ctrlBtn, { backgroundColor: theme.card }]}
+                >
+                  <SkipBackIcon size={20} color={COLORS.text} />
+                </FocusablePressable>
+              )}
 
               <FocusablePressable
                 accessibilityLabel="15 saniye geri"
@@ -460,14 +471,25 @@ export function RemoteControlBar({
                 <Forward15Icon size={22} color={COLORS.text} />
               </FocusablePressable>
 
-              <FocusablePressable
-                accessibilityLabel="Sonraki kanal"
-                disableFocusScale
-                onPress={() => onSendCommand({ action: "step_channel", direction: 1 })}
-                style={[styles.ctrlBtn, { backgroundColor: theme.card }]}
-              >
-                <SkipForwardIcon size={20} color={COLORS.text} />
-              </FocusablePressable>
+              {hasMedia && !isLive ? (
+                <FocusablePressable
+                  accessibilityLabel="1 dakika ileri"
+                  disableFocusScale
+                  onPress={() => onSendCommand({ action: "seek_by", seconds: 60 })}
+                  style={[styles.ctrlBtn, { backgroundColor: theme.card }]}
+                >
+                  <Text style={styles.seekMinText}>+1 dk</Text>
+                </FocusablePressable>
+              ) : (
+                <FocusablePressable
+                  accessibilityLabel="Sonraki kanal"
+                  disableFocusScale
+                  onPress={() => onSendCommand({ action: "step_channel", direction: 1 })}
+                  style={[styles.ctrlBtn, { backgroundColor: theme.card }]}
+                >
+                  <SkipForwardIcon size={20} color={COLORS.text} />
+                </FocusablePressable>
+              )}
             </View>
 
             {/* Quick actions */}
@@ -800,6 +822,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderWidth: 1,
     borderColor: COLORS.borderStrong
+  },
+  seekMinText: {
+    color: COLORS.text,
+    fontSize: 10,
+    fontWeight: "800"
   },
   playBtn: {
     width: 58,
