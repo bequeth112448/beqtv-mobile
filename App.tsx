@@ -260,6 +260,7 @@ export default function App() {
         minBufferForPlayback: 4,
         prioritizeTimeOverSizeThreshold: true
       };
+      player.maxResolution = null;
     } catch {
       // Ignore on unsupported platforms
     }

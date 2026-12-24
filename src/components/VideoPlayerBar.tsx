@@ -15,7 +15,8 @@ import {
   TextInput,
   View
 } from "react-native";
-import { VideoView, type VideoPlayer } from "expo-video";
+import { useEventListener } from "expo";
+import { VideoView, type VideoPlayer, type VideoTrack } from "expo-video";
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
 import type { EpisodeItem } from "../cloudstream/types";
@@ -130,6 +131,190 @@ function buildSourceSubtitle(source: PlaybackSource): string {
     parts.push(source.subtitle);
   }
   return parts.join(" · ");
+}
+
+function formatTrackLabel(track: VideoTrack | null | undefined): string | null {
+  const h = track?.size?.height ?? 0;
+  const w = track?.size?.width ?? 0;
+  if (h >= 2000 || w >= 3600) return "4K";
+  if (h >= 1350 || w >= 2400) return "1440p";
+  if (h >= 980 || w >= 1800) return "1080p";
+  if (h >= 660 || w >= 1180) return "720p";
+  if (h >= 440 || w >= 800) return "480p";
+  if (h >= 320) return "360p";
+  if (h > 0) return `${h}p`;
+  return null;
+}
+
+function QualityPickerModal({
+  visible,
+  activeTrack,
+  tracks,
+  selectedMaxHeight,
+  onSelectMaxResolution,
+  onClose
+}: {
+  visible: boolean;
+  activeTrack: VideoTrack | null;
+  tracks: VideoTrack[];
+  selectedMaxHeight: number | null;
+  onSelectMaxResolution: (size: { width: number; height: number } | null) => void;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  const uniqueResolutions = useMemo(() => {
+    const map = new Map<number, { width: number; height: number; label: string; bitrate?: number }>();
+    for (const t of tracks) {
+      const h = t.size?.height ?? 0;
+      const w = t.size?.width ?? 0;
+      if (h <= 0 || w <= 0) continue;
+      const label = formatTrackLabel(t) || `${h}p`;
+      const br = t.peakBitrate || t.averageBitrate || t.bitrate || undefined;
+      const existing = map.get(h);
+      if (!existing || (br && (!existing.bitrate || br > existing.bitrate))) {
+        map.set(h, { width: w, height: h, label, bitrate: br });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.height - a.height);
+  }, [tracks]);
+
+  const actualLabel = formatTrackLabel(activeTrack);
+  const actualDims =
+    activeTrack?.size?.width && activeTrack?.size?.height
+      ? `${activeTrack.size.width}×${activeTrack.size.height}`
+      : "";
+
+  return (
+    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
+      <View style={styles.pickerBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View
+          style={[
+            styles.pickerCard,
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }
+          ]}
+        >
+          <View style={styles.pickerHeader}>
+            <View style={styles.pickerTitleWrap}>
+              <View style={[styles.pickerTitleIcon, { backgroundColor: theme.accentSoft }]}>
+                <SlidersIcon size={16} color={theme.accent} />
+              </View>
+              <View>
+                <Text style={styles.pickerTitle}>Görüntü Kalitesi</Text>
+                <Text style={styles.pickerSubtitle}>
+                  {actualLabel
+                    ? `Aktif: ${actualLabel}${actualDims ? ` (${actualDims})` : ""}`
+                    : "Otomatik kalite seçimi"}
+                </Text>
+              </View>
+            </View>
+            <FocusablePressable
+              accessibilityLabel="Kapat"
+              onPress={onClose}
+              style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
+            >
+              <CloseIcon size={16} color={COLORS.text} />
+            </FocusablePressable>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
+            <FocusablePressable
+              hasTVPreferredFocus={selectedMaxHeight === null}
+              onPress={() => {
+                onClose();
+                onSelectMaxResolution(null);
+              }}
+              style={[
+                styles.pickerRow,
+                { backgroundColor: theme.card },
+                selectedMaxHeight === null && {
+                  backgroundColor: theme.active,
+                  borderColor: theme.accentBorder
+                }
+              ]}
+            >
+              <View
+                style={[
+                  styles.pickerCheck,
+                  selectedMaxHeight === null && {
+                    backgroundColor: theme.accent,
+                    borderColor: theme.accent
+                  }
+                ]}
+              >
+                {selectedMaxHeight === null && <CheckIcon size={12} color="#050506" />}
+              </View>
+              <View style={styles.sourceOptionCopy}>
+                <Text
+                  style={[
+                    styles.pickerRowText,
+                    selectedMaxHeight === null && { color: theme.accent, fontWeight: "800" }
+                  ]}
+                >
+                  Otomatik (En Yüksek)
+                </Text>
+                <Text style={styles.sourceOptionMeta}>
+                  Bağlantı hızına göre en yüksek mevcut çözünürlüğü seçer
+                </Text>
+              </View>
+            </FocusablePressable>
+
+            {uniqueResolutions.map(res => {
+              const active = selectedMaxHeight === res.height;
+              const mbps = res.bitrate ? `${(res.bitrate / 1_000_000).toFixed(1)} Mbps` : "";
+              return (
+                <FocusablePressable
+                  key={`res-${res.height}`}
+                  hasTVPreferredFocus={active}
+                  onPress={() => {
+                    onClose();
+                    onSelectMaxResolution({ width: res.width, height: res.height });
+                  }}
+                  style={[
+                    styles.pickerRow,
+                    { backgroundColor: theme.card },
+                    active && {
+                      backgroundColor: theme.active,
+                      borderColor: theme.accentBorder
+                    }
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.pickerCheck,
+                      active && {
+                        backgroundColor: theme.accent,
+                        borderColor: theme.accent
+                      }
+                    ]}
+                  >
+                    {active && <CheckIcon size={12} color="#050506" />}
+                  </View>
+                  <View style={styles.sourceOptionCopy}>
+                    <Text
+                      style={[
+                        styles.pickerRowText,
+                        active && { color: theme.accent, fontWeight: "800" }
+                      ]}
+                    >
+                      {res.label} ({res.width}×{res.height})
+                    </Text>
+                    {!!mbps && <Text style={styles.sourceOptionMeta}>{mbps}</Text>}
+                  </View>
+                </FocusablePressable>
+              );
+            })}
+
+            {uniqueResolutions.length === 0 && (
+              <Text style={styles.sourceOptionMeta}>
+                Bu yayın tek çözünürlüklüdür. Farklı kalite için üstten Kaynak değiştirebilirsin.
+              </Text>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
 }
 
 function SourcePickerModal({
@@ -318,16 +503,13 @@ function EpisodePickerModal({
             </FocusablePressable>
           </View>
           {seasons.length > 1 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.seasonFilterRow}
-            >
+            <View style={styles.seasonFilterWrap}>
               {seasons.map(s => {
                 const active = seasonFilter === s;
                 return (
                   <FocusablePressable
                     key={`ep-season-${s}`}
+                    disableFocusScale
                     onPress={() => onChangeSeason(s)}
                     style={[
                       styles.seasonChip,
@@ -348,7 +530,7 @@ function EpisodePickerModal({
                   </FocusablePressable>
                 );
               })}
-            </ScrollView>
+            </View>
           )}
           <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
             {episodes.map((ep, idx) => {
@@ -468,15 +650,53 @@ export function VideoPlayerBar({
   const [drawerSearchQuery, setDrawerSearchQuery] = useState("");
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
   const [sourcePickerVisible, setSourcePickerVisible] = useState(false);
+  const [qualityPickerVisible, setQualityPickerVisible] = useState(false);
+  const [activeVideoTrack, setActiveVideoTrack] = useState<VideoTrack | null>(() => {
+    try {
+      return player.videoTrack ?? null;
+    } catch {
+      return null;
+    }
+  });
+  const [availableTracks, setAvailableTracks] = useState<VideoTrack[]>(() => {
+    try {
+      return player.availableVideoTracks ?? [];
+    } catch {
+      return [];
+    }
+  });
+  const [selectedMaxHeight, setSelectedMaxHeight] = useState<number | null>(null);
   const [episodePickerVisible, setEpisodePickerVisible] = useState(false);
   const [episodeSeasonFilter, setEpisodeSeasonFilter] = useState<number | "all">("all");
   const [steppingEdge, setSteppingEdge] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
+  const progressTrackRef = useRef<any>(null);
+  const trackPageXRef = useRef(0);
   const [centerWidth, setCenterWidth] = useState(0);
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekPreviewTime, setSeekPreviewTime] = useState(0);
   const livePulse = useRef(new Animated.Value(1)).current;
+
+  useEventListener(player, "videoTrackChange", event => {
+    setActiveVideoTrack(event.videoTrack ?? null);
+    try {
+      setAvailableTracks(player.availableVideoTracks ?? []);
+    } catch {
+      // Ignore
+    }
+  });
+
+  useEffect(() => {
+    setSelectedMaxHeight(null);
+    try {
+      player.maxResolution = null;
+      setActiveVideoTrack(player.videoTrack ?? null);
+      setAvailableTracks(player.availableVideoTracks ?? []);
+    } catch {
+      // Ignore
+    }
+  }, [player, source?.url]);
 
   useEffect(() => {
     if (hudVisible && !drawerOpen) {
@@ -846,16 +1066,31 @@ export function VideoPlayerBar({
           Number.isFinite(durationRef.current) && durationRef.current > 0,
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: e => {
-          const w = trackWidthRef.current;
           const dur = durationRef.current;
+          const w = trackWidthRef.current;
           if (w <= 0 || dur <= 0) return;
           clearHideTimer();
-          const x = Math.max(0, Math.min(w, e.nativeEvent.locationX));
-          seekStartXRef.current = x;
-          const targetTime = (x / w) * dur;
-          seekPreviewRef.current = targetTime;
-          setSeekPreviewTime(targetTime);
-          setIsSeeking(true);
+
+          const applyPageX = (pageX: number, originX: number, widthVal: number) => {
+            const x = Math.max(0, Math.min(widthVal, pageX - originX));
+            seekStartXRef.current = x;
+            const targetTime = (x / widthVal) * dur;
+            seekPreviewRef.current = targetTime;
+            setSeekPreviewTime(targetTime);
+            setIsSeeking(true);
+          };
+
+          const rawPageX = e.nativeEvent.pageX;
+          if (progressTrackRef.current && typeof progressTrackRef.current.measureInWindow === "function") {
+            progressTrackRef.current.measureInWindow((originX: number, _y: number, measuredW: number) => {
+              const effW = measuredW > 0 ? measuredW : w;
+              trackPageXRef.current = originX;
+              trackWidthRef.current = effW;
+              applyPageX(rawPageX, originX, effW);
+            });
+          } else {
+            applyPageX(rawPageX, trackPageXRef.current, w);
+          }
         },
         onPanResponderMove: (_, gesture) => {
           const w = trackWidthRef.current;
@@ -890,9 +1125,25 @@ export function VideoPlayerBar({
 
   const formatLabel = getSourceFormatLabel(source);
   const subtitleText = buildSourceSubtitle(source);
+  const actualTrackLabel = formatTrackLabel(activeVideoTrack);
 
   const sharedModals = (
     <>
+      <QualityPickerModal
+        visible={qualityPickerVisible}
+        activeTrack={activeVideoTrack}
+        tracks={availableTracks}
+        selectedMaxHeight={selectedMaxHeight}
+        onSelectMaxResolution={size => {
+          setSelectedMaxHeight(size ? size.height : null);
+          try {
+            player.maxResolution = size;
+          } catch {
+            // Ignore on unsupported platforms
+          }
+        }}
+        onClose={() => setQualityPickerVisible(false)}
+      />
       <SourcePickerModal
         visible={sourcePickerVisible}
         sources={availableSources}
@@ -1120,7 +1371,7 @@ export function VideoPlayerBar({
                         <Text style={styles.liveBadgeText}>CANLI</Text>
                       </View>
                     )}
-                    {!!source.quality && (
+                    {(actualTrackLabel || source.quality) && (
                       <View
                         style={[
                           styles.metaBadge,
@@ -1128,7 +1379,7 @@ export function VideoPlayerBar({
                         ]}
                       >
                         <Text style={[styles.metaBadgeText, { color: theme.accent }]}>
-                          {source.quality}
+                          {actualTrackLabel || source.quality}
                         </Text>
                       </View>
                     )}
@@ -1147,6 +1398,29 @@ export function VideoPlayerBar({
               </View>
 
               <View style={styles.fullscreenTopActions}>
+                {source.url ? (
+                  <FocusablePressable
+                    accessibilityLabel="Görüntü kalitesini seç"
+                    onPress={() => {
+                      clearHideTimer();
+                      setQualityPickerVisible(true);
+                    }}
+                    style={[
+                      styles.hudActionBtn,
+                      actualTrackLabel && { borderColor: theme.accentBorder }
+                    ]}
+                  >
+                    <SlidersIcon size={14} color={actualTrackLabel ? theme.accent : COLORS.text} />
+                    <Text
+                      style={[
+                        styles.hudActionText,
+                        actualTrackLabel && { color: theme.accent }
+                      ]}
+                    >
+                      {actualTrackLabel || "Kalite"}
+                    </Text>
+                  </FocusablePressable>
+                ) : null}
                 {nextEpisode && onSelectEpisode && (
                   <FocusablePressable
                     accessibilityLabel="Sonraki bölüm"
@@ -1312,12 +1586,21 @@ export function VideoPlayerBar({
                 )}
 
                 <View
-                  onLayout={e => setTrackWidth(e.nativeEvent.layout.width)}
+                  ref={progressTrackRef}
+                  onLayout={e => {
+                    const w = e.nativeEvent.layout.width;
+                    setTrackWidth(w);
+                    trackWidthRef.current = w;
+                    progressTrackRef.current?.measureInWindow?.((originX: number, _y: number, measuredW: number) => {
+                      trackPageXRef.current = originX;
+                      if (measuredW > 0) trackWidthRef.current = measuredW;
+                    });
+                  }}
                   {...seekPanResponder.panHandlers}
                   style={styles.progressTrackHit}
                 >
                   {isSeeking && hasDuration && (() => {
-                    const cardW = 152;
+                    const cardW = 148;
                     const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
                     const clampedLeft =
                       trackWidth > 0
@@ -1328,6 +1611,10 @@ export function VideoPlayerBar({
                       deltaSec === 0
                         ? "Şimdi"
                         : `${deltaSec > 0 ? "+" : "-"}${formatTime(Math.abs(deltaSec))}`;
+                    const currentPct = Math.max(
+                      0,
+                      Math.min(100, Math.round((currentTime / duration) * 100))
+                    );
                     return (
                       <View
                         pointerEvents="none"
@@ -1336,30 +1623,16 @@ export function VideoPlayerBar({
                           {
                             left: clampedLeft,
                             width: cardW,
-                            borderColor: theme.accentBorder
+                            borderColor: theme.accentBorder,
+                            backgroundColor: "rgba(9, 13, 21, 0.94)"
                           }
                         ]}
                       >
-                        <View style={styles.seekPreviewMedia}>
-                          {source.posterUrl ? (
-                            <Image
-                              source={{ uri: source.posterUrl }}
-                              style={styles.seekPreviewImage}
-                              resizeMode="cover"
-                            />
-                          ) : (
-                            <View
-                              style={[
-                                styles.seekPreviewImage,
-                                { backgroundColor: theme.surfaceElevated }
-                              ]}
-                            />
-                          )}
-                          <View style={styles.seekPreviewScrim} />
-                          <View style={styles.seekPreviewCenter}>
-                            <Text style={styles.seekPreviewTime}>
-                              {formatTime(seekPreviewTime)}
-                            </Text>
+                        <View style={styles.seekPreviewBody}>
+                          <Text style={styles.seekPreviewTime}>
+                            {formatTime(seekPreviewTime)}
+                          </Text>
+                          <View style={styles.seekPreviewMetaRow}>
                             <View
                               style={[
                                 styles.seekDeltaPill,
@@ -1370,6 +1643,7 @@ export function VideoPlayerBar({
                                 {deltaLabel}
                               </Text>
                             </View>
+                            <Text style={styles.seekPctText}>%{progressPct}</Text>
                           </View>
                         </View>
                         <View style={styles.seekPreviewBarTrack}>
@@ -1379,12 +1653,18 @@ export function VideoPlayerBar({
                               { backgroundColor: theme.accent, width: `${progressPct}%` }
                             ]}
                           />
+                          <View
+                            style={[
+                              styles.seekCurrentMarker,
+                              { left: `${currentPct}%` }
+                            ]}
+                          />
                         </View>
                       </View>
                     );
                   })()}
 
-                  <View style={styles.progressTrack}>
+                  <View pointerEvents="none" style={styles.progressTrack}>
                     <View
                       style={[
                         styles.progressFill,
@@ -1397,6 +1677,7 @@ export function VideoPlayerBar({
                   </View>
                   {hasDuration && (
                     <View
+                      pointerEvents="none"
                       style={[
                         styles.progressThumb,
                         {
@@ -2306,6 +2587,30 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 6 }
   },
+  seekPreviewBody: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: "center",
+    gap: 5
+  },
+  seekPreviewMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
+  },
+  seekPctText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"]
+  },
+  seekCurrentMarker: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    width: 2,
+    backgroundColor: "#ffffff"
+  },
   seekPreviewMedia: {
     width: "100%",
     height: 76,
@@ -2641,6 +2946,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderWidth: 1,
     borderColor: COLORS.border
+  },
+  seasonFilterWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    flexShrink: 0,
+    gap: 8,
+    paddingBottom: 12
   },
   seasonFilterRow: {
     gap: 8,

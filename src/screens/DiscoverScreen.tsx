@@ -1413,36 +1413,53 @@ export function DiscoverScreen({
       </View>
 
       {searchResults === null && recentSearches.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.recentScroll}
-          contentContainerStyle={styles.recentScrollContent}
-        >
-          {recentSearches.map(term => (
+        <View style={[styles.recentListCard, { backgroundColor: theme.surfaceElevated }]}>
+          <View style={styles.recentListHeader}>
+            <Text style={styles.recentListTitle}>Son Aramalar</Text>
             <FocusablePressable
-              key={`recent-${term}`}
               disableFocusScale
-              onPress={() => void handleSearch(true, term)}
+              onPress={() => {
+                setRecentSearches([]);
+                void saveSearchHistory([]);
+              }}
+              style={styles.recentClearAllBtn}
+            >
+              <Text style={styles.recentClearAllText}>Tümünü Temizle</Text>
+            </FocusablePressable>
+          </View>
+          {recentSearches.slice(0, 5).map((term, idx) => (
+            <View
+              key={`recent-${term}-${idx}`}
               style={[
-                styles.recentChip,
-                { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+                styles.recentListRow,
+                idx > 0 && { borderTopWidth: 1, borderTopColor: COLORS.border }
               ]}
             >
-              <Text style={styles.recentChipText}>{term}</Text>
-            </FocusablePressable>
+              <FocusablePressable
+                disableFocusScale
+                onPress={() => void handleSearch(true, term)}
+                style={styles.recentRowTouch}
+              >
+                <SearchIcon size={13} color={COLORS.muted} />
+                <Text numberOfLines={1} style={styles.recentRowText}>
+                  {term}
+                </Text>
+              </FocusablePressable>
+              <FocusablePressable
+                accessibilityLabel={`${term} aramasını sil`}
+                disableFocusScale
+                onPress={() => {
+                  const next = recentSearches.filter(t => t !== term);
+                  setRecentSearches(next);
+                  void saveSearchHistory(next);
+                }}
+                style={styles.recentRowDeleteBtn}
+              >
+                <CloseIcon size={14} color={COLORS.muted} />
+              </FocusablePressable>
+            </View>
           ))}
-          <FocusablePressable
-            disableFocusScale
-            onPress={() => {
-              setRecentSearches([]);
-              void saveSearchHistory([]);
-            }}
-            style={[styles.recentChip, { backgroundColor: COLORS.errorSoft, borderColor: "transparent" }]}
-          >
-            <Text style={[styles.recentChipText, { color: COLORS.error }]}>Temizle</Text>
-          </FocusablePressable>
-        </ScrollView>
+        </View>
       )}
 
       {!!homeError && searchResults === null && (
@@ -1687,12 +1704,9 @@ export function DiscoverScreen({
                           Bölümler ({filteredEpisodes.length})
                         </Text>
                         {availableSeasons.length > 1 && (
-                          <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.seasonRow}
-                          >
+                          <View style={styles.seasonWrapGrid}>
                             <FocusablePressable
+                              disableFocusScale
                               onPress={() => setSelectedSeason("all")}
                               style={[
                                 styles.seasonChip,
@@ -1718,6 +1732,7 @@ export function DiscoverScreen({
                             {availableSeasons.map(s => (
                               <FocusablePressable
                                 key={`season-${s}`}
+                                disableFocusScale
                                 onPress={() => setSelectedSeason(s)}
                                 style={[
                                   styles.seasonChip,
@@ -1741,7 +1756,7 @@ export function DiscoverScreen({
                                 </Text>
                               </FocusablePressable>
                             ))}
-                          </ScrollView>
+                          </View>
                         )}
                       </View>
                     )}
@@ -2774,5 +2789,70 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingTop: 2
+  },
+  seasonWrapGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 8,
+    marginBottom: 4
+  },
+  recentListCard: {
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    overflow: "hidden"
+  },
+  recentListHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border
+  },
+  recentListTitle: {
+    color: COLORS.muted,
+    fontSize: 10,
+    fontWeight: "800",
+    textTransform: "uppercase",
+    letterSpacing: 0.6
+  },
+  recentClearAllBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 2
+  },
+  recentClearAllText: {
+    color: COLORS.error,
+    fontSize: 10,
+    fontWeight: "700"
+  },
+  recentListRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    minHeight: 38
+  },
+  recentRowTouch: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 8,
+    minWidth: 0
+  },
+  recentRowText: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "600"
+  },
+  recentRowDeleteBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center"
   }
 });

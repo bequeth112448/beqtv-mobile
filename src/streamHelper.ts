@@ -203,23 +203,28 @@ export async function probeStreamReachable(
   timeoutMs = 1800
 ): Promise<StreamProbeResult> {
   if (!url || !/^https?:\/\//i.test(url)) return "dead";
+  const mergedHeaders = buildStreamHeaders(url, false, headers);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    let resp = await fetch(url, {
+    // Try HEAD first only as a fast positive confirmation — many CDNs return 404/405/500 to HEAD
+    const headResp = await fetch(url, {
       method: "HEAD",
-      headers,
+      headers: mergedHeaders,
+      signal: controller.signal
+    }).catch(() => null);
+    if (headResp && headResp.status >= 200 && headResp.status < 400) {
+      return "working";
+    }
+
+    // Confirm with tiny Range GET using full normalized stream headers
+    const getResp = await fetch(url, {
+      method: "GET",
+      headers: { ...mergedHeaders, Range: "bytes=0-255" },
       signal: controller.signal
     });
-    if (resp.status === 405 || resp.status === 501) {
-      resp = await fetch(url, {
-        method: "GET",
-        headers: { ...(headers || {}), Range: "bytes=0-255" },
-        signal: controller.signal
-      });
-    }
-    if (resp.status >= 200 && resp.status < 400) return "working";
-    if (resp.status === 404 || resp.status === 410 || resp.status >= 500) return "dead";
+    if (getResp.status >= 200 && getResp.status < 400) return "working";
+    if (getResp.status === 404 || getResp.status === 410) return "dead";
     return "unknown";
   } catch {
     return "unknown";
