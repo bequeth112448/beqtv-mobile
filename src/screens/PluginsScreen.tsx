@@ -417,11 +417,16 @@ export function PluginsScreen({
 
   const listHeader = (
     <View style={styles.headerBlock}>
-      <View style={[styles.topCard, { backgroundColor: theme.surfaceElevated }]}>
+      <View
+        style={[
+          styles.topCard,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
         <View style={styles.topRow}>
           <View style={styles.topCopy}>
             <Text style={styles.topTitle}>Repolar ({repos.length})</Text>
-            <Text style={styles.topSub}>
+            <Text style={[styles.topSub, { color: theme.textMuted }]}>
               İçindeki eklentileri görmek ve yüklemek için bir repoya tıkla
             </Text>
           </View>
@@ -438,7 +443,7 @@ export function PluginsScreen({
             <Text
               style={[
                 styles.addToggleText,
-                { color: showAddForm ? theme.accent : COLORS.background }
+                { color: showAddForm ? theme.accent : theme.onAccent }
               ]}
             >
               {showAddForm ? "Kapat" : "+ Repo Ekle"}
@@ -455,7 +460,10 @@ export function PluginsScreen({
               onChangeText={setInputUrl}
               placeholder="repo.json, GitHub URL, cloudstreamrepo:// veya !kısakod"
               placeholderTextColor={COLORS.muted}
-              style={[styles.input, { backgroundColor: theme.surface }]}
+              style={[
+                styles.input,
+                { backgroundColor: theme.surface, borderColor: theme.borderTint }
+              ]}
               value={inputUrl}
             />
             <View style={styles.actionRow}>
@@ -470,9 +478,11 @@ export function PluginsScreen({
                 ]}
               >
                 {busy ? (
-                  <ActivityIndicator color={COLORS.background} size="small" />
+                  <ActivityIndicator color={theme.onAccent} size="small" />
                 ) : (
-                  <Text style={styles.primaryBtnText}>Repo Ekle</Text>
+                  <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                    Repo Ekle
+                  </Text>
                 )}
               </FocusablePressable>
               <FocusablePressable

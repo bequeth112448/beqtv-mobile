@@ -3,6 +3,7 @@ import {
   Animated,
   Easing,
   Image,
+  type ImageSourcePropType,
   Modal,
   Pressable,
   ScrollView,
@@ -11,7 +12,17 @@ import {
   View,
   useWindowDimensions
 } from "react-native";
-import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from "react-native-svg";
+import Svg, {
+  Circle,
+  Defs,
+  Line,
+  LinearGradient,
+  Polygon,
+  Polyline,
+  RadialGradient,
+  Rect,
+  Stop
+} from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import {
@@ -54,10 +65,18 @@ type HomeHubScreenProps = {
 type HubCardConfig = {
   key: HubSection;
   title: string;
+  shortTitle?: string;
   subtitle: string;
   eyebrow: string;
-  isLiveCard?: boolean;
+  artwork: ImageSourcePropType;
+  isPrimary?: boolean;
 };
+
+const APP_ICON = require("../../assets/icon.png") as ImageSourcePropType;
+const ARTWORK_LIVE = require("../../assets/hub-live.jpg") as ImageSourcePropType;
+const ARTWORK_MOVIES = require("../../assets/hub-movies.jpg") as ImageSourcePropType;
+const ARTWORK_PLUGINS = require("../../assets/hub-plugins.jpg") as ImageSourcePropType;
+const ARTWORK_SETTINGS = require("../../assets/hub-settings.jpg") as ImageSourcePropType;
 
 function HubVectorIcon({
   section,
@@ -73,7 +92,13 @@ function HubVectorIcon({
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
           <Rect x="2" y="7" width="20" height="15" rx="2.5" stroke={color} strokeWidth="2" />
-          <Polyline points="17 2 12 7 7 2" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          <Polyline
+            points="17 2 12 7 7 2"
+            stroke={color}
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
           <Polygon points="10 11.5 15.5 14.5 10 17.5" fill={color} />
         </Svg>
       );
@@ -113,6 +138,48 @@ function HubVectorIcon({
   }
 }
 
+/**
+ * Full-bleed dark card scrim driven by the active theme so photography blends
+ * seamlessly into the obsidian-accent atmosphere across all 6 color themes.
+ */
+function CardArtworkScrim({
+  idSuffix,
+  baseColor,
+  tintColor,
+  strong = false
+}: {
+  idSuffix: string;
+  baseColor: string;
+  tintColor: string;
+  strong?: boolean;
+}) {
+  const gradId = `scrim-${idSuffix}`;
+  const glowId = `glow-${idSuffix}`;
+  return (
+    <Svg
+      pointerEvents="none"
+      width="100%"
+      height="100%"
+      style={styles.fillLayer}
+      preserveAspectRatio="none"
+    >
+      <Defs>
+        <LinearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor={baseColor} stopOpacity={strong ? "0.95" : "0.92"} />
+          <Stop offset="52%" stopColor={baseColor} stopOpacity={strong ? "0.78" : "0.72"} />
+          <Stop offset="100%" stopColor={baseColor} stopOpacity={strong ? "0.34" : "0.30"} />
+        </LinearGradient>
+        <RadialGradient id={glowId} cx="90%" cy="14%" r="65%">
+          <Stop offset="0%" stopColor={tintColor} stopOpacity="0.48" />
+          <Stop offset="100%" stopColor={tintColor} stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradId})`} />
+      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${glowId})`} />
+    </Svg>
+  );
+}
+
 export function HomeHubScreen({
   isTvLayout,
   channelCount,
@@ -134,17 +201,18 @@ export function HomeHubScreen({
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
   const isCompactLandscape = isLandscape && height < 520;
+  const isTvMode = isTvLayout && !isCompactLandscape;
   const hasHistory = watchHistory.length > 0;
-  const historyCols = isTvLayout && !isCompactLandscape ? 3 : isLandscape ? 3 : 2;
-  const historyGap = isTvLayout && !isCompactLandscape ? 14 : 10;
-  const sidePad = isTvLayout && !isCompactLandscape ? 38 : isCompactLandscape ? 20 : 16;
+  const historyCols = isTvMode ? 3 : isLandscape ? 3 : 2;
+  const historyGap = isTvMode ? 14 : 10;
+  const sidePad = isTvMode ? 38 : isCompactLandscape ? 20 : 16;
   const historyCardWidth = Math.max(
     140,
     Math.floor((width - sidePad * 2 - historyGap * (historyCols - 1)) / historyCols)
   );
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(10)).current;
+  const slideAnim = useRef(new Animated.Value(12)).current;
   const [selectedHistoryItem, setSelectedHistoryItem] =
     useState<WatchHistoryItem | null>(null);
 
@@ -152,13 +220,13 @@ export function HomeHubScreen({
     Animated.parallel([
       Animated.timing(fadeAnim, {
         toValue: 1,
-        duration: 260,
+        duration: 280,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       }),
       Animated.timing(slideAnim, {
         toValue: 0,
-        duration: 260,
+        duration: 280,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       })
@@ -169,15 +237,18 @@ export function HomeHubScreen({
     {
       key: "live",
       title: "Canlı TV",
-      subtitle: channelCount > 0 ? `${channelCount} kanal hazır` : "M3U listesi ekle",
+      subtitle: channelCount > 0 ? `${channelCount} kanal yayında` : "M3U listesi ekle",
       eyebrow: "CANLI YAYIN",
-      isLiveCard: true
+      artwork: ARTWORK_LIVE,
+      isPrimary: true
     },
     {
       key: "discover",
       title: "Film ve Diziler",
-      subtitle: pluginCount > 0 ? `${pluginCount} aktif eklenti` : "Eklenti ekle",
-      eyebrow: "ARŞİV"
+      subtitle: pluginCount > 0 ? `${pluginCount} eklenti hazır` : "Eklenti kur",
+      eyebrow: "SİNEMA & DİZİ",
+      artwork: ARTWORK_MOVIES,
+      isPrimary: true
     }
   ];
 
@@ -185,16 +256,21 @@ export function HomeHubScreen({
     {
       key: "plugins",
       title: "Eklentiler ve Repolar",
+      shortTitle: "Eklentiler",
       subtitle: repoCount > 0 ? `${repoCount} repo • ${pluginCount} kurulu` : "Repo yönet",
-      eyebrow: "MODÜLLER"
+      eyebrow: "MODÜLLER",
+      artwork: ARTWORK_PLUGINS
     },
     {
       key: "settings",
       title: "Ayarlar",
-      subtitle: sourceLabel ? `Aktif: ${sourceLabel}` : "Tema ve önbellek",
-      eyebrow: "SİSTEM"
+      subtitle: sourceLabel ? `Aktif: ${sourceLabel}` : "Tema ve sistem",
+      eyebrow: "SİSTEM",
+      artwork: ARTWORK_SETTINGS
     }
   ];
+
+  const allCards = [...primaryCards, ...secondaryCards];
 
   const historyActionModal = (
     <Modal
@@ -225,7 +301,7 @@ export function HomeHubScreen({
                 {selectedHistoryItem.posterUrl ? (
                   <Image
                     source={{ uri: selectedHistoryItem.posterUrl }}
-                    style={styles.historyModalPoster}
+                    style={[styles.historyModalPoster, { backgroundColor: theme.card }]}
                     resizeMode="cover"
                   />
                 ) : (
@@ -233,12 +309,10 @@ export function HomeHubScreen({
                     style={[
                       styles.historyModalPoster,
                       styles.historyPosterFallback,
-                      { backgroundColor: theme.card }
+                      { backgroundColor: theme.card, borderColor: theme.borderTint, borderWidth: 1 }
                     ]}
                   >
-                    <Text style={[styles.historyPlayGlyph, { color: theme.accent }]}>
-                      ▶
-                    </Text>
+                    <PlayIcon size={20} color={theme.accent} />
                   </View>
                 )}
                 <View style={styles.historyModalCopy}>
@@ -280,8 +354,10 @@ export function HomeHubScreen({
                   { backgroundColor: theme.accent, flexDirection: "row", gap: 8 }
                 ]}
               >
-                <PlayIcon size={15} color={COLORS.background} />
-                <Text style={styles.historyModalPrimaryText}>Oynat</Text>
+                <PlayIcon size={15} color={theme.onAccent} />
+                <Text style={[styles.historyModalPrimaryText, { color: theme.onAccent }]}>
+                  Kaldığın Yerden Oynat
+                </Text>
               </FocusablePressable>
 
               <FocusablePressable
@@ -292,7 +368,7 @@ export function HomeHubScreen({
                 }}
                 style={styles.historyModalRemoveBtn}
               >
-                <Text style={styles.historyModalRemoveText}>Kaldır</Text>
+                <Text style={styles.historyModalRemoveText}>Listeden Kaldır</Text>
               </FocusablePressable>
             </>
           )}
@@ -302,225 +378,296 @@ export function HomeHubScreen({
   );
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[
-        styles.content,
-        isCompactLandscape && styles.contentCompactLandscape,
-        isTvLayout && !isCompactLandscape && styles.contentTv
-      ]}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* Top Brand Header */}
-      <View style={[styles.heroHeader, isCompactLandscape && styles.heroHeaderCompact]}>
-        <View style={styles.brandRow}>
-          <View
-            style={[
-              styles.brandMark,
-              isCompactLandscape && styles.brandMarkCompact,
-              { backgroundColor: theme.accent }
-            ]}
-          >
-            <Text style={[styles.brandMarkText, isCompactLandscape && styles.brandMarkTextCompact]}>
-              B
-            </Text>
-          </View>
-          <View>
-            <Text style={[styles.brandTitle, isCompactLandscape && styles.brandTitleCompact]}>
-              BeqTV
-            </Text>
-            <Text style={[styles.brandSubtitle, isCompactLandscape && styles.brandSubtitleCompact]}>
-              Ücretsiz Film, Dizi ve Canlı TV
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.statusRow}>
-          {repoCount > 0 && (
-            <View
-              style={[
-                styles.statusPill,
-                { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
-              ]}
-            >
-              <Text style={styles.statusText}>{repoCount} Repo</Text>
-            </View>
-          )}
-          <View
-            style={[
-              styles.statusPill,
-              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
-            ]}
-          >
-            <View style={[styles.statusDot, { backgroundColor: theme.accent }]} />
-            <Text style={styles.statusText}>
-              {channelCount > 0 ? `${channelCount} Kanal` : "Hazır"}
-            </Text>
-          </View>
-        </View>
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
+      {/* Full-bleed theme-reactive ambient lighting backdrop */}
+      <View pointerEvents="none" style={styles.ambientWrap}>
+        <Svg width="100%" height="100%" style={styles.fillLayer} preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id="hubBaseGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <Stop offset="0%" stopColor={theme.surface} stopOpacity="0.96" />
+              <Stop offset="48%" stopColor={theme.background} stopOpacity="1" />
+              <Stop offset="100%" stopColor={theme.surface} stopOpacity="0.9" />
+            </LinearGradient>
+            <RadialGradient id="hubGlowTop" cx="12%" cy="6%" r="58%">
+              <Stop offset="0%" stopColor={theme.glowPrimary} stopOpacity="0.9" />
+              <Stop offset="55%" stopColor={theme.glowPrimary} stopOpacity="0.22" />
+              <Stop offset="100%" stopColor={theme.background} stopOpacity="0" />
+            </RadialGradient>
+            <RadialGradient id="hubGlowBottom" cx="92%" cy="88%" r="56%">
+              <Stop offset="0%" stopColor={theme.glowSecondary} stopOpacity="0.88" />
+              <Stop offset="58%" stopColor={theme.glowSecondary} stopOpacity="0.16" />
+              <Stop offset="100%" stopColor={theme.background} stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#hubBaseGrad)" />
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#hubGlowTop)" />
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#hubGlowBottom)" />
+        </Svg>
+        {/* Crisp top accent hairline */}
+        <View
+          style={[
+            styles.topHairline,
+            { backgroundColor: theme.accent, opacity: 0.45 }
+          ]}
+        />
       </View>
 
-      <Animated.View
-        style={[
-          styles.body,
-          isCompactLandscape && styles.bodyCompact,
-          { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.content,
+          isCompactLandscape && styles.contentCompactLandscape,
+          isTvMode && styles.contentTv
         ]}
+        showsVerticalScrollIndicator={false}
       >
-        {isLandscape ? (
-          /* Single Horizontal Row for ALL 4 cards in Landscape (Mobile & TV) */
-          <View style={styles.singleLandscapeRow}>
-            {[...primaryCards, ...secondaryCards].map((card, index) => (
-              <FocusablePressable
-                key={card.key}
-                hasTVPreferredFocus={index === 0}
-                accessibilityRole="button"
-                containerStyle={{ flex: 1 }}
-                onPress={() => onSelectSection(card.key)}
-                focusedStyle={{
-                  backgroundColor: theme.active
-                }}
-                style={[
-                  styles.landscapeRowCard,
-                  {
-                    height: isCompactLandscape ? 114 : 176,
-                    backgroundColor: theme.surfaceElevated,
-                    borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
-                  }
-                ]}
-              >
-                <View pointerEvents="none" style={styles.cardBgSvg}>
-                  {card.key === "live" && (
-                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
-                      <Path d="M126 132 A78 78 0 0 1 204 54" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.18" />
-                      <Path d="M150 132 A54 54 0 0 1 204 78" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.28" />
-                      <Path d="M174 132 A30 30 0 0 1 204 102" stroke={theme.accent} strokeWidth="3" strokeLinecap="round" opacity="0.62" />
-                      <Circle cx="204" cy="132" r="6" fill={theme.accent} opacity="0.7" />
-                    </Svg>
-                  )}
-                  {card.key === "discover" && (
-                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
-                      <Circle cx="182" cy="100" r="50" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
-                      <Circle cx="182" cy="100" r="30" stroke="#ffffff" strokeWidth="2" opacity="0.26" />
-                      <Circle cx="182" cy="100" r="7" fill={theme.accent} opacity="0.62" />
-                    </Svg>
-                  )}
-                  {card.key === "plugins" && (
-                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
-                      <Rect x="132" y="42" width="32" height="32" rx="8" stroke="#ffffff" strokeWidth="1.8" opacity="0.2" />
-                      <Rect x="172" y="42" width="32" height="32" rx="8" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
-                      <Rect x="132" y="82" width="32" height="32" rx="8" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
-                      <Rect x="172" y="82" width="32" height="32" rx="8" stroke={theme.accent} strokeWidth="2" opacity="0.58" />
-                    </Svg>
-                  )}
-                  {card.key === "settings" && (
-                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
-                      <Circle cx="182" cy="96" r="42" stroke="#ffffff" strokeWidth="2" strokeDasharray="6 5" opacity="0.22" />
-                      <Circle cx="182" cy="96" r="22" stroke="#ffffff" strokeWidth="1.8" opacity="0.3" />
-                      <Circle cx="182" cy="96" r="6" fill={theme.accent} opacity="0.58" />
-                    </Svg>
-                  )}
-                </View>
-
-                <View style={styles.landscapeRowInner}>
+        {/* Top Brand Header with official BeqTV icon */}
+        <View style={[styles.heroHeader, isCompactLandscape && styles.heroHeaderCompact]}>
+          <View style={styles.brandRow}>
+            <View
+              style={[
+                styles.brandIconFrame,
+                isCompactLandscape && styles.brandIconFrameCompact,
+                isTvMode && styles.brandIconFrameTv,
+                {
+                  borderColor: theme.accentBorder,
+                  shadowColor: theme.accent
+                }
+              ]}
+            >
+              <Image
+                source={APP_ICON}
+                style={styles.brandLogoImg}
+                resizeMode="cover"
+              />
+            </View>
+            <View>
+              <View style={styles.brandWordmarkRow}>
+                <Text
+                  style={[
+                    styles.brandTitle,
+                    isCompactLandscape && styles.brandTitleCompact,
+                    isTvMode && styles.brandTitleTv
+                  ]}
+                >
+                  BeqTV
+                </Text>
+                {isTvMode && (
                   <View
                     style={[
-                      styles.compactIconBox,
-                      !isCompactLandscape && { width: 54, height: 54, borderRadius: 15 },
+                      styles.tvPillBadge,
                       {
-                        backgroundColor: card.isLiveCard ? theme.accentSoft : theme.card,
-                        borderColor: card.isLiveCard ? theme.accentBorder : COLORS.border
+                        backgroundColor: theme.accentSoft,
+                        borderColor: theme.accentBorder
                       }
                     ]}
                   >
-                    <HubVectorIcon
-                      section={card.key}
-                      color={card.isLiveCard ? theme.accent : COLORS.text}
-                      size={isCompactLandscape ? 22 : 32}
-                    />
+                    <Text style={[styles.tvPillBadgeText, { color: theme.accent }]}>
+                      TV
+                    </Text>
                   </View>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.landscapeRowTitle,
-                      !isCompactLandscape && styles.landscapeRowTitleTv
-                    ]}
-                  >
-                    {card.key === "plugins" ? "Eklentiler" : card.title}
-                  </Text>
-                </View>
-              </FocusablePressable>
-            ))}
+                )}
+              </View>
+              <Text
+                style={[
+                  styles.brandSubtitle,
+                  isCompactLandscape && styles.brandSubtitleCompact,
+                  isTvMode && styles.brandSubtitleTv,
+                  { color: theme.textMuted }
+                ]}
+              >
+                Film, Dizi ve Canlı TV
+              </Text>
+            </View>
           </View>
-        ) : (
-          /* Portrait Mobile Layout */
-          <>
-            <View style={styles.heroColumnMobile}>
-              {primaryCards.map((card, index) => (
+
+          <View style={styles.statusRow}>
+            {connectedPeer && (
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    backgroundColor: theme.active,
+                    borderColor: theme.accentBorder
+                  }
+                ]}
+              >
+                <View style={[styles.statusDot, { backgroundColor: theme.accent }]} />
+                <Text numberOfLines={1} style={[styles.statusText, { color: theme.accent }]}>
+                  {connectedPeer.name}
+                </Text>
+              </View>
+            )}
+            {pluginCount > 0 && !isCompactLandscape && (
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    backgroundColor: theme.surfaceGlass,
+                    borderColor: theme.borderTint
+                  }
+                ]}
+              >
+                <Text style={styles.statusText}>{pluginCount} Eklenti</Text>
+              </View>
+            )}
+            {repoCount > 0 && (
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    backgroundColor: theme.surfaceGlass,
+                    borderColor: theme.borderTint
+                  }
+                ]}
+              >
+                <Text style={styles.statusText}>{repoCount} Repo</Text>
+              </View>
+            )}
+            <View
+              style={[
+                styles.statusPill,
+                {
+                  backgroundColor: theme.surfaceGlass,
+                  borderColor: theme.accentBorder
+                }
+              ]}
+            >
+              <View style={[styles.statusDot, { backgroundColor: theme.accent }]} />
+              <Text style={[styles.statusText, { color: COLORS.text }]}>
+                {channelCount > 0 ? `${channelCount} Kanal` : "Hazır"}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <Animated.View
+          style={[
+            styles.body,
+            isCompactLandscape && styles.bodyCompact,
+            isTvMode && styles.bodyTv,
+            { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }
+          ]}
+        >
+          {isLandscape ? (
+            /* Single Horizontal Row of 4 Rich Artwork Cards (Mobile Landscape & Android TV) */
+            <View style={[styles.singleLandscapeRow, isTvMode && { gap: 14 }]}>
+              {allCards.map((card, index) => (
                 <FocusablePressable
                   key={card.key}
                   hasTVPreferredFocus={index === 0}
                   accessibilityRole="button"
+                  containerStyle={{ flex: 1 }}
                   onPress={() => onSelectSection(card.key)}
                   focusedStyle={{
-                    backgroundColor: theme.active,
-                    borderColor: theme.accent
+                    borderColor: theme.accent,
+                    backgroundColor: theme.active
                   }}
                   style={[
-                    styles.heroCard,
-                    styles.heroCardPortrait,
+                    styles.landscapeRowCard,
                     {
-                      height: 128,
+                      height: isCompactLandscape ? 120 : 196,
                       backgroundColor: theme.surfaceElevated,
-                      borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
+                      borderColor: card.isPrimary ? theme.accentBorder : theme.borderTint
                     }
                   ]}
                 >
-                  <View pointerEvents="none" style={styles.cardBgSvg}>
-                    {card.key === "live" ? (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 170" preserveAspectRatio="xMaxYMax slice" fill="none">
-                        <Path d="M168 158 A86 86 0 0 1 254 72" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.18" />
-                        <Path d="M194 158 A60 60 0 0 1 254 98" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.28" />
-                        <Path d="M220 158 A34 34 0 0 1 254 124" stroke={theme.accent} strokeWidth="3" strokeLinecap="round" opacity="0.65" />
-                        <Circle cx="254" cy="158" r="8" fill={theme.accent} opacity="0.7" />
-                      </Svg>
-                    ) : (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 170" preserveAspectRatio="xMaxYMax slice" fill="none">
-                        <Circle cx="232" cy="126" r="56" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
-                        <Circle cx="232" cy="126" r="34" stroke="#ffffff" strokeWidth="2" opacity="0.26" />
-                        <Circle cx="232" cy="126" r="9" fill={theme.accent} opacity="0.65" />
-                      </Svg>
-                    )}
-                  </View>
+                  <Image
+                    source={card.artwork}
+                    style={styles.cardArtwork}
+                    resizeMode="cover"
+                  />
+                  <CardArtworkScrim
+                    idSuffix={`land-${card.key}`}
+                    baseColor={theme.background}
+                    tintColor={card.isPrimary ? theme.glowPrimary : theme.glowSecondary}
+                    strong={!card.isPrimary}
+                  />
+                  <View
+                    style={[
+                      styles.cardAccentStripe,
+                      {
+                        backgroundColor: theme.accent,
+                        opacity: card.isPrimary ? 0.85 : 0.35
+                      }
+                    ]}
+                  />
 
-                  <View style={styles.heroCardInner}>
-                    <View style={styles.heroTopRow}>
+                  <View
+                    style={[
+                      styles.landscapeRowInner,
+                      isTvMode && styles.landscapeRowInnerTv
+                    ]}
+                  >
+                    <View style={styles.cardTopRow}>
                       <View
                         style={[
-                          styles.iconTile,
+                          styles.compactIconBox,
+                          isTvMode && styles.compactIconBoxTv,
                           {
-                            backgroundColor: card.isLiveCard ? theme.accentSoft : theme.card,
-                            borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
+                            backgroundColor: card.isPrimary
+                              ? theme.accentSoft
+                              : theme.surfaceGlass,
+                            borderColor: card.isPrimary
+                              ? theme.accentBorder
+                              : theme.borderTint
                           }
                         ]}
                       >
                         <HubVectorIcon
                           section={card.key}
-                          color={card.isLiveCard ? theme.accent : COLORS.text}
-                          size={24}
+                          color={card.isPrimary ? theme.accent : COLORS.text}
+                          size={isCompactLandscape ? 20 : 29}
                         />
                       </View>
-                      <Text style={styles.eyebrowText}>{card.eyebrow}</Text>
+                      {!isCompactLandscape && (
+                        <View
+                          style={[
+                            styles.eyebrowPill,
+                            {
+                              backgroundColor: theme.surfaceGlass,
+                              borderColor: card.isPrimary
+                                ? theme.accentBorder
+                                : theme.borderTint
+                            }
+                          ]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.eyebrowPillText,
+                              { color: card.isPrimary ? theme.accent : COLORS.textSecondary }
+                            ]}
+                          >
+                            {card.eyebrow}
+                          </Text>
+                        </View>
+                      )}
                     </View>
 
-                    <View style={styles.heroBottom}>
+                    <View style={styles.cardBottomCopy}>
                       <View style={styles.titleRow}>
-                        <Text numberOfLines={1} style={styles.heroTitle}>
-                          {card.title}
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.landscapeRowTitle,
+                            isTvMode && styles.landscapeRowTitleTv
+                          ]}
+                        >
+                          {card.shortTitle || card.title}
                         </Text>
-                        <Text style={[styles.chevron, { color: theme.accent }]}>›</Text>
+                        <ChevronRightIcon
+                          size={isTvMode ? 20 : 15}
+                          color={card.isPrimary ? theme.accent : COLORS.textSecondary}
+                        />
                       </View>
-                      <Text numberOfLines={1} style={styles.heroSubtitle}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.cardSubtitle,
+                          isTvMode && styles.cardSubtitleTv
+                        ]}
+                      >
                         {card.subtitle}
                       </Text>
                     </View>
@@ -528,276 +675,472 @@ export function HomeHubScreen({
                 </FocusablePressable>
               ))}
             </View>
-
-            <View style={styles.secondaryColMobile}>
-              {secondaryCards.map(card => (
-                <FocusablePressable
-                  key={card.key}
-                  accessibilityRole="button"
-                  onPress={() => onSelectSection(card.key)}
-                  focusedStyle={{
-                    backgroundColor: theme.active,
-                    borderColor: theme.accent
-                  }}
-                  style={[
-                    styles.secondaryCard,
-                    styles.secondaryCardPortrait,
-                    {
-                      backgroundColor: theme.surfaceElevated,
-                      borderColor: COLORS.borderStrong
-                    }
-                  ]}
-                >
-                  <View
+          ) : (
+            /* Portrait Mobile Layout: 2 Cinema Hero Artwork Cards + 2 Rich Utility Cards */
+            <>
+              <View style={styles.heroColumnMobile}>
+                {primaryCards.map((card, index) => (
+                  <FocusablePressable
+                    key={card.key}
+                    hasTVPreferredFocus={index === 0}
+                    accessibilityRole="button"
+                    onPress={() => onSelectSection(card.key)}
+                    focusedStyle={{
+                      borderColor: theme.accent,
+                      backgroundColor: theme.active
+                    }}
                     style={[
-                      styles.smallIconTile,
-                      { backgroundColor: theme.card, borderColor: COLORS.border }
+                      styles.heroCard,
+                      styles.heroCardPortrait,
+                      {
+                        height: 142,
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: card.key === "live" ? theme.accentBorder : theme.borderTint
+                      }
                     ]}
                   >
-                    <HubVectorIcon section={card.key} color={theme.accent} size={20} />
-                  </View>
-                  <View style={styles.secondaryCopy}>
-                    <Text numberOfLines={1} style={styles.secondaryTitle}>
-                      {card.title}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.secondarySub}>
-                      {card.subtitle}
-                    </Text>
-                  </View>
-                  <Text style={[styles.smallChevron, { color: theme.accent }]}>›</Text>
-                </FocusablePressable>
-              ))}
-            </View>
-          </>
-        )}
+                    <Image
+                      source={card.artwork}
+                      style={styles.cardArtwork}
+                      resizeMode="cover"
+                    />
+                    <CardArtworkScrim
+                      idSuffix={`port-${card.key}`}
+                      baseColor={theme.background}
+                      tintColor={theme.glowPrimary}
+                    />
+                    <View
+                      style={[
+                        styles.cardAccentStripe,
+                        { backgroundColor: theme.accent, opacity: 0.8 }
+                      ]}
+                    />
 
-        {/* Same-Network Devices (Zero-config auto-discovery by device name) */}
-        {remoteSupported && (
-          <View style={[styles.devicesSection, { backgroundColor: theme.surfaceElevated }]}>
-            <View style={styles.devicesHeader}>
-              <View style={styles.devicesTitleRow}>
-                <View style={[styles.devicesIconBadge, { backgroundColor: theme.accentSoft }]}>
-                  <WifiIcon size={14} color={theme.accent} />
-                </View>
-                <View style={{ minWidth: 0, flex: 1 }}>
-                  <Text numberOfLines={1} style={styles.devicesTitle}>
-                    Yakındaki Cihazlar
-                  </Text>
-                  <Text numberOfLines={1} style={styles.devicesSubtitle}>
-                    {remotePeers.length > 0 || connectedPeer
-                      ? "Bağlanıp uzaktan kontrol etmek için bir cihaz seç"
-                      : "Aynı Wi-Fi'daki açık BeqTV cihazları burada otomatik görünür"}
-                  </Text>
-                </View>
+                    <View style={styles.heroCardInner}>
+                      <View style={styles.heroTopRow}>
+                        <View
+                          style={[
+                            styles.iconTile,
+                            {
+                              backgroundColor: theme.accentSoft,
+                              borderColor: theme.accentBorder
+                            }
+                          ]}
+                        >
+                          <HubVectorIcon
+                            section={card.key}
+                            color={theme.accent}
+                            size={24}
+                          />
+                        </View>
+                        <View
+                          style={[
+                            styles.eyebrowPill,
+                            {
+                              backgroundColor: theme.surfaceGlass,
+                              borderColor: theme.accentBorder
+                            }
+                          ]}
+                        >
+                          <Text style={[styles.eyebrowPillText, { color: theme.accent }]}>
+                            {card.eyebrow}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.heroBottom}>
+                        <View style={styles.titleRow}>
+                          <Text numberOfLines={1} style={styles.heroTitle}>
+                            {card.title}
+                          </Text>
+                          <View
+                            style={[
+                              styles.arrowCircle,
+                              {
+                                backgroundColor: theme.accentSoft,
+                                borderColor: theme.accentBorder
+                              }
+                            ]}
+                          >
+                            <ChevronRightIcon size={16} color={theme.accent} />
+                          </View>
+                        </View>
+                        <Text numberOfLines={1} style={styles.heroSubtitle}>
+                          {card.subtitle}
+                        </Text>
+                      </View>
+                    </View>
+                  </FocusablePressable>
+                ))}
               </View>
 
-              {onRefreshPeers && (
-                <FocusablePressable
-                  disableFocusScale
-                  accessibilityLabel="Ağdaki cihazları yenile"
-                  onPress={onRefreshPeers}
-                  style={[styles.devicesMiniBtn, { backgroundColor: theme.card }]}
-                >
-                  <RefreshIcon size={13} color={theme.accent} />
-                  <Text style={[styles.devicesMiniBtnText, { color: theme.accent }]}>
-                    Tara
-                  </Text>
-                </FocusablePressable>
-              )}
-            </View>
+              <View style={styles.secondaryRowMobile}>
+                {secondaryCards.map(card => (
+                  <FocusablePressable
+                    key={card.key}
+                    accessibilityRole="button"
+                    containerStyle={{ flex: 1 }}
+                    onPress={() => onSelectSection(card.key)}
+                    focusedStyle={{
+                      borderColor: theme.accent,
+                      backgroundColor: theme.active
+                    }}
+                    style={[
+                      styles.secondaryArtCard,
+                      {
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: theme.borderTint
+                      }
+                    ]}
+                  >
+                    <Image
+                      source={card.artwork}
+                      style={styles.cardArtwork}
+                      resizeMode="cover"
+                    />
+                    <CardArtworkScrim
+                      idSuffix={`sec-${card.key}`}
+                      baseColor={theme.background}
+                      tintColor={theme.glowSecondary}
+                      strong
+                    />
+                    <View style={styles.secondaryArtInner}>
+                      <View
+                        style={[
+                          styles.smallIconTile,
+                          {
+                            backgroundColor: theme.surfaceGlass,
+                            borderColor: theme.borderTint
+                          }
+                        ]}
+                      >
+                        <HubVectorIcon section={card.key} color={theme.accent} size={20} />
+                      </View>
+                      <View style={styles.secondaryCopy}>
+                        <Text numberOfLines={1} style={styles.secondaryTitle}>
+                          {card.shortTitle || card.title}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.secondarySub, { color: COLORS.textSecondary }]}>
+                          {card.subtitle}
+                        </Text>
+                      </View>
+                      <ChevronRightIcon size={15} color={theme.accent} />
+                    </View>
+                  </FocusablePressable>
+                ))}
+              </View>
+            </>
+          )}
 
-            {connectedPeer && (
-              <View
-                style={[
-                  styles.peerRow,
-                  {
-                    backgroundColor: theme.active,
-                    borderColor: theme.accentBorder
-                  }
-                ]}
-              >
-                <View style={[styles.peerIconWrap, { backgroundColor: theme.accentSoft }]}>
-                  {connectedPeer.deviceType === "tv" ? (
-                    <TvIcon size={17} color={theme.accent} />
-                  ) : (
-                    <PhoneDeviceIcon size={17} color={theme.accent} />
-                  )}
+          {/* Same-Network Devices (Zero-config auto-discovery by device name — never shows IPs) */}
+          {remoteSupported && (
+            <View
+              style={[
+                styles.devicesSection,
+                {
+                  backgroundColor: theme.surfaceGlass,
+                  borderColor: connectedPeer ? theme.accentBorder : theme.borderTint
+                }
+              ]}
+            >
+              <View style={styles.devicesHeader}>
+                <View style={styles.devicesTitleRow}>
+                  <View
+                    style={[
+                      styles.devicesIconBadge,
+                      {
+                        backgroundColor: theme.accentSoft,
+                        borderColor: theme.accentBorder
+                      }
+                    ]}
+                  >
+                    <WifiIcon size={isTvMode ? 17 : 15} color={theme.accent} />
+                  </View>
+                  <View style={{ minWidth: 0, flex: 1 }}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.devicesTitle, isTvMode && { fontSize: 15 }]}
+                    >
+                      Yakındaki Cihazlar
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.devicesSubtitle,
+                        isTvMode && { fontSize: 12 },
+                        { color: theme.textMuted }
+                      ]}
+                    >
+                      {remotePeers.length > 0 || connectedPeer
+                        ? "Bağlanıp uzaktan kontrol etmek için bir cihaz seç"
+                        : "Aynı Wi-Fi'daki açık BeqTV cihazları otomatik görünür"}
+                    </Text>
+                  </View>
                 </View>
-                <View style={styles.peerCopy}>
-                  <Text numberOfLines={1} style={[styles.peerName, { color: theme.accent }]}>
-                    {connectedPeer.name}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.peerMeta}>
-                    {connectedPeer.nowPlaying
-                      ? `Bağlı • Oynatılıyor: ${connectedPeer.nowPlaying}`
-                      : "Bağlı"}
-                  </Text>
-                </View>
-                {onDisconnectPeer && (
+
+                {onRefreshPeers && (
                   <FocusablePressable
                     disableFocusScale
-                    accessibilityLabel="Bağlantıyı kes"
-                    onPress={onDisconnectPeer}
-                    style={styles.peerDisconnectBtn}
+                    accessibilityLabel="Ağdaki cihazları yenile"
+                    onPress={onRefreshPeers}
+                    style={[
+                      styles.devicesMiniBtn,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: theme.borderTint
+                      }
+                    ]}
                   >
-                    <UnlinkIcon size={14} color={COLORS.error} />
+                    <RefreshIcon size={13} color={theme.accent} />
+                    <Text style={[styles.devicesMiniBtnText, { color: theme.accent }]}>
+                      Tara
+                    </Text>
                   </FocusablePressable>
                 )}
               </View>
-            )}
 
-            {remotePeers
-              .filter(p => !connectedPeer || p.id !== connectedPeer.id)
-              .map(peer => (
-                <FocusablePressable
-                  key={peer.id}
-                  disableFocusScale
-                  onPress={() => onConnectPeer?.(peer)}
-                  style={[styles.peerRow, { backgroundColor: theme.card }]}
+              {connectedPeer && (
+                <View
+                  style={[
+                    styles.peerRow,
+                    {
+                      backgroundColor: theme.active,
+                      borderColor: theme.accentBorder
+                    }
+                  ]}
                 >
-                  <View style={[styles.peerIconWrap, { backgroundColor: theme.surface }]}>
-                    {peer.deviceType === "tv" ? (
-                      <TvIcon size={17} color={theme.accent} />
+                  <View style={[styles.peerIconWrap, { backgroundColor: theme.accentSoft }]}>
+                    {connectedPeer.deviceType === "tv" ? (
+                      <TvIcon size={18} color={theme.accent} />
                     ) : (
-                      <PhoneDeviceIcon size={17} color={COLORS.textSecondary} />
+                      <PhoneDeviceIcon size={18} color={theme.accent} />
                     )}
                   </View>
                   <View style={styles.peerCopy}>
-                    <Text numberOfLines={1} style={styles.peerName}>
-                      {peer.name}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.peerMeta}>
-                      {peer.nowPlaying
-                        ? `Oynatılıyor: ${peer.nowPlaying}`
-                        : "Bağlan"}
-                    </Text>
-                  </View>
-                  <ChevronRightIcon size={16} color={theme.accent} />
-                </FocusablePressable>
-              ))}
-          </View>
-        )}
-
-        {/* Continue Watching Responsive Multi-Row Grid (fills remaining space!) */}
-        {hasHistory && (
-          <View style={[styles.historySection, isCompactLandscape && styles.historySectionCompact]}>
-            <View style={styles.historyHeader}>
-              <View style={[styles.historyAccentBar, { backgroundColor: theme.accent }]} />
-              <Text style={styles.historyHeading}>Kaldığın Yerden Devam Et</Text>
-            </View>
-
-            <View style={styles.historyWrapGrid}>
-              {watchHistory.map(item => {
-                const progress = Math.min(
-                  1,
-                  Math.max(0.03, item.durationSeconds > 0 ? item.positionSeconds / item.durationSeconds : 0)
-                );
-                return (
-                  <View
-                    key={item.id}
-                    style={{ width: historyCardWidth }}
-                  >
-                    <FocusablePressable
-                      disableFocusScale
-                      onPress={() => setSelectedHistoryItem(item)}
-                      focusedStyle={{
-                        backgroundColor: theme.active
-                      }}
+                    <Text
+                      numberOfLines={1}
                       style={[
-                        styles.historyCard,
-                        isCompactLandscape && styles.historyCardCompact,
-                        {
-                          backgroundColor: theme.surfaceElevated,
-                          borderColor: COLORS.borderStrong
-                        }
+                        styles.peerName,
+                        isTvMode && { fontSize: 15 },
+                        { color: theme.accent }
                       ]}
                     >
-                      {item.posterUrl ? (
-                        <Image
-                          source={{ uri: item.posterUrl }}
-                          style={[
-                            styles.historyPoster,
-                            isCompactLandscape && styles.historyPosterCompact,
-                            isTvLayout && !isCompactLandscape && { width: 64, height: 90, borderRadius: 9 }
-                          ]}
-                          resizeMode="cover"
-                        />
-                      ) : (
-                        <View
-                          style={[
-                            styles.historyPoster,
-                            isCompactLandscape && styles.historyPosterCompact,
-                            isTvLayout && !isCompactLandscape && { width: 64, height: 90, borderRadius: 9 },
-                            styles.historyPosterFallback,
-                            { backgroundColor: theme.card }
-                          ]}
-                        >
-                          <PlayIcon size={isTvLayout && !isCompactLandscape ? 22 : 16} color={theme.accent} />
-                        </View>
-                      )}
+                      {connectedPeer.name}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.peerMeta}>
+                      {connectedPeer.nowPlaying
+                        ? `Bağlı • Oynatılıyor: ${connectedPeer.nowPlaying}`
+                        : "Bağlı"}
+                    </Text>
+                  </View>
+                  {onDisconnectPeer && (
+                    <FocusablePressable
+                      disableFocusScale
+                      accessibilityLabel="Bağlantıyı kes"
+                      onPress={onDisconnectPeer}
+                      style={styles.peerDisconnectBtn}
+                    >
+                      <UnlinkIcon size={14} color={COLORS.error} />
+                    </FocusablePressable>
+                  )}
+                </View>
+              )}
 
-                      <View style={styles.historyMeta}>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.historyTitle,
-                            isTvLayout && !isCompactLandscape && { fontSize: 16 }
-                          ]}
-                        >
-                          {item.showTitle || item.title}
-                        </Text>
-                        {!!formatEpisodeBadge(item) && (
+              {remotePeers
+                .filter(p => !connectedPeer || p.id !== connectedPeer.id)
+                .map(peer => (
+                  <FocusablePressable
+                    key={peer.id}
+                    disableFocusScale
+                    onPress={() => onConnectPeer?.(peer)}
+                    style={[
+                      styles.peerRow,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: theme.borderTint
+                      }
+                    ]}
+                  >
+                    <View style={[styles.peerIconWrap, { backgroundColor: theme.surfaceElevated }]}>
+                      {peer.deviceType === "tv" ? (
+                        <TvIcon size={18} color={theme.accent} />
+                      ) : (
+                        <PhoneDeviceIcon size={18} color={COLORS.textSecondary} />
+                      )}
+                    </View>
+                    <View style={styles.peerCopy}>
+                      <Text numberOfLines={1} style={[styles.peerName, isTvMode && { fontSize: 15 }]}>
+                        {peer.name}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.peerMeta}>
+                        {peer.nowPlaying
+                          ? `Oynatılıyor: ${peer.nowPlaying}`
+                          : "Bağlan"}
+                      </Text>
+                    </View>
+                    <ChevronRightIcon size={16} color={theme.accent} />
+                  </FocusablePressable>
+                ))}
+            </View>
+          )}
+
+          {/* Continue Watching Responsive Multi-Row Grid */}
+          {hasHistory && (
+            <View style={[styles.historySection, isCompactLandscape && styles.historySectionCompact]}>
+              <View style={styles.historyHeader}>
+                <View style={[styles.historyAccentBar, { backgroundColor: theme.accent }]} />
+                <Text style={[styles.historyHeading, isTvMode && { fontSize: 15 }]}>
+                  Kaldığın Yerden Devam Et
+                </Text>
+                <View
+                  style={[
+                    styles.historyCountBadge,
+                    { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                  ]}
+                >
+                  <Text style={[styles.historyCountText, { color: theme.accent }]}>
+                    {watchHistory.length}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.historyWrapGrid, { gap: historyGap }]}>
+                {watchHistory.map(item => {
+                  const progress = Math.min(
+                    1,
+                    Math.max(0.04, item.durationSeconds > 0 ? item.positionSeconds / item.durationSeconds : 0)
+                  );
+                  return (
+                    <View key={item.id} style={{ width: historyCardWidth }}>
+                      <FocusablePressable
+                        disableFocusScale
+                        onPress={() => setSelectedHistoryItem(item)}
+                        focusedStyle={{
+                          backgroundColor: theme.active
+                        }}
+                        style={[
+                          styles.historyCard,
+                          isCompactLandscape && styles.historyCardCompact,
+                          {
+                            backgroundColor: theme.surfaceGlass,
+                            borderColor: theme.borderTint
+                          }
+                        ]}
+                      >
+                        {item.posterUrl ? (
+                          <Image
+                            source={{ uri: item.posterUrl }}
+                            style={[
+                              styles.historyPoster,
+                              isCompactLandscape && styles.historyPosterCompact,
+                              isTvMode && styles.historyPosterTv
+                            ]}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.historyPoster,
+                              isCompactLandscape && styles.historyPosterCompact,
+                              isTvMode && styles.historyPosterTv,
+                              styles.historyPosterFallback,
+                              { backgroundColor: theme.card }
+                            ]}
+                          >
+                            <PlayIcon size={isTvMode ? 22 : 16} color={theme.accent} />
+                          </View>
+                        )}
+
+                        <View style={styles.historyMeta}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.historyTitle, isTvMode && { fontSize: 16 }]}
+                          >
+                            {item.showTitle || item.title}
+                          </Text>
+                          {!!formatEpisodeBadge(item) && (
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.historyEpisode,
+                                isTvMode && { fontSize: 13 },
+                                { color: theme.accent }
+                              ]}
+                            >
+                              {formatEpisodeBadge(item)}
+                              {item.episodeName &&
+                              (typeof item.season === "number" || typeof item.episode === "number")
+                                ? ` • ${item.episodeName}`
+                                : ""}
+                            </Text>
+                          )}
                           <Text
                             numberOfLines={1}
                             style={[
-                              styles.historyEpisode,
-                              isTvLayout && !isCompactLandscape && { fontSize: 13 },
-                              { color: theme.accent }
+                              styles.historySub,
+                              isTvMode && { fontSize: 12 },
+                              { color: theme.textMuted }
                             ]}
                           >
-                            {formatEpisodeBadge(item)}
-                            {item.episodeName &&
-                            (typeof item.season === "number" || typeof item.episode === "number")
-                              ? ` • ${item.episodeName}`
-                              : ""}
+                            {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
                           </Text>
-                        )}
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.historySub,
-                            isTvLayout && !isCompactLandscape && { fontSize: 12 }
-                          ]}
-                        >
-                          {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
-                        </Text>
-                        <View style={styles.progressTrack}>
                           <View
                             style={[
-                              styles.progressFill,
-                              {
-                                width: `${Math.round(progress * 100)}%`,
-                                backgroundColor: theme.accent
-                              }
+                              styles.progressTrack,
+                              { backgroundColor: theme.accentSoft }
                             ]}
-                          />
+                          >
+                            <View
+                              style={[
+                                styles.progressFill,
+                                {
+                                  width: `${Math.round(progress * 100)}%`,
+                                  backgroundColor: theme.accent
+                                }
+                              ]}
+                            />
+                          </View>
                         </View>
-                      </View>
-                    </FocusablePressable>
-                  </View>
-                );
-              })}
+                      </FocusablePressable>
+                    </View>
+                  );
+                })}
+              </View>
             </View>
-          </View>
-        )}
-      </Animated.View>
+          )}
+        </Animated.View>
 
-      {historyActionModal}
-    </ScrollView>
+        {historyActionModal}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1
+  },
+  ambientWrap: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0
+  },
+  fillLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0
+  },
+  topHairline: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1.5
+  },
   container: {
     flex: 1
   },
@@ -811,26 +1154,28 @@ const styles = StyleSheet.create({
   contentCompactLandscape: {
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 16,
-    justifyContent: "flex-start"
+    paddingBottom: 16
   },
   contentTv: {
     paddingHorizontal: 38,
-    paddingTop: 24,
-    paddingBottom: 28,
-    justifyContent: "flex-start"
+    paddingTop: 26,
+    paddingBottom: 32
   },
   body: {
-    gap: 12
+    gap: 13
   },
   bodyCompact: {
     gap: 10
+  },
+  bodyTv: {
+    gap: 18
   },
   heroHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 16
+    marginBottom: 18,
+    gap: 12
   },
   heroHeaderCompact: {
     marginBottom: 10
@@ -838,49 +1183,79 @@ const styles = StyleSheet.create({
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 11
+    gap: 12
   },
-  brandMark: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center"
+  brandIconFrame: {
+    width: 46,
+    height: 46,
+    borderRadius: 13,
+    overflow: "hidden",
+    borderWidth: 1.4,
+    backgroundColor: "#04080e",
+    shadowOpacity: 0.42,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6
   },
-  brandMarkCompact: {
-    width: 34,
-    height: 34,
+  brandIconFrameCompact: {
+    width: 36,
+    height: 36,
     borderRadius: 10
   },
-  brandMarkText: {
-    color: "#050506",
-    fontSize: 21,
-    fontWeight: "900"
+  brandIconFrameTv: {
+    width: 54,
+    height: 54,
+    borderRadius: 15
   },
-  brandMarkTextCompact: {
-    fontSize: 17
+  brandLogoImg: {
+    width: "100%",
+    height: "100%"
+  },
+  brandWordmarkRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
   },
   brandTitle: {
     color: COLORS.text,
-    fontSize: 21,
-    fontWeight: "800",
-    letterSpacing: -0.4
+    fontSize: 22,
+    fontWeight: "900",
+    letterSpacing: -0.5
   },
   brandTitleCompact: {
     fontSize: 18
   },
+  brandTitleTv: {
+    fontSize: 26
+  },
+  tvPillBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  tvPillBadgeText: {
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 0.8
+  },
   brandSubtitle: {
-    color: COLORS.muted,
     fontSize: 11,
+    fontWeight: "600",
     marginTop: 1
   },
   brandSubtitleCompact: {
     fontSize: 10,
     marginTop: 0
   },
+  brandSubtitleTv: {
+    fontSize: 13
+  },
   statusRow: {
     flexDirection: "row",
     alignItems: "center",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
     gap: 7
   },
   statusPill: {
@@ -890,7 +1265,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADII.pill,
-    borderWidth: 1
+    borderWidth: 1,
+    maxWidth: 150
   },
   statusDot: {
     width: 6,
@@ -910,73 +1286,87 @@ const styles = StyleSheet.create({
   landscapeRowCard: {
     width: "100%",
     borderRadius: RADII.lg,
-    borderWidth: 1,
+    borderWidth: 1.2,
     overflow: "hidden"
+  },
+  cardArtwork: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: "100%",
+    height: "100%"
+  },
+  cardAccentStripe: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 2
   },
   landscapeRowInner: {
     flex: 1,
-    padding: 14,
+    padding: 13,
+    justifyContent: "space-between"
+  },
+  landscapeRowInnerTv: {
+    padding: 18
+  },
+  cardTopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
     justifyContent: "space-between",
-    alignItems: "flex-start"
-  },
-  landscapeRowTitle: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: "800"
-  },
-  landscapeRowTitleTv: {
-    fontSize: 22
-  },
-  compactGrid: {
-    gap: 10
-  },
-  compactRow: {
-    flexDirection: "row",
-    gap: 10
-  },
-  compactTileWide: {
-    flex: 1,
-    height: 92,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    overflow: "hidden"
-  },
-  compactTileWideInner: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    gap: 12
-  },
-  compactTileCopy: {
-    flex: 1,
-    minWidth: 0
+    gap: 8
   },
   compactIconBox: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
     borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
-  compactTileTitle: {
+  compactIconBoxTv: {
+    width: 54,
+    height: 54,
+    borderRadius: 15
+  },
+  eyebrowPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  eyebrowPillText: {
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.7
+  },
+  cardBottomCopy: {
+    gap: 2
+  },
+  landscapeRowTitle: {
+    flex: 1,
     color: COLORS.text,
     fontSize: 15,
-    fontWeight: "800"
+    fontWeight: "800",
+    letterSpacing: -0.2
   },
-  compactTileSub: {
+  landscapeRowTitleTv: {
+    fontSize: 22
+  },
+  cardSubtitle: {
     color: COLORS.textSecondary,
-    fontSize: 11,
-    marginTop: 2
+    fontSize: 10,
+    fontWeight: "600"
   },
-  heroRow: {
-    flexDirection: "row",
-    gap: 12
+  cardSubtitleTv: {
+    fontSize: 13
   },
   heroColumnMobile: {
     flexDirection: "column",
-    gap: 10
+    gap: 11
   },
   heroCard: {
     flex: 1,
@@ -988,16 +1378,9 @@ const styles = StyleSheet.create({
     flex: undefined,
     width: "100%"
   },
-  cardBgSvg: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0
-  },
   heroCardInner: {
     flex: 1,
-    padding: 15,
+    padding: 16,
     justifyContent: "space-between"
   },
   heroTopRow: {
@@ -1006,21 +1389,15 @@ const styles = StyleSheet.create({
     justifyContent: "space-between"
   },
   iconTile: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
+    width: 46,
+    height: 46,
+    borderRadius: 13,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
-  eyebrowText: {
-    color: COLORS.muted,
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 1
-  },
   heroBottom: {
-    gap: 2
+    gap: 3
   },
   titleRow: {
     flexDirection: "row",
@@ -1031,42 +1408,40 @@ const styles = StyleSheet.create({
   heroTitle: {
     flex: 1,
     color: COLORS.text,
-    fontSize: 18,
-    fontWeight: "800",
-    letterSpacing: -0.2
-  },
-  heroTitleTv: {
-    fontSize: 22
+    fontSize: 20,
+    fontWeight: "900",
+    letterSpacing: -0.3
   },
   heroSubtitle: {
     color: COLORS.textSecondary,
-    fontSize: 11
+    fontSize: 12,
+    fontWeight: "600"
   },
-  chevron: {
-    fontSize: 24,
-    fontWeight: "600",
-    lineHeight: 26
+  arrowCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
   },
-  secondaryRow: {
+  secondaryRowMobile: {
     flexDirection: "row",
-    gap: 12
-  },
-  secondaryColMobile: {
-    flexDirection: "column",
     gap: 10
   },
-  secondaryCard: {
+  secondaryArtCard: {
+    width: "100%",
+    height: 82,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    overflow: "hidden"
+  },
+  secondaryArtInner: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    padding: 13,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    gap: 11
-  },
-  secondaryCardPortrait: {
-    flex: undefined,
-    width: "100%"
+    paddingHorizontal: 12,
+    gap: 10
   },
   smallIconTile: {
     width: 38,
@@ -1082,21 +1457,17 @@ const styles = StyleSheet.create({
   },
   secondaryTitle: {
     color: COLORS.text,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "800"
   },
   secondarySub: {
-    color: COLORS.muted,
     fontSize: 10,
+    fontWeight: "600",
     marginTop: 2
-  },
-  smallChevron: {
-    fontSize: 20,
-    fontWeight: "600"
   },
   historySection: {
     marginTop: 4,
-    gap: 8
+    gap: 10
   },
   historySectionCompact: {
     marginTop: 2,
@@ -1108,32 +1479,30 @@ const styles = StyleSheet.create({
     gap: 8
   },
   historyAccentBar: {
-    width: 3,
-    height: 14,
+    width: 3.5,
+    height: 16,
     borderRadius: 2
   },
   historyHeading: {
     color: COLORS.text,
-    fontSize: 12,
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: -0.1
+  },
+  historyCountBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  historyCountText: {
+    fontSize: 10,
     fontWeight: "800"
   },
   historyWrapGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10
-  },
-  historyRow: {
-    gap: 10,
-    paddingRight: 8
-  },
-  historyCardWrap: {
-    width: 242
-  },
-  historyCardWrapCompact: {
-    width: 222
-  },
-  historyCardWrapTv: {
-    width: 270
   },
   historyCard: {
     flexDirection: "row",
@@ -1149,22 +1518,22 @@ const styles = StyleSheet.create({
     gap: 8
   },
   historyPoster: {
-    width: 44,
-    height: 60,
-    borderRadius: 7,
-    backgroundColor: COLORS.card
+    width: 46,
+    height: 64,
+    borderRadius: 8
   },
   historyPosterCompact: {
-    width: 36,
-    height: 48
+    width: 38,
+    height: 52
+  },
+  historyPosterTv: {
+    width: 66,
+    height: 92,
+    borderRadius: 9
   },
   historyPosterFallback: {
     alignItems: "center",
     justifyContent: "center"
-  },
-  historyPlayGlyph: {
-    fontSize: 15,
-    fontWeight: "800"
   },
   historyMeta: {
     flex: 1,
@@ -1181,16 +1550,14 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   },
   historySub: {
-    color: COLORS.textSecondary,
     fontSize: 10,
     fontWeight: "600"
   },
   progressTrack: {
     height: 4,
     borderRadius: 2,
-    backgroundColor: "rgba(255,255,255,0.14)",
     overflow: "hidden",
-    marginTop: 1
+    marginTop: 2
   },
   progressFill: {
     height: "100%",
@@ -1198,7 +1565,7 @@ const styles = StyleSheet.create({
   },
   historyModalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(3, 4, 7, 0.82)",
+    backgroundColor: "rgba(3, 4, 7, 0.84)",
     alignItems: "center",
     justifyContent: "center",
     padding: 20
@@ -1207,7 +1574,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 360,
     borderRadius: RADII.lg,
-    borderWidth: 1,
+    borderWidth: 1.2,
     padding: 18,
     gap: 10
   },
@@ -1220,8 +1587,7 @@ const styles = StyleSheet.create({
   historyModalPoster: {
     width: 52,
     height: 74,
-    borderRadius: 8,
-    backgroundColor: COLORS.card
+    borderRadius: 8
   },
   historyModalCopy: {
     flex: 1,
@@ -1240,7 +1606,6 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   historyModalPrimaryText: {
-    color: COLORS.background,
     fontSize: 14,
     fontWeight: "900"
   },
@@ -1259,9 +1624,8 @@ const styles = StyleSheet.create({
   devicesSection: {
     borderRadius: RADII.lg,
     borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    padding: 12,
-    gap: 8
+    padding: 13,
+    gap: 9
   },
   devicesHeader: {
     flexDirection: "row",
@@ -1273,13 +1637,14 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
     minWidth: 0
   },
   devicesIconBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1289,27 +1654,19 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   },
   devicesSubtitle: {
-    color: COLORS.muted,
     fontSize: 10,
     marginTop: 1
   },
-  devicesHeaderBtns: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6
-  },
   devicesMiniBtn: {
     height: 32,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     borderRadius: RADII.sm,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong
+    borderWidth: 1
   },
   devicesMiniBtnText: {
-    color: COLORS.text,
     fontSize: 11,
     fontWeight: "800"
   },
@@ -1319,7 +1676,6 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: RADII.md,
     borderWidth: 1,
-    borderColor: COLORS.border,
     gap: 10
   },
   peerIconWrap: {
@@ -1350,28 +1706,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: COLORS.errorSoft
-  },
-  manualModalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
-  },
-  manualCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  manualInput: {
-    height: 44,
-    paddingHorizontal: 12,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    color: COLORS.text,
-    fontSize: 13
   }
 });

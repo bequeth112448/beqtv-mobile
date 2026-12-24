@@ -253,6 +253,8 @@ export default function App() {
   const [mandatoryApkUpdate, setMandatoryApkUpdate] = useState(false);
   const [mandatoryOtaUpdate, setMandatoryOtaUpdate] = useState(false);
   const [mandatoryUpdateError, setMandatoryUpdateError] = useState("");
+  const reposRef = React.useRef<CloudStreamRepo[]>([]);
+  reposRef.current = repos;
   const installedPluginsRef = React.useRef<InstalledPlugin[]>([]);
   installedPluginsRef.current = installedPlugins;
   const [watchHistory, setWatchHistory] = useState<WatchHistoryItem[]>([]);
@@ -1425,24 +1427,269 @@ export default function App() {
 
         if (mounted) {
           hydrateLogoCache(cachedLogos);
+          reposRef.current = dedupedRepos;
+          installedPluginsRef.current = syncedPlugins;
           setRepos(dedupedRepos);
           setInstalledPlugins(syncedPlugins);
 
-          // First-time install: automatically add WioLand repository so user can browse immediately
+          // First-time install ONLY: automatically add the default repo (WioLand),
+          // install its first plugin (e.g. MegaWio), and install the first runnable
+          // plugin of each sub-repo expanded from that default repo.
+          // User-added repos NEVER auto-install plugins.
           if (dedupedRepos.length === 0) {
             void (async () => {
+              const isPluginRunnable = (p: CloudStreamPluginEntry) =>
+                p.runtimeType === "js-provider" ||
+                (isNativeCs3Supported() && p.runtimeType === "cs3-dex");
+              const isBulkRepoInstaller = (p: CloudStreamPluginEntry, hasMainApi = true) =>
+                !hasMainApi ||
+                p.tvTypes.some(t => t.toLowerCase() === "others") ||
+                p.internalName.toLowerCase().includes("mega");
+
+              const installDefaultRepoPluginQuietly = async (
+                plugin: CloudStreamPluginEntry,
+                parentRepo: CloudStreamRepo
+              ): Promise<{ entries: InstalledPlugin[]; subRepoUrls: string[]; hasMainApi: boolean }> => {
+                const baseId = plugin.id.split("::")[0];
+                const nowIso = new Date().toISOString();
+                let hasMainApi = true;
+                const subRepoUrls: string[] = [];
+                let newEntries: InstalledPlugin[] = [];
+
+                if (plugin.runtimeType === "cs3-dex") {
+                  if (isNativeCs3Supported()) {
+                    const installResult = await installNativeCs3(baseId, plugin.url);
+                    hasMainApi = installResult.hasMainApi !== false;
+                    if (installResult.addedRepos?.length) {
+                      for (const r of installResult.addedRepos) {
+                        if (r.url) subRepoUrls.push(r.url);
+                      }
+                    }
+                    const allProviders = installResult.providers || [];
+                    const mainPageProviders = allProviders.filter(p => p.hasMainPage);
+                    const userProviders =
+                      mainPageProviders.length > 1
+                        ? mainPageProviders
+                        : allProviders.slice(0, 1);
+
+                    if (userProviders.length > 1) {
+                      newEntries = userProviders.map((prov, idx) => ({
+                        ...plugin,
+                        id: idx === 0 ? baseId : `${baseId}::${prov.name}`,
+                        name: prov.name || plugin.name,
+                        language: prov.lang || plugin.language,
+                        tvTypes: prov.tvTypes?.length ? prov.tvTypes : plugin.tvTypes,
+                        installedAt: nowIso,
+                        enabled: true,
+                        repoName: parentRepo.name,
+                        repoId: parentRepo.id,
+                        repoUrl: parentRepo.url || plugin.repositoryUrl,
+                        hasMainApi: true
+                      }));
+                    }
+                  } else {
+                    hasMainApi = false;
+                  }
+
+                  if (isBulkRepoInstaller(plugin, hasMainApi)) {
+                    const discovered = await discoverSubRepoUrlsForPlugin(plugin);
+                    for (const u of discovered) {
+                      subRepoUrls.push(u);
+                    }
+                  }
+                }
+
+                if (newEntries.length === 0 && isPluginRunnable(plugin)) {
+                  newEntries = [
+                    {
+                      ...plugin,
+                      id: baseId,
+                      installedAt: nowIso,
+                      enabled: true,
+                      repoName: parentRepo.name,
+                      repoId: parentRepo.id,
+                      repoUrl: parentRepo.url || plugin.repositoryUrl,
+                      hasMainApi
+                    }
+                  ];
+                }
+
+                return { entries: newEntries, subRepoUrls, hasMainApi };
+              };
+
+              const mergeAndPersistInstalled = async (
+                newEntries: InstalledPlugin[],
+                baseId: string,
+                pluginProbe: CloudStreamPluginEntry
+              ) => {
+                if (newEntries.length === 0) return;
+                const prev = installedPluginsRef.current;
+                const next = [
+                  ...newEntries,
+                  ...prev.filter(
+                    p =>
+                      !isSamePlugin(p, pluginProbe) &&
+                      p.id !== baseId &&
+                      !p.id.startsWith(`${baseId}::`)
+                  )
+                ];
+                installedPluginsRef.current = next;
+                if (mounted) {
+                  setInstalledPlugins(next);
+                }
+                await saveCloudStreamState({
+                  repos: reposRef.current,
+                  installedPlugins: next
+                });
+              };
+
               try {
                 const defaultRepo = await fetchCloudStreamRepo(
                   DEFAULT_CLOUDSTREAM_REPO_URL
                 );
                 if (!mounted) return;
                 const nextRepos = deduplicateRepos([defaultRepo]);
+                reposRef.current = nextRepos;
                 setRepos(nextRepos);
                 setPreferredRepoId(defaultRepo.id);
                 await saveCloudStreamState({
                   repos: nextRepos,
-                  installedPlugins: syncedPlugins
+                  installedPlugins: installedPluginsRef.current
                 });
+
+                const firstDefaultPlugin = defaultRepo.plugins[0];
+                if (!firstDefaultPlugin) return;
+
+                let discoveredUrls: string[] = [];
+                let firstActiveAssigned = false;
+
+                try {
+                  const res = await installDefaultRepoPluginQuietly(
+                    firstDefaultPlugin,
+                    defaultRepo
+                  );
+                  if (!mounted) return;
+                  discoveredUrls = res.subRepoUrls;
+                  if (res.entries.length > 0) {
+                    await mergeAndPersistInstalled(
+                      res.entries,
+                      firstDefaultPlugin.id.split("::")[0],
+                      firstDefaultPlugin
+                    );
+                    if (res.hasMainApi && mounted) {
+                      setActivePluginId(prev => prev || res.entries[0].id);
+                      firstActiveAssigned = true;
+                    }
+                  }
+                } catch {
+                  // Still attempt pure-TS sub-repo discovery if native install fails
+                  if (isBulkRepoInstaller(firstDefaultPlugin)) {
+                    discoveredUrls = await discoverSubRepoUrlsForPlugin(firstDefaultPlugin).catch(
+                      () => []
+                    );
+                  }
+                }
+
+                if (!mounted || discoveredUrls.length === 0) return;
+
+                const existingRepoKeys = new Set(
+                  reposRef.current.map(r => canonicalRepoIdentity(r.url))
+                );
+                const uniqueSubUrls: string[] = [];
+                for (const u of discoveredUrls) {
+                  const key = canonicalRepoIdentity(u);
+                  if (key && !existingRepoKeys.has(key)) {
+                    existingRepoKeys.add(key);
+                    uniqueSubUrls.push(u);
+                  }
+                }
+                if (uniqueSubUrls.length === 0) return;
+
+                const settled = await Promise.allSettled(
+                  uniqueSubUrls.map(u => fetchCloudStreamRepo(u))
+                );
+                const validSubRepos = deduplicateRepos(
+                  settled
+                    .filter(
+                      (r): r is PromiseFulfilledResult<CloudStreamRepo> =>
+                        r.status === "fulfilled"
+                    )
+                    .map(r => r.value)
+                );
+                if (!mounted || validSubRepos.length === 0) return;
+
+                const mergedRepos = deduplicateRepos([
+                  ...reposRef.current,
+                  ...validSubRepos
+                ]);
+                reposRef.current = mergedRepos;
+                setRepos(mergedRepos);
+                setPreferredRepoId(validSubRepos[0].id);
+                await saveCloudStreamState({
+                  repos: mergedRepos,
+                  installedPlugins: installedPluginsRef.current
+                });
+
+                // Auto-install the first runnable plugin of each sub-repo from the default repo
+                const subInstallQueue: Array<{
+                  repo: CloudStreamRepo;
+                  plugin: CloudStreamPluginEntry;
+                }> = [];
+                for (const subRepo of validSubRepos) {
+                  const candidate =
+                    subRepo.plugins.find(
+                      p => isPluginRunnable(p) && !isBulkRepoInstaller(p)
+                    ) || subRepo.plugins.find(isPluginRunnable);
+                  if (candidate) {
+                    subInstallQueue.push({ repo: subRepo, plugin: candidate });
+                  }
+                }
+
+                const runSubInstall = async (item: {
+                  repo: CloudStreamRepo;
+                  plugin: CloudStreamPluginEntry;
+                }) => {
+                  if (!mounted) return;
+                  // Skip if user already removed this repo or installed a plugin from it
+                  if (!reposRef.current.some(r => r.id === item.repo.id)) return;
+                  const baseId = item.plugin.id.split("::")[0];
+                  if (
+                    installedPluginsRef.current.some(
+                      p =>
+                        p.id === baseId ||
+                        p.id.startsWith(`${baseId}::`) ||
+                        isSamePlugin(p, item.plugin)
+                    )
+                  ) {
+                    return;
+                  }
+                  try {
+                    const subRes = await installDefaultRepoPluginQuietly(
+                      item.plugin,
+                      item.repo
+                    );
+                    if (!mounted || subRes.entries.length === 0) return;
+                    await mergeAndPersistInstalled(subRes.entries, baseId, item.plugin);
+                    if (subRes.hasMainApi && !firstActiveAssigned && mounted) {
+                      firstActiveAssigned = true;
+                      setActivePluginId(prev => prev || subRes.entries[0].id);
+                    }
+                  } catch {
+                    // Skip broken individual plugin without disrupting remaining sub-repos
+                  }
+                };
+
+                // Install the first sub-repo's plugin right away so Film ve Diziler is ready fast
+                if (subInstallQueue.length > 0) {
+                  await runSubInstall(subInstallQueue[0]);
+                }
+                // Install remaining sub-repos' first plugins in gentle batches of 2
+                for (let i = 1; i < subInstallQueue.length; i += 2) {
+                  if (!mounted) break;
+                  await Promise.all(
+                    subInstallQueue.slice(i, i + 2).map(runSubInstall)
+                  );
+                }
               } catch {
                 // Ignore if offline during first launch
               }
@@ -1592,7 +1839,9 @@ export default function App() {
     };
   }, []);
 
-  const checkLatestApkRelease = async (): Promise<{
+  const checkLatestApkRelease = async (
+    allowApiFallback = true
+  ): Promise<{
     found: boolean;
     version: string;
     url: string | null;
@@ -1632,10 +1881,14 @@ export default function App() {
         return { found: false, version: redirectedTag, url: null };
       }
     } catch {
-      // Fall back to GitHub REST API below
+      // Fall back to GitHub REST API only when allowed
     }
 
-    // 3. Final fallback: GitHub REST API (rate limited to 60 req/hr unauthenticated)
+    if (!allowApiFallback) {
+      throw new Error("Rate-limit-safe release check unavailable");
+    }
+
+    // 3. Final fallback (manual check only): GitHub REST API (60 req/hr unauthenticated limit)
     const res = await fetch(GITHUB_LATEST_RELEASE_API, {
       headers: { Accept: "application/vnd.github+json" }
     });
@@ -1664,9 +1917,10 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
+    let lastCheckAt = 0;
 
     const runApkCheck = () => {
-      checkLatestApkRelease()
+      checkLatestApkRelease(false)
         .then(result => {
           if (!mounted) return;
           if (result.found && result.url) {
@@ -1697,17 +1951,26 @@ export default function App() {
       }
     };
 
-    runApkCheck();
-    runOtaCheck();
+    const runBothChecks = () => {
+      const now = Date.now();
+      if (now - lastCheckAt < 4000) return;
+      lastCheckAt = now;
+      runApkCheck();
+      runOtaCheck();
+    };
+
+    runBothChecks();
+    // Safe 30s background polling: uses ONLY releases.atom + HEAD redirect + Expo OTA (never api.github.com)
+    const intervalId = setInterval(runBothChecks, 30_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
-        runApkCheck();
-        runOtaCheck();
+        runBothChecks();
       }
     });
 
     return () => {
       mounted = false;
+      clearInterval(intervalId);
       appStateSub.remove();
     };
   }, []);
@@ -1735,7 +1998,7 @@ export default function App() {
 
   async function handleCheckForUpdatesManually(): Promise<string> {
     try {
-      const apkResult = await checkLatestApkRelease();
+      const apkResult = await checkLatestApkRelease(true);
       if (apkResult.found && apkResult.url) {
         setApkUpdateUrl(apkResult.url);
         setApkUpdateVersion(apkResult.version || "Yeni");
@@ -2687,6 +2950,11 @@ export default function App() {
           <View
             style={[
               styles.header,
+              {
+                backgroundColor: activeTheme.surface,
+                borderBottomWidth: 1,
+                borderBottomColor: activeTheme.borderTint
+              },
               isTvLayout && { paddingHorizontal: 36, height: 56 },
               width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
             ]}
@@ -2695,7 +2963,13 @@ export default function App() {
               disableFocusScale
               accessibilityLabel="Ana sayfaya dön"
               onPress={goHome}
-              style={[styles.backHomeBtn, { backgroundColor: activeTheme.surfaceElevated }]}
+              style={[
+                styles.backHomeBtn,
+                {
+                  backgroundColor: activeTheme.surfaceElevated,
+                  borderColor: activeTheme.borderTint
+                }
+              ]}
             >
               <HomeIcon size={15} color={activeTheme.accent} />
               <Text style={styles.backHomeText}>Ana Sayfa</Text>
@@ -2710,7 +2984,13 @@ export default function App() {
                 disableFocusScale
                 accessibilityRole="button"
                 onPress={() => setShowPlaylistForm(true)}
-                style={[styles.headerButton, { backgroundColor: activeTheme.surfaceElevated }]}
+                style={[
+                  styles.headerButton,
+                  {
+                    backgroundColor: activeTheme.surfaceElevated,
+                    borderColor: activeTheme.borderTint
+                  }
+                ]}
               >
                 <PlusIcon size={14} color={activeTheme.accent} />
                 <Text style={styles.headerButtonText}>M3U</Text>
