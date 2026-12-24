@@ -11,6 +11,7 @@ android {
   defaultConfig {
     versionCode 1
     versionName '1.0.0'
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
 
@@ -22,5 +23,9 @@ dependencies {
   implementation "com.fasterxml.jackson.core:jackson-databind:2.15.2"
   implementation "com.fasterxml.jackson.module:jackson-module-kotlin:2.15.2"
   implementation "org.mozilla:rhino:1.7.15"
+  implementation "me.xdrop:fuzzywuzzy:1.4.0"
+  implementation "com.google.android.material:material:1.12.0"
+  implementation "androidx.appcompat:appcompat:1.7.0"
+  implementation "androidx.preference:preference-ktx:1.2.1"
   implementation "com.google.code.gson:gson:2.11.0"
 }

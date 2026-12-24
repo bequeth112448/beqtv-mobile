@@ -132,6 +132,7 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const [settingsReady, setSettingsReady] = useState(false);
 
   const { width, height } = useWindowDimensions();
   const isTvLayout = Platform.isTV || (width >= 880 && width > height);
@@ -225,15 +226,31 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
+    loadAppSettings()
+      .then(loadedSettings => {
+        if (!mounted) return;
+        setSettings(loadedSettings);
+        setAutoResolveLogos(loadedSettings.autoResolveLogos);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setSettingsReady(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
 
     async function bootstrap() {
       try {
-        const [savedSource, storedPlaylists, csState, loadedSettings, cachedLogos] =
+        const [savedSource, storedPlaylists, csState, cachedLogos] =
           await Promise.all([
             SecureStore.getItemAsync(PLAYLIST_KEY),
             loadSavedPlaylists(),
             loadCloudStreamState(),
-            loadAppSettings(),
             loadPersistedLogoCache()
           ]);
 
@@ -291,8 +308,6 @@ export default function App() {
 
         if (mounted) {
           hydrateLogoCache(cachedLogos);
-          setSettings(loadedSettings);
-          setAutoResolveLogos(loadedSettings.autoResolveLogos);
           setRepos(csState.repos);
           setInstalledPlugins(csState.installedPlugins);
           const firstRunnable = csState.installedPlugins.find(
@@ -855,6 +870,14 @@ export default function App() {
   }
 
   const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS.cyan;
+
+  if (!settingsReady) {
+    return (
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#050506" }]}>
+        <StatusBar barStyle="light-content" />
+      </SafeAreaView>
+    );
+  }
 
   if (isFullscreen) {
     return (

@@ -1,0 +1,8 @@
+-keep class com.lagradost.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-keep class org.jsoup.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class me.xdrop.fuzzywuzzy.** { *; }
+-keep class kotlinx.serialization.** { *; }
+-keep class com.google.android.material.** { *; }
+-keep class androidx.appcompat.** { *; }

@@ -184,8 +184,7 @@ class CloudStreamDexModule : Module() {
           )
           promise.resolve(gson.toJson(payload))
         } catch (err: Throwable) {
-          val root = err.cause ?: err
-          val detail = "${root.javaClass.simpleName}: ${root.message ?: err.message ?: "Eklenti kurulamadı"}"
+          val detail = formatThrowableChain(err, "Eklenti kurulamadı")
           promise.reject("CS3_INSTALL_ERROR", detail, err)
         }
       }
@@ -256,8 +255,7 @@ class CloudStreamDexModule : Module() {
 
           promise.resolve(gson.toJson(pages))
         } catch (err: Throwable) {
-          val root = err.cause ?: err
-          promise.reject("CS3_HOME_ERROR", root.message ?: "Ana sayfa alınamadı", err)
+          promise.reject("CS3_HOME_ERROR", formatThrowableChain(err, "Ana sayfa alınamadı"), err)
         }
       }
     }
@@ -275,8 +273,7 @@ class CloudStreamDexModule : Module() {
           }.orEmpty()
           promise.resolve(gson.toJson(results.map { serializeSearchItem(it) }))
         } catch (err: Throwable) {
-          val root = err.cause ?: err
-          promise.reject("CS3_SEARCH_ERROR", root.message ?: "Arama başarısız", err)
+          promise.reject("CS3_SEARCH_ERROR", formatThrowableChain(err, "Arama başarısız"), err)
         }
       }
     }
@@ -346,8 +343,7 @@ class CloudStreamDexModule : Module() {
 
           promise.resolve(gson.toJson(result))
         } catch (err: Throwable) {
-          val root = err.cause ?: err
-          promise.reject("CS3_LOAD_ERROR", root.message ?: "Detaylar alınamadı", err)
+          promise.reject("CS3_LOAD_ERROR", formatThrowableChain(err, "Detaylar alınamadı"), err)
         }
       }
     }
@@ -382,8 +378,7 @@ class CloudStreamDexModule : Module() {
           )
           promise.resolve(gson.toJson(links.toList()))
         } catch (err: Throwable) {
-          val root = err.cause ?: err
-          promise.reject("CS3_LINKS_ERROR", root.message ?: "Yayın linkleri alınamadı", err)
+          promise.reject("CS3_LINKS_ERROR", formatThrowableChain(err, "Yayın linkleri alınamadı"), err)
         }
       }
     }
@@ -593,6 +588,24 @@ class CloudStreamDexModule : Module() {
       "year" to year,
       "rating" to item.score?.toStringNull(0.1, 10, 1)
     )
+  }
+
+  private fun formatThrowableChain(err: Throwable, fallback: String): String {
+    val parts = mutableListOf<String>()
+    var cur: Throwable? = err
+    var depth = 0
+    while (cur != null && depth < 4) {
+      val name = cur.javaClass.simpleName
+      val msg = cur.message?.trim()
+      if (!msg.isNullOrEmpty()) {
+        parts.add("$name: $msg")
+      } else {
+        parts.add(name)
+      }
+      cur = cur.cause
+      depth++
+    }
+    return if (parts.isNotEmpty()) parts.joinToString(" <- ") else fallback
   }
 
   private fun serializeEpisode(ep: Episode, fallbackIndex: Int, prefix: String?): Map<String, Any?> {
