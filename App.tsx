@@ -2956,7 +2956,7 @@ export default function App() {
               {
                 backgroundColor: activeTheme.background,
                 borderBottomWidth: 1,
-                borderBottomColor: COLORS.border
+                borderBottomColor: activeTheme.borderTint
               },
               isTvLayout && { paddingHorizontal: tv.pad(14, 36), height: tv.dim(52, 68) },
               width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
@@ -2975,7 +2975,7 @@ export default function App() {
                 },
                 {
                   backgroundColor: activeTheme.surfaceElevated,
-                  borderColor: COLORS.border
+                  borderColor: activeTheme.borderTint
                 }
               ]}
             >
@@ -3003,7 +3003,7 @@ export default function App() {
                   },
                   {
                     backgroundColor: activeTheme.surfaceElevated,
-                    borderColor: COLORS.border
+                    borderColor: activeTheme.borderTint
                   }
                 ]}
               >

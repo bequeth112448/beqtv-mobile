@@ -17,6 +17,7 @@ export type ThemePreset = {
   active: string;
   activeBorder: string;
   borderTint: string;
+  focusWash: string;
   glowPrimary: string;
   glowSecondary: string;
   textMuted: string;
@@ -38,7 +39,8 @@ export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
     accentBorder: "rgba(56, 189, 248, 0.36)",
     active: "#16222c",
     activeBorder: "#38bdf8",
-    borderTint: "rgba(255, 255, 255, 0.08)",
+    borderTint: "rgba(56, 189, 248, 0.18)",
+    focusWash: "rgba(56, 189, 248, 0.16)",
     glowPrimary: "rgba(56, 189, 248, 0.06)",
     glowSecondary: "rgba(255, 255, 255, 0.03)",
     textMuted: "#868e9c",
@@ -58,7 +60,8 @@ export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
     accentBorder: "rgba(229, 72, 93, 0.36)",
     active: "#26181c",
     activeBorder: "#e5485d",
-    borderTint: "rgba(255, 255, 255, 0.08)",
+    borderTint: "rgba(229, 72, 93, 0.20)",
+    focusWash: "rgba(255, 118, 136, 0.22)",
     glowPrimary: "rgba(229, 72, 93, 0.06)",
     glowSecondary: "rgba(255, 255, 255, 0.03)",
     textMuted: "#938a8e",
@@ -78,7 +81,8 @@ export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
     accentBorder: "rgba(96, 165, 250, 0.36)",
     active: "#172030",
     activeBorder: "#60a5fa",
-    borderTint: "rgba(255, 255, 255, 0.08)",
+    borderTint: "rgba(96, 165, 250, 0.18)",
+    focusWash: "rgba(96, 165, 250, 0.17)",
     glowPrimary: "rgba(96, 165, 250, 0.06)",
     glowSecondary: "rgba(255, 255, 255, 0.03)",
     textMuted: "#878fa0",
@@ -98,7 +102,8 @@ export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
     accentBorder: "rgba(52, 211, 153, 0.36)",
     active: "#15251f",
     activeBorder: "#34d399",
-    borderTint: "rgba(255, 255, 255, 0.08)",
+    borderTint: "rgba(52, 211, 153, 0.17)",
+    focusWash: "rgba(52, 211, 153, 0.16)",
     glowPrimary: "rgba(52, 211, 153, 0.06)",
     glowSecondary: "rgba(255, 255, 255, 0.03)",
     textMuted: "#84928c",
@@ -118,7 +123,8 @@ export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
     accentBorder: "rgba(167, 139, 250, 0.36)",
     active: "#201b2e",
     activeBorder: "#a78bfa",
-    borderTint: "rgba(255, 255, 255, 0.08)",
+    borderTint: "rgba(167, 139, 250, 0.18)",
+    focusWash: "rgba(167, 139, 250, 0.17)",
     glowPrimary: "rgba(167, 139, 250, 0.06)",
     glowSecondary: "rgba(255, 255, 255, 0.03)",
     textMuted: "#8e899c",
@@ -138,7 +144,8 @@ export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
     accentBorder: "rgba(232, 180, 76, 0.36)",
     active: "#272116",
     activeBorder: "#e8b44c",
-    borderTint: "rgba(255, 255, 255, 0.08)",
+    borderTint: "rgba(232, 180, 76, 0.18)",
+    focusWash: "rgba(232, 180, 76, 0.16)",
     glowPrimary: "rgba(232, 180, 76, 0.06)",
     glowSecondary: "rgba(255, 255, 255, 0.03)",
     textMuted: "#948d80",

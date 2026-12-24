@@ -83,7 +83,7 @@ export function LiveTvScreen({
             paddingVertical: tv.pad(8, 13),
             marginBottom: tv.pad(8, 12)
           },
-          { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border },
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
           selected && {
             borderColor: theme.activeBorder,
             backgroundColor: theme.active
@@ -178,7 +178,7 @@ export function LiveTvScreen({
               style={[
                 styles.emptyIllustration,
                 isTvLayout && { width: tv.dim(68, 92), height: tv.dim(68, 92) },
-                { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+                { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
               ]}
             >
               <TvIcon size={isTvLayout ? tv.dim(30, 42) : 30} color={theme.accent} />
@@ -196,7 +196,7 @@ export function LiveTvScreen({
             </Text>
             <FocusablePressable
               accessibilityRole="button"
-              hasTVPreferredFocus
+              hasTVPreferredFocus={isTvLayout}
               onPress={onOpenSourceModal}
               style={[
                 styles.emptyAction,
@@ -258,7 +258,7 @@ export function LiveTvScreen({
             style={[
               styles.countBadge,
               isTvLayout && { height: tv.dim(28, 36), paddingHorizontal: tv.pad(10, 14) },
-              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
             <Text
@@ -293,7 +293,7 @@ export function LiveTvScreen({
                     paddingVertical: tv.pad(7, 10),
                     gap: 9
                   },
-                  { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border },
+                  { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
                   pl.enabled && {
                     backgroundColor: theme.active,
                     borderColor: theme.accentBorder
@@ -331,7 +331,7 @@ export function LiveTvScreen({
           style={[
             styles.searchBox,
             isTvLayout && { height: tv.dim(46, 56), paddingHorizontal: tv.pad(12, 16) },
-            { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border }
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
           ]}
         >
           <View style={styles.searchIconWrap}>
@@ -385,7 +385,7 @@ export function LiveTvScreen({
                       minHeight: tv.dim(36, 46),
                       paddingHorizontal: tv.pad(16, 22)
                     },
-                    { backgroundColor: theme.surfaceElevated, borderColor: COLORS.border },
+                    { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
                     active && {
                       borderColor: theme.accentBorder,
                       backgroundColor: theme.active

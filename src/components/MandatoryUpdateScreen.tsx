@@ -1,5 +1,5 @@
 import React from "react";
-import { ActivityIndicator, SafeAreaView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, SafeAreaView, StatusBar, StyleSheet, Text, View } from "react-native";
 import { COLORS, RADII, useTheme } from "../theme";
 import { FocusablePressable } from "./FocusablePressable";
 
@@ -32,7 +32,7 @@ export function MandatoryUpdateScreen({
             styles.card,
             {
               backgroundColor: theme.surfaceElevated,
-              borderColor: theme.accentBorder
+              borderColor: theme.borderTint
             }
           ]}
         >
@@ -62,7 +62,7 @@ export function MandatoryUpdateScreen({
 
           <View style={styles.actions}>
             <FocusablePressable
-              hasTVPreferredFocus
+              hasTVPreferredFocus={Platform.isTV}
               disabled={updating && !isApk}
               onPress={onUpdate}
               style={[

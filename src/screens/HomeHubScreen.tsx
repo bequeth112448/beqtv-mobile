@@ -279,8 +279,20 @@ export function HomeHubScreen({
 
   const hasHistory = watchHistory.length > 0;
   const sidePad = isTvMode ? tv.pad(24, 38) : isCompactLandscape ? 20 : 16;
-  const historyCols = isTvMode ? (width >= 1280 ? 3 : 2) : isLandscape ? 3 : 2;
-  const historyGap = isTvMode ? tv.pad(12, 16) : 10;
+  const historyCols = isTvMode
+    ? width >= 1440
+      ? 4
+      : width >= 880
+        ? 3
+        : 2
+    : isLandscape
+      ? width >= 640
+        ? 3
+        : 2
+      : width >= 720
+        ? 3
+        : 2;
+  const historyGap = isTvMode ? tv.pad(12, 14) : 10;
   const historyCardWidth = Math.max(
     140,
     Math.floor((width - sidePad * 2 - historyGap * (historyCols - 1)) / historyCols)
@@ -355,7 +367,7 @@ export function HomeHubScreen({
             isTvMode && { maxWidth: tv.dim(360, 480), padding: tv.pad(18, 24), gap: 14 },
             {
               backgroundColor: theme.surfaceElevated,
-              borderColor: COLORS.borderStrong
+              borderColor: theme.borderTint
             }
           ]}
         >
@@ -428,7 +440,7 @@ export function HomeHubScreen({
 
               <FocusablePressable
                 disableFocusScale
-                hasTVPreferredFocus
+                hasTVPreferredFocus={isTvMode}
                 onPress={() => {
                   const target = selectedHistoryItem;
                   setSelectedHistoryItem(null);
@@ -581,7 +593,7 @@ export function HomeHubScreen({
               {allCards.map((card, index) => (
                 <FocusablePressable
                   key={card.key}
-                  hasTVPreferredFocus={index === 0}
+                  hasTVPreferredFocus={isTvMode && index === 0}
                   accessibilityRole="button"
                   containerStyle={{ flex: 1 }}
                   onPress={() => onSelectSection(card.key)}
@@ -593,7 +605,7 @@ export function HomeHubScreen({
                     {
                       height: isCompactLandscape ? 116 : tv.dim(150, 200),
                       backgroundColor: theme.surfaceElevated,
-                      borderColor: COLORS.border
+                      borderColor: theme.borderTint
                     }
                   ]}
                 >
@@ -644,7 +656,7 @@ export function HomeHubScreen({
                 {primaryCards.map((card, index) => (
                   <FocusablePressable
                     key={card.key}
-                    hasTVPreferredFocus={index === 0}
+                    hasTVPreferredFocus={isTvMode && index === 0}
                     accessibilityRole="button"
                     onPress={() => onSelectSection(card.key)}
                     focusedStyle={{ borderColor: theme.accent }}
@@ -654,7 +666,7 @@ export function HomeHubScreen({
                       {
                         height: 132,
                         backgroundColor: theme.surfaceElevated,
-                        borderColor: COLORS.border
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >
@@ -693,7 +705,7 @@ export function HomeHubScreen({
                       styles.secondaryCard,
                       {
                         backgroundColor: theme.surfaceElevated,
-                        borderColor: COLORS.border
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >
@@ -749,19 +761,19 @@ export function HomeHubScreen({
                         disableFocusScale
                         onPress={() => setSelectedHistoryItem(item)}
                         focusedStyle={{
-                          backgroundColor: theme.active
+                          borderColor: theme.accent
                         }}
                         style={[
                           styles.historyCard,
                           isCompactLandscape && styles.historyCardCompact,
                           isTvMode && {
-                            padding: tv.pad(8, 12),
-                            paddingRight: tv.pad(12, 18),
-                            gap: tv.pad(10, 15)
+                            padding: tv.pad(8, 10),
+                            paddingRight: tv.pad(12, 14),
+                            gap: tv.pad(10, 12)
                           },
                           {
                             backgroundColor: theme.surfaceElevated,
-                            borderColor: COLORS.border
+                            borderColor: theme.borderTint
                           }
                         ]}
                       >
@@ -772,9 +784,9 @@ export function HomeHubScreen({
                               styles.historyPoster,
                               isCompactLandscape && styles.historyPosterCompact,
                               isTvMode && {
-                                width: tv.dim(46, 76),
-                                height: tv.dim(64, 108),
-                                borderRadius: 9
+                                width: tv.dim(46, 58),
+                                height: tv.dim(64, 84),
+                                borderRadius: 8
                               }
                             ]}
                             resizeMode="cover"
@@ -785,15 +797,15 @@ export function HomeHubScreen({
                               styles.historyPoster,
                               isCompactLandscape && styles.historyPosterCompact,
                               isTvMode && {
-                                width: tv.dim(46, 76),
-                                height: tv.dim(64, 108),
-                                borderRadius: 9
+                                width: tv.dim(46, 58),
+                                height: tv.dim(64, 84),
+                                borderRadius: 8
                               },
                               styles.historyPosterFallback,
                               { backgroundColor: theme.card }
                             ]}
                           >
-                            <PlayIcon size={isTvMode ? 26 : 16} color={COLORS.textSecondary} />
+                            <PlayIcon size={isTvMode ? 22 : 16} color={COLORS.textSecondary} />
                           </View>
                         )}
 
@@ -802,7 +814,7 @@ export function HomeHubScreen({
                             numberOfLines={1}
                             style={[
                               styles.historyTitle,
-                              isTvMode && { fontSize: tv.font(12, 19) }
+                              isTvMode && { fontSize: tv.font(12, 17) }
                             ]}
                           >
                             {item.showTitle || item.title}
@@ -812,7 +824,7 @@ export function HomeHubScreen({
                               numberOfLines={1}
                               style={[
                                 styles.historyEpisode,
-                                isTvMode && { fontSize: tv.font(10, 15) },
+                                isTvMode && { fontSize: tv.font(10, 14) },
                                 { color: theme.accent }
                               ]}
                             >
@@ -827,7 +839,7 @@ export function HomeHubScreen({
                             numberOfLines={1}
                             style={[
                               styles.historySub,
-                              isTvMode && { fontSize: tv.font(10, 14) },
+                              isTvMode && { fontSize: tv.font(10, 13) },
                               { color: theme.textMuted }
                             ]}
                           >
@@ -864,7 +876,7 @@ export function HomeHubScreen({
                 },
                 {
                   backgroundColor: theme.surface,
-                  borderColor: COLORS.border
+                  borderColor: theme.borderTint
                 }
               ]}
             >
@@ -925,7 +937,7 @@ export function HomeHubScreen({
                       },
                       {
                         backgroundColor: theme.surfaceElevated,
-                        borderColor: COLORS.borderStrong
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >
@@ -1021,7 +1033,7 @@ export function HomeHubScreen({
                       isTvMode && { padding: tv.pad(10, 15), gap: tv.pad(10, 14) },
                       {
                         backgroundColor: theme.surfaceElevated,
-                        borderColor: COLORS.border
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >

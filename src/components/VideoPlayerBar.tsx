@@ -151,6 +151,7 @@ function formatTrackLabel(track: VideoTrack | null | undefined): string | null {
 
 function QualityPickerModal({
   visible,
+  isTvUi,
   activeTrack,
   tracks,
   selectedMaxHeight,
@@ -158,6 +159,7 @@ function QualityPickerModal({
   onClose
 }: {
   visible: boolean;
+  isTvUi: boolean;
   activeTrack: VideoTrack | null;
   tracks: VideoTrack[];
   selectedMaxHeight: number | null;
@@ -194,7 +196,7 @@ function QualityPickerModal({
         <View
           style={[
             styles.pickerCard,
-            { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
           ]}
         >
           <View style={styles.pickerHeader}>
@@ -222,7 +224,7 @@ function QualityPickerModal({
 
           <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
             <FocusablePressable
-              hasTVPreferredFocus={selectedMaxHeight === null}
+              hasTVPreferredFocus={isTvUi && selectedMaxHeight === null}
               onPress={() => {
                 onClose();
                 onSelectMaxResolution(null);
@@ -268,7 +270,7 @@ function QualityPickerModal({
               return (
                 <FocusablePressable
                   key={`res-${res.height}`}
-                  hasTVPreferredFocus={active}
+                  hasTVPreferredFocus={isTvUi && active}
                   onPress={() => {
                     onClose();
                     onSelectMaxResolution({ width: res.width, height: res.height });
@@ -322,12 +324,14 @@ function QualityPickerModal({
 
 function SourcePickerModal({
   visible,
+  isTvUi,
   sources,
   activeUrl,
   onSelect,
   onClose
 }: {
   visible: boolean;
+  isTvUi: boolean;
   sources: PlaybackSource[];
   activeUrl: string;
   onSelect: (source: PlaybackSource) => void;
@@ -348,7 +352,7 @@ function SourcePickerModal({
             styles.pickerCard,
             {
               backgroundColor: theme.surfaceElevated,
-              borderColor: theme.accentBorder
+              borderColor: theme.borderTint
             }
           ]}
         >
@@ -381,7 +385,7 @@ function SourcePickerModal({
               return (
                 <FocusablePressable
                   key={`${item.id}-${idx}`}
-                  hasTVPreferredFocus={active}
+                  hasTVPreferredFocus={isTvUi && active}
                   onPress={() => {
                     onClose();
                     onSelect(item);
@@ -451,6 +455,7 @@ function SourcePickerModal({
 
 function EpisodePickerModal({
   visible,
+  isTvUi,
   episodes,
   activeEpisodeData,
   seasons,
@@ -460,6 +465,7 @@ function EpisodePickerModal({
   onClose
 }: {
   visible: boolean;
+  isTvUi: boolean;
   episodes: EpisodeItem[];
   activeEpisodeData?: string;
   seasons: number[];
@@ -483,7 +489,7 @@ function EpisodePickerModal({
             styles.pickerCard,
             {
               backgroundColor: theme.surfaceElevated,
-              borderColor: theme.accentBorder
+              borderColor: theme.borderTint
             }
           ]}
         >
@@ -518,7 +524,7 @@ function EpisodePickerModal({
                       styles.seasonChip,
                       {
                         backgroundColor: active ? theme.active : theme.card,
-                        borderColor: active ? theme.accent : COLORS.border
+                        borderColor: active ? theme.accent : theme.borderTint
                       }
                     ]}
                   >
@@ -541,7 +547,7 @@ function EpisodePickerModal({
               return (
                 <FocusablePressable
                   key={`${ep.data}-${idx}`}
-                  hasTVPreferredFocus={active}
+                  hasTVPreferredFocus={isTvUi && active}
                   onPress={() => {
                     onClose();
                     onSelect(ep);
@@ -1398,6 +1404,7 @@ export function VideoPlayerBar({
     <>
       <QualityPickerModal
         visible={qualityPickerVisible}
+        isTvUi={isTvUi}
         activeTrack={activeVideoTrack}
         tracks={availableTracks}
         selectedMaxHeight={selectedMaxHeight}
@@ -1413,6 +1420,7 @@ export function VideoPlayerBar({
       />
       <SourcePickerModal
         visible={sourcePickerVisible}
+        isTvUi={isTvUi}
         sources={availableSources}
         activeUrl={source.url}
         onSelect={item => onSelectSource?.(item)}
@@ -1420,6 +1428,7 @@ export function VideoPlayerBar({
       />
       <EpisodePickerModal
         visible={episodePickerVisible}
+        isTvUi={isTvUi}
         episodes={filteredModalEpisodes}
         activeEpisodeData={source.episodeData}
         seasons={episodeSeasons}
@@ -1522,7 +1531,7 @@ export function VideoPlayerBar({
         {!drawerOpen && (
           <Pressable
             focusable={!hudVisible && !drawerOpen}
-            hasTVPreferredFocus={!hudVisible && !drawerOpen}
+            hasTVPreferredFocus={isTvUi && !hudVisible && !drawerOpen}
             accessibilityLabel="Oynatıcı kontrollerini göster veya gizle"
             onLayout={e => setCenterWidth(e.nativeEvent.layout.width)}
             onPress={e => handleCenterPress(e.nativeEvent?.locationX)}
@@ -1957,7 +1966,7 @@ export function VideoPlayerBar({
 
               <FocusablePressable
                 focusable={!scrubLocked}
-                hasTVPreferredFocus={hudVisible && !scrubLocked}
+                hasTVPreferredFocus={isTvUi && hudVisible && !scrubLocked}
                 accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
                 onFocus={showHudTemporarily}
                 onPress={() => {
@@ -2048,7 +2057,7 @@ export function VideoPlayerBar({
                   (scrubFocused || scrubLocked) && [
                     styles.progressRowFocused,
                     {
-                      borderColor: scrubLocked ? theme.accent : COLORS.borderStrong,
+                      borderColor: scrubLocked ? theme.accent : theme.borderTint,
                       backgroundColor: scrubLocked
                         ? "rgba(12, 13, 17, 0.92)"
                         : "rgba(12, 13, 17, 0.78)"
@@ -2107,7 +2116,7 @@ export function VideoPlayerBar({
                 <Pressable
                   ref={lockedScrubBarRef}
                   focusable={isTvUi && hasDuration}
-                  hasTVPreferredFocus={scrubLocked && scrubCenterPreferFocus}
+                  hasTVPreferredFocus={isTvUi && scrubLocked && scrubCenterPreferFocus}
                   accessibilityLabel={
                     scrubLocked
                       ? "Sarma modu aktif. Sağ veya sol ile kaydır, OK ile başlat."
@@ -2429,7 +2438,7 @@ export function VideoPlayerBar({
                     style={[
                       styles.drawerFilterBtn,
                       isTvUi && { height: tv.dim(38, 48) },
-                      { backgroundColor: theme.card, borderColor: COLORS.borderStrong }
+                      { backgroundColor: theme.card, borderColor: theme.borderTint }
                     ]}
                   >
                     <FolderIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
@@ -2455,7 +2464,7 @@ export function VideoPlayerBar({
                     style={[
                       styles.drawerFilterBtn,
                       isTvUi && { height: tv.dim(38, 48) },
-                      { backgroundColor: theme.card, borderColor: COLORS.borderStrong }
+                      { backgroundColor: theme.card, borderColor: theme.borderTint }
                     ]}
                   >
                     <Text
@@ -2495,7 +2504,7 @@ export function VideoPlayerBar({
                   const active = item.id === source.id;
                   return (
                     <FocusablePressable
-                      hasTVPreferredFocus={active}
+                      hasTVPreferredFocus={isTvUi && active}
                       onPress={() => {
                         onSelectChannel(item);
                         closeDrawer();
@@ -2569,7 +2578,7 @@ export function VideoPlayerBar({
                 <View
                   style={[
                     styles.pickerCard,
-                    { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+                    { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
                   ]}
                 >
                   <View style={styles.pickerHeader}>
@@ -2589,7 +2598,7 @@ export function VideoPlayerBar({
                       ? playlists.map(pl => (
                           <FocusablePressable
                             key={pl.id}
-                            hasTVPreferredFocus={pl.enabled}
+                            hasTVPreferredFocus={isTvUi && pl.enabled}
                             onPress={() => onTogglePlaylist(pl.id)}
                             style={[
                               styles.pickerRow,
@@ -2621,7 +2630,7 @@ export function VideoPlayerBar({
                           return (
                             <FocusablePressable
                               key={cat}
-                              hasTVPreferredFocus={activeCat}
+                              hasTVPreferredFocus={isTvUi && activeCat}
                               onPress={() => {
                                 setDrawerCategory(cat);
                                 setPickerMode("none");

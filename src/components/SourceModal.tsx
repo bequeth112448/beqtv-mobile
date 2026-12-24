@@ -75,7 +75,10 @@ export function SourceModal({
             bounces={false}
             keyboardShouldPersistTaps="handled"
             style={styles.sourcePanelScroll}
-            contentContainerStyle={[styles.sourcePanel, { backgroundColor: theme.surfaceElevated }]}
+            contentContainerStyle={[
+              styles.sourcePanel,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+            ]}
           >
             <View style={styles.modalHandle} />
             <View style={styles.modalHeading}>
@@ -96,7 +99,10 @@ export function SourceModal({
               onChangeText={onChangeName}
               placeholder="Örn: Ulusal Kanallar, Spor Listem"
               placeholderTextColor={COLORS.muted}
-              style={[styles.urlInput, { backgroundColor: theme.surface, marginBottom: 14 }]}
+              style={[
+                styles.urlInput,
+                { backgroundColor: theme.surface, borderColor: theme.borderTint, marginBottom: 14 }
+              ]}
               value={playlistName}
             />
 
@@ -110,7 +116,7 @@ export function SourceModal({
               placeholder="https://ornek.com/kanallar.m3u"
               placeholderTextColor={COLORS.muted}
               returnKeyType="go"
-              style={[styles.urlInput, { backgroundColor: theme.surface }]}
+              style={[styles.urlInput, { backgroundColor: theme.surface, borderColor: theme.borderTint }]}
               value={playlistUrl}
             />
             <Pressable
@@ -143,7 +149,7 @@ export function SourceModal({
               onPress={onChooseFile}
               style={({ pressed }) => [
                 styles.fileButton,
-                { backgroundColor: theme.card },
+                { backgroundColor: theme.card, borderColor: theme.borderTint },
                 pressed && { borderColor: theme.accentBorder },
                 loading && styles.disabled
               ]}
@@ -174,7 +180,7 @@ export function SourceModal({
                     key={pl.id}
                     style={[
                       styles.savedRow,
-                      { backgroundColor: theme.card },
+                      { backgroundColor: theme.card, borderColor: theme.borderTint },
                       pl.enabled && { borderColor: theme.accentBorder }
                     ]}
                   >
