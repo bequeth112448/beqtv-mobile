@@ -55,6 +55,7 @@ import {
   setAutoResolveLogos
 } from "./src/logoResolver";
 import { Channel, parseM3U } from "./src/playlist";
+import { DEFAULT_EMBEDDED_M3U } from "./src/defaultPlaylist";
 import { matchesSearchQuery, tokenizeSearchQuery } from "./src/searchUtils";
 import {
   buildStreamHeaders,
@@ -424,13 +425,15 @@ export default function App() {
   }
 
   function goHome() {
-    flushCurrentProgress();
+    closePlayerCompletely();
+    setActiveScreen("home");
+  }
+
+  function enterPip() {
+    if (!playbackSourceRef.current) return;
     setDrawerOpen(false);
     setManualFullscreen(false);
-    if (playbackSourceRef.current) {
-      setIsPip(true);
-    }
-    setActiveScreen("home");
+    setIsPip(true);
   }
 
   function expandPip() {
@@ -660,9 +663,36 @@ export default function App() {
             })();
           }
 
+          // Ensure embedded default channel list is always present (no 404 dependency)
+          const existingEmbedded = initialPlaylists.find(
+            pl => pl.id === DEFAULT_GITHUB_PLAYLIST_ID
+          );
+          if (!existingEmbedded || existingEmbedded.channels.length === 0) {
+            const embeddedChannels = parseM3U(DEFAULT_EMBEDDED_M3U);
+            if (embeddedChannels.length > 0) {
+              const embeddedPlaylist: SavedPlaylist = {
+                id: DEFAULT_GITHUB_PLAYLIST_ID,
+                name: "BeqTV Kanallar",
+                sourceType: "url",
+                url: DEFAULT_GITHUB_PLAYLIST_URL,
+                enabled: existingEmbedded ? existingEmbedded.enabled : true,
+                channels: prefixPlaylistChannels(
+                  DEFAULT_GITHUB_PLAYLIST_ID,
+                  embeddedChannels
+                ),
+                updatedAt: new Date().toISOString()
+              };
+              initialPlaylists = [
+                embeddedPlaylist,
+                ...initialPlaylists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID)
+              ];
+              await savePlaylists(initialPlaylists);
+            }
+          }
+
           setPlaylists(initialPlaylists);
 
-          // Auto-load kanallar.m3u8 from GitHub without overwriting user's extra playlists
+          // Optional silent refresh from GitHub if kanallar.m3u8 is uploaded there later
           void (async () => {
             try {
               const ghRes = await fetch(DEFAULT_GITHUB_PLAYLIST_URL, {
@@ -679,7 +709,7 @@ export default function App() {
               );
               const ghPlaylist: SavedPlaylist = {
                 id: DEFAULT_GITHUB_PLAYLIST_ID,
-                name: "BeqTV Kanallar (GitHub)",
+                name: "BeqTV Kanallar",
                 sourceType: "url",
                 url: DEFAULT_GITHUB_PLAYLIST_URL,
                 enabled: existingGh ? existingGh.enabled : true,
@@ -693,13 +723,13 @@ export default function App() {
               setPlaylists(merged);
               await savePlaylists(merged);
               if (ghPlaylist.enabled) {
-                setLiveNotice(`${ghChannels.length} kanal GitHub üzerinden otomatik yüklendi.`);
+                setLiveNotice(`${ghChannels.length} kanal güncellendi.`);
                 void preloadChannelLogos(ghPlaylist.channels, entries => {
                   void savePersistedLogoCache(entries);
                 });
               }
             } catch {
-              // Ignore if kanallar.m3u8 is not uploaded yet or offline
+              // Embedded list remains active
             }
           })();
 
@@ -1575,6 +1605,7 @@ export default function App() {
                   episodeLoaderRef.current(ep);
                 }
               }}
+              onEnterPip={enterPip}
               onToggleFullscreen={() => setManualFullscreen(false)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
@@ -1676,6 +1707,7 @@ export default function App() {
                   episodeLoaderRef.current(ep);
                 }
               }}
+              onEnterPip={enterPip}
               onToggleFullscreen={() => setManualFullscreen(true)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}

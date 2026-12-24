@@ -66,6 +66,7 @@ type VideoPlayerBarProps = {
   onSelectChannel: (channel: Channel) => void;
   onSelectSource?: (source: PlaybackSource) => void;
   onSelectEpisode?: (episode: EpisodeItem) => void;
+  onEnterPip?: () => void;
   onToggleFullscreen: () => void;
   onGoHome: () => void;
   onRetry: () => void;
@@ -102,6 +103,7 @@ export function VideoPlayerBar({
   onSelectChannel,
   onSelectSource,
   onSelectEpisode,
+  onEnterPip,
   onToggleFullscreen,
   onGoHome,
   onRetry,
@@ -653,6 +655,18 @@ export function VideoPlayerBar({
               </View>
 
               <View style={styles.fullscreenTopActions}>
+                {onEnterPip && (
+                  <FocusablePressable
+                    accessibilityLabel="Mini oynatıcıya geç"
+                    onPress={() => {
+                      clearHideTimer();
+                      onEnterPip();
+                    }}
+                    style={styles.hudPillBtn}
+                  >
+                    <Text style={styles.hudPillText}>⧉ Mini</Text>
+                  </FocusablePressable>
+                )}
                 {episodes.length > 0 && onSelectEpisode && (
                   <FocusablePressable
                     accessibilityLabel="Bölüm seç"
@@ -1415,6 +1429,16 @@ export function VideoPlayerBar({
           >
             <Text style={styles.stripBtnText}>{isPaused ? "▶" : "Ⅱ"}</Text>
           </FocusablePressable>
+
+          {onEnterPip && (
+            <FocusablePressable
+              accessibilityLabel="Mini oynatıcıya geç"
+              onPress={onEnterPip}
+              style={styles.stripBtn}
+            >
+              <Text style={styles.stripBtnText}>⧉</Text>
+            </FocusablePressable>
+          )}
 
           <FocusablePressable
             accessibilityLabel="Tam ekran"
