@@ -26,6 +26,7 @@ import type {
 } from "../cloudstream/types";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
+import { ShimmerPlaceholder } from "../components/ShimmerPlaceholder";
 import type { PlaybackSource } from "../components/VideoPlayerBar";
 import {
   buildProviderQueryVariants,
@@ -38,7 +39,7 @@ type DiscoverScreenProps = {
   installedPlugins: InstalledPlugin[];
   activePluginId: string | null;
   onSelectPlugin: (pluginId: string) => void;
-  onPlayStream: (source: PlaybackSource) => void;
+  onPlayStream: (source: PlaybackSource, allSources?: PlaybackSource[]) => void;
   onGoToPlugins: () => void;
 };
 
@@ -59,6 +60,8 @@ const CARD_WIDTH = 124;
 const CARD_GAP = 12;
 const CARD_SLOT = CARD_WIDTH + CARD_GAP;
 const MAX_HOME_CACHE = 12;
+const MAX_DETAIL_CACHE = 60;
+const MAX_LINKS_CACHE = 100;
 const GLOBAL_SEARCH_CONCURRENCY = 3;
 
 const PosterCard = React.memo(function PosterCard({
@@ -278,9 +281,13 @@ export function DiscoverScreen({
     return found ? found.plugins : runnablePlugins;
   }, [repoGroups, runnablePlugins, selectedRepoName]);
 
-  // Provider & Home catalog caches to eliminate lag when switching tabs
+  // Provider, Home, Detail & Links caches to eliminate lag and waiting
   const providerCacheRef = useRef<Map<string, CloudStreamJsProvider>>(new Map());
   const homeCacheRef = useRef<Map<string, HomePageList[]>>(new Map());
+  const detailCacheRef = useRef<Map<string, LoadResponse>>(new Map());
+  const linksCacheRef = useRef<Map<string, ExtractorLink[]>>(new Map());
+  const detailReqIdRef = useRef(0);
+  const linksReqIdRef = useRef(0);
 
   const [homeLists, setHomeLists] = useState<HomePageList[]>([]);
   const [loadingHome, setLoadingHome] = useState(false);
@@ -556,82 +563,190 @@ export function DiscoverScreen({
     }
   }
 
+  const cacheDetail = useCallback((key: string, data: LoadResponse) => {
+    const cache = detailCacheRef.current;
+    if (cache.has(key)) {
+      cache.delete(key);
+    } else if (cache.size >= MAX_DETAIL_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+    cache.set(key, data);
+  }, []);
+
+  const cacheLinks = useCallback((key: string, data: ExtractorLink[]) => {
+    const cache = linksCacheRef.current;
+    if (cache.has(key)) {
+      cache.delete(key);
+    } else if (cache.size >= MAX_LINKS_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+    cache.set(key, data);
+  }, []);
+
   const openItemDetail = useCallback(
     async (item: DiscoverCardItem) => {
       const targetPlugin =
         runnablePlugins.find(p => p.id === item.pluginId) || activePlugin;
       if (!targetPlugin) return;
 
+      const reqId = ++detailReqIdRef.current;
+      const lReqId = ++linksReqIdRef.current;
+      const detailKey = `${targetPlugin.id}@@${item.url}`;
+
       setDetailVisible(true);
-      setLoadingDetail(true);
-      setDetailData(null);
       setDetailPluginName(targetPlugin.name);
       setDetailError("");
-      setLinks([]);
       setSelectedEpisodeName("");
       setSelectedSeason("all");
+
+      // Show cached detail immediately if available (0ms), otherwise show instant preview from card metadata
+      const cachedDetail = detailCacheRef.current.get(detailKey);
+      if (cachedDetail) {
+        setDetailData(cachedDetail);
+        setLoadingDetail(false);
+      } else {
+        setDetailData({
+          name: item.name,
+          url: item.url,
+          type: item.type,
+          posterUrl: item.posterUrl,
+          posterHeaders: item.posterHeaders,
+          year: item.year,
+          rating: item.rating
+        });
+        setLoadingDetail(true);
+      }
+
+      // If cached detail already has dataUrl and cached links, display them instantly
+      if (cachedDetail && (!cachedDetail.episodes || cachedDetail.episodes.length === 0) && cachedDetail.dataUrl) {
+        const cachedLinks = linksCacheRef.current.get(`${targetPlugin.id}@@${cachedDetail.dataUrl}`);
+        if (cachedLinks) {
+          setLinks(cachedLinks);
+          setLoadingLinks(false);
+        } else {
+          setLinks([]);
+        }
+      } else {
+        setLinks([]);
+      }
 
       try {
         const prov = await getOrLoadProvider(targetPlugin);
         detailProviderRef.current = prov;
-        const loaded = await prov.load(item.url, bridge);
-        setDetailData(loaded);
+
+        const loaded = cachedDetail || (await prov.load(item.url, bridge));
+        if (detailReqIdRef.current !== reqId) return;
+
+        if (!cachedDetail) {
+          cacheDetail(detailKey, loaded);
+          setDetailData(loaded);
+          setLoadingDetail(false);
+        }
 
         if ((!loaded.episodes || loaded.episodes.length === 0) && loaded.dataUrl) {
-          setLoadingLinks(true);
-          try {
-            const extracted = await prov.loadLinks(loaded.dataUrl, bridge);
-            setLinks(extracted);
-          } finally {
-            setLoadingLinks(false);
+          const linksKey = `${targetPlugin.id}@@${loaded.dataUrl}`;
+          const existingLinks = linksCacheRef.current.get(linksKey);
+          if (existingLinks) {
+            if (linksReqIdRef.current === lReqId) {
+              setLinks(existingLinks);
+              setLoadingLinks(false);
+            }
+          } else {
+            setLoadingLinks(true);
+            try {
+              const extracted = await prov.loadLinks(loaded.dataUrl, bridge);
+              if (extracted.length > 0) {
+                cacheLinks(linksKey, extracted);
+              }
+              if (linksReqIdRef.current === lReqId) {
+                setLinks(extracted);
+              }
+            } finally {
+              if (linksReqIdRef.current === lReqId) {
+                setLoadingLinks(false);
+              }
+            }
           }
         }
       } catch (err) {
-        setDetailError(
-          err instanceof Error ? err.message : "İçerik detayları alınamadı."
-        );
-      } finally {
-        setLoadingDetail(false);
+        if (detailReqIdRef.current === reqId) {
+          setLoadingDetail(false);
+          setLoadingLinks(false);
+          setDetailError(
+            err instanceof Error ? err.message : "İçerik detayları alınamadı."
+          );
+        }
       }
     },
-    [activePlugin, getOrLoadProvider, runnablePlugins]
+    [activePlugin, cacheDetail, cacheLinks, getOrLoadProvider, runnablePlugins]
   );
 
   const handleSelectEpisode = useCallback(async (episode: EpisodeItem) => {
     const prov = detailProviderRef.current;
     if (!prov) return;
+    const reqId = ++linksReqIdRef.current;
+    const linksKey = `${detailPluginName}@@${episode.data}`;
+
     setSelectedEpisodeName(episode.name);
-    setLoadingLinks(true);
     setDetailError("");
+
+    const cached = linksCacheRef.current.get(linksKey);
+    if (cached) {
+      setLinks(cached);
+      setLoadingLinks(false);
+      return;
+    }
+
+    setLinks([]);
+    setLoadingLinks(true);
     try {
       const extracted = await prov.loadLinks(episode.data, bridge);
+      if (extracted.length > 0) {
+        cacheLinks(linksKey, extracted);
+      }
+      if (linksReqIdRef.current !== reqId) return;
       setLinks(extracted);
       if (extracted.length === 0) {
         setDetailError("Bu bölüm için oynatılabilir akış bulunamadı.");
       }
     } catch (err) {
-      setDetailError(
-        err instanceof Error ? err.message : "Akış bağlantıları alınamadı."
-      );
+      if (linksReqIdRef.current === reqId) {
+        setDetailError(
+          err instanceof Error ? err.message : "Akış bağlantıları alınamadı."
+        );
+      }
     } finally {
-      setLoadingLinks(false);
+      if (linksReqIdRef.current === reqId) {
+        setLoadingLinks(false);
+      }
     }
-  }, []);
+  }, [cacheLinks, detailPluginName]);
 
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;
     const title = selectedEpisodeName
       ? `${detailData.name} • ${selectedEpisodeName}`
       : detailData.name;
-    setDetailVisible(false);
-    onPlayStream({
-      id: `${detailData.url}-${link.url}`,
+    const isLive = detailData.type === "Live";
+    const mappedSources: PlaybackSource[] = links.map((l, idx) => ({
+      id: `${detailData.url}-${idx}-${l.url}`,
       title,
-      subtitle: `${detailPluginName ? `${detailPluginName} • ` : ""}${link.source}${link.quality ? ` (${link.quality})` : ""}`,
-      url: link.url,
-      isLive: detailData.type === "Live",
-      headers: link.headers
-    });
+      subtitle: `${detailPluginName ? `${detailPluginName} • ` : ""}${l.source}${l.quality ? ` (${l.quality})` : ""}`,
+      serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+      quality: l.quality,
+      url: l.url,
+      isLive,
+      isM3u8: l.isM3u8,
+      headers: l.headers
+    }));
+    const selectedSource =
+      mappedSources.find(s => s.url === link.url) || mappedSources[0];
+    setDetailVisible(false);
+    if (selectedSource) {
+      onPlayStream(selectedSource, mappedSources);
+    }
   }
 
   const categoryRows = useMemo<CategoryRowData[]>(() => {
@@ -1038,16 +1153,14 @@ export function DiscoverScreen({
               <Text style={styles.detailCloseText}>×</Text>
             </FocusablePressable>
 
-            {loadingDetail ? (
+            {!detailData ? (
               <View style={styles.loadingBox}>
                 <ActivityIndicator color={theme.accent} size="large" />
-                <Text style={styles.loadingText}>Detaylar getiriliyor…</Text>
+                <Text style={styles.loadingText}>
+                  {detailError || "Detaylar getiriliyor…"}
+                </Text>
               </View>
-            ) : detailError && !detailData ? (
-              <View style={styles.loadingBox}>
-                <Text style={styles.errorBannerText}>{detailError}</Text>
-              </View>
-            ) : detailData ? (
+            ) : (
               <FlatList
                 data={filteredEpisodes}
                 keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
@@ -1108,9 +1221,15 @@ export function DiscoverScreen({
                       </View>
                     </View>
 
-                    {!!detailData.plot && (
+                    {detailData.plot ? (
                       <Text style={styles.plotText}>{detailData.plot}</Text>
-                    )}
+                    ) : loadingDetail ? (
+                      <View style={styles.shimmerPlotWrap}>
+                        <ShimmerPlaceholder height={12} width="96%" borderRadius={6} />
+                        <ShimmerPlaceholder height={12} width="84%" borderRadius={6} />
+                        <ShimmerPlaceholder height={12} width="62%" borderRadius={6} />
+                      </View>
+                    ) : null}
 
                     {/* Stream Links placed ABOVE episodes so user never has to scroll past 100 episodes */}
                     <View style={styles.subSection}>
@@ -1119,11 +1238,11 @@ export function DiscoverScreen({
                           ? `${selectedEpisodeName} • Oynatma Kaynakları`
                           : "Oynatma Kaynakları"}
                       </Text>
-                      {loadingLinks ? (
-                        <ActivityIndicator
-                          color={theme.accent}
-                          style={{ marginVertical: 10 }}
-                        />
+                      {loadingLinks || loadingDetail ? (
+                        <View style={styles.shimmerLinksWrap}>
+                          <ShimmerPlaceholder height={54} borderRadius={12} />
+                          <ShimmerPlaceholder height={54} borderRadius={12} />
+                        </View>
                       ) : links.length > 0 ? (
                         links.map((link, idx) => (
                           <FocusablePressable
@@ -1225,7 +1344,7 @@ export function DiscoverScreen({
                   </View>
                 }
               />
-            ) : null}
+            )}
           </View>
         </View>
       </Modal>
@@ -1771,5 +1890,13 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontSize: 12,
     marginTop: 2
+  },
+  shimmerPlotWrap: {
+    marginTop: 14,
+    gap: 8
+  },
+  shimmerLinksWrap: {
+    gap: 8,
+    marginTop: 4
   }
 });

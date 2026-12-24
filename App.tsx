@@ -53,6 +53,14 @@ import {
 import { Channel, parseM3U } from "./src/playlist";
 import { matchesSearchQuery, tokenizeSearchQuery } from "./src/searchUtils";
 import {
+  buildStreamHeaders,
+  formatContentTypeLabel,
+  getFallbackContentTypes,
+  inferInitialContentType,
+  isExtractorFormatError,
+  type StreamContentType
+} from "./src/streamHelper";
+import {
   loadSavedPlaylists,
   prefixPlaylistChannels,
   savePlaylists,
@@ -138,14 +146,19 @@ export default function App() {
 
   // Unified playback state
   const [playbackSource, setPlaybackSource] = useState<PlaybackSource | null>(null);
+  const [availableSources, setAvailableSources] = useState<PlaybackSource[]>([]);
   const [manualFullscreen, setManualFullscreen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [playerError, setPlayerError] = useState("");
+  const [playerStatusHint, setPlayerStatusHint] = useState("");
   const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [settingsReady, setSettingsReady] = useState(false);
+  const fallbackTypesRef = React.useRef<StreamContentType[]>([]);
+  const playbackSourceRef = React.useRef<PlaybackSource | null>(null);
+  playbackSourceRef.current = playbackSource;
 
   const { width, height } = useWindowDimensions();
   const isTvLayout = Platform.isTV || (width >= 880 && width > height);
@@ -187,16 +200,56 @@ export default function App() {
     setDuration(player.duration || 0);
   });
 
+  const loadStreamWithType = React.useCallback(
+    (src: PlaybackSource, contentType: StreamContentType) => {
+      const headers = buildStreamHeaders(src.url, src.isLive, src.headers);
+      player.replace({
+        uri: src.url,
+        contentType,
+        headers
+      });
+      player.play();
+    },
+    [player]
+  );
+
   useEventListener(player, "statusChange", event => {
     if (event.status === "loading") {
       setIsBuffering(true);
-    } else if (event.status === "readyToPlay" || event.status === "idle") {
+    } else if (event.status === "readyToPlay") {
+      setIsBuffering(false);
+      setPlayerStatusHint("");
+      setPlayerError("");
+    } else if (event.status === "idle") {
       setIsBuffering(false);
     } else if (event.status === "error") {
+      const errMsg = event.error?.message || "";
+      const currentSrc = playbackSourceRef.current;
+
+      // Auto-probe alternative container formats (HLS/DASH/MP4/Auto) on extractor/format errors
+      if (
+        currentSrc &&
+        fallbackTypesRef.current.length > 0 &&
+        (isExtractorFormatError(errMsg) || errMsg.length === 0)
+      ) {
+        const nextType = fallbackTypesRef.current.shift()!;
+        setPlayerStatusHint(
+          `Alternatif biçim deneniyor (${formatContentTypeLabel(nextType)})…`
+        );
+        setIsBuffering(true);
+        try {
+          loadStreamWithType(currentSrc, nextType);
+          return;
+        } catch {
+          // Fall through to showing error
+        }
+      }
+
       setIsBuffering(false);
+      setPlayerStatusHint("");
       setPlayerError(
-        event.error?.message ||
-          "Yayın açılamadı. Bağlantı veya yayın biçimi desteklenmiyor olabilir."
+        errMsg ||
+          "Yayın açılamadı. Başka bir kaynak seçmeyi deneyebilirsin."
       );
     }
   });
@@ -204,7 +257,9 @@ export default function App() {
   function goHome() {
     setDrawerOpen(false);
     setPlaybackSource(null);
+    setAvailableSources([]);
     setManualFullscreen(false);
+    setPlayerStatusHint("");
     setActiveScreen("home");
   }
 
@@ -245,6 +300,13 @@ export default function App() {
         setDrawerOpen(false);
         setManualFullscreen(false);
         setPlaybackSource(null);
+        setAvailableSources([]);
+        return true;
+      }
+      if (playbackSource) {
+        setPlaybackSource(null);
+        setAvailableSources([]);
+        setManualFullscreen(false);
         return true;
       }
       if (activeScreen !== "home") {
@@ -254,7 +316,7 @@ export default function App() {
       return false;
     });
     return () => subscription.remove();
-  }, [isFullscreen, drawerOpen, channels.length, activeScreen]);
+  }, [isFullscreen, drawerOpen, channels.length, activeScreen, playbackSource]);
 
   useEffect(() => {
     let mounted = true;
@@ -435,6 +497,7 @@ export default function App() {
 
   useEffect(() => {
     if (!playbackSource) {
+      fallbackTypesRef.current = [];
       try {
         player.pause();
       } catch {
@@ -442,35 +505,25 @@ export default function App() {
       }
       setIsBuffering(false);
       setPlayerError("");
+      setPlayerStatusHint("");
       setCurrentTime(0);
       setDuration(0);
       setManualFullscreen(false);
       return;
     }
 
+    const initialType =
+      playbackSource.contentType ||
+      inferInitialContentType(playbackSource.url, playbackSource.isM3u8);
+    fallbackTypesRef.current = getFallbackContentTypes(initialType);
+
     setPlayerError("");
+    setPlayerStatusHint("");
     setCurrentTime(0);
     setDuration(0);
     setIsBuffering(true);
     try {
-      const isHls = /\.m3u8(?:$|[?#])/i.test(playbackSource.url);
-      const streamHeaders = {
-        "User-Agent": "VLC/3.0.18 LibVLC/3.0.18",
-        ...(playbackSource.headers || {})
-      };
-      player.replace(
-        isHls
-          ? {
-              uri: playbackSource.url,
-              contentType: "hls",
-              headers: streamHeaders
-            }
-          : {
-              uri: playbackSource.url,
-              headers: streamHeaders
-            }
-      );
-      player.play();
+      loadStreamWithType(playbackSource, initialType);
     } catch (err) {
       setIsBuffering(false);
       setPlayerError(err instanceof Error ? err.message : "Yayın başlatılamadı.");
@@ -483,7 +536,7 @@ export default function App() {
         // Ignore on unmount
       }
     };
-  }, [player, playbackSource]);
+  }, [player, playbackSource, loadStreamWithType]);
 
   const categories = useMemo(
     () => ["Tümü", ...Array.from(new Set(channels.map(channel => channel.category)))],
@@ -1096,6 +1149,7 @@ export default function App() {
   }
 
   function handlePlayChannel(channel: Channel) {
+    setAvailableSources([]);
     setPlaybackSource({
       id: channel.id,
       title: channel.name,
@@ -1149,11 +1203,13 @@ export default function App() {
             <VideoPlayerBar
               player={player}
               source={playbackSource}
+              availableSources={activeScreen === "live" ? [] : availableSources}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen
               drawerOpen={activeScreen === "live" ? drawerOpen : false}
               isBuffering={isBuffering}
+              statusHint={playerStatusHint}
               currentTime={currentTime}
               duration={duration}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
@@ -1163,10 +1219,14 @@ export default function App() {
                 if (activeScreen === "live") setDrawerOpen(open);
               }}
               onSelectChannel={handlePlayChannel}
+              onSelectSource={nextSrc => setPlaybackSource({ ...nextSrc })}
               onToggleFullscreen={() => setManualFullscreen(false)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
-              onClose={() => setPlaybackSource(null)}
+              onClose={() => {
+                setPlaybackSource(null);
+                setAvailableSources([]);
+              }}
             />
           </SafeAreaView>
         </ThemeContext.Provider>
@@ -1227,11 +1287,13 @@ export default function App() {
             <VideoPlayerBar
               player={player}
               source={playbackSource}
+              availableSources={activeScreen === "live" ? [] : availableSources}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen={false}
               drawerOpen={false}
               isBuffering={isBuffering}
+              statusHint={playerStatusHint}
               currentTime={currentTime}
               duration={duration}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
@@ -1241,10 +1303,14 @@ export default function App() {
                 if (activeScreen === "live") setDrawerOpen(open);
               }}
               onSelectChannel={handlePlayChannel}
+              onSelectSource={nextSrc => setPlaybackSource({ ...nextSrc })}
               onToggleFullscreen={() => setManualFullscreen(true)}
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
-              onClose={() => setPlaybackSource(null)}
+              onClose={() => {
+                setPlaybackSource(null);
+                setAvailableSources([]);
+              }}
             />
           )}
 
@@ -1276,8 +1342,9 @@ export default function App() {
                 installedPlugins={installedPlugins}
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
-                onPlayStream={source => {
+                onPlayStream={(source, allSources) => {
                   setDrawerOpen(false);
+                  setAvailableSources(allSources && allSources.length > 0 ? allSources : [source]);
                   setPlaybackSource(source);
                   if (Platform.isTV || isTvLayout) {
                     setManualFullscreen(true);

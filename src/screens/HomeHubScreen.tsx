@@ -1,5 +1,7 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import {
+  Animated,
+  Easing,
   ScrollView,
   StyleSheet,
   Text,
@@ -96,6 +98,25 @@ export function HomeHubScreen({
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height || isTvLayout;
   const landscapeCardHeight = Math.min(220, Math.max(134, height - 134));
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(12)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 320,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 320,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true
+      })
+    ]).start();
+  }, [fadeAnim, slideAnim]);
 
   const cards: HubCardConfig[] = [
     {
@@ -167,7 +188,13 @@ export function HomeHubScreen({
         </View>
       </View>
 
-      <View style={[styles.grid, isLandscape && styles.gridLandscape]}>
+      <Animated.View
+        style={[
+          styles.grid,
+          isLandscape && styles.gridLandscape,
+          { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }
+        ]}
+      >
         {cards.map((card, index) => (
           <FocusablePressable
             key={card.key}
@@ -255,7 +282,7 @@ export function HomeHubScreen({
             </View>
           </FocusablePressable>
         ))}
-      </View>
+      </Animated.View>
     </>
   );
 

@@ -20,6 +20,12 @@ import {
   matchesSearchQuery,
   normalizeSearchText
 } from "../src/searchUtils.ts";
+import {
+  buildStreamHeaders,
+  getFallbackContentTypes,
+  inferInitialContentType,
+  isExtractorFormatError
+} from "../src/streamHelper.ts";
 
 test("normalizes cloudstreamrepo://, cs.repo share links, and GitHub blob URLs", () => {
   assert.equal(
@@ -247,4 +253,30 @@ test("synchronizes installed plugins with repos, deduplicates GitHub branches, a
   assert.equal(pruned.validPlugins.length, 1);
   assert.equal(pruned.validPlugins[0].id, "wiospor-0");
   assert.deepEqual(pruned.removedBaseIds, ["oldplugin-0"]);
+});
+
+test("detects stream content types, fallback order, headers, and extractor errors", () => {
+  assert.equal(inferInitialContentType("https://cdn.example/video/master.txt", true), "hls");
+  assert.equal(inferInitialContentType("https://cdn.example/hls/live/index?tok=1"), "hls");
+  assert.equal(inferInitialContentType("https://cdn.example/stream.mpd"), "dash");
+  assert.equal(inferInitialContentType("https://cdn.example/file.mp4?token=abc"), "progressive");
+  assert.equal(inferInitialContentType("https://cdn.example/stream/998877"), "auto");
+
+  assert.deepEqual(getFallbackContentTypes("auto"), ["hls", "dash", "progressive"]);
+  assert.deepEqual(getFallbackContentTypes("hls"), ["progressive", "dash", "auto"]);
+
+  assert.ok(
+    isExtractorFormatError(
+      "A playback exception has occurred: Source error None of the available extractors (FlvExtractor, FlacExtractor, WavExtractor, FragmentedMp4Extractor) could read the stream."
+    )
+  );
+
+  const vodHeaders = buildStreamHeaders("https://cdn.example/v", false, {
+    Referer: "https://player.example.com/embed/123"
+  });
+  assert.equal(vodHeaders.Origin, "https://player.example.com");
+  assert.ok(vodHeaders["User-Agent"].includes("Chrome"));
+
+  const liveHeaders = buildStreamHeaders("http://iptv.example/1.ts", true);
+  assert.ok(liveHeaders["User-Agent"].includes("VLC"));
 });

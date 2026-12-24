@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
   Modal,
   PanResponder,
@@ -18,6 +20,7 @@ import { getCategoryIcon } from "../categoryIcons";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
+import type { StreamContentType } from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
 import { ChannelLogo } from "./ChannelLogo";
 import { FocusablePressable } from "./FocusablePressable";
@@ -28,17 +31,23 @@ export type PlaybackSource = {
   subtitle: string;
   url: string;
   isLive: boolean;
+  isM3u8?: boolean;
+  quality?: string;
+  serverName?: string;
+  contentType?: StreamContentType;
   headers?: Record<string, string>;
 };
 
 type VideoPlayerBarProps = {
   player: VideoPlayer;
   source: PlaybackSource | null;
+  availableSources?: PlaybackSource[];
   playlists: SavedPlaylist[];
   channels: Channel[];
   isFullscreen: boolean;
   drawerOpen: boolean;
   isBuffering: boolean;
+  statusHint?: string;
   currentTime: number;
   duration: number;
   hudTimeoutSeconds: number;
@@ -46,6 +55,7 @@ type VideoPlayerBarProps = {
   onTogglePlaylist: (playlistId: string) => void;
   onSetDrawerOpen: (open: boolean) => void;
   onSelectChannel: (channel: Channel) => void;
+  onSelectSource?: (source: PlaybackSource) => void;
   onToggleFullscreen: () => void;
   onGoHome: () => void;
   onRetry: () => void;
@@ -65,11 +75,13 @@ function formatTime(seconds: number): string {
 export function VideoPlayerBar({
   player,
   source,
+  availableSources = [],
   playlists,
   channels,
   isFullscreen,
   drawerOpen,
   isBuffering,
+  statusHint = "",
   currentTime,
   duration,
   hudTimeoutSeconds,
@@ -77,6 +89,7 @@ export function VideoPlayerBar({
   onTogglePlaylist,
   onSetDrawerOpen,
   onSelectChannel,
+  onSelectSource,
   onToggleFullscreen,
   onGoHome,
   onRetry,
@@ -91,12 +104,39 @@ export function VideoPlayerBar({
   const [drawerSearchVisible, setDrawerSearchVisible] = useState(false);
   const [drawerSearchQuery, setDrawerSearchQuery] = useState("");
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
+  const [sourcePickerVisible, setSourcePickerVisible] = useState(false);
   const [steppingEdge, setSteppingEdge] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
   const [centerWidth, setCenterWidth] = useState(0);
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekPreviewTime, setSeekPreviewTime] = useState(0);
+  const livePulse = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (!source?.isLive) {
+      livePulse.setValue(1);
+      return;
+    }
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(livePulse, {
+          toValue: 0.35,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true
+        }),
+        Animated.timing(livePulse, {
+          toValue: 1,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true
+        })
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [livePulse, source?.isLive]);
 
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -570,7 +610,15 @@ export function VideoPlayerBar({
                 </FocusablePressable>
 
                 <View style={styles.fullscreenTitlePill}>
-                  <View style={[styles.statusDot, { backgroundColor: theme.accent }]} />
+                  <Animated.View
+                    style={[
+                      styles.statusDot,
+                      {
+                        backgroundColor: theme.accent,
+                        opacity: source.isLive ? livePulse : 1
+                      }
+                    ]}
+                  />
                   <Text numberOfLines={1} style={styles.fullscreenTitle}>
                     {source.title}
                   </Text>
@@ -578,6 +626,23 @@ export function VideoPlayerBar({
               </View>
 
               <View style={styles.fullscreenTopActions}>
+                {availableSources.length > 1 && onSelectSource && (
+                  <FocusablePressable
+                    accessibilityLabel="Kaynak değiştir"
+                    onPress={() => {
+                      clearHideTimer();
+                      setSourcePickerVisible(true);
+                    }}
+                    style={[
+                      styles.hudPillBtn,
+                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.85)" }
+                    ]}
+                  >
+                    <Text style={[styles.hudPillText, { color: theme.accent }]}>
+                      ⚙ Kaynak ({availableSources.length})
+                    </Text>
+                  </FocusablePressable>
+                )}
                 {channels.length > 0 && (
                   <FocusablePressable
                     accessibilityLabel="Kanal listesi"
@@ -949,20 +1014,130 @@ export function VideoPlayerBar({
 
         {isBuffering && !error && (
           <View pointerEvents="none" style={styles.bufferingOverlay}>
-            <ActivityIndicator color={COLORS.accent} size="large" />
+            <ActivityIndicator color={theme.accent} size="large" />
+            {!!statusHint && (
+              <Text style={styles.statusHintText}>{statusHint}</Text>
+            )}
           </View>
         )}
 
         {!!error && (
-          <View pointerEvents="none" style={styles.errorOverlay}>
+          <View pointerEvents="box-none" style={styles.errorOverlay}>
             <View style={styles.errorCard}>
               <Text style={styles.errorTitle}>Yayın açılamadı</Text>
-              <Text numberOfLines={2} style={styles.errorMsg}>
+              <Text numberOfLines={3} style={styles.errorMsg}>
                 {error}
               </Text>
+              <View style={styles.errorActionRow}>
+                <FocusablePressable
+                  onPress={onRetry}
+                  style={[styles.retryBtn, { backgroundColor: theme.accent }]}
+                >
+                  <Text style={styles.retryBtnText}>Tekrar Dene</Text>
+                </FocusablePressable>
+                {availableSources.length > 1 && onSelectSource && (
+                  <FocusablePressable
+                    onPress={() => setSourcePickerVisible(true)}
+                    style={[
+                      styles.retryBtn,
+                      {
+                        backgroundColor: theme.card,
+                        borderWidth: 1,
+                        borderColor: theme.accentBorder
+                      }
+                    ]}
+                  >
+                    <Text style={[styles.retryBtnText, { color: theme.accent }]}>
+                      Kaynak Değiştir
+                    </Text>
+                  </FocusablePressable>
+                )}
+              </View>
             </View>
           </View>
         )}
+
+        {/* Fullscreen Source Picker Modal */}
+        <Modal
+          transparent
+          animationType="fade"
+          visible={sourcePickerVisible}
+          onRequestClose={() => setSourcePickerVisible(false)}
+        >
+          <View style={styles.pickerBackdrop}>
+            <View
+              style={[
+                styles.pickerCard,
+                {
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.accentBorder
+                }
+              ]}
+            >
+              <View style={styles.pickerHeader}>
+                <Text style={styles.pickerTitle}>
+                  Kaynak Seç ({availableSources.length})
+                </Text>
+                <FocusablePressable
+                  onPress={() => setSourcePickerVisible(false)}
+                  style={styles.drawerCloseBtn}
+                >
+                  <Text style={styles.drawerCloseText}>×</Text>
+                </FocusablePressable>
+              </View>
+              <ScrollView contentContainerStyle={styles.pickerList}>
+                {availableSources.map((item, idx) => {
+                  const active = item.url === source.url;
+                  return (
+                    <FocusablePressable
+                      key={`${item.id}-${idx}`}
+                      hasTVPreferredFocus={active}
+                      onPress={() => {
+                        setSourcePickerVisible(false);
+                        onSelectSource?.(item);
+                      }}
+                      style={[
+                        styles.pickerRow,
+                        { backgroundColor: theme.card },
+                        active && {
+                          backgroundColor: theme.active,
+                          borderColor: theme.accentBorder
+                        }
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.pickerCheck,
+                          active && {
+                            backgroundColor: theme.accent,
+                            borderColor: theme.accent
+                          }
+                        ]}
+                      >
+                        {active && <Text style={styles.pickerCheckMark}>✓</Text>}
+                      </View>
+                      <View style={styles.sourceOptionCopy}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.pickerRowText,
+                            active && { color: theme.accent, fontWeight: "800" }
+                          ]}
+                        >
+                          {item.serverName || item.subtitle || `Kaynak ${idx + 1}`}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.sourceOptionMeta}>
+                          {item.quality ? `${item.quality} • ` : ""}
+                          {item.isM3u8 ? "HLS" : item.contentType ? item.contentType.toUpperCase() : "Otomatik"}
+                        </Text>
+                      </View>
+                    </FocusablePressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -980,7 +1155,10 @@ export function VideoPlayerBar({
 
         {isBuffering && !error && (
           <View pointerEvents="none" style={styles.bufferingOverlay}>
-            <ActivityIndicator color={COLORS.accent} size="small" />
+            <ActivityIndicator color={theme.accent} size="small" />
+            {!!statusHint && (
+              <Text style={styles.statusHintText}>{statusHint}</Text>
+            )}
           </View>
         )}
 
@@ -989,9 +1167,31 @@ export function VideoPlayerBar({
             <Text numberOfLines={2} style={styles.errorMsg}>
               {error}
             </Text>
-            <FocusablePressable onPress={onRetry} style={styles.retryBtn}>
-              <Text style={styles.retryBtnText}>Tekrar Dene</Text>
-            </FocusablePressable>
+            <View style={styles.errorActionRow}>
+              <FocusablePressable
+                onPress={onRetry}
+                style={[styles.retryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.retryBtnText}>Tekrar Dene</Text>
+              </FocusablePressable>
+              {availableSources.length > 1 && onSelectSource && (
+                <FocusablePressable
+                  onPress={() => setSourcePickerVisible(true)}
+                  style={[
+                    styles.retryBtn,
+                    {
+                      backgroundColor: theme.card,
+                      borderWidth: 1,
+                      borderColor: theme.accentBorder
+                    }
+                  ]}
+                >
+                  <Text style={[styles.retryBtnText, { color: theme.accent }]}>
+                    Kaynak Değiştir
+                  </Text>
+                </FocusablePressable>
+              )}
+            </View>
           </View>
         )}
       </Pressable>
@@ -1018,6 +1218,22 @@ export function VideoPlayerBar({
         </View>
 
         <View style={styles.stripControls}>
+          {availableSources.length > 1 && onSelectSource && (
+            <FocusablePressable
+              accessibilityLabel="Kaynak değiştir"
+              onPress={() => setSourcePickerVisible(true)}
+              style={[
+                styles.stripBtn,
+                styles.stripSourceBtn,
+                { borderColor: theme.accentBorder }
+              ]}
+            >
+              <Text style={[styles.stripSourceText, { color: theme.accent }]}>
+                ⚙ {availableSources.length}
+              </Text>
+            </FocusablePressable>
+          )}
+
           <FocusablePressable
             accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
             onPress={handleTogglePlay}
@@ -1043,6 +1259,87 @@ export function VideoPlayerBar({
           </FocusablePressable>
         </View>
       </View>
+
+      {/* Inline Source Picker Modal */}
+      <Modal
+        transparent
+        animationType="fade"
+        visible={sourcePickerVisible}
+        onRequestClose={() => setSourcePickerVisible(false)}
+      >
+        <View style={styles.pickerBackdrop}>
+          <View
+            style={[
+              styles.pickerCard,
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.accentBorder
+              }
+            ]}
+          >
+            <View style={styles.pickerHeader}>
+              <Text style={styles.pickerTitle}>
+                Kaynak Seç ({availableSources.length})
+              </Text>
+              <FocusablePressable
+                onPress={() => setSourcePickerVisible(false)}
+                style={styles.drawerCloseBtn}
+              >
+                <Text style={styles.drawerCloseText}>×</Text>
+              </FocusablePressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.pickerList}>
+              {availableSources.map((item, idx) => {
+                const active = item.url === source.url;
+                return (
+                  <FocusablePressable
+                    key={`${item.id}-${idx}`}
+                    onPress={() => {
+                      setSourcePickerVisible(false);
+                      onSelectSource?.(item);
+                    }}
+                    style={[
+                      styles.pickerRow,
+                      { backgroundColor: theme.card },
+                      active && {
+                        backgroundColor: theme.active,
+                        borderColor: theme.accentBorder
+                      }
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.pickerCheck,
+                        active && {
+                          backgroundColor: theme.accent,
+                          borderColor: theme.accent
+                        }
+                      ]}
+                    >
+                      {active && <Text style={styles.pickerCheckMark}>✓</Text>}
+                    </View>
+                    <View style={styles.sourceOptionCopy}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.pickerRowText,
+                          active && { color: theme.accent, fontWeight: "800" }
+                        ]}
+                      >
+                        {item.serverName || item.subtitle || `Kaynak ${idx + 1}`}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.sourceOptionMeta}>
+                        {item.quality ? `${item.quality} • ` : ""}
+                        {item.isM3u8 ? "HLS" : item.contentType ? item.contentType.toUpperCase() : "Otomatik"}
+                      </Text>
+                    </View>
+                  </FocusablePressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1768,6 +2065,42 @@ const styles = StyleSheet.create({
   },
   retryBtnText: {
     color: COLORS.background,
+    fontSize: 11,
+    fontWeight: "800"
+  },
+  errorActionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginTop: 10,
+    flexWrap: "wrap"
+  },
+  statusHintText: {
+    color: COLORS.text,
+    fontSize: 11,
+    fontWeight: "700",
+    marginTop: 8,
+    backgroundColor: "rgba(5, 8, 13, 0.72)",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999
+  },
+  sourceOptionCopy: {
+    flex: 1,
+    minWidth: 0
+  },
+  sourceOptionMeta: {
+    color: COLORS.muted,
+    fontSize: 10,
+    marginTop: 2
+  },
+  stripSourceBtn: {
+    width: "auto",
+    paddingHorizontal: 9,
+    borderWidth: 1
+  },
+  stripSourceText: {
     fontSize: 11,
     fontWeight: "800"
   },
