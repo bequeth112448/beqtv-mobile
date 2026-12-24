@@ -126,13 +126,15 @@ jobs:
 
           ### Öne çıkan yenilikler
           - Aynı ağdaki cihazları IP girmeden otomatik bulma (UDP + Android NSD/mDNS) ve telefondan TV kontrolü
+          - Yerleşik Android paket yükleyici ve otomatik 'Bilinmeyen uygulamaları yükle' izin yönlendirmesi (REQUEST_INSTALL_PACKAGES)
+          - GitHub API hız sınırına takılmayan ve yalnızca açılışta/öne gelince çalışan güncelleme kontrolü
           - Android TV tam odak (focus) yenilemesi ve kumandayla ilerleme çubuğu sarma (±15 sn)
           - Gerçek çözünürlük/kalite seçimi (VideoTrack) ve 4K/1080p öncelikli sıralama
-          - Gelişmiş oynatıcı tasarımı, SVG ikon seti ve kesintisiz ilerletme çubuğu
+          - Gelişmiş oynatıcı tasarımı, SVG ikon seti, Son Aramalar ve Repo/Eklenti etiketli seçiciler
           - Paralel hızlı kaynak arama ve Kaldığın Yerden Devam Et'te Sonraki Bölüm / Bölümler desteği
           - Daha kısa native timeout değerleri (OkHttp 8s/12s, loadLinks 7s)
 
-          Kurulu v1.0.0 uygulaması bu sürümü otomatik olarak algılayıp güncelleyebilir.
+          Bu sürüm kurulduktan sonra tüm gelecek APK güncellemeleri doğrudan uygulama içindeki paket yükleyiciyle kurulur.
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then

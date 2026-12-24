@@ -1,18 +1,24 @@
 package com.beqtv.remote
 
 import android.app.UiModeManager
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.google.gson.Gson
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.DatagramPacket
@@ -570,6 +576,94 @@ class BeqTvRemoteModule : Module() {
       nowPlayingTitle = title
       if (running.get()) {
         executor.execute { sendBeacon() }
+      }
+    }
+
+    Function("canInstallPackages") {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        try {
+          reactContext.packageManager.canRequestPackageInstalls()
+        } catch (_: Throwable) {
+          true
+        }
+      } else {
+        true
+      }
+    }
+
+    AsyncFunction("openInstallPermissionSettings") { promise: Promise ->
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${reactContext.packageName}")
+          ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          try {
+            reactContext.startActivity(intent)
+            promise.resolve(true)
+            return@AsyncFunction
+          } catch (_: Throwable) {
+            // Fall through to generic security settings for older TV ROMs
+          }
+        }
+        val fallback = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        reactContext.startActivity(fallback)
+        promise.resolve(true)
+      } catch (_: Throwable) {
+        promise.resolve(false)
+      }
+    }
+
+    AsyncFunction("installApk") { fileUriOrPath: String, promise: Promise ->
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+          !reactContext.packageManager.canRequestPackageInstalls()
+        ) {
+          promise.reject(
+            "INSTALL_PERMISSION_REQUIRED",
+            "Otomatik kurulum için 'Bilinmeyen uygulamaları yükle' izni gerekli.",
+            null
+          )
+          return@AsyncFunction
+        }
+
+        val uri: Uri = if (fileUriOrPath.startsWith("content://")) {
+          Uri.parse(fileUriOrPath)
+        } else {
+          val path = if (fileUriOrPath.startsWith("file://")) {
+            Uri.parse(fileUriOrPath).path ?: ""
+          } else {
+            fileUriOrPath
+          }
+          val file = File(path)
+          if (!file.exists() || file.length() <= 0L) {
+            promise.reject("APK_NOT_FOUND", "İndirilen APK dosyası bulunamadı.", null)
+            return@AsyncFunction
+          }
+          FileProvider.getUriForFile(
+            reactContext,
+            "${reactContext.packageName}.FileSystemFileProvider",
+            file
+          )
+        }
+
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+          setDataAndType(uri, "application/vnd.android.package-archive")
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+          clipData = ClipData.newRawUri("apk", uri)
+        }
+        reactContext.startActivity(intent)
+        promise.resolve(true)
+      } catch (err: Throwable) {
+        promise.reject(
+          "APK_INSTALL_ERROR",
+          err.message ?: "Paket yükleyici başlatılamadı.",
+          err
+        )
       }
     }
 

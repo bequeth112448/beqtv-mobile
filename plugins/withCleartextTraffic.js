@@ -25,7 +25,8 @@ module.exports = function withCleartextTraffic(config) {
     const requiredPerms = [
       "android.permission.ACCESS_WIFI_STATE",
       "android.permission.CHANGE_WIFI_MULTICAST_STATE",
-      "android.permission.ACCESS_NETWORK_STATE"
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.REQUEST_INSTALL_PACKAGES"
     ];
     for (const perm of requiredPerms) {
       const exists = manifest["uses-permission"].some(

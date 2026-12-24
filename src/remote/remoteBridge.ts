@@ -56,6 +56,9 @@ type NativeBeqTvRemoteModule = {
   stopService(): Promise<boolean>;
   discoverNow(): Promise<string>;
   updateStatus(statusJson: string, title: string): void;
+  canInstallPackages?: () => boolean;
+  openInstallPermissionSettings?: () => Promise<boolean>;
+  installApk?: (fileUriOrPath: string) => Promise<boolean>;
   addListener?: (
     eventName: "onPeersChanged" | "onRemoteCommand",
     listener: (payload: { peersJson?: string; commandJson?: string }) => void
@@ -81,6 +84,51 @@ function getNativeRemote(): NativeBeqTvRemoteModule | null {
 
 export function isNativeRemoteSupported(): boolean {
   return getNativeRemote() !== null;
+}
+
+export function isNativeApkInstallerSupported(): boolean {
+  const mod = getNativeRemote();
+  return Boolean(mod && typeof mod.installApk === "function");
+}
+
+export function canNativeInstallPackages(): boolean | null {
+  const mod = getNativeRemote();
+  if (!mod || typeof mod.canInstallPackages !== "function") return null;
+  try {
+    return Boolean(mod.canInstallPackages());
+  } catch {
+    return null;
+  }
+}
+
+export async function openNativeInstallPermissionSettings(): Promise<boolean> {
+  const mod = getNativeRemote();
+  if (!mod || typeof mod.openInstallPermissionSettings !== "function") return false;
+  try {
+    return Boolean(await mod.openInstallPermissionSettings());
+  } catch {
+    return false;
+  }
+}
+
+export async function installNativeApk(
+  fileUriOrPath: string
+): Promise<{ ok: boolean; needsPermission?: boolean; error?: string }> {
+  const mod = getNativeRemote();
+  if (!mod || typeof mod.installApk !== "function") {
+    return { ok: false, error: "Bu APK sürümünde yerleşik paket yükleyici bulunmuyor." };
+  }
+  try {
+    await mod.installApk(fileUriOrPath);
+    return { ok: true };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || "";
+    const message = err instanceof Error ? err.message : "Kurulum başlatılamadı.";
+    if (code === "INSTALL_PERMISSION_REQUIRED") {
+      return { ok: false, needsPermission: true, error: message };
+    }
+    return { ok: false, error: message };
+  }
 }
 
 export async function startRemoteService(): Promise<LocalDeviceInfo | null> {

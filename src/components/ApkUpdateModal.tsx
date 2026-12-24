@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Linking,
   Modal,
   Platform,
@@ -9,6 +10,12 @@ import {
   View
 } from "react-native";
 import * as LegacyFileSystem from "expo-file-system/legacy";
+import {
+  canNativeInstallPackages,
+  installNativeApk,
+  isNativeApkInstallerSupported,
+  openNativeInstallPermissionSettings
+} from "../remote/remoteBridge";
 import { COLORS, RADII, useTheme } from "../theme";
 import { AnimatedModalCard } from "./AnimatedModalCard";
 import { FocusablePressable } from "./FocusablePressable";
@@ -20,7 +27,7 @@ type ApkUpdateModalProps = {
   onClose: () => void;
 };
 
-type DownloadPhase = "idle" | "downloading" | "ready" | "error";
+type DownloadPhase = "idle" | "downloading" | "permission" | "ready" | "error";
 
 function formatMb(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0.0 MB";
@@ -40,10 +47,48 @@ export function ApkUpdateModal({
   const [totalBytes, setTotalBytes] = useState(0);
   const [downloadedUri, setDownloadedUri] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
+  const [needsBrowserFallback, setNeedsBrowserFallback] = useState(false);
   const downloadRef = useRef<LegacyFileSystem.DownloadResumable | null>(null);
   const cancelledRef = useRef(false);
+  const hasNativeInstaller = Platform.OS === "android" && isNativeApkInstallerSupported();
+
+  async function openInBrowser() {
+    if (!apkUrl) return;
+    try {
+      await Linking.openURL(apkUrl);
+    } catch {
+      setErrorMsg("Tarayıcı açılamadı. Güncelleme bağlantısını kontrol et.");
+    }
+  }
 
   async function launchInstaller(fileUri: string) {
+    setErrorMsg("");
+    setNeedsBrowserFallback(false);
+
+    if (Platform.OS === "android" && hasNativeInstaller) {
+      const allowed = canNativeInstallPackages();
+      if (allowed === false) {
+        setPhase("permission");
+        return;
+      }
+      const res = await installNativeApk(fileUri);
+      if (res.ok) {
+        setPhase("ready");
+        return;
+      }
+      if (res.needsPermission) {
+        setPhase("permission");
+        return;
+      }
+      setPhase("ready");
+      setNeedsBrowserFallback(true);
+      setErrorMsg(
+        res.error || "Paket yükleyici başlatılamadı. İzin ayarlarını kontrol edip tekrar dene."
+      );
+      return;
+    }
+
+    // Legacy fallback for older APKs (v1.0.0 / v1.1.0) that lack REQUEST_INSTALL_PACKAGES
     try {
       if (Platform.OS === "android") {
         const contentUri = await LegacyFileSystem.getContentUriAsync(fileUri);
@@ -51,9 +96,20 @@ export function ApkUpdateModal({
       } else {
         await Linking.openURL(fileUri);
       }
+      setNeedsBrowserFallback(true);
     } catch {
+      setNeedsBrowserFallback(true);
       setErrorMsg(
-        "Otomatik kurulum başlatılamadı. Bilinmeyen uygulama yükleme iznini kontrol et veya 'Kurulumu Başlat'a tekrar bas."
+        "Mevcut sürümde bilinmeyen uygulama yükleme izni tanımlı değil. Bu tek seferlik geçiş için aşağıdaki 'Tarayıcıdan İndir' butonuyla yeni APK'yı kur; sonraki tüm sürümler otomatik paket yükleyiciyle kurulacak."
+      );
+    }
+  }
+
+  async function handleOpenPermissionSettings() {
+    const opened = await openNativeInstallPermissionSettings();
+    if (!opened) {
+      setErrorMsg(
+        "Ayarlar açılamadı. Cihaz Ayarları → Uygulamalar → BeqTV → Bilinmeyen uygulamaları yükle seçeneğini aç."
       );
     }
   }
@@ -66,6 +122,7 @@ export function ApkUpdateModal({
     setWrittenBytes(0);
     setTotalBytes(0);
     setErrorMsg("");
+    setNeedsBrowserFallback(false);
     setDownloadedUri(null);
 
     const cacheDir = LegacyFileSystem.cacheDirectory;
@@ -111,6 +168,7 @@ export function ApkUpdateModal({
     } catch (err) {
       if (cancelledRef.current) return;
       setPhase("error");
+      setNeedsBrowserFallback(true);
       setErrorMsg(
         err instanceof Error ? err.message : "APK indirilemedi. Bağlantını kontrol et."
       );
@@ -118,6 +176,21 @@ export function ApkUpdateModal({
       downloadRef.current = null;
     }
   }
+
+  // Auto-resume Package Installer the moment the user grants "Install unknown apps" and returns
+  useEffect(() => {
+    if (!visible || phase !== "permission" || !downloadedUri || !hasNativeInstaller) {
+      return;
+    }
+    const sub = AppState.addEventListener("change", nextState => {
+      if (nextState === "active" && canNativeInstallPackages() === true) {
+        void launchInstaller(downloadedUri);
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [visible, phase, downloadedUri, hasNativeInstaller]);
 
   useEffect(() => {
     if (visible && apkUrl) {
@@ -174,11 +247,13 @@ export function ApkUpdateModal({
               <Text style={styles.sub}>
                 {phase === "downloading"
                   ? "Uygulama içinde indiriliyor…"
-                  : phase === "ready"
-                    ? "İndirme tamamlandı, kuruluma hazır"
-                    : phase === "error"
-                      ? "İndirme sırasında hata oluştu"
-                      : "Hazırlanıyor…"}
+                  : phase === "permission"
+                    ? "Kurulum izni bekleniyor"
+                    : phase === "ready"
+                      ? "İndirme tamamlandı, kuruluma hazır"
+                      : phase === "error"
+                        ? "İndirme sırasında hata oluştu"
+                        : "Hazırlanıyor…"}
               </Text>
             </View>
           </View>
@@ -208,22 +283,41 @@ export function ApkUpdateModal({
               <View style={styles.spinnerRow}>
                 <ActivityIndicator size="small" color={theme.accent} />
                 <Text style={styles.hintText}>
-                  Tarayıcı açmadan doğrudan indiriliyor. Bitince kurulum penceresi açılacak.
+                  Tarayıcı açmadan doğrudan indiriliyor. Bitince paket yükleyici açılacak.
                 </Text>
               </View>
             </View>
           )}
 
+          {phase === "permission" && (
+            <Text style={styles.readyText}>
+              Otomatik kurulum için BeqTV'ye "Bilinmeyen uygulamaları yükle" iznini ver. İzni açıp geri döndüğünde kurulum kendiliğinden başlayacak.
+            </Text>
+          )}
+
           {phase === "ready" && (
             <Text style={styles.readyText}>
-              Kurulum penceresi otomatik açılmadıysa aşağıdaki "Kurulumu Başlat" butonuna basabilirsin.
+              {hasNativeInstaller
+                ? "Paket yükleyici açılmadıysa aşağıdaki 'Kurulumu Başlat' butonuna basabilirsin."
+                : "Mevcut APK'da otomatik kurulum izni eksikse aşağıdaki 'Tarayıcıdan İndir' butonunu kullanabilirsin; yeni sürümden sonra tüm güncellemeler doğrudan paket yükleyiciyle kurulacak."}
             </Text>
           )}
 
           {!!errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
 
           <View style={styles.actions}>
-            {phase === "ready" && downloadedUri && (
+            {phase === "permission" && (
+              <FocusablePressable
+                containerStyle={styles.primaryBtnWrap}
+                hasTVPreferredFocus
+                onPress={() => void handleOpenPermissionSettings()}
+                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.primaryBtnText}>İzin Ayarlarını Aç</Text>
+              </FocusablePressable>
+            )}
+
+            {phase === "ready" && downloadedUri && !needsBrowserFallback && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
                 hasTVPreferredFocus
@@ -231,6 +325,17 @@ export function ApkUpdateModal({
                 style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
               >
                 <Text style={styles.primaryBtnText}>Kurulumu Başlat</Text>
+              </FocusablePressable>
+            )}
+
+            {phase === "ready" && needsBrowserFallback && apkUrl && (
+              <FocusablePressable
+                containerStyle={styles.primaryBtnWrap}
+                hasTVPreferredFocus
+                onPress={() => void openInBrowser()}
+                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.primaryBtnText}>Tarayıcıdan İndir</Text>
               </FocusablePressable>
             )}
 
