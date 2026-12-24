@@ -113,12 +113,13 @@ export function HomeHubScreen({
   const isLandscape = width > height;
   const isCompactLandscape = isLandscape && height < 520;
   const hasHistory = watchHistory.length > 0;
-
-  const heroHeight = isTvLayout && !isCompactLandscape
-    ? hasHistory
-      ? Math.min(168, Math.max(122, Math.floor((height - 235) * 0.6)))
-      : Math.min(210, Math.max(145, Math.floor((height - 160) * 0.62)))
-    : 148;
+  const historyCols = isTvLayout && !isCompactLandscape ? 4 : isLandscape ? 3 : 2;
+  const historyGap = 10;
+  const sidePad = isTvLayout && !isCompactLandscape ? 42 : isCompactLandscape ? 20 : 16;
+  const historyCardWidth = Math.max(
+    140,
+    Math.floor((width - sidePad * 2 - historyGap * (historyCols - 1)) / historyCols)
+  );
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(10)).current;
@@ -344,139 +345,94 @@ export function HomeHubScreen({
           { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }
         ]}
       >
-        {isCompactLandscape ? (
-          /* Mobile Landscape: spacious 2x2 grid with crisp resolution-independent SVG artwork */
-          <View style={styles.compactGrid}>
-            <View style={styles.compactRow}>
-              {primaryCards.map((card, index) => (
-                <FocusablePressable
-                  key={card.key}
-                  hasTVPreferredFocus={index === 0}
-                  accessibilityRole="button"
-                  onPress={() => onSelectSection(card.key)}
-                  focusedStyle={{
-                    backgroundColor: theme.active,
-                    borderColor: theme.accent
-                  }}
-                  style={[
-                    styles.compactTileWide,
-                    {
-                      backgroundColor: theme.surfaceElevated,
-                      borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
-                    }
-                  ]}
-                >
-                  <View pointerEvents="none" style={styles.cardBgSvg}>
-                    {card.key === "live" ? (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
-                        <Path d="M180 112 A76 76 0 0 1 256 36" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.18" />
-                        <Path d="M204 112 A52 52 0 0 1 256 60" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.28" />
-                        <Path d="M228 112 A28 28 0 0 1 256 84" stroke={theme.accent} strokeWidth="3" strokeLinecap="round" opacity="0.6" />
-                        <Circle cx="256" cy="112" r="6" fill={theme.accent} opacity="0.7" />
-                      </Svg>
-                    ) : (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
-                        <Circle cx="242" cy="86" r="48" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
-                        <Circle cx="242" cy="86" r="28" stroke="#ffffff" strokeWidth="2" opacity="0.26" />
-                        <Circle cx="242" cy="86" r="7" fill={theme.accent} opacity="0.6" />
-                      </Svg>
-                    )}
-                  </View>
-                  <View style={styles.compactTileWideInner}>
-                    <View
-                      style={[
-                        styles.compactIconBox,
-                        {
-                          backgroundColor: card.isLiveCard ? theme.accentSoft : theme.card,
-                          borderColor: card.isLiveCard ? theme.accentBorder : COLORS.border
-                        }
-                      ]}
-                    >
-                      <HubVectorIcon
-                        section={card.key}
-                        color={card.isLiveCard ? theme.accent : COLORS.text}
-                        size={22}
-                      />
-                    </View>
-                    <View style={styles.compactTileCopy}>
-                      <Text numberOfLines={1} style={styles.compactTileTitle}>
-                        {card.title}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.compactTileSub}>
-                        {card.subtitle}
-                      </Text>
-                    </View>
-                    <Text style={[styles.smallChevron, { color: theme.accent }]}>›</Text>
-                  </View>
-                </FocusablePressable>
-              ))}
-            </View>
+        {isLandscape ? (
+          /* Single Horizontal Row for ALL 4 cards in Landscape (Mobile & TV) */
+          <View style={styles.singleLandscapeRow}>
+            {[...primaryCards, ...secondaryCards].map((card, index) => (
+              <FocusablePressable
+                key={card.key}
+                hasTVPreferredFocus={index === 0}
+                accessibilityRole="button"
+                onPress={() => onSelectSection(card.key)}
+                focusedStyle={{
+                  backgroundColor: theme.active,
+                  borderColor: theme.accent
+                }}
+                style={[
+                  styles.landscapeRowCard,
+                  {
+                    height: isCompactLandscape ? 114 : 148,
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
+                  }
+                ]}
+              >
+                <View pointerEvents="none" style={styles.cardBgSvg}>
+                  {card.key === "live" && (
+                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
+                      <Path d="M126 132 A78 78 0 0 1 204 54" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.18" />
+                      <Path d="M150 132 A54 54 0 0 1 204 78" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.28" />
+                      <Path d="M174 132 A30 30 0 0 1 204 102" stroke={theme.accent} strokeWidth="3" strokeLinecap="round" opacity="0.62" />
+                      <Circle cx="204" cy="132" r="6" fill={theme.accent} opacity="0.7" />
+                    </Svg>
+                  )}
+                  {card.key === "discover" && (
+                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
+                      <Circle cx="182" cy="100" r="50" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
+                      <Circle cx="182" cy="100" r="30" stroke="#ffffff" strokeWidth="2" opacity="0.26" />
+                      <Circle cx="182" cy="100" r="7" fill={theme.accent} opacity="0.62" />
+                    </Svg>
+                  )}
+                  {card.key === "plugins" && (
+                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
+                      <Rect x="132" y="42" width="32" height="32" rx="8" stroke="#ffffff" strokeWidth="1.8" opacity="0.2" />
+                      <Rect x="172" y="42" width="32" height="32" rx="8" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
+                      <Rect x="132" y="82" width="32" height="32" rx="8" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
+                      <Rect x="172" y="82" width="32" height="32" rx="8" stroke={theme.accent} strokeWidth="2" opacity="0.58" />
+                    </Svg>
+                  )}
+                  {card.key === "settings" && (
+                    <Svg width="100%" height="100%" viewBox="0 0 220 140" preserveAspectRatio="xMaxYMax slice" fill="none">
+                      <Circle cx="182" cy="96" r="42" stroke="#ffffff" strokeWidth="2" strokeDasharray="6 5" opacity="0.22" />
+                      <Circle cx="182" cy="96" r="22" stroke="#ffffff" strokeWidth="1.8" opacity="0.3" />
+                      <Circle cx="182" cy="96" r="6" fill={theme.accent} opacity="0.58" />
+                    </Svg>
+                  )}
+                </View>
 
-            <View style={styles.compactRow}>
-              {secondaryCards.map(card => (
-                <FocusablePressable
-                  key={card.key}
-                  accessibilityRole="button"
-                  onPress={() => onSelectSection(card.key)}
-                  focusedStyle={{
-                    backgroundColor: theme.active,
-                    borderColor: theme.accent
-                  }}
-                  style={[
-                    styles.compactTileWide,
-                    {
-                      backgroundColor: theme.surfaceElevated,
-                      borderColor: COLORS.borderStrong
-                    }
-                  ]}
-                >
-                  <View pointerEvents="none" style={styles.cardBgSvg}>
-                    {card.key === "plugins" ? (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
-                        <Rect x="196" y="34" width="28" height="28" rx="7" stroke="#ffffff" strokeWidth="1.8" opacity="0.2" />
-                        <Rect x="232" y="34" width="28" height="28" rx="7" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
-                        <Rect x="196" y="70" width="28" height="28" rx="7" stroke="#ffffff" strokeWidth="1.8" opacity="0.16" />
-                        <Rect x="232" y="70" width="28" height="28" rx="7" stroke={theme.accent} strokeWidth="2" opacity="0.55" />
-                      </Svg>
-                    ) : (
-                      <Svg width="100%" height="100%" viewBox="0 0 280 120" preserveAspectRatio="xMaxYMax slice" fill="none">
-                        <Circle cx="242" cy="82" r="38" stroke="#ffffff" strokeWidth="2" strokeDasharray="6 5" opacity="0.22" />
-                        <Circle cx="242" cy="82" r="20" stroke="#ffffff" strokeWidth="1.8" opacity="0.3" />
-                        <Circle cx="242" cy="82" r="6" fill={theme.accent} opacity="0.55" />
-                      </Svg>
-                    )}
+                <View style={styles.landscapeRowInner}>
+                  <View
+                    style={[
+                      styles.compactIconBox,
+                      {
+                        backgroundColor: card.isLiveCard ? theme.accentSoft : theme.card,
+                        borderColor: card.isLiveCard ? theme.accentBorder : COLORS.border
+                      }
+                    ]}
+                  >
+                    <HubVectorIcon
+                      section={card.key}
+                      color={card.isLiveCard ? theme.accent : COLORS.text}
+                      size={isCompactLandscape ? 22 : 26}
+                    />
                   </View>
-                  <View style={styles.compactTileWideInner}>
-                    <View
-                      style={[
-                        styles.compactIconBox,
-                        { backgroundColor: theme.card, borderColor: COLORS.border }
-                      ]}
-                    >
-                      <HubVectorIcon
-                        section={card.key}
-                        color={theme.accent}
-                        size={20}
-                      />
-                    </View>
-                    <View style={styles.compactTileCopy}>
-                      <Text numberOfLines={1} style={styles.compactTileTitle}>
-                        {card.title}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.compactTileSub}>
-                        {card.subtitle}
-                      </Text>
-                    </View>
-                    <Text style={[styles.smallChevron, { color: theme.accent }]}>›</Text>
-                  </View>
-                </FocusablePressable>
-              ))}
-            </View>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.landscapeRowTitle,
+                      !isCompactLandscape && styles.landscapeRowTitleTv
+                    ]}
+                  >
+                    {card.key === "plugins" ? "Eklentiler" : card.title}
+                  </Text>
+                </View>
+              </FocusablePressable>
+            ))}
           </View>
         ) : (
-          /* Portrait Mobile & Large TV Layout */
+          /* Portrait Mobile Layout */
           <>
-            <View style={[styles.heroRow, !isLandscape && styles.heroColumnMobile]}>
+            <View style={styles.heroColumnMobile}>
               {primaryCards.map((card, index) => (
                 <FocusablePressable
                   key={card.key}
@@ -489,9 +445,9 @@ export function HomeHubScreen({
                   }}
                   style={[
                     styles.heroCard,
-                    !isLandscape && styles.heroCardPortrait,
+                    styles.heroCardPortrait,
                     {
-                      height: isLandscape ? heroHeight : 132,
+                      height: 128,
                       backgroundColor: theme.surfaceElevated,
                       borderColor: card.isLiveCard ? theme.accentBorder : COLORS.borderStrong
                     }
@@ -528,7 +484,7 @@ export function HomeHubScreen({
                         <HubVectorIcon
                           section={card.key}
                           color={card.isLiveCard ? theme.accent : COLORS.text}
-                          size={isTvLayout ? 28 : 24}
+                          size={24}
                         />
                       </View>
                       <Text style={styles.eyebrowText}>{card.eyebrow}</Text>
@@ -536,10 +492,7 @@ export function HomeHubScreen({
 
                     <View style={styles.heroBottom}>
                       <View style={styles.titleRow}>
-                        <Text
-                          numberOfLines={1}
-                          style={[styles.heroTitle, isTvLayout && styles.heroTitleTv]}
-                        >
+                        <Text numberOfLines={1} style={styles.heroTitle}>
                           {card.title}
                         </Text>
                         <Text style={[styles.chevron, { color: theme.accent }]}>›</Text>
@@ -553,7 +506,7 @@ export function HomeHubScreen({
               ))}
             </View>
 
-            <View style={[styles.secondaryRow, !isLandscape && styles.secondaryColMobile]}>
+            <View style={styles.secondaryColMobile}>
               {secondaryCards.map(card => (
                 <FocusablePressable
                   key={card.key}
@@ -565,7 +518,7 @@ export function HomeHubScreen({
                   }}
                   style={[
                     styles.secondaryCard,
-                    !isLandscape && styles.secondaryCardPortrait,
+                    styles.secondaryCardPortrait,
                     {
                       backgroundColor: theme.surfaceElevated,
                       borderColor: COLORS.borderStrong
@@ -595,7 +548,7 @@ export function HomeHubScreen({
           </>
         )}
 
-        {/* Continue Watching Shelf */}
+        {/* Continue Watching Responsive Multi-Row Grid (fills remaining space!) */}
         {hasHistory && (
           <View style={[styles.historySection, isCompactLandscape && styles.historySectionCompact]}>
             <View style={styles.historyHeader}>
@@ -603,11 +556,7 @@ export function HomeHubScreen({
               <Text style={styles.historyHeading}>Kaldığın Yerden Devam Et</Text>
             </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.historyRow}
-            >
+            <View style={styles.historyWrapGrid}>
               {watchHistory.map(item => {
                 const progress = Math.min(
                   1,
@@ -616,11 +565,7 @@ export function HomeHubScreen({
                 return (
                   <View
                     key={item.id}
-                    style={[
-                      styles.historyCardWrap,
-                      isCompactLandscape && styles.historyCardWrapCompact,
-                      isTvLayout && !isCompactLandscape && styles.historyCardWrapTv
-                    ]}
+                    style={{ width: historyCardWidth }}
                   >
                     <FocusablePressable
                       onPress={() => setSelectedHistoryItem(item)}
@@ -696,7 +641,7 @@ export function HomeHubScreen({
                   </View>
                 );
               })}
-            </ScrollView>
+            </View>
           </View>
         )}
       </Animated.View>
@@ -806,6 +751,30 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 11,
     fontWeight: "700"
+  },
+  singleLandscapeRow: {
+    flexDirection: "row",
+    gap: 10
+  },
+  landscapeRowCard: {
+    flex: 1,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    overflow: "hidden"
+  },
+  landscapeRowInner: {
+    flex: 1,
+    padding: 14,
+    justifyContent: "space-between",
+    alignItems: "flex-start"
+  },
+  landscapeRowTitle: {
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  landscapeRowTitleTv: {
+    fontSize: 18
   },
   compactGrid: {
     gap: 10
@@ -996,6 +965,11 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 12,
     fontWeight: "800"
+  },
+  historyWrapGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10
   },
   historyRow: {
     gap: 10,
