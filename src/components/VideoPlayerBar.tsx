@@ -977,9 +977,17 @@ export function VideoPlayerBar({
     };
   }, [hudOpacity, isFullscreen]);
 
+  useEventListener(player, "playingChange", event => {
+    setIsPaused(!event.isPlaying);
+  });
+
   useEffect(() => {
-    setIsPaused(false);
-  }, [source?.id]);
+    try {
+      setIsPaused(Boolean(source?.url && !player.playing));
+    } catch {
+      setIsPaused(false);
+    }
+  }, [player, source?.id, source?.url]);
 
   const panResponder = useMemo(
     () =>
@@ -1001,15 +1009,16 @@ export function VideoPlayerBar({
 
   function handleTogglePlay() {
     try {
-      if (isPaused) {
-        player.play();
-        setIsPaused(false);
-      } else {
+      if (player.playing) {
         player.pause();
         setIsPaused(true);
+      } else {
+        player.play();
+        setIsPaused(false);
       }
     } catch {
-      // Ignore if player is not ready
+      // Fallback to local state if player property throws
+      setIsPaused(prev => !prev);
     }
     if (isFullscreen) {
       showHudTemporarily();

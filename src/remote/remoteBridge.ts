@@ -21,6 +21,12 @@ export type LocalDeviceInfo = {
   port: number;
 };
 
+export type RemoteSourceOption = {
+  url: string;
+  label: string;
+  quality?: string;
+};
+
 export type RemotePlaybackStatus = {
   title: string;
   subtitle: string;
@@ -31,6 +37,7 @@ export type RemotePlaybackStatus = {
   duration: number;
   quality?: string;
   activeScreen: string;
+  sources?: RemoteSourceOption[];
 };
 
 export type RemoteCommand =
@@ -40,6 +47,7 @@ export type RemoteCommand =
       availableSources?: PlaybackSource[];
       episodes?: EpisodeItem[];
     }
+  | { action: "select_source"; url: string }
   | { action: "toggle_play" }
   | { action: "play" }
   | { action: "pause" }

@@ -228,6 +228,14 @@ export default function App() {
   const channelsRef = React.useRef<Channel[]>([]);
   channelsRef.current = channels;
   const lastRemotePushRef = React.useRef(0);
+  const remotePollSeqRef = React.useRef(0);
+  const currentTimeRef = React.useRef(0);
+  currentTimeRef.current = currentTime;
+  const durationRef = React.useRef(0);
+  durationRef.current = duration;
+  const activeScreenRef = React.useRef<AppScreen>("home");
+  activeScreenRef.current = activeScreen;
+  const isPlayerPausedRef = React.useRef(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [settingsReady, setSettingsReady] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -803,6 +811,53 @@ export default function App() {
   // Start LAN discovery & HTTP control server when native module is available
   useEffect(() => {
     let active = true;
+    const buildRemoteSources = (list: PlaybackSource[]) =>
+      list
+        .filter(s => Boolean(s.url))
+        .slice(0, 20)
+        .map((s, idx) => ({
+          url: s.url,
+          label: s.serverName || s.subtitle || `Kaynak ${idx + 1}`,
+          quality: s.quality
+        }));
+
+    const pushStatusNow = (overrides?: {
+      isPaused?: boolean;
+      currentTime?: number;
+      duration?: number;
+      source?: PlaybackSource | null;
+      sources?: PlaybackSource[];
+      activeScreen?: AppScreen;
+    }) => {
+      if (!remoteSupported) return;
+      const src =
+        overrides?.source !== undefined ? overrides.source : playbackSourceRef.current;
+      const list = overrides?.sources ?? availableSourcesRef.current;
+      let pausedNow = overrides?.isPaused;
+      if (pausedNow === undefined) {
+        try {
+          pausedNow = Boolean(src?.url && isPlayerPausedRef.current);
+        } catch {
+          pausedNow = false;
+        }
+      }
+      lastRemotePushRef.current = Date.now();
+      updateLocalRemoteStatus({
+        title: src?.title || "",
+        subtitle: src?.subtitle || "",
+        url: src?.url || "",
+        isLive: Boolean(src?.isLive),
+        isPaused: Boolean(src?.url && pausedNow),
+        currentTime:
+          overrides?.currentTime !== undefined ? overrides.currentTime : currentTimeRef.current,
+        duration:
+          overrides?.duration !== undefined ? overrides.duration : durationRef.current,
+        quality: src?.quality,
+        activeScreen: overrides?.activeScreen ?? activeScreenRef.current,
+        sources: buildRemoteSources(list)
+      });
+    };
+
     const unsubPeers = subscribeRemotePeers(peers => {
       if (active) setRemotePeers(peers);
     });
@@ -819,21 +874,52 @@ export default function App() {
             setPlayerError("");
             setPlayerStatusHint("");
             setIsBuffering(true);
-            setAvailableSources(
+            const nextSources =
               cmd.availableSources && cmd.availableSources.length > 0
                 ? cmd.availableSources
-                : [cmd.source]
-            );
+                : [cmd.source];
+            setAvailableSources(nextSources);
             setActiveEpisodes(cmd.episodes && cmd.episodes.length > 0 ? cmd.episodes : []);
             setPlaybackSource(cmd.source);
             setManualFullscreen(true);
+            isPlayerPausedRef.current = false;
+            pushStatusNow({
+              source: cmd.source,
+              sources: nextSources,
+              isPaused: false,
+              currentTime: 0
+            });
+          }
+          break;
+        }
+        case "select_source": {
+          const list = availableSourcesRef.current;
+          const target = list.find(s => s.url === cmd.url);
+          if (target) {
+            sourceRaceIdRef.current += 1;
+            triedSourceUrlsRef.current.clear();
+            setFailedSourceUrls([]);
+            setPlayerError("");
+            setPlayerStatusHint("Kaynak değiştiriliyor…");
+            setIsBuffering(true);
+            setPlaybackSource(target);
+            isPlayerPausedRef.current = false;
+            pushStatusNow({
+              source: target,
+              sources: list,
+              isPaused: false,
+              currentTime: 0
+            });
           }
           break;
         }
         case "toggle_play":
           try {
-            if (player.playing) player.pause();
+            const nextPaused = Boolean(player.playing);
+            if (nextPaused) player.pause();
             else player.play();
+            isPlayerPausedRef.current = nextPaused;
+            pushStatusNow({ isPaused: nextPaused });
           } catch {
             // ignore
           }
@@ -841,6 +927,8 @@ export default function App() {
         case "play":
           try {
             player.play();
+            isPlayerPausedRef.current = false;
+            pushStatusNow({ isPaused: false });
           } catch {
             // ignore
           }
@@ -848,20 +936,36 @@ export default function App() {
         case "pause":
           try {
             player.pause();
+            isPlayerPausedRef.current = true;
+            pushStatusNow({ isPaused: true });
           } catch {
             // ignore
           }
           break;
         case "seek_by":
           try {
-            player.seekBy(cmd.seconds);
+            const dur = durationRef.current;
+            const nextTime = Math.max(
+              0,
+              dur > 0
+                ? Math.min(dur, currentTimeRef.current + cmd.seconds)
+                : currentTimeRef.current + cmd.seconds
+            );
+            player.currentTime = nextTime;
+            pushStatusNow({ currentTime: nextTime });
           } catch {
             // ignore
           }
           break;
         case "seek_to":
           try {
-            player.currentTime = Math.max(0, cmd.seconds);
+            const dur = durationRef.current;
+            const nextTime = Math.max(
+              0,
+              dur > 0 ? Math.min(dur, cmd.seconds) : cmd.seconds
+            );
+            player.currentTime = nextTime;
+            pushStatusNow({ currentTime: nextTime });
           } catch {
             // ignore
           }
@@ -874,26 +978,33 @@ export default function App() {
             const nextIdx = idx === -1 ? 0 : (idx + cmd.direction + list.length) % list.length;
             const nextCh = list[nextIdx];
             if (nextCh) {
-              setPlaybackSource({
+              const nextSrc: PlaybackSource = {
                 id: nextCh.id,
                 title: nextCh.name,
                 subtitle: nextCh.category,
                 url: nextCh.url,
                 isLive: true
-              });
+              };
+              setPlaybackSource(nextSrc);
               setManualFullscreen(true);
+              isPlayerPausedRef.current = false;
+              pushStatusNow({ source: nextSrc, isPaused: false, currentTime: 0, duration: 0 });
             }
           }
           break;
         }
         case "home":
           goHome();
+          pushStatusNow({ activeScreen: "home" });
           break;
         case "close_player":
           closePlayerCompletely();
+          isPlayerPausedRef.current = false;
+          pushStatusNow({ source: null, sources: [], isPaused: false, currentTime: 0, duration: 0 });
           break;
         case "navigate":
           setActiveScreen(cmd.screen);
+          pushStatusNow({ activeScreen: cmd.screen });
           break;
       }
     });
@@ -907,17 +1018,51 @@ export default function App() {
       unsubPeers();
       unsubCommands();
     };
-  }, [player]);
+  }, [player, remoteSupported]);
 
-  // Publish this device's live playback status to connected phones (throttled ~800ms)
+  // Immediately push play/pause transitions to connected phones without waiting for timeUpdate
+  useEventListener(player, "playingChange", event => {
+    const pausedNow = !event.isPlaying;
+    isPlayerPausedRef.current = pausedNow;
+    if (!remoteSupported) return;
+    lastRemotePushRef.current = Date.now();
+    const src = playbackSourceRef.current;
+    updateLocalRemoteStatus({
+      title: src?.title || "",
+      subtitle: src?.subtitle || "",
+      url: src?.url || "",
+      isLive: Boolean(src?.isLive),
+      isPaused: Boolean(src?.url && pausedNow),
+      currentTime: currentTimeRef.current,
+      duration: durationRef.current,
+      quality: src?.quality,
+      activeScreen: activeScreenRef.current,
+      sources: availableSourcesRef.current
+        .filter(s => Boolean(s.url))
+        .slice(0, 20)
+        .map((s, idx) => ({
+          url: s.url,
+          label: s.serverName || s.subtitle || `Kaynak ${idx + 1}`,
+          quality: s.quality
+        }))
+    });
+  });
+
+  // Publish this device's live playback status to connected phones (throttled ~700ms for time updates)
   useEffect(() => {
     if (!remoteSupported) return;
     const now = Date.now();
-    if (playbackSource && now - lastRemotePushRef.current < 800) return;
+    if (playbackSource && now - lastRemotePushRef.current < 700) return;
     lastRemotePushRef.current = now;
-    let isPausedNow = false;
+    let isPausedNow = isPlayerPausedRef.current;
     try {
-      isPausedNow = Boolean(playbackSource?.url && !player.playing);
+      if (playbackSource?.url) {
+        isPausedNow = !player.playing;
+        isPlayerPausedRef.current = isPausedNow;
+      } else {
+        isPausedNow = false;
+        isPlayerPausedRef.current = false;
+      }
     } catch {
       // ignore
     }
@@ -930,11 +1075,19 @@ export default function App() {
       currentTime,
       duration,
       quality: playbackSource?.quality,
-      activeScreen
+      activeScreen,
+      sources: availableSources
+        .filter(s => Boolean(s.url))
+        .slice(0, 20)
+        .map((s, idx) => ({
+          url: s.url,
+          label: s.serverName || s.subtitle || `Kaynak ${idx + 1}`,
+          quality: s.quality
+        }))
     });
-  }, [activeScreen, currentTime, duration, playbackSource, player, remoteSupported]);
+  }, [activeScreen, availableSources, currentTime, duration, playbackSource, player, remoteSupported]);
 
-  // Poll connected peer's live playback status every 2 seconds
+  // Poll connected peer's live playback status every 1 second (sequence-guarded against stale responses)
   useEffect(() => {
     if (!connectedPeer) {
       setRemoteStatus(null);
@@ -942,11 +1095,14 @@ export default function App() {
     }
     let cancelled = false;
     const poll = async () => {
+      const seq = ++remotePollSeqRef.current;
       const st = await fetchRemotePeerStatus(connectedPeer);
-      if (!cancelled && st) setRemoteStatus(st);
+      if (!cancelled && st && seq === remotePollSeqRef.current) {
+        setRemoteStatus(st);
+      }
     };
     void poll();
-    const id = setInterval(() => void poll(), 2000);
+    const id = setInterval(() => void poll(), 1000);
     return () => {
       cancelled = true;
       clearInterval(id);
@@ -956,12 +1112,62 @@ export default function App() {
   function handleSendPeerCommand(cmd: RemoteCommand) {
     const peer = connectedPeerRef.current;
     if (!peer) return;
+    // Bump poll sequence so any in-flight poll started before this command cannot overwrite optimistic state
+    remotePollSeqRef.current += 1;
+
+    setRemoteStatus(prev => {
+      if (!prev) return prev;
+      switch (cmd.action) {
+        case "toggle_play":
+          return { ...prev, isPaused: !prev.isPaused };
+        case "play":
+          return { ...prev, isPaused: false };
+        case "pause":
+          return { ...prev, isPaused: true };
+        case "seek_to":
+          return {
+            ...prev,
+            currentTime: Math.max(
+              0,
+              prev.duration > 0 ? Math.min(prev.duration, cmd.seconds) : cmd.seconds
+            )
+          };
+        case "seek_by":
+          return {
+            ...prev,
+            currentTime: Math.max(
+              0,
+              prev.duration > 0
+                ? Math.min(prev.duration, prev.currentTime + cmd.seconds)
+                : prev.currentTime + cmd.seconds
+            )
+          };
+        case "select_source": {
+          const picked = prev.sources?.find(s => s.url === cmd.url);
+          return {
+            ...prev,
+            url: cmd.url,
+            quality: picked?.quality ?? prev.quality,
+            isPaused: false,
+            currentTime: 0
+          };
+        }
+        case "close_player":
+          return { ...prev, title: "", url: "", isPaused: false, currentTime: 0, duration: 0, sources: [] };
+        default:
+          return prev;
+      }
+    });
+
     void sendRemoteCommand(peer, cmd).then(() => {
       setTimeout(() => {
+        const seq = ++remotePollSeqRef.current;
         void fetchRemotePeerStatus(peer).then(st => {
-          if (st && connectedPeerRef.current?.id === peer.id) setRemoteStatus(st);
+          if (st && connectedPeerRef.current?.id === peer.id && seq === remotePollSeqRef.current) {
+            setRemoteStatus(st);
+          }
         });
-      }, 280);
+      }, 240);
     });
   }
 

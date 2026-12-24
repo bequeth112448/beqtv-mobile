@@ -1,5 +1,13 @@
-import React, { useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useMemo, useRef, useState } from "react";
+import {
+  Modal,
+  PanResponder,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View
+} from "react-native";
 import type { RemoteCommand, RemotePeer, RemotePlaybackStatus } from "../remote/remoteBridge";
 import { COLORS, RADII, useTheme } from "../theme";
 import { AnimatedModalCard } from "./AnimatedModalCard";
@@ -7,6 +15,7 @@ import { FocusablePressable } from "./FocusablePressable";
 import { HomeIcon } from "./HomeIcon";
 import {
   CastIcon,
+  CheckIcon,
   CloseIcon,
   Forward15Icon,
   PauseIcon,
@@ -16,6 +25,7 @@ import {
   Replay15Icon,
   SkipBackIcon,
   SkipForwardIcon,
+  SlidersIcon,
   StopIcon,
   TvIcon,
   UnlinkIcon
@@ -50,13 +60,78 @@ export function RemoteControlBar({
 }: RemoteControlBarProps) {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
+  const [showSources, setShowSources] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragTime, setDragTime] = useState(0);
+  const trackRef = useRef<any>(null);
+  const trackWidthRef = useRef(0);
+  const trackPageXRef = useRef(0);
+  const durationRef = useRef(0);
+  const dragTimeRef = useRef(0);
+  const onSendCommandRef = useRef(onSendCommand);
+  onSendCommandRef.current = onSendCommand;
 
   const hasMedia = Boolean(status?.title && status?.url);
   const isLive = Boolean(status?.isLive);
   const isPaused = Boolean(status?.isPaused);
   const cur = status?.currentTime || 0;
   const dur = status?.duration || 0;
-  const pct = dur > 0 ? Math.min(100, Math.max(0, Math.round((cur / dur) * 100))) : 0;
+  const sources = status?.sources || [];
+  durationRef.current = dur;
+
+  const displayedTime = isDragging ? dragTime : cur;
+  const pct =
+    dur > 0 ? Math.min(100, Math.max(0, (displayedTime / dur) * 100)) : 0;
+
+  const computeSeekTime = (pageX: number): number => {
+    const w = trackWidthRef.current;
+    const d = durationRef.current;
+    if (w <= 0 || d <= 0) return 0;
+    const ratio = Math.max(0, Math.min(1, (pageX - trackPageXRef.current) / w));
+    return ratio * d;
+  };
+
+  const seekPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => durationRef.current > 0,
+        onMoveShouldSetPanResponder: () => durationRef.current > 0,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: evt => {
+          const pageX = evt.nativeEvent.pageX;
+          const update = () => {
+            const target = computeSeekTime(pageX);
+            dragTimeRef.current = target;
+            setDragTime(target);
+            setIsDragging(true);
+          };
+          if (trackRef.current?.measureInWindow) {
+            trackRef.current.measureInWindow((originX: number, _y: number, measuredW: number) => {
+              trackPageXRef.current = originX;
+              if (measuredW > 0) trackWidthRef.current = measuredW;
+              update();
+            });
+          } else {
+            update();
+          }
+        },
+        onPanResponderMove: evt => {
+          const target = computeSeekTime(evt.nativeEvent.pageX);
+          dragTimeRef.current = target;
+          setDragTime(target);
+        },
+        onPanResponderRelease: evt => {
+          const target = computeSeekTime(evt.nativeEvent.pageX);
+          dragTimeRef.current = target;
+          setIsDragging(false);
+          onSendCommandRef.current({ action: "seek_to", seconds: target });
+        },
+        onPanResponderTerminate: () => {
+          setIsDragging(false);
+        }
+      }),
+    []
+  );
 
   return (
     <>
@@ -95,7 +170,7 @@ export function RemoteControlBar({
             </View>
             <Text numberOfLines={1} style={styles.barStatus}>
               {hasMedia
-                ? `${isLive ? "CANLI · " : ""}${status?.title}`
+                ? `${isPaused ? "Duraklatıldı · " : isLive ? "CANLI · " : ""}${status?.title}`
                 : "Bağlı — uzaktan kumanda için dokun"}
             </Text>
           </View>
@@ -133,10 +208,19 @@ export function RemoteControlBar({
         transparent
         animationType="fade"
         visible={expanded}
-        onRequestClose={() => setExpanded(false)}
+        onRequestClose={() => {
+          setShowSources(false);
+          setExpanded(false);
+        }}
       >
         <View style={styles.backdrop}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setExpanded(false)} />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              setShowSources(false);
+              setExpanded(false);
+            }}
+          />
           <AnimatedModalCard
             visible={expanded}
             style={[
@@ -164,7 +248,10 @@ export function RemoteControlBar({
               <FocusablePressable
                 accessibilityLabel="Kapat"
                 disableFocusScale
-                onPress={() => setExpanded(false)}
+                onPress={() => {
+                  setShowSources(false);
+                  setExpanded(false);
+                }}
                 style={[styles.closeBtn, { backgroundColor: theme.card }]}
               >
                 <CloseIcon size={16} color={COLORS.text} />
@@ -194,29 +281,138 @@ export function RemoteControlBar({
               </View>
             </FocusablePressable>
 
-            {/* Now playing */}
+            {/* Now playing + interactive seek bar + source switcher button */}
             <View style={[styles.nowPlayingBox, { backgroundColor: theme.surface }]}>
-              <Text style={styles.nowPlayingLabel}>
-                {hasMedia ? (isLive ? "CANLI YAYIN" : "ŞU AN OYNATILIYOR") : "DURUM"}
-              </Text>
+              <View style={styles.nowPlayingHeaderRow}>
+                <Text style={styles.nowPlayingLabel}>
+                  {hasMedia
+                    ? isPaused
+                      ? "DURAKLATILDI"
+                      : isLive
+                        ? "CANLI YAYIN"
+                        : "ŞU AN OYNATILIYOR"
+                    : "DURUM"}
+                </Text>
+                {hasMedia && sources.length > 1 && (
+                  <FocusablePressable
+                    disableFocusScale
+                    onPress={() => setShowSources(prev => !prev)}
+                    style={[
+                      styles.sourceChipBtn,
+                      {
+                        backgroundColor: showSources ? theme.accent : theme.card,
+                        borderColor: theme.accentBorder
+                      }
+                    ]}
+                  >
+                    <SlidersIcon
+                      size={11}
+                      color={showSources ? COLORS.background : theme.accent}
+                    />
+                    <Text
+                      style={[
+                        styles.sourceChipText,
+                        { color: showSources ? COLORS.background : theme.accent }
+                      ]}
+                    >
+                      Kaynak ({sources.length})
+                    </Text>
+                  </FocusablePressable>
+                )}
+              </View>
+
               <Text numberOfLines={2} style={styles.nowPlayingTitle}>
                 {hasMedia ? status?.title : "Diğer cihazda aktif yayın yok"}
               </Text>
+
               {hasMedia && !isLive && dur > 0 && (
                 <View style={styles.progressWrap}>
-                  <View style={styles.progressTrack}>
+                  <View
+                    ref={trackRef}
+                    onLayout={e => {
+                      trackWidthRef.current = e.nativeEvent.layout.width;
+                      trackRef.current?.measureInWindow?.((originX: number, _y: number, measuredW: number) => {
+                        trackPageXRef.current = originX;
+                        if (measuredW > 0) trackWidthRef.current = measuredW;
+                      });
+                    }}
+                    {...seekPanResponder.panHandlers}
+                    style={styles.progressHitArea}
+                  >
+                    <View pointerEvents="none" style={styles.progressTrack}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          { width: `${pct}%`, backgroundColor: theme.accent }
+                        ]}
+                      />
+                    </View>
                     <View
+                      pointerEvents="none"
                       style={[
-                        styles.progressFill,
-                        { width: `${pct}%`, backgroundColor: theme.accent }
+                        styles.progressThumb,
+                        {
+                          left: `${pct}%`,
+                          backgroundColor: theme.accent
+                        },
+                        isDragging && styles.progressThumbActive
                       ]}
                     />
                   </View>
                   <View style={styles.timeRow}>
-                    <Text style={styles.timeText}>{formatClock(cur)}</Text>
+                    <Text style={[styles.timeText, isDragging && { color: theme.accent }]}>
+                      {formatClock(displayedTime)}
+                    </Text>
+                    {isDragging && (
+                      <Text style={[styles.seekHintText, { color: theme.accent }]}>
+                        Bırakınca atlar
+                      </Text>
+                    )}
                     <Text style={styles.timeText}>{formatClock(dur)}</Text>
                   </View>
                 </View>
+              )}
+
+              {showSources && sources.length > 1 && (
+                <ScrollView
+                  nestedScrollEnabled
+                  style={styles.sourcesScroll}
+                  contentContainerStyle={styles.sourcesList}
+                >
+                  {sources.map((src, idx) => {
+                    const active = src.url === status?.url;
+                    return (
+                      <FocusablePressable
+                        key={`remote-src-${idx}-${src.url}`}
+                        disableFocusScale
+                        onPress={() => {
+                          onSendCommand({ action: "select_source", url: src.url });
+                          setShowSources(false);
+                        }}
+                        style={[
+                          styles.sourceRow,
+                          {
+                            backgroundColor: active ? theme.active : theme.card,
+                            borderColor: active ? theme.accentBorder : COLORS.border
+                          }
+                        ]}
+                      >
+                        <View style={styles.sourceRowCopy}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.sourceRowLabel, active && { color: theme.accent }]}
+                          >
+                            {src.label}
+                          </Text>
+                          {!!src.quality && (
+                            <Text style={styles.sourceRowQuality}>{src.quality}</Text>
+                          )}
+                        </View>
+                        {active && <CheckIcon size={14} color={theme.accent} />}
+                      </FocusablePressable>
+                    );
+                  })}
+                </ScrollView>
               )}
             </View>
 
@@ -300,6 +496,7 @@ export function RemoteControlBar({
                 containerStyle={styles.flexItem}
                 disableFocusScale
                 onPress={() => {
+                  setShowSources(false);
                   setExpanded(false);
                   onDisconnect();
                 }}
@@ -470,13 +667,32 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     borderWidth: 1,
     borderColor: COLORS.border,
-    gap: 6
+    gap: 8
+  },
+  nowPlayingHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8
   },
   nowPlayingLabel: {
     color: COLORS.muted,
     fontSize: 9,
     fontWeight: "800",
     letterSpacing: 0.8
+  },
+  sourceChipBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  sourceChipText: {
+    fontSize: 10,
+    fontWeight: "800"
   },
   nowPlayingTitle: {
     color: COLORS.text,
@@ -487,18 +703,41 @@ const styles = StyleSheet.create({
     gap: 4,
     marginTop: 2
   },
+  progressHitArea: {
+    height: 28,
+    justifyContent: "center",
+    position: "relative"
+  },
   progressTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "rgba(255,255,255,0.14)",
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: "rgba(255,255,255,0.16)",
     overflow: "hidden"
   },
   progressFill: {
     height: "100%",
-    borderRadius: 2
+    borderRadius: 3
+  },
+  progressThumb: {
+    position: "absolute",
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    marginLeft: -7,
+    top: 7,
+    borderWidth: 2,
+    borderColor: "#07090e"
+  },
+  progressThumbActive: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    marginLeft: -9,
+    top: 5
   },
   timeRow: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between"
   },
   timeText: {
@@ -506,6 +745,45 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "700",
     fontVariant: ["tabular-nums"]
+  },
+  seekHintText: {
+    fontSize: 10,
+    fontWeight: "700"
+  },
+  sourcesScroll: {
+    maxHeight: 150,
+    marginTop: 4
+  },
+  sourcesList: {
+    gap: 6
+  },
+  sourceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: RADII.sm,
+    borderWidth: 1
+  },
+  sourceRowCopy: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
+  },
+  sourceRowLabel: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700",
+    flexShrink: 1
+  },
+  sourceRowQuality: {
+    color: COLORS.muted,
+    fontSize: 10,
+    fontWeight: "700"
   },
   transportRow: {
     flexDirection: "row",
