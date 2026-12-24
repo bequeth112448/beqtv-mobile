@@ -1385,9 +1385,6 @@ export default function App() {
 
     runApkCheck();
     runOtaCheck();
-    // Keep APK polling light (10 min) while OTA checks every 60s
-    const apkPollInterval = setInterval(runApkCheck, 10 * 60_000);
-    const otaPollInterval = setInterval(runOtaCheck, 60_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
         runApkCheck();
@@ -1397,8 +1394,6 @@ export default function App() {
 
     return () => {
       mounted = false;
-      clearInterval(apkPollInterval);
-      clearInterval(otaPollInterval);
       appStateSub.remove();
     };
   }, []);
