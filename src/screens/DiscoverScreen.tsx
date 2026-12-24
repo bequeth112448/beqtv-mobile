@@ -334,7 +334,22 @@ export function DiscoverScreen({
   const [searchResults, setSearchResults] = useState<DiscoverCardItem[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState("");
+  const [searchFilterVisible, setSearchFilterVisible] = useState(false);
+  const [selectedSearchPluginIds, setSelectedSearchPluginIds] = useState<string[]>(
+    () => runnablePlugins.map(p => p.id)
+  );
   const searchReqIdRef = useRef(0);
+
+  // Keep selected search plugin IDs synced when plugins are added/removed
+  useEffect(() => {
+    setSelectedSearchPluginIds(prev => {
+      const validIds = runnablePlugins.map(p => p.id);
+      if (prev.length === 0) return validIds;
+      const validSet = new Set(validIds);
+      const kept = prev.filter(id => validSet.has(id));
+      return kept.length > 0 ? kept : validIds;
+    });
+  }, [runnablePlugins]);
 
   // Detail modal state
   const [detailVisible, setDetailVisible] = useState(false);
@@ -462,8 +477,13 @@ export function DiscoverScreen({
 
     Keyboard.dismiss();
     const isGlobal = overrideGlobal ?? searchGlobal;
+    const checkedPlugins = runnablePlugins.filter(p =>
+      selectedSearchPluginIds.includes(p.id)
+    );
     const targets = isGlobal
-      ? runnablePlugins
+      ? checkedPlugins.length > 0
+        ? checkedPlugins
+        : runnablePlugins
       : activePlugin
         ? [activePlugin]
         : [];
@@ -1162,6 +1182,66 @@ export function DiscoverScreen({
 
   const topControlsHeader = (
     <View style={styles.topControls}>
+      {/* Top Search Bar + Filter Button (opens Repo/Plugin Checkbox Popup) */}
+      <View style={styles.searchBlock}>
+        <View style={styles.searchRow}>
+          <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
+            <Text style={styles.searchGlyph}>⌕</Text>
+            <TextInput
+              onChangeText={text => {
+                setSearchQuery(text);
+                if (!text.trim()) {
+                  clearSearch();
+                }
+              }}
+              onSubmitEditing={() => void handleSearch(true)}
+              placeholder={
+                selectedSearchPluginIds.length === runnablePlugins.length
+                  ? `Tüm eklentilerde (${runnablePlugins.length}) film, dizi, kanal ara…`
+                  : `${selectedSearchPluginIds.length} seçili eklentide ara…`
+              }
+              placeholderTextColor={COLORS.muted}
+              returnKeyType="search"
+              style={styles.searchInput}
+              value={searchQuery}
+            />
+            {!!searchQuery && (
+              <FocusablePressable onPress={clearSearch} style={styles.clearTouch}>
+                <Text style={styles.clearText}>×</Text>
+              </FocusablePressable>
+            )}
+          </View>
+          <FocusablePressable
+            onPress={() => setSearchFilterVisible(true)}
+            style={[
+              styles.searchBtn,
+              {
+                backgroundColor:
+                  selectedSearchPluginIds.length < runnablePlugins.length
+                    ? theme.accent
+                    : theme.surfaceElevated,
+                borderWidth: 1,
+                borderColor: theme.accentBorder
+              }
+            ]}
+          >
+            <Text
+              style={[
+                styles.searchBtnText,
+                {
+                  color:
+                    selectedSearchPluginIds.length < runnablePlugins.length
+                      ? COLORS.background
+                      : theme.accent
+                }
+              ]}
+            >
+              ⊞ Filtre
+            </Text>
+          </FocusablePressable>
+        </View>
+      </View>
+
       {isTvLayout ? (
         <View style={styles.tvFilterBar}>
           <FocusablePressable
@@ -1312,100 +1392,6 @@ export function DiscoverScreen({
           </View>
         </>
       )}
-
-      {/* Search Bar + Global / Single Plugin Scope Switch */}
-      <View style={styles.searchBlock}>
-        <View style={styles.searchRow}>
-          <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
-            <Text style={styles.searchGlyph}>⌕</Text>
-            <TextInput
-              onChangeText={text => {
-                setSearchQuery(text);
-                if (!text.trim()) {
-                  clearSearch();
-                }
-              }}
-              onSubmitEditing={() => void handleSearch()}
-              placeholder={
-                searchGlobal
-                  ? `Tüm kurulu eklentilerde (${runnablePlugins.length}) film, dizi, kanal ara…`
-                  : `${activePlugin?.name || "Eklenti"} içinde ara…`
-              }
-              placeholderTextColor={COLORS.muted}
-              returnKeyType="search"
-              style={styles.searchInput}
-              value={searchQuery}
-            />
-            {!!searchQuery && (
-              <FocusablePressable onPress={clearSearch} style={styles.clearTouch}>
-                <Text style={styles.clearText}>×</Text>
-              </FocusablePressable>
-            )}
-          </View>
-          <FocusablePressable
-            onPress={() => void handleSearch()}
-            style={[styles.searchBtn, { backgroundColor: theme.accent }]}
-          >
-            <Text style={styles.searchBtnText}>Ara</Text>
-          </FocusablePressable>
-        </View>
-
-        {runnablePlugins.length > 1 && (
-          <View style={styles.scopeSwitchRow}>
-            <FocusablePressable
-              onPress={() => {
-                setSearchGlobal(true);
-                if (searchQuery.trim() && searchResults !== null) {
-                  void handleSearch(true);
-                }
-              }}
-              style={[
-                styles.scopeChip,
-                { backgroundColor: theme.surfaceElevated },
-                searchGlobal && {
-                  borderColor: theme.accentBorder,
-                  backgroundColor: theme.active
-                }
-              ]}
-            >
-              <Text
-                style={[
-                  styles.scopeChipText,
-                  searchGlobal && { color: theme.accent, fontWeight: "800" }
-                ]}
-              >
-                🌐 Tüm İçeriklerde ({runnablePlugins.length} Eklenti)
-              </Text>
-            </FocusablePressable>
-
-            <FocusablePressable
-              onPress={() => {
-                setSearchGlobal(false);
-                if (searchQuery.trim() && searchResults !== null) {
-                  void handleSearch(false);
-                }
-              }}
-              style={[
-                styles.scopeChip,
-                { backgroundColor: theme.surfaceElevated },
-                !searchGlobal && {
-                  borderColor: theme.accentBorder,
-                  backgroundColor: theme.active
-                }
-              ]}
-            >
-              <Text
-                style={[
-                  styles.scopeChipText,
-                  !searchGlobal && { color: theme.accent, fontWeight: "800" }
-                ]}
-              >
-                📌 Sadece {activePlugin?.name || "Seçili"}
-              </Text>
-            </FocusablePressable>
-          </View>
-        )}
-      </View>
 
       {!!homeError && searchResults === null && (
         <View style={styles.errorBanner}>
@@ -1716,6 +1702,147 @@ export function DiscoverScreen({
           </View>
         </View>
       </Modal>
+      {/* Search Filter Popup Modal (Checkboxes for Repos & Plugins) */}
+      <Modal
+        visible={searchFilterVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSearchFilterVisible(false)}
+      >
+        <View style={styles.tvPickerBackdrop}>
+          <View
+            style={[
+              styles.tvPickerCard,
+              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+            ]}
+          >
+            <View style={styles.tvPickerHeader}>
+              <Text style={styles.tvPickerTitle}>
+                Arama Filtresi ({selectedSearchPluginIds.length}/{runnablePlugins.length})
+              </Text>
+              <FocusablePressable
+                onPress={() => setSearchFilterVisible(false)}
+                style={[styles.tvPickerClose, { backgroundColor: theme.card }]}
+              >
+                <Text style={styles.tvPickerCloseText}>×</Text>
+              </FocusablePressable>
+            </View>
+
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <FocusablePressable
+                onPress={() => setSelectedSearchPluginIds(runnablePlugins.map(p => p.id))}
+                style={[styles.refreshMiniBtn, { backgroundColor: theme.card, paddingVertical: 7, paddingHorizontal: 12 }]}
+              >
+                <Text style={[styles.refreshMiniText, { color: theme.accent }]}>Tümünü Seç</Text>
+              </FocusablePressable>
+              <FocusablePressable
+                onPress={() => setSelectedSearchPluginIds([])}
+                style={[styles.refreshMiniBtn, { backgroundColor: theme.card, paddingVertical: 7, paddingHorizontal: 12 }]}
+              >
+                <Text style={styles.refreshMiniText}>Temizle</Text>
+              </FocusablePressable>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.tvPickerList}>
+              {repoGroups.map(group => {
+                const groupIds = group.plugins.map(p => p.id);
+                const allGroupChecked = groupIds.every(id =>
+                  selectedSearchPluginIds.includes(id)
+                );
+                return (
+                  <View key={`filter-grp-${group.repoName}`} style={{ gap: 6, marginBottom: 8 }}>
+                    <FocusablePressable
+                      onPress={() => {
+                        setSelectedSearchPluginIds(prev => {
+                          if (allGroupChecked) {
+                            return prev.filter(id => !groupIds.includes(id));
+                          }
+                          return Array.from(new Set([...prev, ...groupIds]));
+                        });
+                      }}
+                      style={[
+                        styles.tvPickerRow,
+                        {
+                          backgroundColor: allGroupChecked ? theme.active : theme.card,
+                          borderColor: allGroupChecked ? theme.accent : COLORS.border
+                        }
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.tvPickerRowText,
+                          allGroupChecked && { color: theme.accent, fontWeight: "800" }
+                        ]}
+                      >
+                        {allGroupChecked ? "☑" : "☐"}  {group.repoName} ({group.plugins.length})
+                      </Text>
+                    </FocusablePressable>
+
+                    {group.plugins.map(plugin => {
+                      const checked = selectedSearchPluginIds.includes(plugin.id);
+                      return (
+                        <FocusablePressable
+                          key={`filter-plg-${plugin.id}`}
+                          onPress={() => {
+                            setSelectedSearchPluginIds(prev =>
+                              prev.includes(plugin.id)
+                                ? prev.filter(id => id !== plugin.id)
+                                : [...prev, plugin.id]
+                            );
+                          }}
+                          style={[
+                            styles.tvPickerRow,
+                            {
+                              marginLeft: 18,
+                              paddingVertical: 10,
+                              backgroundColor: checked ? theme.active : theme.surface,
+                              borderColor: checked ? theme.accentBorder : COLORS.border
+                            }
+                          ]}
+                        >
+                          <View style={styles.tvPickerRowLeft}>
+                            <Text style={{ color: checked ? theme.accent : COLORS.muted, fontSize: 15 }}>
+                              {checked ? "☑" : "☐"}
+                            </Text>
+                            {!!plugin.language && <LanguageFlag language={plugin.language} />}
+                            <Text
+                              style={[
+                                styles.tvPickerRowText,
+                                { fontSize: 13 },
+                                checked && { color: theme.accent, fontWeight: "800" }
+                              ]}
+                            >
+                              {plugin.name}
+                            </Text>
+                          </View>
+                        </FocusablePressable>
+                      );
+                    })}
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            <FocusablePressable
+              onPress={() => {
+                setSearchFilterVisible(false);
+                if (searchQuery.trim()) {
+                  void handleSearch(true);
+                }
+              }}
+              style={[
+                styles.searchBtn,
+                { backgroundColor: theme.accent, width: "100%", height: 44 }
+              ]}
+            >
+              <Text style={styles.searchBtnText}>
+                {searchQuery.trim() ? "Filtreyi Uygula ve Ara" : "Tamam"}
+              </Text>
+            </FocusablePressable>
+          </View>
+        </View>
+      </Modal>
+
       {/* TV-Friendly Repo / Plugin Selector Popup */}
       <Modal
         visible={tvPickerMode !== "none"}

@@ -1022,7 +1022,7 @@ export default function App() {
     let mounted = true;
 
     const runUpdateChecks = () => {
-      // Check GitHub latest release for BeqTV.apk
+      // Check GitHub latest release for BeqTV.apk (ask user before downloading!)
       fetch(GITHUB_LATEST_RELEASE_API, {
         headers: { Accept: "application/vnd.github+json" }
       })
@@ -1041,7 +1041,6 @@ export default function App() {
               setApkUpdateUrl(apkAsset.browser_download_url);
               setApkUpdateVersion(remoteTag || "Yeni");
               setMandatoryApkUpdate(true);
-              setApkModalVisible(true);
             } else {
               setApkUpdateUrl(null);
               setApkUpdateVersion("");
@@ -1051,6 +1050,7 @@ export default function App() {
         })
         .catch(() => {});
 
+      // Check OTA update (ask user before downloading/reloading!)
       if (!__DEV__ && Updates.isEnabled) {
         Updates.checkForUpdateAsync()
           .then(result => {
@@ -1059,17 +1059,6 @@ export default function App() {
               setUpdateDismissed(false);
               setMandatoryOtaUpdate(true);
               setMandatoryUpdateError("");
-              setIsUpdating(true);
-              Updates.fetchUpdateAsync()
-                .then(() => Updates.reloadAsync())
-                .catch(() => {
-                  if (mounted) {
-                    setIsUpdating(false);
-                    setMandatoryUpdateError(
-                      "Güncelleme indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
-                    );
-                  }
-                });
             }
           })
           .catch(() => {});
@@ -1077,6 +1066,7 @@ export default function App() {
     };
 
     runUpdateChecks();
+    const pollInterval = setInterval(runUpdateChecks, 30_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
         runUpdateChecks();
@@ -1085,6 +1075,7 @@ export default function App() {
 
     return () => {
       mounted = false;
+      clearInterval(pollInterval);
       appStateSub.remove();
     };
   }, []);
@@ -1895,7 +1886,7 @@ export default function App() {
     );
   }
 
-  // Mandatory blocking update gate: app cannot be used until updated
+  // Mandatory update prompt: user chooses "Güncelle" or "Çıkış"
   if (mandatoryApkUpdate && apkUpdateUrl) {
     return (
       <ErrorBoundary>
@@ -1904,7 +1895,8 @@ export default function App() {
             mode="apk"
             versionLabel={apkUpdateVersion}
             updating={apkModalVisible}
-            onAction={() => setApkModalVisible(true)}
+            onUpdate={() => setApkModalVisible(true)}
+            onExit={() => BackHandler.exitApp()}
           />
           <ApkUpdateModal
             visible={apkModalVisible}
@@ -1925,7 +1917,8 @@ export default function App() {
             mode="ota"
             updating={isUpdating}
             error={mandatoryUpdateError}
-            onAction={() => void handleApplyUpdate()}
+            onUpdate={() => void handleApplyUpdate()}
+            onExit={() => BackHandler.exitApp()}
           />
         </ThemeContext.Provider>
       </ErrorBoundary>

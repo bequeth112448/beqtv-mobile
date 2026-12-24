@@ -8,7 +8,8 @@ type MandatoryUpdateScreenProps = {
   versionLabel?: string;
   updating: boolean;
   error?: string;
-  onAction: () => void;
+  onUpdate: () => void;
+  onExit: () => void;
 };
 
 export function MandatoryUpdateScreen({
@@ -16,7 +17,8 @@ export function MandatoryUpdateScreen({
   versionLabel,
   updating,
   error,
-  onAction
+  onUpdate,
+  onExit
 }: MandatoryUpdateScreenProps) {
   const theme = useTheme();
   const isApk = mode === "apk";
@@ -39,15 +41,15 @@ export function MandatoryUpdateScreen({
           </View>
 
           <Text style={styles.title}>
-            {isApk ? "Zorunlu APK Güncellemesi" : "Zorunlu Güncelleme"}
+            {isApk ? "Yeni APK Güncellemesi" : "Yeni Güncelleme Hazır"}
           </Text>
 
           <Text style={styles.desc}>
             {isApk
-              ? `BeqTV ${versionLabel || "yeni sürüm"} yayınlandı. Uygulamayı kullanmaya devam edebilmek için yeni APK sürümünü yüklemelisin.`
+              ? `BeqTV ${versionLabel || "yeni sürüm"} mevcut. Güncellemeyi yapmak ister misin?`
               : updating
-                ? "Yeni güncelleme indiriliyor ve uygulama otomatik yeniden başlatılacak…"
-                : "Yeni bir güncelleme hazır. Uygulamayı kullanmaya devam edebilmek için güncelleme yapılmalıdır."}
+                ? "Güncelleme indiriliyor ve uygulama yeniden başlatılacak…"
+                : "Yeni bir güncelleme bulundu. Güncellemeyi yapmak ister misin?"}
           </Text>
 
           {updating && !isApk && (
@@ -58,28 +60,30 @@ export function MandatoryUpdateScreen({
 
           {!!error && <Text style={styles.errorText}>{error}</Text>}
 
-          <FocusablePressable
-            hasTVPreferredFocus
-            disabled={updating && !isApk}
-            onPress={onAction}
-            style={[
-              styles.actionBtn,
-              { backgroundColor: theme.accent },
-              updating && !isApk && styles.disabled
-            ]}
-          >
-            <Text style={styles.actionText}>
-              {isApk
-                ? `Yeni APK İndir${versionLabel ? ` (${versionLabel})` : ""}`
-                : updating
-                  ? "Güncelleniyor…"
-                  : "Şimdi Güncelle"}
-            </Text>
-          </FocusablePressable>
+          <View style={styles.actions}>
+            <FocusablePressable
+              hasTVPreferredFocus
+              disabled={updating && !isApk}
+              onPress={onUpdate}
+              style={[
+                styles.actionBtn,
+                { backgroundColor: theme.accent },
+                updating && !isApk && styles.disabled
+              ]}
+            >
+              <Text style={styles.actionText}>
+                {updating && !isApk ? "Güncelleniyor…" : "Güncelle"}
+              </Text>
+            </FocusablePressable>
 
-          <Text style={styles.note}>
-            Bu güncelleme zorunludur; tamamlanmadan uygulamaya giriş yapılamaz.
-          </Text>
+            <FocusablePressable
+              disabled={updating && !isApk}
+              onPress={onExit}
+              style={[styles.exitBtn, { backgroundColor: theme.card }]}
+            >
+              <Text style={styles.exitText}>Çıkış</Text>
+            </FocusablePressable>
+          </View>
         </View>
       </View>
     </SafeAreaView>
@@ -138,26 +142,38 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 16
   },
+  actions: {
+    width: "100%",
+    gap: 10,
+    marginTop: 4
+  },
   actionBtn: {
     width: "100%",
     height: 46,
     borderRadius: RADII.md,
     alignItems: "center",
-    justifyContent: "center",
-    marginTop: 4
+    justifyContent: "center"
   },
   actionText: {
     color: COLORS.background,
     fontSize: 14,
     fontWeight: "900"
   },
+  exitBtn: {
+    width: "100%",
+    height: 44,
+    borderRadius: RADII.md,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong
+  },
+  exitText: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: "800"
+  },
   disabled: {
     opacity: 0.7
-  },
-  note: {
-    color: COLORS.muted,
-    fontSize: 11,
-    textAlign: "center",
-    lineHeight: 15
   }
 });
