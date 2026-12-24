@@ -27,7 +27,11 @@ import {
   isExtractorFormatError,
   rankSourcesForPlayback
 } from "../src/streamHelper.ts";
-import { extractReleaseTagFromUrl, isRemoteVersionNewer } from "../src/versionUtils.ts";
+import {
+  extractReleaseTagFromAtom,
+  extractReleaseTagFromUrl,
+  isRemoteVersionNewer
+} from "../src/versionUtils.ts";
 import { parseHostAndPort } from "../src/remote/remoteBridge.ts";
 
 test("normalizes cloudstreamrepo://, cs.repo share links, and GitHub blob URLs", () => {
@@ -334,4 +338,21 @@ test("extracts release tags from GitHub redirected latest release URLs", () => {
     extractReleaseTagFromUrl("https://github.com/bequeth112448/beqtv-mobile/releases/latest"),
     null
   );
+});
+
+test("extracts latest release tag from GitHub releases.atom XML feed", () => {
+  const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/123/v1.3.0</id>
+    <link rel="alternate" type="text/html" href="https://github.com/bequeth112448/beqtv-mobile/releases/tag/v1.3.0"/>
+    <title>v1.3.0</title>
+  </entry>
+  <entry>
+    <link rel="alternate" type="text/html" href="https://github.com/bequeth112448/beqtv-mobile/releases/tag/v1.2.0"/>
+    <title>v1.2.0</title>
+  </entry>
+</feed>`;
+  assert.equal(extractReleaseTagFromAtom(sampleXml), "v1.3.0");
+  assert.equal(extractReleaseTagFromAtom("<feed></feed>"), null);
 });

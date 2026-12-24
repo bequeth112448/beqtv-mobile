@@ -123,7 +123,11 @@ import {
   THEME_PRESETS,
   ThemeContext
 } from "./src/theme";
-import { extractReleaseTagFromUrl, isRemoteVersionNewer } from "./src/versionUtils";
+import {
+  extractReleaseTagFromAtom,
+  extractReleaseTagFromUrl,
+  isRemoteVersionNewer
+} from "./src/versionUtils";
 import appConfig from "./app.json";
 
 const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
@@ -134,6 +138,8 @@ const DEFAULT_CLOUDSTREAM_REPO_URL =
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
 const DEFAULT_GITHUB_PLAYLIST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u8";
+const GITHUB_RELEASES_ATOM_URL =
+  "https://github.com/bequeth112448/beqtv-mobile/releases.atom";
 const GITHUB_LATEST_RELEASE_URL =
   "https://github.com/bequeth112448/beqtv-mobile/releases/latest";
 const GITHUB_LATEST_RELEASE_API =
@@ -1509,7 +1515,27 @@ export default function App() {
     version: string;
     url: string | null;
   }> => {
-    // 1. Primary: rate-limit-free GitHub releases/latest redirect URL (HEAD)
+    // 1. Primary: public releases.atom XML feed (zero API rate limit, works on all Android OkHttp versions)
+    try {
+      const atomRes = await fetch(`${GITHUB_RELEASES_ATOM_URL}?t=${Date.now()}`, {
+        headers: { "Cache-Control": "no-cache" }
+      });
+      if (atomRes.ok) {
+        const xml = await atomRes.text();
+        const atomTag = extractReleaseTagFromAtom(xml);
+        if (atomTag) {
+          const directUrl = `${GITHUB_RELEASE_DOWNLOAD_BASE}/${encodeURIComponent(atomTag)}/BeqTV.apk`;
+          if (isRemoteVersionNewer(atomTag, CURRENT_APP_VERSION)) {
+            return { found: true, version: atomTag, url: directUrl };
+          }
+          return { found: false, version: atomTag, url: null };
+        }
+      }
+    } catch {
+      // Fall back to HEAD redirect below
+    }
+
+    // 2. Secondary: rate-limit-free GitHub releases/latest redirect URL (HEAD)
     try {
       const headRes = await fetch(GITHUB_LATEST_RELEASE_URL, {
         method: "HEAD",
@@ -1527,7 +1553,7 @@ export default function App() {
       // Fall back to GitHub REST API below
     }
 
-    // 2. Fallback: GitHub REST API (rate limited to 60 req/hr unauthenticated)
+    // 3. Final fallback: GitHub REST API (rate limited to 60 req/hr unauthenticated)
     const res = await fetch(GITHUB_LATEST_RELEASE_API, {
       headers: { Accept: "application/vnd.github+json" }
     });

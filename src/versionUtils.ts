@@ -40,3 +40,23 @@ export function extractReleaseTagFromUrl(url: string): string | null {
     return match[1];
   }
 }
+
+/**
+ * Extracts the latest release tag (e.g. "v1.3.0") from GitHub's public
+ * releases.atom XML feed (no API rate limit, no HEAD redirect quirk on Android).
+ */
+export function extractReleaseTagFromAtom(xml: string): string | null {
+  const entryMatch = (xml || "").match(/<entry>[\s\S]*?<\/entry>/i);
+  if (!entryMatch?.[0]) return null;
+  const entry = entryMatch[0];
+  const linkMatch = entry.match(/href="([^"]*\/releases\/tag\/[^"]+)"/i);
+  if (linkMatch?.[1]) {
+    const fromLink = extractReleaseTagFromUrl(linkMatch[1]);
+    if (fromLink) return fromLink;
+  }
+  const titleMatch = entry.match(/<title>\s*([^<\s]+)\s*<\/title>/i);
+  if (titleMatch?.[1] && /^v?\d+\.\d+/i.test(titleMatch[1])) {
+    return titleMatch[1].trim();
+  }
+  return null;
+}

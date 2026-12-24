@@ -28,9 +28,9 @@ import type { StreamContentType } from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
 import { ChannelLogo } from "./ChannelLogo";
 import { FocusablePressable } from "./FocusablePressable";
-import { HomeIcon } from "./HomeIcon";
 import {
   AlertCircleIcon,
+  ArrowLeftIcon,
   ChannelsIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -1495,12 +1495,12 @@ export function VideoPlayerBar({
             <View style={styles.fullscreenTopBar}>
               <View style={styles.fullscreenTopLeft}>
                 <FocusablePressable
-                  accessibilityLabel="Ana sayfaya dön"
+                  accessibilityLabel="Geri dön"
                   onFocus={showHudTemporarily}
-                  onPress={onGoHome}
+                  onPress={onClose}
                   style={styles.hudCircleBtn}
                 >
-                  <HomeIcon size={18} color={COLORS.text} />
+                  <ArrowLeftIcon size={20} color={COLORS.text} />
                 </FocusablePressable>
 
                 <View style={styles.hudTitleBlock}>

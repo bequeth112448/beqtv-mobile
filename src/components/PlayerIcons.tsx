@@ -383,3 +383,18 @@ export function UnlinkIcon({ size = 16, color = COLORS.error, strokeWidth = 2.1 
   );
 }
 
+export function ArrowLeftIcon({ size = 20, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Line x1="19" y1="12" x2="5" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Polyline
+        points="11.5 18.5 5 12 11.5 5.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
