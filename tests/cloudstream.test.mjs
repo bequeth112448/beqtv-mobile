@@ -260,12 +260,17 @@ test("synchronizes installed plugins with repos, deduplicates GitHub branches, a
 test("detects stream content types, fallback order, headers, and extractor errors", () => {
   assert.equal(inferInitialContentType("https://cdn.example/video/master.txt", true), "hls");
   assert.equal(inferInitialContentType("https://cdn.example/hls/live/index?tok=1"), "hls");
+  assert.equal(inferInitialContentType("https://cdn.example/channel.hls?auth=1"), "hls");
+  assert.equal(inferInitialContentType("https://cdn.example/live/stream?output=m3u8"), "hls");
   assert.equal(inferInitialContentType("https://cdn.example/stream.mpd"), "dash");
   assert.equal(inferInitialContentType("https://cdn.example/file.mp4?token=abc"), "progressive");
+  assert.equal(inferInitialContentType("https://cdn.example/live/12345.ts"), "progressive");
+  assert.equal(inferInitialContentType("https://cdn.example/live/stream?output=mpegts"), "progressive");
   assert.equal(inferInitialContentType("https://cdn.example/stream/998877"), "auto");
 
-  assert.deepEqual(getFallbackContentTypes("auto"), ["hls", "dash", "progressive"]);
-  assert.deepEqual(getFallbackContentTypes("hls"), ["progressive", "dash", "auto"]);
+  assert.deepEqual(getFallbackContentTypes("auto"), ["hls", "progressive"]);
+  assert.deepEqual(getFallbackContentTypes("hls"), []);
+  assert.deepEqual(getFallbackContentTypes("progressive"), []);
 
   assert.ok(
     isExtractorFormatError(

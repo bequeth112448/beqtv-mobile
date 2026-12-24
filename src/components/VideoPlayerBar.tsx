@@ -932,8 +932,8 @@ export function VideoPlayerBar({
           />
         ) : null}
 
-        {/* Blurred Atmospheric Backdrop while resolving / buffering */}
-        {(!source.url || isBuffering) && !error && (
+        {/* Blurred Atmospheric Backdrop only while resolving initial source URL */}
+        {!source.url && !error && (
           <View pointerEvents="none" style={styles.blurredBackdropWrap}>
             {source.posterUrl ? (
               <Image
@@ -1316,22 +1316,73 @@ export function VideoPlayerBar({
                   {...seekPanResponder.panHandlers}
                   style={styles.progressTrackHit}
                 >
-                  {isSeeking && hasDuration && (
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.seekTooltip,
-                        {
-                          left: `${Math.max(8, Math.min(92, progressPct))}%`,
-                          borderColor: theme.accentBorder
-                        }
-                      ]}
-                    >
-                      <Text style={[styles.seekTooltipText, { color: theme.accent }]}>
-                        {formatTime(seekPreviewTime)}
-                      </Text>
-                    </View>
-                  )}
+                  {isSeeking && hasDuration && (() => {
+                    const cardW = 152;
+                    const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
+                    const clampedLeft =
+                      trackWidth > 0
+                        ? Math.max(0, Math.min(Math.max(0, trackWidth - cardW), rawLeft))
+                        : 0;
+                    const deltaSec = Math.round(seekPreviewTime - currentTime);
+                    const deltaLabel =
+                      deltaSec === 0
+                        ? "Şimdi"
+                        : `${deltaSec > 0 ? "+" : "-"}${formatTime(Math.abs(deltaSec))}`;
+                    return (
+                      <View
+                        pointerEvents="none"
+                        style={[
+                          styles.seekPreviewCard,
+                          {
+                            left: clampedLeft,
+                            width: cardW,
+                            borderColor: theme.accentBorder
+                          }
+                        ]}
+                      >
+                        <View style={styles.seekPreviewMedia}>
+                          {source.posterUrl ? (
+                            <Image
+                              source={{ uri: source.posterUrl }}
+                              style={styles.seekPreviewImage}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <View
+                              style={[
+                                styles.seekPreviewImage,
+                                { backgroundColor: theme.surfaceElevated }
+                              ]}
+                            />
+                          )}
+                          <View style={styles.seekPreviewScrim} />
+                          <View style={styles.seekPreviewCenter}>
+                            <Text style={styles.seekPreviewTime}>
+                              {formatTime(seekPreviewTime)}
+                            </Text>
+                            <View
+                              style={[
+                                styles.seekDeltaPill,
+                                { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                              ]}
+                            >
+                              <Text style={[styles.seekDeltaText, { color: theme.accent }]}>
+                                {deltaLabel}
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+                        <View style={styles.seekPreviewBarTrack}>
+                          <View
+                            style={[
+                              styles.seekPreviewBarFill,
+                              { backgroundColor: theme.accent, width: `${progressPct}%` }
+                            ]}
+                          />
+                        </View>
+                      </View>
+                    );
+                  })()}
 
                   <View style={styles.progressTrack}>
                     <View
@@ -1632,12 +1683,10 @@ export function VideoPlayerBar({
 
         {isBuffering && !error && (
           <View pointerEvents="none" style={styles.bufferingOverlay}>
-            <View style={styles.bufferingCard}>
-              <ActivityIndicator color={theme.accent} size="large" />
-              {!!statusHint && (
-                <Text style={styles.statusHintText}>{statusHint}</Text>
-              )}
-            </View>
+            <ActivityIndicator color={theme.accent} size="large" />
+            {!!statusHint && (
+              <Text style={styles.statusHintText}>{statusHint}</Text>
+            )}
           </View>
         )}
 
@@ -1705,7 +1754,7 @@ export function VideoPlayerBar({
           />
         ) : null}
 
-        {(!source.url || isBuffering) && !error && (
+        {!source.url && !error && (
           <View pointerEvents="none" style={styles.blurredBackdropWrap}>
             {source.posterUrl ? (
               <Image
@@ -2244,22 +2293,71 @@ const styles = StyleSheet.create({
     height: 30,
     justifyContent: "center"
   },
-  seekTooltip: {
+  seekPreviewCard: {
     position: "absolute",
-    top: -32,
-    marginLeft: -28,
-    minWidth: 56,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    backgroundColor: "rgba(9, 13, 21, 0.92)",
-    borderWidth: 1,
-    alignItems: "center"
+    bottom: 34,
+    borderRadius: RADII.md,
+    borderWidth: 1.5,
+    overflow: "hidden",
+    backgroundColor: "#070a11",
+    elevation: 14,
+    shadowColor: "#000000",
+    shadowOpacity: 0.65,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 }
   },
-  seekTooltipText: {
-    fontSize: 11,
+  seekPreviewMedia: {
+    width: "100%",
+    height: 76,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  seekPreviewImage: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: "100%",
+    height: "100%"
+  },
+  seekPreviewScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(5, 8, 14, 0.62)"
+  },
+  seekPreviewCenter: {
+    alignItems: "center",
+    gap: 4
+  },
+  seekPreviewTime: {
+    color: COLORS.text,
+    fontSize: 16,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+    letterSpacing: 0.3
+  },
+  seekDeltaPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  seekDeltaText: {
+    fontSize: 9,
     fontWeight: "800",
     fontVariant: ["tabular-nums"]
+  },
+  seekPreviewBarTrack: {
+    height: 3,
+    width: "100%",
+    backgroundColor: "rgba(255, 255, 255, 0.18)"
+  },
+  seekPreviewBarFill: {
+    height: "100%"
   },
   progressTrack: {
     height: 5,
@@ -2760,8 +2858,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(3, 5, 8, 0.36)"
+    justifyContent: "center"
   },
   bufferingCard: {
     paddingHorizontal: 22,

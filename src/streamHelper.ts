@@ -11,50 +11,55 @@ const DEFAULT_CHROME_UA =
 const DEFAULT_VLC_UA = "VLC/3.0.18 LibVLC/3.0.18";
 
 /**
- * Infers the most likely ExoPlayer/expo-video ContentType from URL patterns
- * and optional CloudStream ExtractorLink hints (isM3u8).
+ * Infers the exact ExoPlayer/expo-video ContentType directly from URL extensions
+ * and query/path hints so streams open immediately without slow format probing.
  */
 export function inferInitialContentType(
   url: string,
   isM3u8Hint?: boolean
 ): StreamContentType {
   if (isM3u8Hint) return "hls";
-  const lower = url.toLowerCase();
+  const lower = (url || "").toLowerCase();
+
   if (
-    /\.m3u8(?:$|[?#&])/.test(lower) ||
-    /\/hls\b|\/m3u8\b|master\.txt|chunklist|playlist\.m3u|mono\.m3u/.test(lower)
+    /\.(?:m3u8|m3u|hls)(?:$|[?#&])/.test(lower) ||
+    /\/hls\b|\/m3u8\b|master\.txt|chunklist|playlist\.m3u|mono\.m3u|index\.m3u/.test(lower) ||
+    /[?&](?:type|format|output|ext)=(?:m3u8|hls)\b/.test(lower)
   ) {
     return "hls";
   }
-  if (/\.mpd(?:$|[?#&])|\/dash\b|manifest\.mpd/.test(lower)) {
+  if (
+    /\.mpd(?:$|[?#&])|\/dash\b|manifest\.mpd/.test(lower) ||
+    /[?&](?:type|format|output|ext)=dash\b/.test(lower)
+  ) {
     return "dash";
   }
   if (/\.ism(?:l)?\/manifest/.test(lower)) {
     return "smoothStreaming";
   }
-  if (/\.(?:mp4|mkv|webm|mov|avi|flv|m4v|3gp)(?:$|[?#&])/.test(lower)) {
+  if (
+    /\.(?:mp4|mkv|webm|mov|avi|flv|m4v|3gp|ts|m2ts|mts|mpg|mpeg|wmv|ogv|f4v)(?:$|[?#&])/.test(
+      lower
+    ) ||
+    /[?&](?:type|format|output|ext)=(?:mp4|mkv|ts|mpegts)\b/.test(lower)
+  ) {
     return "progressive";
   }
   return "auto";
 }
 
 /**
- * Returns the ordered fallback ContentTypes to probe automatically when
- * ExoPlayer throws "None of the available extractors" / "Source error".
- * This lets streams disguised with odd extensions (.txt, .jpg, .php, none) play.
+ * Avoids slow trial-and-error probing when the URL already specifies a clear format.
+ * Only genuinely ambiguous URLs ("auto", e.g. /stream/123 or disguised proxy paths)
+ * get a single fast fallback probe between HLS and progressive.
  */
 export function getFallbackContentTypes(
   initial: StreamContentType
 ): StreamContentType[] {
-  const candidates: StreamContentType[] =
-    initial === "hls"
-      ? ["progressive", "dash", "auto"]
-      : initial === "dash"
-        ? ["hls", "progressive", "auto"]
-        : initial === "progressive"
-          ? ["hls", "dash", "auto"]
-          : ["hls", "dash", "progressive"];
-  return candidates.filter(c => c !== initial);
+  if (initial === "auto") {
+    return ["hls", "progressive"];
+  }
+  return [];
 }
 
 export function formatContentTypeLabel(type: StreamContentType): string {
