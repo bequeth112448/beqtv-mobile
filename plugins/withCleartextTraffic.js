@@ -40,8 +40,8 @@ module.exports = function withCleartextTraffic(config) {
   });
 
   config = withAppBuildGradle(config, modConfig => {
+    let contents = modConfig.modResults.contents;
     if (modConfig.modResults.language === "groovy") {
-      let contents = modConfig.modResults.contents;
       contents = contents.replace(
         /minifyEnabled\s+(enableMinifyInReleaseBuilds|enableProguardInReleaseBuilds|true)/g,
         "minifyEnabled false"
@@ -50,8 +50,17 @@ module.exports = function withCleartextTraffic(config) {
         /shrinkResources\s+([^\n]+)/g,
         "shrinkResources false"
       );
-      modConfig.modResults.contents = contents;
+    } else {
+      contents = contents.replace(
+        /isMinifyEnabled\s*=\s*([^\n]+)/g,
+        "isMinifyEnabled = false"
+      );
+      contents = contents.replace(
+        /isShrinkResources\s*=\s*([^\n]+)/g,
+        "isShrinkResources = false"
+      );
     }
+    modConfig.modResults.contents = contents;
     return modConfig;
   });
 

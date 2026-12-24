@@ -1,7 +1,3 @@
-# Never shrink or obfuscate runtime classpath needed by dynamic .cs3 DEX plugins
--dontshrink
--dontobfuscate
-
 -keep class kotlin.** { *; }
 -keep class kotlinx.** { *; }
 -keep class okhttp3.** { *; }
@@ -13,6 +9,7 @@
 -keep class com.google.android.material.** { *; }
 -keep class androidx.appcompat.** { *; }
 -keep class androidx.preference.** { *; }
+-keep class androidx.lifecycle.** { *; }
 
 # Keep Rhino JS engine without pulling in desktop Swing debugger classes
 -keep class org.mozilla.javascript.* { *; }
