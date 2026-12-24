@@ -22,6 +22,7 @@ import type {
   CloudStreamRepo,
   InstalledPlugin
 } from "../cloudstream/types";
+import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
@@ -527,7 +528,8 @@ export function PluginsScreen({
         }}
       >
         <View style={styles.modalBackdrop}>
-          <View
+          <AnimatedModalCard
+            visible={Boolean(activeRepo)}
             style={[
               styles.modalCard,
               {
@@ -631,7 +633,7 @@ export function PluginsScreen({
                 />
               </>
             )}
-          </View>
+          </AnimatedModalCard>
         </View>
       </Modal>
     </View>

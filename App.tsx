@@ -49,6 +49,7 @@ import type {
   EpisodeItem,
   InstalledPlugin
 } from "./src/cloudstream/types";
+import { AnimatedScreenTransition } from "./src/components/AnimatedScreenTransition";
 import { ApkUpdateModal } from "./src/components/ApkUpdateModal";
 import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
@@ -1984,7 +1985,7 @@ export default function App() {
       />
 
       {activeScreen === "home" ? (
-        <View style={styles.workspace}>
+        <AnimatedScreenTransition transitionKey="home" style={styles.workspace}>
           <HomeHubScreen
             isTvLayout={isTvLayout}
             channelCount={channels.length}
@@ -1996,7 +1997,7 @@ export default function App() {
             onRemoveHistory={handleRemoveHistory}
             onSelectSection={section => setActiveScreen(section)}
           />
-        </View>
+        </AnimatedScreenTransition>
       ) : (
         <View style={styles.workspace}>
           {/* Clean Section Header with HomeIcon + Ana Sayfa */}
@@ -2066,7 +2067,7 @@ export default function App() {
           )}
 
           {/* Screen Content */}
-          <View style={styles.mainContent}>
+          <AnimatedScreenTransition transitionKey={activeScreen} style={styles.mainContent}>
             {activeScreen === "live" && (
               <LiveTvScreen
                 isTvLayout={isTvLayout}
@@ -2231,7 +2232,7 @@ export default function App() {
                 onDownloadApkUpdate={handleDownloadApkUpdate}
               />
             )}
-          </View>
+          </AnimatedScreenTransition>
         </View>
       )}
 

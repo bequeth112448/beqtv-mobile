@@ -12,6 +12,7 @@ import {
   useWindowDimensions
 } from "react-native";
 import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from "react-native-svg";
+import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import {
   formatEpisodeBadge,
@@ -185,7 +186,8 @@ export function HomeHubScreen({
           onPress={() => setSelectedHistoryItem(null)}
           style={StyleSheet.absoluteFill}
         />
-        <View
+        <AnimatedModalCard
+          visible={Boolean(selectedHistoryItem)}
           style={[
             styles.historyModalCard,
             {
@@ -269,7 +271,7 @@ export function HomeHubScreen({
               </FocusablePressable>
             </>
           )}
-        </View>
+        </AnimatedModalCard>
       </View>
     </Modal>
   );

@@ -29,6 +29,7 @@ import type {
   LoadResponse,
   SearchResponseItem
 } from "../cloudstream/types";
+import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
 import { ShimmerPlaceholder } from "../components/ShimmerPlaceholder";
@@ -38,6 +39,11 @@ import {
   matchesSearchQuery,
   tokenizeSearchQuery
 } from "../searchUtils";
+import {
+  addSearchHistoryTerm,
+  loadSearchHistory,
+  saveSearchHistory
+} from "../searchHistoryStorage";
 import { rankSourcesForPlayback } from "../streamHelper";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
@@ -335,10 +341,23 @@ export function DiscoverScreen({
   const [searching, setSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState("");
   const [searchFilterVisible, setSearchFilterVisible] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [selectedSearchPluginIds, setSelectedSearchPluginIds] = useState<string[]>(
     () => runnablePlugins.map(p => p.id)
   );
   const searchReqIdRef = useRef(0);
+
+  useEffect(() => {
+    let mounted = true;
+    loadSearchHistory()
+      .then(items => {
+        if (mounted) setRecentSearches(items);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Keep selected search plugin IDs synced when plugins are added/removed
   useEffect(() => {
@@ -468,12 +487,22 @@ export function DiscoverScreen({
     setSearchResults(null);
   }
 
-  async function handleSearch(overrideGlobal?: boolean) {
-    const q = searchQuery.trim();
+  async function handleSearch(overrideGlobal?: boolean, explicitQuery?: string) {
+    const q = (explicitQuery ?? searchQuery).trim();
     if (!q) {
       clearSearch();
       return;
     }
+
+    if (explicitQuery !== undefined) {
+      setSearchQuery(explicitQuery);
+    }
+
+    setRecentSearches(prev => {
+      const next = addSearchHistoryTerm(prev, q);
+      void saveSearchHistory(next);
+      return next;
+    });
 
     Keyboard.dismiss();
     const isGlobal = overrideGlobal ?? searchGlobal;
@@ -1240,6 +1269,53 @@ export function DiscoverScreen({
             </Text>
           </FocusablePressable>
         </View>
+
+        {searchResults === null && recentSearches.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6, paddingTop: 2, paddingBottom: 2 }}
+          >
+            {recentSearches.map(term => (
+              <FocusablePressable
+                key={`recent-${term}`}
+                onPress={() => void handleSearch(true, term)}
+                style={[
+                  styles.refreshMiniBtn,
+                  {
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: COLORS.border,
+                    paddingVertical: 5,
+                    paddingHorizontal: 10
+                  }
+                ]}
+              >
+                <Text style={[styles.refreshMiniText, { color: COLORS.textSecondary }]}>
+                  ↺ {term}
+                </Text>
+              </FocusablePressable>
+            ))}
+            <FocusablePressable
+              onPress={() => {
+                setRecentSearches([]);
+                void saveSearchHistory([]);
+              }}
+              style={[
+                styles.refreshMiniBtn,
+                {
+                  backgroundColor: COLORS.errorSoft,
+                  borderColor: "transparent",
+                  paddingVertical: 5,
+                  paddingHorizontal: 10
+                }
+              ]}
+            >
+              <Text style={[styles.refreshMiniText, { color: COLORS.error }]}>
+                Temizle
+              </Text>
+            </FocusablePressable>
+          </ScrollView>
+        )}
       </View>
 
       {isTvLayout ? (
@@ -1710,7 +1786,8 @@ export function DiscoverScreen({
         onRequestClose={() => setSearchFilterVisible(false)}
       >
         <View style={styles.tvPickerBackdrop}>
-          <View
+          <AnimatedModalCard
+            visible={searchFilterVisible}
             style={[
               styles.tvPickerCard,
               { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
@@ -1839,7 +1916,7 @@ export function DiscoverScreen({
                 {searchQuery.trim() ? "Filtreyi Uygula ve Ara" : "Tamam"}
               </Text>
             </FocusablePressable>
-          </View>
+          </AnimatedModalCard>
         </View>
       </Modal>
 
@@ -1851,7 +1928,8 @@ export function DiscoverScreen({
         onRequestClose={() => setTvPickerMode("none")}
       >
         <View style={styles.tvPickerBackdrop}>
-          <View
+          <AnimatedModalCard
+            visible={searchFilterVisible}
             style={[
               styles.tvPickerCard,
               { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
@@ -1944,7 +2022,7 @@ export function DiscoverScreen({
                     );
                   })}
             </ScrollView>
-          </View>
+          </AnimatedModalCard>
         </View>
       </Modal>
     </View>

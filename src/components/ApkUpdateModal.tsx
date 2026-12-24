@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import * as LegacyFileSystem from "expo-file-system/legacy";
 import { COLORS, RADII, useTheme } from "../theme";
+import { AnimatedModalCard } from "./AnimatedModalCard";
 import { FocusablePressable } from "./FocusablePressable";
 
 type ApkUpdateModalProps = {
@@ -152,7 +153,8 @@ export function ApkUpdateModal({
       onRequestClose={handleCancelOrClose}
     >
       <View style={styles.backdrop}>
-        <View
+        <AnimatedModalCard
+          visible={visible}
           style={[
             styles.card,
             {
@@ -250,7 +252,7 @@ export function ApkUpdateModal({
               </Text>
             </FocusablePressable>
           </View>
-        </View>
+        </AnimatedModalCard>
       </View>
     </Modal>
   );
