@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   BackHandler,
   Keyboard,
-  Linking,
   Platform,
   SafeAreaView,
   StatusBar,
@@ -49,6 +48,7 @@ import type {
   EpisodeItem,
   InstalledPlugin
 } from "./src/cloudstream/types";
+import { ApkUpdateModal } from "./src/components/ApkUpdateModal";
 import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { FocusablePressable } from "./src/components/FocusablePressable";
@@ -194,6 +194,7 @@ export default function App() {
   const [isUpdating, setIsUpdating] = useState(false);
   const [apkUpdateUrl, setApkUpdateUrl] = useState<string | null>(null);
   const [apkUpdateVersion, setApkUpdateVersion] = useState<string>("");
+  const [apkModalVisible, setApkModalVisible] = useState(false);
   const installedPluginsRef = React.useRef<InstalledPlugin[]>([]);
   installedPluginsRef.current = installedPlugins;
   const [watchHistory, setWatchHistory] = useState<WatchHistoryItem[]>([]);
@@ -974,7 +975,7 @@ export default function App() {
 
   function handleDownloadApkUpdate() {
     if (!apkUpdateUrl) return;
-    void Linking.openURL(apkUpdateUrl).catch(() => {});
+    setApkModalVisible(true);
   }
 
   async function handleApplyUpdate() {
@@ -2114,6 +2115,13 @@ export default function App() {
           setEditingPlaylist(null);
           setEditError("");
         }}
+      />
+
+      <ApkUpdateModal
+        visible={apkModalVisible}
+        version={apkUpdateVersion}
+        apkUrl={apkUpdateUrl}
+        onClose={() => setApkModalVisible(false)}
       />
 
       {playbackSource && isPip && (
