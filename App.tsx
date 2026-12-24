@@ -1794,7 +1794,6 @@ export default function App() {
         : [resumedSource];
     setAvailableSources(sourcesList);
     setActiveEpisodes([]);
-    setActiveScreen("discover");
     setPlaybackSource(resumedSource);
     if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
       setManualFullscreen(true);

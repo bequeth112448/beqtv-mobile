@@ -4,6 +4,7 @@ import {
   Easing,
   Image,
   Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -447,6 +448,11 @@ export function HomeHubScreen({
       onRequestClose={() => setSelectedHistoryItem(null)}
     >
       <View style={styles.historyModalBackdrop}>
+        <Pressable
+          accessibilityLabel="Kapat"
+          onPress={() => setSelectedHistoryItem(null)}
+          style={StyleSheet.absoluteFill}
+        />
         <View
           style={[
             styles.historyModalCard,
