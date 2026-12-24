@@ -4,6 +4,7 @@ import {
   Animated,
   Easing,
   FlatList,
+  Image,
   Modal,
   PanResponder,
   Pressable,
@@ -15,7 +16,7 @@ import {
   View
 } from "react-native";
 import { VideoView, type VideoPlayer } from "expo-video";
-import Svg, { Circle, Line, Path, Polyline } from "react-native-svg";
+import Svg, { Circle, Defs, Line, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
 import type { EpisodeItem } from "../cloudstream/types";
 import type { Channel } from "../playlist";
@@ -25,6 +26,7 @@ import type { StreamContentType } from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
 import { ChannelLogo } from "./ChannelLogo";
 import { FocusablePressable } from "./FocusablePressable";
+import { HomeIcon } from "./HomeIcon";
 
 export type PlaybackSource = {
   id: string;
@@ -111,7 +113,20 @@ export function VideoPlayerBar({
 }: VideoPlayerBarProps) {
   const theme = useTheme();
   const drawerListRef = useRef<FlatList<Channel>>(null);
+  const videoViewRef = useRef<VideoView>(null);
   const [hudVisible, setHudVisible] = useState(false);
+
+  const handleTriggerPip = async () => {
+    try {
+      if (videoViewRef.current && source?.url) {
+        await videoViewRef.current.startPictureInPicture();
+        return;
+      }
+    } catch {
+      // Fallback to in-app floating mini-player if system PiP is unavailable
+    }
+    onEnterPip?.();
+  };
   const [zapPillText, setZapPillText] = useState("");
   const [seekBadge, setSeekBadge] = useState<{ direction: "back" | "forward"; text: string } | null>(null);
   const [drawerCategory, setDrawerCategory] = useState("Tümü");
@@ -515,13 +530,52 @@ export function VideoPlayerBar({
       <View style={styles.fullscreenRoot} {...panResponder.panHandlers}>
         <StatusBar barStyle="light-content" hidden />
 
-        <VideoView
-          player={player}
-          style={styles.fullscreenVideo}
-          contentFit="contain"
-          nativeControls={false}
-          fullscreenOptions={{ enable: false }}
-        />
+        {source.url ? (
+          <VideoView
+            key={source.url}
+            ref={videoViewRef}
+            player={player}
+            style={styles.fullscreenVideo}
+            contentFit="contain"
+            nativeControls={false}
+            allowsPictureInPicture
+            fullscreenOptions={{ enable: false }}
+          />
+        ) : null}
+
+        {/* Blurred Atmospheric Backdrop while resolving / buffering (prevents ghost frame) */}
+        {(!source.url || isBuffering) && !error && (
+          <View pointerEvents="none" style={styles.blurredBackdropWrap}>
+            {source.posterUrl ? (
+              <Image
+                source={{ uri: source.posterUrl }}
+                style={styles.blurredBackdropImage}
+                resizeMode="cover"
+                blurRadius={28}
+              />
+            ) : (
+              <Svg
+                width="100%"
+                height="100%"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                style={styles.blurredBackdropImage}
+              >
+                <Defs>
+                  <LinearGradient id="beqBg" x1="0" y1="0" x2="1" y2="1">
+                    <Stop offset="0%" stopColor={theme.surfaceElevated} stopOpacity="1" />
+                    <Stop offset="55%" stopColor="#070a12" stopOpacity="1" />
+                    <Stop offset="100%" stopColor={theme.active} stopOpacity="0.95" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100" height="100" fill="url(#beqBg)" />
+                <Circle cx="78" cy="24" r="32" fill={theme.accent} opacity="0.16" />
+                <Circle cx="20" cy="82" r="28" fill={theme.accent} opacity="0.1" />
+              </Svg>
+            )}
+            <View style={styles.blurredBackdropScrim} />
+          </View>
+        )}
 
         {/* D-Pad Up/Down (channel zap) & Left/Right (seek -10s/+10s) when controls & drawer are closed */}
         {!drawerOpen && !hudVisible && !steppingEdge && (
@@ -620,22 +674,7 @@ export function VideoPlayerBar({
                     }
                   ]}
                 >
-                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-                    <Polyline
-                      points="3 10.5 12 3 21 10.5"
-                      stroke={COLORS.text}
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <Path
-                      d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"
-                      stroke={COLORS.text}
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </Svg>
+                  <HomeIcon size={18} color={COLORS.text} />
                 </FocusablePressable>
 
                 <View style={styles.fullscreenTitlePill}>
@@ -660,7 +699,7 @@ export function VideoPlayerBar({
                     accessibilityLabel="Mini oynatıcıya geç"
                     onPress={() => {
                       clearHideTimer();
-                      onEnterPip();
+                      void handleTriggerPip();
                     }}
                     style={styles.hudPillBtn}
                   >
@@ -1313,13 +1352,50 @@ export function VideoPlayerBar({
   return (
     <View style={styles.inlineContainer}>
       <Pressable onPress={onToggleFullscreen} style={styles.inlineVideoBox}>
-        <VideoView
-          player={player}
-          style={styles.inlineVideo}
-          contentFit="contain"
-          nativeControls={false}
-          fullscreenOptions={{ enable: false }}
-        />
+        {source.url ? (
+          <VideoView
+            key={source.url}
+            ref={videoViewRef}
+            player={player}
+            style={styles.inlineVideo}
+            contentFit="contain"
+            nativeControls={false}
+            allowsPictureInPicture
+            fullscreenOptions={{ enable: false }}
+          />
+        ) : null}
+
+        {(!source.url || isBuffering) && !error && (
+          <View pointerEvents="none" style={styles.blurredBackdropWrap}>
+            {source.posterUrl ? (
+              <Image
+                source={{ uri: source.posterUrl }}
+                style={styles.blurredBackdropImage}
+                resizeMode="cover"
+                blurRadius={24}
+              />
+            ) : (
+              <Svg
+                width="100%"
+                height="100%"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                style={styles.blurredBackdropImage}
+              >
+                <Defs>
+                  <LinearGradient id="beqBgInl" x1="0" y1="0" x2="1" y2="1">
+                    <Stop offset="0%" stopColor={theme.surfaceElevated} stopOpacity="1" />
+                    <Stop offset="55%" stopColor="#070a12" stopOpacity="1" />
+                    <Stop offset="100%" stopColor={theme.active} stopOpacity="0.95" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100" height="100" fill="url(#beqBgInl)" />
+                <Circle cx="78" cy="24" r="32" fill={theme.accent} opacity="0.16" />
+              </Svg>
+            )}
+            <View style={styles.blurredBackdropScrim} />
+          </View>
+        )}
 
         {isBuffering && !error && (
           <View pointerEvents="none" style={styles.bufferingOverlay}>
@@ -1433,7 +1509,7 @@ export function VideoPlayerBar({
           {onEnterPip && (
             <FocusablePressable
               accessibilityLabel="Mini oynatıcıya geç"
-              onPress={onEnterPip}
+              onPress={() => void handleTriggerPip()}
               style={styles.stripBtn}
             >
               <Text style={styles.stripBtnText}>⧉</Text>
@@ -1656,6 +1732,26 @@ const styles = StyleSheet.create({
   fullscreenVideo: {
     width: "100%",
     height: "100%"
+  },
+  blurredBackdropWrap: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "#05070b"
+  },
+  blurredBackdropImage: {
+    width: "100%",
+    height: "100%"
+  },
+  blurredBackdropScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(4, 6, 10, 0.56)"
   },
   topEdgeTrigger: {
     position: "absolute",

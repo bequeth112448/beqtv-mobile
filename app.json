@@ -22,7 +22,13 @@
       }
     },
     "plugins": [
-      "expo-video",
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": true,
+          "supportsPictureInPicture": true
+        }
+      ],
       "expo-secure-store",
       "./plugins/withCleartextTraffic.js"
     ],

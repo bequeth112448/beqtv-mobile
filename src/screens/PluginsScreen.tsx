@@ -295,6 +295,8 @@ export function PluginsScreen({
   const renderRepoCard = useCallback(
     ({ item: repo, index }: { item: CloudStreamRepo; index: number }) => {
       const installedCount = installedCountByRepo.get(repo.id) || 0;
+      const effectiveIcon =
+        repo.iconUrl || repo.plugins.find(p => Boolean(p.iconUrl))?.iconUrl;
       return (
         <FocusablePressable
           hasTVPreferredFocus={index === 0 && !showAddForm && !activeRepo}
@@ -320,13 +322,22 @@ export function PluginsScreen({
               styles.repoIconBox,
               {
                 backgroundColor: theme.card,
-                borderColor: installedCount > 0 ? theme.accentBorder : COLORS.border
+                borderColor: installedCount > 0 ? theme.accentBorder : COLORS.border,
+                overflow: "hidden"
               }
             ]}
           >
-            <Text style={[styles.repoIconText, { color: theme.accent }]}>
-              {repo.name.slice(0, 2).toUpperCase()}
-            </Text>
+            {effectiveIcon ? (
+              <Image
+                source={{ uri: effectiveIcon }}
+                style={{ width: "100%", height: "100%" }}
+                resizeMode="cover"
+              />
+            ) : (
+              <Text style={[styles.repoIconText, { color: theme.accent }]}>
+                {repo.name.slice(0, 2).toUpperCase()}
+              </Text>
+            )}
           </View>
 
           <View style={styles.repoCardBody}>

@@ -165,6 +165,13 @@ export function parseRepoManifest(rawData: unknown, repoUrl: string): CloudStrea
   const obj = rawData as Record<string, unknown>;
   const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : "Adsız Repo";
   const description = typeof obj.description === "string" ? obj.description.trim() : undefined;
+  const rawIcon =
+    typeof obj.iconUrl === "string" && obj.iconUrl.trim()
+      ? obj.iconUrl.trim()
+      : typeof obj.icon === "string" && obj.icon.trim()
+        ? obj.icon.trim()
+        : undefined;
+  const iconUrl = rawIcon ? resolvePluginUrl(repoUrl, rawIcon) : undefined;
   const manifestVersion = typeof obj.manifestVersion === "number" ? obj.manifestVersion : 1;
   const rawLists = Array.isArray(obj.pluginLists) ? obj.pluginLists : [];
   const pluginLists = rawLists
@@ -178,6 +185,7 @@ export function parseRepoManifest(rawData: unknown, repoUrl: string): CloudStrea
   return {
     name,
     description,
+    iconUrl,
     manifestVersion,
     pluginLists
   };
@@ -324,11 +332,14 @@ async function fetchSingleResolvedRepo(repoUrl: string, rootJson: unknown): Prom
     throw new Error("Repoda geçerli eklenti bulunamadı.");
   }
 
+  const fallbackIcon = plugins.find(p => Boolean(p.iconUrl))?.iconUrl;
+
   return {
     id: makeSlugId(manifest.name, stableUrlHash(repoUrl)),
     url: repoUrl,
     name: manifest.name,
     description: manifest.description,
+    iconUrl: manifest.iconUrl || fallbackIcon,
     manifestVersion: manifest.manifestVersion,
     pluginLists: manifest.pluginLists,
     plugins,

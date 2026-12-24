@@ -44,6 +44,7 @@ import type {
 import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { FocusablePressable } from "./src/components/FocusablePressable";
+import { HomeIcon } from "./src/components/HomeIcon";
 import { MiniPipPlayer } from "./src/components/MiniPipPlayer";
 import { SourceModal } from "./src/components/SourceModal";
 import { UpdateBanner } from "./src/components/UpdateBanner";
@@ -190,6 +191,7 @@ export default function App() {
   const availableSourcesRef = React.useRef<PlaybackSource[]>([]);
   availableSourcesRef.current = availableSources;
   const triedSourceUrlsRef = React.useRef<Set<string>>(new Set());
+  const sourceRaceIdRef = React.useRef<number>(0);
 
   const visibleAvailableSources = useMemo(() => {
     if (failedSourceUrls.length === 0) return availableSources;
@@ -413,6 +415,7 @@ export default function App() {
   }
 
   function closePlayerCompletely() {
+    sourceRaceIdRef.current += 1;
     flushCurrentProgress();
     setDrawerOpen(false);
     setIsPip(false);
@@ -822,11 +825,12 @@ export default function App() {
       return;
     }
 
-    // Resolving placeholder: open player immediately and display "Kaynak aranıyor…"
+    // Resolving placeholder: clear previous video frame immediately and show blurred backdrop
     if (!playbackSource.url) {
       fallbackTypesRef.current = [];
       try {
         player.pause();
+        player.replace(null);
       } catch {
         // Ignore if player released
       }
@@ -1479,6 +1483,7 @@ export default function App() {
   }
 
   function handlePlayChannel(channel: Channel) {
+    sourceRaceIdRef.current += 1;
     triedSourceUrlsRef.current.clear();
     setFailedSourceUrls([]);
     setIsPip(false);
@@ -1646,14 +1651,14 @@ export default function App() {
         </View>
       ) : (
         <View style={styles.workspace}>
-          {/* Clean Section Header with Back to Home (no tabs) */}
+          {/* Clean Section Header with HomeIcon + Ana Sayfa */}
           <View style={styles.header}>
             <FocusablePressable
               accessibilityLabel="Ana sayfaya dön"
               onPress={goHome}
               style={[styles.backHomeBtn, { backgroundColor: activeTheme.surfaceElevated }]}
             >
-              <Text style={[styles.backHomeArrow, { color: activeTheme.accent }]}>‹</Text>
+              <HomeIcon size={15} color={activeTheme.accent} />
               <Text style={styles.backHomeText}>Ana Sayfa</Text>
             </FocusablePressable>
 
@@ -1794,19 +1799,101 @@ export default function App() {
                   setPlayerError(message);
                 }}
                 onPlayStream={(source, allSources, episodesList) => {
+                  const raceId = ++sourceRaceIdRef.current;
                   triedSourceUrlsRef.current.clear();
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   lastSavedAtRef.current = 0;
                   setDrawerOpen(false);
-                  setAvailableSources(allSources && allSources.length > 0 ? allSources : [source]);
+                  const candidates =
+                    allSources && allSources.length > 0 ? allSources : [source];
+                  setAvailableSources(candidates);
                   if (episodesList) {
                     setActiveEpisodes(episodesList);
                   }
-                  setPlaybackSource(source);
                   if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
                     setManualFullscreen(true);
                   }
+
+                  // Single source -> start immediately
+                  if (candidates.length === 1) {
+                    setPlaybackSource(source);
+                    return;
+                  }
+
+                  // Multiple sources -> probe ALL in parallel, open the first reachable one immediately!
+                  setPlayerError("");
+                  setIsBuffering(true);
+                  setPlayerStatusHint("En hızlı açık kaynak bulunuyor…");
+                  setPlaybackSource({
+                    ...source,
+                    url: ""
+                  });
+
+                  let settledWinner = false;
+                  let finishedCount = 0;
+                  const controllers: AbortController[] = [];
+
+                  const finishWith = (chosen: PlaybackSource) => {
+                    if (settledWinner || sourceRaceIdRef.current !== raceId) return;
+                    settledWinner = true;
+                    for (const c of controllers) {
+                      try {
+                        c.abort();
+                      } catch {
+                        // ignore
+                      }
+                    }
+                    setPlaybackSource(chosen);
+                  };
+
+                  // Safety fallback: never wait more than 2.8s before starting top-ranked source
+                  const fallbackTimer = setTimeout(() => {
+                    finishWith(source);
+                  }, 2800);
+
+                  candidates.slice(0, 8).forEach(cand => {
+                    const controller = new AbortController();
+                    controllers.push(controller);
+                    const headers = buildStreamHeaders(
+                      cand.url,
+                      cand.isLive,
+                      cand.headers
+                    );
+                    const reqTimeout = setTimeout(() => {
+                      try {
+                        controller.abort();
+                      } catch {
+                        // ignore
+                      }
+                    }, 2600);
+
+                    fetch(cand.url, {
+                      method: "GET",
+                      headers: { ...headers, Range: "bytes=0-1024" },
+                      signal: controller.signal
+                    })
+                      .then(res => {
+                        clearTimeout(reqTimeout);
+                        if (res.status >= 200 && res.status < 400) {
+                          clearTimeout(fallbackTimer);
+                          finishWith(cand);
+                        }
+                      })
+                      .catch(() => {
+                        clearTimeout(reqTimeout);
+                      })
+                      .finally(() => {
+                        finishedCount += 1;
+                        if (
+                          !settledWinner &&
+                          finishedCount >= Math.min(8, candidates.length)
+                        ) {
+                          clearTimeout(fallbackTimer);
+                          finishWith(source);
+                        }
+                      });
+                  });
                 }}
                 onGoToPlugins={() => setActiveScreen("plugins")}
               />

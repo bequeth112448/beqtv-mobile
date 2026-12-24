@@ -5,6 +5,7 @@ export type PluginStatus = 0 | 1 | 2 | 3;
 export type CloudStreamRepoManifest = {
   name: string;
   description?: string;
+  iconUrl?: string;
   manifestVersion: number;
   pluginLists: string[];
 };
@@ -32,6 +33,7 @@ export type CloudStreamRepo = {
   url: string;
   name: string;
   description?: string;
+  iconUrl?: string;
   manifestVersion: number;
   pluginLists: string[];
   plugins: CloudStreamPluginEntry[];
