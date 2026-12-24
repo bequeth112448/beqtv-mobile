@@ -125,14 +125,14 @@ jobs:
           BeqTV Android APK ($TAG) — telefon ve Android TV uyumlu güncel sürüm.
 
           ### Öne çıkan yenilikler
-          - Aynı ağdaki cihazları IP girmeden otomatik bulma (UDP + Android NSD/mDNS) ve telefondan TV kontrolü
+          - Android TV Ana Ekran / Uygulamalar desteği (LEANBACK_LAUNCHER + 16:9 BeqTV TV afişi)
+          - Yeni BeqTV uygulama ve APK ikonu (tüm cihazlarda ortak B+play simgesi)
+          - Akıcı Android TV oynatıcı: duraklatınca/odağı taşırken kaybolmayan kontroller ve takılmayan -15/+15 hızlı sarma çubuğu (seri basışta +30/+60 sn)
           - Yerleşik Android paket yükleyici ve otomatik 'Bilinmeyen uygulamaları yükle' izin yönlendirmesi (REQUEST_INSTALL_PACKAGES)
+          - Aynı ağdaki cihazları IP girmeden otomatik bulma (UDP + Android NSD/mDNS) ve telefondan TV kontrolü
           - GitHub API hız sınırına takılmayan ve yalnızca açılışta/öne gelince çalışan güncelleme kontrolü
-          - Android TV tam odak (focus) yenilemesi ve kumandayla ilerleme çubuğu sarma (±15 sn)
-          - Gerçek çözünürlük/kalite seçimi (VideoTrack) ve 4K/1080p öncelikli sıralama
-          - Gelişmiş oynatıcı tasarımı, SVG ikon seti, Son Aramalar ve Repo/Eklenti etiketli seçiciler
+          - Gerçek çözünürlük/kalite seçimi (VideoTrack), 4K/1080p sıralama, Son Aramalar ve Repo/Eklenti etiketli seçiciler
           - Paralel hızlı kaynak arama ve Kaldığın Yerden Devam Et'te Sonraki Bölüm / Bölümler desteği
-          - Daha kısa native timeout değerleri (OkHttp 8s/12s, loadLinks 7s)
 
           Bu sürüm kurulduktan sonra tüm gelecek APK güncellemeleri doğrudan uygulama içindeki paket yükleyiciyle kurulur.
           EOF

@@ -1,13 +1,20 @@
+const fs = require("fs");
+const path = require("path");
 const {
   withAndroidManifest,
   withAppBuildGradle,
+  withDangerousMod,
   withGradleProperties
 } = require("expo/config-plugins");
 
 /**
  * Configures Android release builds for BeqTV:
  * 1. Enables cleartext (HTTP) traffic for IPTV / .ts streams.
- * 2. Disables R8 code shrinking/minification in release builds (matching official
+ * 2. Adds Wi-Fi/multicast/network permissions for LAN remote discovery and
+ *    REQUEST_INSTALL_PACKAGES for in-app APK updates.
+ * 3. Adds Android TV Leanback launcher category, optional features, and banner
+ *    so BeqTV appears directly in Android TV Apps & Home screen.
+ * 4. Disables R8 code shrinking/minification in release builds (matching official
  *    CloudStream's isMinifyEnabled = false) so dynamically loaded .cs3 Kotlin DEX
  *    plugins can resolve all kotlin.*, kotlinx.*, okhttp3.*, jackson.*, and
  *    com.lagradost.* classes/methods at runtime without NoClassDefFoundError.
@@ -18,6 +25,7 @@ module.exports = function withCleartextTraffic(config) {
     const application = manifest.application?.[0];
     if (application && application.$) {
       application.$["android:usesCleartextTraffic"] = "true";
+      application.$["android:banner"] = "@drawable/tv_banner";
     }
     if (!Array.isArray(manifest["uses-permission"])) {
       manifest["uses-permission"] = [];
@@ -38,8 +46,79 @@ module.exports = function withCleartextTraffic(config) {
         });
       }
     }
+
+    if (!Array.isArray(manifest["uses-feature"])) {
+      manifest["uses-feature"] = [];
+    }
+    const optionalFeatures = [
+      "android.software.leanback",
+      "android.hardware.touchscreen"
+    ];
+    for (const feat of optionalFeatures) {
+      const existing = manifest["uses-feature"].find(
+        f => f?.$?.["android:name"] === feat
+      );
+      if (existing && existing.$) {
+        existing.$["android:required"] = "false";
+      } else {
+        manifest["uses-feature"].push({
+          $: { "android:name": feat, "android:required": "false" }
+        });
+      }
+    }
+
+    // Ensure main launcher activity also exposes LEANBACK_LAUNCHER for Android TV
+    const activities = application?.activity || [];
+    for (const activity of activities) {
+      const filters = activity?.["intent-filter"] || [];
+      for (const filter of filters) {
+        const categories = filter?.category || [];
+        const isMainLauncher = categories.some(
+          c => c?.$?.["android:name"] === "android.intent.category.LAUNCHER"
+        );
+        if (!isMainLauncher) continue;
+        const hasLeanback = categories.some(
+          c => c?.$?.["android:name"] === "android.intent.category.LEANBACK_LAUNCHER"
+        );
+        if (!hasLeanback) {
+          categories.push({
+            $: { "android:name": "android.intent.category.LEANBACK_LAUNCHER" }
+          });
+          filter.category = categories;
+        }
+      }
+    }
+
     return modConfig;
   });
+
+  config = withDangerousMod(config, [
+    "android",
+    async modConfig => {
+      const projectRoot = modConfig.modRequest.projectRoot;
+      const resDir = path.join(
+        modConfig.modRequest.platformProjectRoot,
+        "app/src/main/res"
+      );
+      const copies = [
+        [
+          path.join(projectRoot, "assets/tv-banner.png"),
+          path.join(resDir, "drawable/tv_banner.png")
+        ],
+        [
+          path.join(projectRoot, "assets/tv-banner-xhdpi.png"),
+          path.join(resDir, "drawable-xhdpi/tv_banner.png")
+        ]
+      ];
+      for (const [src, dest] of copies) {
+        if (fs.existsSync(src)) {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.copyFileSync(src, dest);
+        }
+      }
+      return modConfig;
+    }
+  ]);
 
   config = withGradleProperties(config, modConfig => {
     const props = modConfig.modResults;

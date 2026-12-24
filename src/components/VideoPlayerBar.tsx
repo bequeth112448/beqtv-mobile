@@ -7,6 +7,7 @@ import {
   Image,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -677,9 +678,15 @@ export function VideoPlayerBar({
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekPreviewTime, setSeekPreviewTime] = useState(0);
   const [scrubFocused, setScrubFocused] = useState(false);
-  const [scrubStepPulse, setScrubStepPulse] = useState(false);
   const [dpadScrubActive, setDpadScrubActive] = useState(false);
   const dpadScrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dpadScrubCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rapidScrubCountRef = useRef(0);
+  const lastScrubTapRef = useRef(0);
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
+  const scrubFocusedRef = useRef(scrubFocused);
+  scrubFocusedRef.current = scrubFocused;
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
   const livePulse = useRef(new Animated.Value(1)).current;
@@ -877,14 +884,38 @@ export function VideoPlayerBar({
     }, 1100);
   }
 
+  function scheduleHudHide() {
+    clearHideTimer();
+    if (
+      isPausedRef.current ||
+      scrubFocusedRef.current ||
+      isSeekingRef.current ||
+      drawerOpenRef.current
+    ) {
+      return;
+    }
+    const timeoutSec = Platform.isTV
+      ? Math.max(hudTimeoutSeconds, 8)
+      : hudTimeoutSeconds;
+    hideTimerRef.current = setTimeout(() => {
+      if (
+        isPausedRef.current ||
+        scrubFocusedRef.current ||
+        isSeekingRef.current ||
+        drawerOpenRef.current
+      ) {
+        return;
+      }
+      setHudVisible(false);
+    }, timeoutSec * 1000);
+  }
+
   function showHudTemporarily() {
     clearHideTimer();
     clearZapTimer();
     setZapPillText("");
     setHudVisible(true);
-    hideTimerRef.current = setTimeout(() => {
-      setHudVisible(false);
-    }, hudTimeoutSeconds * 1000);
+    scheduleHudHide();
   }
 
   function showZapPillBriefly(label: string) {
@@ -1052,33 +1083,74 @@ export function VideoPlayerBar({
     }, 240);
   }
 
+  function commitPendingDpadSeek() {
+    if (dpadScrubCommitTimerRef.current) {
+      clearTimeout(dpadScrubCommitTimerRef.current);
+      dpadScrubCommitTimerRef.current = null;
+    }
+    if (dpadScrubActive) {
+      try {
+        player.currentTime = seekPreviewRef.current;
+      } catch {
+        // Ignore if seek unsupported
+      }
+      setDpadScrubActive(false);
+    }
+    rapidScrubCountRef.current = 0;
+  }
+
   function handleDpadScrub(direction: -1 | 1) {
     const dur = durationRef.current;
     if (!Number.isFinite(dur) || dur <= 0) return;
-    const step = 15;
+
+    const now = Date.now();
+    if (now - lastScrubTapRef.current < 1200) {
+      rapidScrubCountRef.current += 1;
+    } else {
+      rapidScrubCountRef.current = 1;
+    }
+    lastScrubTapRef.current = now;
+    const step =
+      rapidScrubCountRef.current >= 8
+        ? 60
+        : rapidScrubCountRef.current >= 4
+          ? 30
+          : 15;
+
     const base = dpadScrubActive ? seekPreviewRef.current : currentTimeRef.current;
     const target = Math.max(0, Math.min(dur, base + direction * step));
     seekPreviewRef.current = target;
     setSeekPreviewTime(target);
     setDpadScrubActive(true);
-    try {
-      player.currentTime = target;
-    } catch {
-      // Ignore if seek unsupported
+    clearHideTimer();
+    setHudVisible(true);
+
+    // Debounce ExoPlayer seek so rapid remote taps scrub smoothly without stalling
+    if (dpadScrubCommitTimerRef.current) {
+      clearTimeout(dpadScrubCommitTimerRef.current);
     }
+    dpadScrubCommitTimerRef.current = setTimeout(() => {
+      dpadScrubCommitTimerRef.current = null;
+      try {
+        player.currentTime = seekPreviewRef.current;
+      } catch {
+        // Ignore if seek unsupported
+      }
+    }, 420);
+
     if (dpadScrubTimerRef.current) clearTimeout(dpadScrubTimerRef.current);
     dpadScrubTimerRef.current = setTimeout(() => {
       setDpadScrubActive(false);
-    }, 1500);
-    setScrubStepPulse(true);
-    requestAnimationFrame(() => setScrubStepPulse(false));
-    showHudTemporarily();
+      rapidScrubCountRef.current = 0;
+      scheduleHudHide();
+    }, 1600);
   }
 
   useEffect(() => {
     if (!hudVisible) {
       setScrubFocused(false);
       setDpadScrubActive(false);
+      rapidScrubCountRef.current = 0;
       if (dpadScrubTimerRef.current) {
         clearTimeout(dpadScrubTimerRef.current);
         dpadScrubTimerRef.current = null;
@@ -1087,10 +1159,23 @@ export function VideoPlayerBar({
   }, [hudVisible]);
 
   useEffect(() => {
+    if (!isFullscreen || !hudVisible) return;
+    if (isPaused || scrubFocused) {
+      clearHideTimer();
+    } else {
+      scheduleHudHide();
+    }
+  }, [isFullscreen, hudVisible, isPaused, scrubFocused]);
+
+  useEffect(() => {
     return () => {
       if (dpadScrubTimerRef.current) {
         clearTimeout(dpadScrubTimerRef.current);
         dpadScrubTimerRef.current = null;
+      }
+      if (dpadScrubCommitTimerRef.current) {
+        clearTimeout(dpadScrubCommitTimerRef.current);
+        dpadScrubCommitTimerRef.current = null;
       }
     };
   }, []);
@@ -1301,10 +1386,10 @@ export function VideoPlayerBar({
           </>
         )}
 
-        {/* Center tap / TV OK layer */}
+        {/* Center tap / TV OK layer (disabled for focus while HUD is open) */}
         {!drawerOpen && (
           <Pressable
-            focusable
+            focusable={!hudVisible && !drawerOpen}
             hasTVPreferredFocus={!hudVisible && !drawerOpen}
             accessibilityLabel="Oynatıcı kontrollerini göster veya gizle"
             onLayout={e => setCenterWidth(e.nativeEvent.layout.width)}
@@ -1402,6 +1487,7 @@ export function VideoPlayerBar({
               <View style={styles.fullscreenTopLeft}>
                 <FocusablePressable
                   accessibilityLabel="Ana sayfaya dön"
+                  onFocus={showHudTemporarily}
                   onPress={onGoHome}
                   style={styles.hudCircleBtn}
                 >
@@ -1451,6 +1537,7 @@ export function VideoPlayerBar({
                 {source.url ? (
                   <FocusablePressable
                     accessibilityLabel="Görüntü kalitesini seç"
+                    onFocus={showHudTemporarily}
                     onPress={() => {
                       clearHideTimer();
                       setQualityPickerVisible(true);
@@ -1474,6 +1561,7 @@ export function VideoPlayerBar({
                 {nextEpisode && onSelectEpisode && (
                   <FocusablePressable
                     accessibilityLabel="Sonraki bölüm"
+                    onFocus={showHudTemporarily}
                     onPress={() => {
                       clearHideTimer();
                       onSelectEpisode(nextEpisode);
@@ -1492,6 +1580,7 @@ export function VideoPlayerBar({
                 {source.url ? (
                   <FocusablePressable
                     accessibilityLabel="Sistem PiP moduna geç"
+                    onFocus={showHudTemporarily}
                     onPress={() => {
                       clearHideTimer();
                       void handleTriggerPip();
@@ -1505,6 +1594,7 @@ export function VideoPlayerBar({
                 {episodes.length > 0 && onSelectEpisode && (
                   <FocusablePressable
                     accessibilityLabel="Bölüm seç"
+                    onFocus={showHudTemporarily}
                     onPress={() => {
                       clearHideTimer();
                       setEpisodeSeasonFilter(
@@ -1526,6 +1616,7 @@ export function VideoPlayerBar({
                 {availableSources.length > 1 && onSelectSource && (
                   <FocusablePressable
                     accessibilityLabel="Kaynak değiştir"
+                    onFocus={showHudTemporarily}
                     onPress={() => {
                       clearHideTimer();
                       setSourcePickerVisible(true);
@@ -1544,6 +1635,7 @@ export function VideoPlayerBar({
                 {channels.length > 0 && (
                   <FocusablePressable
                     accessibilityLabel="Kanal listesi"
+                    onFocus={showHudTemporarily}
                     onPress={openDrawer}
                     style={styles.hudActionBtn}
                   >
@@ -1559,6 +1651,7 @@ export function VideoPlayerBar({
               {channels.length > 1 && (
                 <FocusablePressable
                   accessibilityLabel="Önceki kanal"
+                  onFocus={showHudTemporarily}
                   onPress={() => handleStepChannel(-1)}
                   style={styles.centerSecondaryBtn}
                 >
@@ -1569,7 +1662,8 @@ export function VideoPlayerBar({
               {!source.isLive && (
                 <FocusablePressable
                   accessibilityLabel="15 saniye geri"
-                  onPress={() => handleSeek(-15)}
+                  onFocus={showHudTemporarily}
+                  onPress={() => handleDpadScrub(-1)}
                   style={styles.centerSecondaryBtn}
                 >
                   <Replay15Icon size={26} color={COLORS.text} />
@@ -1579,7 +1673,11 @@ export function VideoPlayerBar({
               <FocusablePressable
                 hasTVPreferredFocus={hudVisible}
                 accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
-                onPress={handleTogglePlay}
+                onFocus={showHudTemporarily}
+                onPress={() => {
+                  commitPendingDpadSeek();
+                  handleTogglePlay();
+                }}
                 style={[
                   styles.centerPlayBtn,
                   {
@@ -1600,7 +1698,8 @@ export function VideoPlayerBar({
               {!source.isLive && (
                 <FocusablePressable
                   accessibilityLabel="15 saniye ileri"
-                  onPress={() => handleSeek(15)}
+                  onFocus={showHudTemporarily}
+                  onPress={() => handleDpadScrub(1)}
                   style={styles.centerSecondaryBtn}
                 >
                   <Forward15Icon size={26} color={COLORS.text} />
@@ -1610,6 +1709,7 @@ export function VideoPlayerBar({
               {channels.length > 1 && (
                 <FocusablePressable
                   accessibilityLabel="Sonraki kanal"
+                  onFocus={showHudTemporarily}
                   onPress={() => handleStepChannel(1)}
                   style={styles.centerSecondaryBtn}
                 >
@@ -1618,12 +1718,12 @@ export function VideoPlayerBar({
               )}
             </View>
 
-            {/* BOTTOM SCRUB BAR (Touch drag + Android TV D-Pad Left/Right scrubbing) */}
+            {/* BOTTOM SCRUB BAR (Touch drag + rock-solid always-mounted TV scrub buttons) */}
             <View style={styles.fullscreenBottomWrap}>
               {scrubFocused && hasDuration && (
                 <View pointerEvents="none" style={styles.dpadScrubHintRow}>
                   <Text style={[styles.dpadScrubHintText, { color: theme.accent }]}>
-                    ◀ -15 sn / +15 sn ▶ • OK Oynat/Duraklat
+                    −15 / +15 ile hızlı sar (seri basışta +30/+60 sn) • OK Oynat/Duraklat
                   </Text>
                 </View>
               )}
@@ -1632,7 +1732,7 @@ export function VideoPlayerBar({
                   styles.progressRow,
                   scrubFocused && [
                     styles.progressRowFocused,
-                    { borderColor: theme.accent, backgroundColor: "rgba(9, 13, 21, 0.72)" }
+                    { borderColor: theme.accentBorder, backgroundColor: "rgba(9, 13, 21, 0.78)" }
                   ]
                 ]}
               >
@@ -1650,27 +1750,38 @@ export function VideoPlayerBar({
                   </View>
                 )}
 
-                {hasDuration && scrubFocused && !scrubStepPulse && (
-                  <Pressable
-                    focusable
-                    accessibilityLabel="15 saniye geri sar"
-                    onFocus={() => handleDpadScrub(-1)}
-                    style={styles.scrubCatcher}
-                  />
+                {hasDuration && (
+                  <FocusablePressable
+                    accessibilityLabel="Geri sar"
+                    onFocus={() => {
+                      setScrubFocused(true);
+                      clearHideTimer();
+                    }}
+                    onBlur={() => setScrubFocused(false)}
+                    onPress={() => handleDpadScrub(-1)}
+                    style={[
+                      styles.tvScrubStepBtn,
+                      { backgroundColor: "rgba(255,255,255,0.12)", borderColor: COLORS.borderStrong }
+                    ]}
+                  >
+                    <Replay15Icon size={16} color={COLORS.text} />
+                  </FocusablePressable>
                 )}
 
                 <Pressable
-                  focusable={hasDuration}
-                  hasTVPreferredFocus={dpadScrubActive && scrubFocused}
-                  accessibilityLabel="İlerleme çubuğu. Sağ veya sol tuşla ileri geri sar"
+                  focusable={Platform.isTV && hasDuration}
+                  accessibilityLabel="İlerleme çubuğu"
                   onFocus={() => {
                     if (hasDuration) {
                       setScrubFocused(true);
-                      showHudTemporarily();
+                      clearHideTimer();
                     }
                   }}
                   onBlur={() => setScrubFocused(false)}
-                  onPress={handleTogglePlay}
+                  onPress={() => {
+                    commitPendingDpadSeek();
+                    handleTogglePlay();
+                  }}
                   style={styles.progressFocusableWrap}
                 >
                   <View
@@ -1780,13 +1891,22 @@ export function VideoPlayerBar({
                   </View>
                 </Pressable>
 
-                {hasDuration && scrubFocused && !scrubStepPulse && (
-                  <Pressable
-                    focusable
-                    accessibilityLabel="15 saniye ileri sar"
-                    onFocus={() => handleDpadScrub(1)}
-                    style={styles.scrubCatcher}
-                  />
+                {hasDuration && (
+                  <FocusablePressable
+                    accessibilityLabel="İleri sar"
+                    onFocus={() => {
+                      setScrubFocused(true);
+                      clearHideTimer();
+                    }}
+                    onBlur={() => setScrubFocused(false)}
+                    onPress={() => handleDpadScrub(1)}
+                    style={[
+                      styles.tvScrubStepBtn,
+                      { backgroundColor: "rgba(255,255,255,0.12)", borderColor: COLORS.borderStrong }
+                    ]}
+                  >
+                    <Forward15Icon size={16} color={COLORS.text} />
+                  </FocusablePressable>
                 )}
 
                 <Text style={styles.timeLabel}>
@@ -2665,9 +2785,13 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center"
   },
-  scrubCatcher: {
-    width: 14,
-    height: 30
+  tvScrubStepBtn: {
+    width: 34,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
   },
   timeLabel: {
     color: COLORS.text,
