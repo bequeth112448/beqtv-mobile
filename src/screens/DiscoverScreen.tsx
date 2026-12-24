@@ -13,7 +13,12 @@ import {
   View,
   useWindowDimensions
 } from "react-native";
-import { createNativeCs3Provider, isNativeCs3Supported } from "../cloudstream/nativeBridge";
+import {
+  createNativeCs3Provider,
+  hasNativeLinkStreaming,
+  isNativeCs3Supported,
+  loadNativeLinksStream
+} from "../cloudstream/nativeBridge";
 import { createCloudStreamBridge, loadProviderFromPlugin } from "../cloudstream/runtime";
 import type {
   CloudStreamJsProvider,
@@ -61,6 +66,7 @@ type DiscoverScreenProps = {
     allSources?: PlaybackSource[],
     episodes?: EpisodeItem[]
   ) => void;
+  onAppendSources?: (extraSources: PlaybackSource[]) => void;
   onRegisterEpisodeLoader?: (loader: (episode: EpisodeItem) => void) => void;
   onGoToPlugins: () => void;
 };
@@ -242,6 +248,7 @@ export function DiscoverScreen({
   onStartResolvingStream,
   onResolveStreamFailed,
   onPlayStream,
+  onAppendSources,
   onRegisterEpisodeLoader,
   onGoToPlugins
 }: DiscoverScreenProps) {
@@ -662,6 +669,112 @@ export function DiscoverScreen({
     [onPlayStream]
   );
 
+  const mapLinkToSource = useCallback(
+    (
+      loadedData: LoadResponse,
+      l: ExtractorLink,
+      idx: number,
+      ep?: EpisodeItem | string,
+      pluginName?: string
+    ): PlaybackSource => {
+      const epObj = typeof ep === "object" ? ep : undefined;
+      const epName = typeof ep === "string" ? ep : epObj?.name;
+      const seasonNum = epObj?.season;
+      const episodeNum = epObj?.episode;
+      const badge =
+        typeof seasonNum === "number" || typeof episodeNum === "number"
+          ? `${typeof seasonNum === "number" ? `S${seasonNum} ` : ""}${typeof episodeNum === "number" ? `B${episodeNum}` : ""}`.trim()
+          : "";
+      const title = epName
+        ? `${loadedData.name} • ${badge ? `${badge} ` : ""}${epName}`
+        : loadedData.name;
+      const isLive = loadedData.type === "Live";
+      return {
+        id: `${loadedData.url}-${epObj?.data || epName || "main"}-${idx}-${l.url}`,
+        title,
+        subtitle: `${pluginName ? `${pluginName} • ` : ""}${l.source}${l.quality ? ` (${l.quality})` : ""}`,
+        serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+        quality: l.quality,
+        url: l.url,
+        isLive,
+        isM3u8: l.isM3u8,
+        headers: l.headers,
+        posterUrl: loadedData.posterUrl,
+        showTitle: epObj ? loadedData.name : undefined,
+        season: seasonNum,
+        episode: episodeNum,
+        episodeName: epName,
+        episodeData: epObj?.data
+      };
+    },
+    []
+  );
+
+  const loadLinksFast = useCallback(
+    async (
+      plugin: InstalledPlugin | null,
+      prov: CloudStreamJsProvider,
+      dataUrl: string,
+      loadedData: LoadResponse,
+      ep: EpisodeItem | undefined,
+      reqId: number
+    ): Promise<ExtractorLink[]> => {
+      let startedPlayback = false;
+      const streamedUrls = new Set<string>();
+      const collected: ExtractorLink[] = [];
+
+      const handleSingleLink = (link: ExtractorLink) => {
+        if (!link?.url || streamedUrls.has(link.url)) return;
+        if (linksReqIdRef.current !== reqId) return;
+        streamedUrls.add(link.url);
+        collected.push(link);
+        const mapped = mapLinkToSource(
+          loadedData,
+          link,
+          collected.length - 1,
+          ep,
+          plugin?.name || detailPluginNameRef.current
+        );
+        if (!startedPlayback) {
+          startedPlayback = true;
+          setDetailVisible(false);
+          onPlayStream(mapped, [mapped], loadedData.episodes);
+        } else {
+          onAppendSources?.([mapped]);
+        }
+      };
+
+      if (plugin?.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
+        const finalLinks = await loadNativeLinksStream(
+          plugin.id,
+          dataUrl,
+          handleSingleLink
+        );
+        if (linksReqIdRef.current === reqId && !startedPlayback && finalLinks.length > 0) {
+          buildAndPlayRankedLinks(
+            loadedData,
+            finalLinks,
+            ep,
+            plugin?.name || detailPluginNameRef.current
+          );
+        }
+        return finalLinks;
+      }
+
+      const extracted = await prov.loadLinks(dataUrl, bridge);
+      if (linksReqIdRef.current === reqId && extracted.length > 0) {
+        buildAndPlayRankedLinks(
+          loadedData,
+          extracted,
+          ep,
+          plugin?.name || detailPluginNameRef.current
+        );
+      }
+      return extracted;
+    },
+    [buildAndPlayRankedLinks, mapLinkToSource, onAppendSources, onPlayStream]
+  );
+
   const openItemDetail = useCallback(
     async (item: DiscoverCardItem) => {
       const targetPlugin =
@@ -789,15 +902,20 @@ export function DiscoverScreen({
 
           setLoadingLinks(true);
           try {
-            const extracted = await prov.loadLinks(loaded.dataUrl, bridge);
+            const extracted = await loadLinksFast(
+              targetPlugin,
+              prov,
+              loaded.dataUrl,
+              loaded,
+              undefined,
+              lReqId
+            );
             if (extracted.length > 0) {
               cacheLinks(linksKey, extracted);
             }
             if (linksReqIdRef.current === lReqId) {
               setLinks(extracted);
-              if (extracted.length > 0) {
-                buildAndPlayRankedLinks(loaded, extracted, undefined, targetPlugin.name);
-              } else {
+              if (extracted.length === 0) {
                 onResolveStreamFailed("Bu içerik için uygun kaynak bulunamadı.");
               }
             }
@@ -884,7 +1002,18 @@ export function DiscoverScreen({
     setLinks([]);
     setLoadingLinks(true);
     try {
-      const extracted = await prov.loadLinks(episode.data, bridge);
+      const targetPlugin =
+        runnablePlugins.find(p => p.id === detailPluginIdRef.current) || null;
+      const extracted = activeData
+        ? await loadLinksFast(
+            targetPlugin,
+            prov,
+            episode.data,
+            activeData,
+            episode,
+            reqId
+          )
+        : await prov.loadLinks(episode.data, bridge);
       if (extracted.length > 0) {
         cacheLinks(linksKey, extracted);
       }
@@ -892,13 +1021,6 @@ export function DiscoverScreen({
       setLinks(extracted);
       if (extracted.length === 0) {
         onResolveStreamFailed("Bu bölüm için oynatılabilir kaynak bulunamadı.");
-      } else if (detailDataRef.current) {
-        buildAndPlayRankedLinks(
-          detailDataRef.current,
-          extracted,
-          episode,
-          detailPluginNameRef.current
-        );
       }
     } catch (err) {
       if (linksReqIdRef.current === reqId) {

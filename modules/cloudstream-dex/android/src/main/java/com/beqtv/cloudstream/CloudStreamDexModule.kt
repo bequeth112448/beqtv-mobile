@@ -87,6 +87,7 @@ class CloudStreamDexModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CloudStreamDex")
+    Events("onLinkFound")
 
     Function("isAvailable") {
       true
@@ -379,6 +380,53 @@ class CloudStreamDexModule : Module() {
                       "headers" to link.getAllHeaders()
                     )
                   )
+                }
+              }
+            )
+          }
+          promise.resolve(gson.toJson(links.toList()))
+        } catch (err: Throwable) {
+          promise.reject("CS3_LINKS_ERROR", formatThrowableChain(err, "Yayın linkleri alınamadı"), err)
+        }
+      }
+    }
+
+    AsyncFunction("loadLinksStream") { pluginKey: String, data: String, requestId: String, promise: Promise ->
+      scope.launch {
+        try {
+          val api = resolveMainApi(pluginKey)
+          val seenUrls = ConcurrentHashMap.newKeySet<String>()
+          val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
+
+          withTimeoutOrNull(14_000L) {
+            api.loadLinks(
+              data = data,
+              isCasting = false,
+              subtitleCallback = {},
+              callback = { link: ExtractorLink ->
+                val cleanUrl = link.url.trim()
+                if (cleanUrl.isNotEmpty() && seenUrls.add(cleanUrl)) {
+                  val qualityLabel = Qualities.getStringByInt(link.quality).ifBlank { null }
+                  val entry = mapOf(
+                    "name" to link.name.ifBlank { link.source.ifBlank { "Kaynak" } },
+                    "source" to link.source.ifBlank { link.name.ifBlank { api.name } },
+                    "url" to cleanUrl,
+                    "quality" to qualityLabel,
+                    "isM3u8" to link.isM3u8,
+                    "headers" to link.getAllHeaders()
+                  )
+                  links.add(entry)
+                  try {
+                    sendEvent(
+                      "onLinkFound",
+                      mapOf(
+                        "requestId" to requestId,
+                        "linkJson" to gson.toJson(entry)
+                      )
+                    )
+                  } catch (_: Throwable) {
+                    // Event bridge may detach if screen closes
+                  }
                 }
               }
             )

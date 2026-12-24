@@ -1798,8 +1798,16 @@ export default function App() {
                   setPlayerStatusHint("");
                   setPlayerError(message);
                 }}
+                onAppendSources={extraSources => {
+                  if (!extraSources || extraSources.length === 0) return;
+                  setAvailableSources(prev => {
+                    const seen = new Set(prev.map(s => s.url));
+                    const additions = extraSources.filter(s => s.url && !seen.has(s.url));
+                    return additions.length > 0 ? [...prev, ...additions] : prev;
+                  });
+                }}
                 onPlayStream={(source, allSources, episodesList) => {
-                  const raceId = ++sourceRaceIdRef.current;
+                  sourceRaceIdRef.current += 1;
                   triedSourceUrlsRef.current.clear();
                   setFailedSourceUrls([]);
                   setIsPip(false);
@@ -1814,86 +1822,11 @@ export default function App() {
                   if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
                     setManualFullscreen(true);
                   }
-
-                  // Single source -> start immediately
-                  if (candidates.length === 1) {
-                    setPlaybackSource(source);
-                    return;
-                  }
-
-                  // Multiple sources -> probe ALL in parallel, open the first reachable one immediately!
+                  // Hand the top-ranked source directly to ExoPlayer with zero extra JS roundtrip!
                   setPlayerError("");
+                  setPlayerStatusHint("");
                   setIsBuffering(true);
-                  setPlayerStatusHint("En hızlı açık kaynak bulunuyor…");
-                  setPlaybackSource({
-                    ...source,
-                    url: ""
-                  });
-
-                  let settledWinner = false;
-                  let finishedCount = 0;
-                  const controllers: AbortController[] = [];
-
-                  const finishWith = (chosen: PlaybackSource) => {
-                    if (settledWinner || sourceRaceIdRef.current !== raceId) return;
-                    settledWinner = true;
-                    for (const c of controllers) {
-                      try {
-                        c.abort();
-                      } catch {
-                        // ignore
-                      }
-                    }
-                    setPlaybackSource(chosen);
-                  };
-
-                  // Safety fallback: never wait more than 2.8s before starting top-ranked source
-                  const fallbackTimer = setTimeout(() => {
-                    finishWith(source);
-                  }, 2800);
-
-                  candidates.slice(0, 8).forEach(cand => {
-                    const controller = new AbortController();
-                    controllers.push(controller);
-                    const headers = buildStreamHeaders(
-                      cand.url,
-                      cand.isLive,
-                      cand.headers
-                    );
-                    const reqTimeout = setTimeout(() => {
-                      try {
-                        controller.abort();
-                      } catch {
-                        // ignore
-                      }
-                    }, 2600);
-
-                    fetch(cand.url, {
-                      method: "GET",
-                      headers: { ...headers, Range: "bytes=0-1024" },
-                      signal: controller.signal
-                    })
-                      .then(res => {
-                        clearTimeout(reqTimeout);
-                        if (res.status >= 200 && res.status < 400) {
-                          clearTimeout(fallbackTimer);
-                          finishWith(cand);
-                        }
-                      })
-                      .catch(() => {
-                        clearTimeout(reqTimeout);
-                      })
-                      .finally(() => {
-                        finishedCount += 1;
-                        if (
-                          !settledWinner &&
-                          finishedCount >= Math.min(8, candidates.length)
-                        ) {
-                          clearTimeout(fallbackTimer);
-                          finishWith(source);
-                        }
-                      });
-                  });
+                  setPlaybackSource(source);
                 }}
                 onGoToPlugins={() => setActiveScreen("plugins")}
               />

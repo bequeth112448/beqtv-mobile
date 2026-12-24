@@ -34,6 +34,11 @@ type NativeCloudStreamDexModule = {
   search(pluginId: string, query: string): Promise<string>;
   load(pluginId: string, url: string): Promise<string>;
   loadLinks(pluginId: string, data: string): Promise<string>;
+  loadLinksStream?: (pluginId: string, data: string, requestId: string) => Promise<string>;
+  addListener?: (
+    eventName: "onLinkFound",
+    listener: (payload: { requestId?: string; linkJson?: string }) => void
+  ) => { remove(): void };
   removeCs3(pluginId: string): Promise<boolean>;
 };
 
@@ -86,6 +91,51 @@ export async function removeNativeCs3(pluginId: string): Promise<void> {
   const mod = getNativeModule();
   if (!mod) return;
   await mod.removeCs3(pluginId).catch(() => {});
+}
+
+export function hasNativeLinkStreaming(): boolean {
+  const mod = getNativeModule();
+  return Boolean(mod && typeof mod.loadLinksStream === "function" && typeof mod.addListener === "function");
+}
+
+export async function loadNativeLinksStream(
+  pluginId: string,
+  data: string,
+  onLink: (link: ExtractorLink) => void
+): Promise<ExtractorLink[]> {
+  const mod = getNativeModule();
+  if (!mod) {
+    throw new Error("Native .cs3 DEX modülü bu ortamda aktif değil.");
+  }
+
+  if (typeof mod.loadLinksStream !== "function" || typeof mod.addListener !== "function") {
+    const json = await mod.loadLinks(pluginId, data);
+    const all = JSON.parse(json) as ExtractorLink[];
+    for (const item of all) onLink(item);
+    return all;
+  }
+
+  const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const subscription = mod.addListener("onLinkFound", payload => {
+    if (!payload || payload.requestId !== requestId || !payload.linkJson) return;
+    try {
+      const parsed = JSON.parse(payload.linkJson) as ExtractorLink;
+      if (parsed?.url) onLink(parsed);
+    } catch {
+      // Ignore malformed single event
+    }
+  });
+
+  try {
+    const json = await mod.loadLinksStream(pluginId, data, requestId);
+    return JSON.parse(json) as ExtractorLink[];
+  } finally {
+    try {
+      subscription.remove();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function createNativeCs3Provider(
