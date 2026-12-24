@@ -72,6 +72,7 @@ import {
   buildStreamHeaders,
   formatContentTypeLabel,
   getFallbackContentTypes,
+  getSourceQualityScore,
   inferInitialContentType,
   isExtractorFormatError,
   rankSourcesForPlayback,
@@ -376,8 +377,23 @@ export default function App() {
 
     try {
       let started = false;
+      let windowTimer: ReturnType<typeof setTimeout> | null = null;
       const seen = new Set<string>();
       const collected: PlaybackSource[] = [];
+
+      const flushBestEpisodeSource = () => {
+        if (windowTimer) {
+          clearTimeout(windowTimer);
+          windowTimer = null;
+        }
+        if (started || sourceRaceIdRef.current !== raceId || collected.length === 0) return;
+        started = true;
+        const ranked = rankSourcesForPlayback(collected);
+        episodeLinksCacheRef.current.set(cacheKey, ranked);
+        setAvailableSources(ranked);
+        setPlayerStatusHint("");
+        setPlaybackSource(ranked[0]);
+      };
 
       const pushLink = (l: {
         url: string;
@@ -408,49 +424,60 @@ export default function App() {
           pluginId: plugin.id
         };
         collected.push(mapped);
-        episodeLinksCacheRef.current.set(cacheKey, [...collected]);
+        const rankedSnapshot = rankSourcesForPlayback(collected);
+        episodeLinksCacheRef.current.set(cacheKey, rankedSnapshot);
         if (!started) {
-          started = true;
-          setAvailableSources([mapped]);
-          setPlayerStatusHint("");
-          setPlaybackSource(mapped);
+          if (getSourceQualityScore(mapped) >= 2160) {
+            flushBestEpisodeSource();
+          } else if (!windowTimer) {
+            windowTimer = setTimeout(flushBestEpisodeSource, 700);
+          }
         } else {
           setAvailableSources(prev => {
             const existing = new Set(prev.map(s => s.url));
-            return existing.has(mapped.url) ? prev : [...prev, mapped];
+            if (existing.has(mapped.url)) return prev;
+            return rankSourcesForPlayback([...prev, mapped]);
           });
         }
       };
 
       if (plugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
         const finalLinks = await loadNativeLinksStream(plugin.id, ep.data, pushLink);
-        if (!started && sourceRaceIdRef.current === raceId && finalLinks.length > 0) {
-          const ranked = rankSourcesForPlayback(
-            finalLinks.map((l, idx) => ({
-              id: `${plugin.id}@@${ep.data}-${idx}`,
-              title: nextTitle,
-              subtitle: `${plugin.name} • ${l.source}`,
-              serverName: l.name || l.source || `Kaynak ${idx + 1}`,
-              quality: l.quality,
-              url: l.url,
-              isLive: false,
-              isM3u8: l.isM3u8,
-              headers: l.headers,
-              posterUrl: ep.posterUrl || currentSrc?.posterUrl,
-              showTitle: showName || undefined,
-              season: ep.season,
-              episode: ep.episode,
-              episodeName: ep.name,
-              episodeData: ep.data,
-              pluginId: plugin.id
-            }))
-          );
-          setAvailableSources(ranked);
-          setPlaybackSource(ranked[0]);
-        } else if (!started && sourceRaceIdRef.current === raceId) {
-          setIsBuffering(false);
-          setPlayerStatusHint("");
-          setPlayerError("Bu bölüm için oynatılabilir kaynak bulunamadı.");
+        if (windowTimer) {
+          clearTimeout(windowTimer);
+          windowTimer = null;
+        }
+        if (!started && sourceRaceIdRef.current === raceId) {
+          if (collected.length > 0) {
+            flushBestEpisodeSource();
+          } else if (finalLinks.length > 0) {
+            const ranked = rankSourcesForPlayback(
+              finalLinks.map((l, idx) => ({
+                id: `${plugin.id}@@${ep.data}-${idx}`,
+                title: nextTitle,
+                subtitle: `${plugin.name} • ${l.source}`,
+                serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+                quality: l.quality,
+                url: l.url,
+                isLive: false,
+                isM3u8: l.isM3u8,
+                headers: l.headers,
+                posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+                showTitle: showName || undefined,
+                season: ep.season,
+                episode: ep.episode,
+                episodeName: ep.name,
+                episodeData: ep.data,
+                pluginId: plugin.id
+              }))
+            );
+            setAvailableSources(ranked);
+            setPlaybackSource(ranked[0]);
+          } else {
+            setIsBuffering(false);
+            setPlayerStatusHint("");
+            setPlayerError("Bu bölüm için oynatılabilir kaynak bulunamadı.");
+          }
         }
       } else {
         const prov =
@@ -2172,7 +2199,9 @@ export default function App() {
                   setAvailableSources(prev => {
                     const seen = new Set(prev.map(s => s.url));
                     const additions = extraSources.filter(s => s.url && !seen.has(s.url));
-                    return additions.length > 0 ? [...prev, ...additions] : prev;
+                    return additions.length > 0
+                      ? rankSourcesForPlayback([...prev, ...additions])
+                      : prev;
                   });
                 }}
                 onPlayStream={(source, allSources, episodesList) => {

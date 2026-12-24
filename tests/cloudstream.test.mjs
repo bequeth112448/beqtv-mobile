@@ -283,7 +283,7 @@ test("detects stream content types, fallback order, headers, and extractor error
   assert.ok(liveHeaders["User-Agent"].includes("VLC"));
 });
 
-test("ranks playback sources prioritizing HLS, HTTPS, and higher resolution", () => {
+test("ranks playback sources prioritizing true higher resolution, HLS, and HTTPS", () => {
   const ranked = rankSourcesForPlayback([
     { url: "http://example.test/stream/unknown", quality: "480p" },
     { url: "https://cdn.example/video.mp4", quality: "1080p" },
@@ -292,8 +292,8 @@ test("ranks playback sources prioritizing HLS, HTTPS, and higher resolution", ()
   ]);
 
   assert.equal(ranked[0].url, "https://cdn.example/4k.m3u8");
-  assert.equal(ranked[1].url, "https://cdn.example/master.m3u8");
-  assert.equal(ranked[2].url, "https://cdn.example/video.mp4");
+  assert.equal(ranked[1].url, "https://cdn.example/video.mp4");
+  assert.equal(ranked[2].url, "https://cdn.example/master.m3u8");
   assert.equal(ranked[3].url, "http://example.test/stream/unknown");
 });
 

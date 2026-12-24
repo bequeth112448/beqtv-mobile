@@ -44,7 +44,7 @@ import {
   loadSearchHistory,
   saveSearchHistory
 } from "../searchHistoryStorage";
-import { rankSourcesForPlayback } from "../streamHelper";
+import { getSourceQualityScore, rankSourcesForPlayback } from "../streamHelper";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
 type DiscoverScreenProps = {
@@ -771,8 +771,24 @@ export function DiscoverScreen({
       reqId: number
     ): Promise<ExtractorLink[]> => {
       let startedPlayback = false;
+      let windowTimer: ReturnType<typeof setTimeout> | null = null;
       const streamedUrls = new Set<string>();
       const collected: ExtractorLink[] = [];
+      const mappedCollected: PlaybackSource[] = [];
+
+      const flushBestAndStart = () => {
+        if (windowTimer) {
+          clearTimeout(windowTimer);
+          windowTimer = null;
+        }
+        if (startedPlayback || linksReqIdRef.current !== reqId || mappedCollected.length === 0) {
+          return;
+        }
+        startedPlayback = true;
+        const ranked = rankSourcesForPlayback(mappedCollected);
+        setDetailVisible(false);
+        onPlayStream(ranked[0], ranked, loadedData.episodes);
+      };
 
       const handleSingleLink = (link: ExtractorLink) => {
         if (!link?.url || streamedUrls.has(link.url)) return;
@@ -786,10 +802,14 @@ export function DiscoverScreen({
           ep,
           plugin?.name || detailPluginNameRef.current
         );
+        mappedCollected.push(mapped);
         if (!startedPlayback) {
-          startedPlayback = true;
-          setDetailVisible(false);
-          onPlayStream(mapped, [mapped], loadedData.episodes);
+          const qualityScore = getSourceQualityScore(mapped);
+          if (qualityScore >= 2160) {
+            flushBestAndStart();
+          } else if (!windowTimer) {
+            windowTimer = setTimeout(flushBestAndStart, 700);
+          }
         } else {
           onAppendSources?.([mapped]);
         }
@@ -801,15 +821,23 @@ export function DiscoverScreen({
           dataUrl,
           handleSingleLink
         );
-        if (linksReqIdRef.current === reqId && !startedPlayback && finalLinks.length > 0) {
-          buildAndPlayRankedLinks(
-            loadedData,
-            finalLinks,
-            ep,
-            plugin?.name || detailPluginNameRef.current
-          );
+        if (windowTimer) {
+          clearTimeout(windowTimer);
+          windowTimer = null;
         }
-        return finalLinks;
+        if (linksReqIdRef.current === reqId && !startedPlayback) {
+          if (mappedCollected.length > 0) {
+            flushBestAndStart();
+          } else if (finalLinks.length > 0) {
+            buildAndPlayRankedLinks(
+              loadedData,
+              finalLinks,
+              ep,
+              plugin?.name || detailPluginNameRef.current
+            );
+          }
+        }
+        return finalLinks.length > 0 ? finalLinks : collected;
       }
 
       const extracted = await prov.loadLinks(dataUrl, bridge);

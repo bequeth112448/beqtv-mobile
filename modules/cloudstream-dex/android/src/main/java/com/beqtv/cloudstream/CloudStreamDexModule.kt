@@ -361,7 +361,7 @@ class CloudStreamDexModule : Module() {
           val seenUrls = ConcurrentHashMap.newKeySet<String>()
           val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
 
-          withTimeoutOrNull(14_000L) {
+          withTimeoutOrNull(9_000L) {
             api.loadLinks(
               data = data,
               isCasting = false,
@@ -398,7 +398,7 @@ class CloudStreamDexModule : Module() {
           val seenUrls = ConcurrentHashMap.newKeySet<String>()
           val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
 
-          withTimeoutOrNull(14_000L) {
+          withTimeoutOrNull(9_000L) {
             api.loadLinks(
               data = data,
               isCasting = false,

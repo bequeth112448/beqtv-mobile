@@ -132,29 +132,50 @@ export function buildStreamHeaders(
   return merged;
 }
 
+export function getSourceQualityScore(source: {
+  url?: string;
+  quality?: string;
+  serverName?: string;
+  subtitle?: string;
+}): number {
+  const combined = `${source.quality || ""} ${source.serverName || ""} ${source.subtitle || ""} ${source.url || ""}`.toLowerCase();
+  if (/\b(2160p?|4k|uhd)\b/.test(combined)) return 2160;
+  if (/\b(1440p?|2k|qhd)\b/.test(combined)) return 1440;
+  if (/\b(1080p?|fhd|full\s*hd)\b/.test(combined)) return 1080;
+  if (/\b(720p?|hd)\b/.test(combined)) return 720;
+  if (/\b(480p?|sd)\b/.test(combined)) return 480;
+  if (/\b(360p?)\b/.test(combined)) return 360;
+  if (/\b(240p?)\b/.test(combined)) return 240;
+  return 0;
+}
+
 /**
- * Ranks extracted playback sources so the most reliable & highest-quality
- * stream (HLS / direct MP4 with 1080p/720p/4K) is attempted first.
+ * Ranks extracted playback sources so the highest true quality
+ * (4K / 1440p / 1080p) and most reliable stream format is attempted first.
  */
 export function rankSourcesForPlayback<
-  T extends { url: string; isM3u8?: boolean; quality?: string }
+  T extends { url: string; isM3u8?: boolean; quality?: string; serverName?: string; subtitle?: string }
 >(sources: T[]): T[] {
   const score = (s: T): number => {
     let total = 0;
     const lower = (s.url || "").toLowerCase();
-    if (s.isM3u8 || /\.m3u8(?:$|[?#&])/.test(lower)) total += 50;
-    else if (/\.(?:mp4|mkv|webm)(?:$|[?#&])/.test(lower)) total += 40;
-    else if (/\.mpd(?:$|[?#&])/.test(lower)) total += 30;
-    else total += 10;
+    const res = getSourceQualityScore(s);
 
-    if (lower.startsWith("https://")) total += 5;
+    // Resolution carries primary weight so a 480p HLS mirror never beats a 1080p/4K source
+    if (res >= 2160) total += 100;
+    else if (res >= 1440) total += 85;
+    else if (res >= 1080) total += 75;
+    else if (res >= 720) total += 52;
+    else if (res >= 480) total += 28;
+    else if (res >= 360) total += 12;
+    else if (res > 0) total += 5;
+    else total += 40; // unknown quality (often adaptive master playlist)
 
-    const q = (s.quality || "").toLowerCase();
-    if (q.includes("2160") || q.includes("4k")) total += 20;
-    else if (q.includes("1080")) total += 18;
-    else if (q.includes("720")) total += 14;
-    else if (q.includes("480")) total += 10;
-    else if (q.includes("360")) total += 6;
+    if (s.isM3u8 || /\.m3u8(?:$|[?#&])/.test(lower)) total += 18;
+    else if (/\.(?:mp4|mkv|webm)(?:$|[?#&])/.test(lower)) total += 14;
+    else if (/\.mpd(?:$|[?#&])/.test(lower)) total += 10;
+
+    if (lower.startsWith("https://")) total += 4;
 
     return total;
   };

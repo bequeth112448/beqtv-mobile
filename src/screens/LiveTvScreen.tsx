@@ -162,117 +162,107 @@ export function LiveTvScreen({
   }
 
   return (
-    <FlatList
-      key={isTvLayout ? "tv-grid" : "mobile-list"}
-      numColumns={isTvLayout ? 3 : 1}
-      columnWrapperStyle={isTvLayout ? styles.tvGridRow : undefined}
-      data={filteredChannels}
-      keyExtractor={item => item.id}
-      renderItem={renderChannel}
-      initialNumToRender={16}
-      maxToRenderPerBatch={16}
-      windowSize={5}
-      removeClippedSubviews
-      style={styles.channelListContainer}
-      contentContainerStyle={styles.channelList}
-      keyboardShouldPersistTaps="handled"
-      ListHeaderComponent={
-        <View style={styles.browseHeader}>
-          {!!notice && <Text style={styles.notice}>{notice}</Text>}
-          {!!error && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
+    <View style={styles.screenRoot}>
+      <View style={styles.browseHeader}>
+        {!!notice && <Text style={styles.notice}>{notice}</Text>}
+        {!!error && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        )}
+        <View style={styles.listHeading}>
+          <View>
+            <Text style={styles.sectionTitle}>Kanallar</Text>
+            <Text style={styles.sectionSubtitle}>İzlemek için bir kanal seç</Text>
+          </View>
+          <View
+            style={[
+              styles.countBadge,
+              { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+            ]}
+          >
+            <Text style={[styles.countBadgeText, { color: theme.accent }]}>
+              {filteredChannels.length}
             </Text>
-          )}
-          <View style={styles.listHeading}>
-            <View>
-              <Text style={styles.sectionTitle}>Kanallar</Text>
-              <Text style={styles.sectionSubtitle}>İzlemek için bir kanal seç</Text>
-            </View>
-            <View
-              style={[
-                styles.countBadge,
-                { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
-              ]}
-            >
-              <Text style={[styles.countBadgeText, { color: theme.accent }]}>
-                {filteredChannels.length}
-              </Text>
-            </View>
           </View>
+        </View>
 
-          {/* Saved M3U Playlists Toggle Bar */}
-          {playlists.length > 0 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.playlistToggleRow}
-            >
-              {playlists.map(pl => (
-                <FocusablePressable
-                  key={pl.id}
-                  onPress={() => onTogglePlaylist(pl.id)}
-                  style={[
-                    styles.playlistChip,
-                    { backgroundColor: theme.surfaceElevated },
-                    pl.enabled && {
-                      backgroundColor: theme.active,
-                      borderColor: theme.accentBorder
-                    }
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.playlistCheck,
-                      pl.enabled && {
-                        backgroundColor: theme.accent,
-                        borderColor: theme.accent
-                      }
-                    ]}
-                  >
-                    {pl.enabled && <CheckIcon size={10} color="#050506" />}
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.playlistChipText,
-                      pl.enabled && { color: theme.accent, fontWeight: "800" }
-                    ]}
-                  >
-                    {pl.name} ({pl.channels.length})
-                  </Text>
-                </FocusablePressable>
-              ))}
-            </ScrollView>
-          )}
-
-          <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
-            <View style={styles.searchIconWrap}>
-              <SearchIcon size={16} color={COLORS.muted} />
-            </View>
-            <TextInput
-              accessibilityLabel="Kanal ara"
-              onChangeText={onChangeSearch}
-              placeholder="Kanal veya yayın ara…"
-              placeholderTextColor={COLORS.muted}
-              returnKeyType="search"
-              style={styles.searchInput}
-              value={search}
-            />
-            {!!search && (
-              <FocusablePressable
-                accessibilityLabel="Aramayı temizle"
-                onPress={() => onChangeSearch("")}
-                style={styles.clearSearchBtn}
-              >
-                <CloseIcon size={15} color={COLORS.muted} />
-              </FocusablePressable>
-            )}
-          </View>
-
+        {/* Saved M3U Playlists Toggle Bar */}
+        {playlists.length > 0 && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            style={styles.horizontalRowScroll}
+            contentContainerStyle={styles.playlistToggleRow}
+          >
+            {playlists.map(pl => (
+              <FocusablePressable
+                key={pl.id}
+                disableFocusScale
+                onPress={() => onTogglePlaylist(pl.id)}
+                style={[
+                  styles.playlistChip,
+                  { backgroundColor: theme.surfaceElevated },
+                  pl.enabled && {
+                    backgroundColor: theme.active,
+                    borderColor: theme.accentBorder
+                  }
+                ]}
+              >
+                <View
+                  style={[
+                    styles.playlistCheck,
+                    pl.enabled && {
+                      backgroundColor: theme.accent,
+                      borderColor: theme.accent
+                    }
+                  ]}
+                >
+                  {pl.enabled && <CheckIcon size={10} color="#050506" />}
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.playlistChipText,
+                    pl.enabled && { color: theme.accent, fontWeight: "800" }
+                  ]}
+                >
+                  {pl.name} ({pl.channels.length})
+                </Text>
+              </FocusablePressable>
+            ))}
+          </ScrollView>
+        )}
+
+        <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
+          <View style={styles.searchIconWrap}>
+            <SearchIcon size={16} color={COLORS.muted} />
+          </View>
+          <TextInput
+            accessibilityLabel="Kanal ara"
+            onChangeText={onChangeSearch}
+            placeholder="Kanal veya yayın ara…"
+            placeholderTextColor={COLORS.muted}
+            returnKeyType="search"
+            style={styles.searchInput}
+            value={search}
+          />
+          {!!search && (
+            <FocusablePressable
+              accessibilityLabel="Aramayı temizle"
+              onPress={() => onChangeSearch("")}
+              style={styles.clearSearchBtn}
+            >
+              <CloseIcon size={15} color={COLORS.muted} />
+            </FocusablePressable>
+          )}
+        </View>
+
+        {categories.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.horizontalRowScroll}
             contentContainerStyle={styles.categoryList}
           >
             {categories.map(category => {
@@ -280,6 +270,7 @@ export function LiveTvScreen({
               return (
                 <FocusablePressable
                   key={category}
+                  disableFocusScale
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                   onPress={() => onSelectCategory(category)}
@@ -293,6 +284,7 @@ export function LiveTvScreen({
                   ]}
                 >
                   <Text
+                    numberOfLines={1}
                     style={[
                       styles.categoryText,
                       active && { color: theme.accent, fontWeight: "800" }
@@ -304,32 +296,58 @@ export function LiveTvScreen({
               );
             })}
           </ScrollView>
-        </View>
-      }
-      ListEmptyComponent={
-        <View style={styles.noResults}>
-          <Text style={styles.noResultsTitle}>Kanal bulunamadı</Text>
-          <Text style={styles.emptyText}>
-            Arama kelimesini veya seçili kategoriyi değiştir.
-          </Text>
-        </View>
-      }
-    />
+        )}
+      </View>
+
+      <FlatList
+        key={isTvLayout ? "tv-grid" : "mobile-list"}
+        numColumns={isTvLayout ? 3 : 1}
+        columnWrapperStyle={isTvLayout ? styles.tvGridRow : undefined}
+        data={filteredChannels}
+        keyExtractor={item => item.id}
+        renderItem={renderChannel}
+        initialNumToRender={16}
+        maxToRenderPerBatch={16}
+        windowSize={5}
+        style={styles.channelListContainer}
+        contentContainerStyle={styles.channelList}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <View style={styles.noResults}>
+            <Text style={styles.noResultsTitle}>Kanal bulunamadı</Text>
+            <Text style={styles.emptyText}>
+              Arama kelimesini veya seçili kategoriyi değiştir.
+            </Text>
+          </View>
+        }
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screenRoot: {
+    flex: 1
+  },
+  horizontalRowScroll: {
+    flexGrow: 0,
+    flexShrink: 0
+  },
   channelListContainer: {
     flex: 1
   },
   channelList: {
     paddingHorizontal: 16,
+    paddingTop: 6,
     paddingBottom: 24,
     flexGrow: 1
   },
   browseHeader: {
-    paddingTop: 14,
-    paddingBottom: 6
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border
   },
   listHeading: {
     paddingHorizontal: 4,
