@@ -75,6 +75,7 @@ import {
   getSourceQualityScore,
   inferInitialContentType,
   isExtractorFormatError,
+  probeStreamReachable,
   rankSourcesForPlayback,
   type StreamContentType
 } from "./src/streamHelper";
@@ -274,6 +275,15 @@ export default function App() {
         season: src.season,
         episode: src.episode,
         episodeName: src.episodeName,
+        episodeData: src.episodeData,
+        pluginId: src.pluginId,
+        episodes: activeEpisodesRef.current.slice(0, 120).map(ep => ({
+          name: ep.name,
+          data: ep.data,
+          season: ep.season,
+          episode: ep.episode,
+          posterUrl: ep.posterUrl
+        })),
         subtitle: src.subtitle,
         url: src.url,
         isM3u8: src.isM3u8,
@@ -377,18 +387,23 @@ export default function App() {
 
     try {
       let started = false;
-      let windowTimer: ReturnType<typeof setTimeout> | null = null;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
       const seen = new Set<string>();
       const collected: PlaybackSource[] = [];
+      const workingCollected: PlaybackSource[] = [];
 
-      const flushBestEpisodeSource = () => {
-        if (windowTimer) {
-          clearTimeout(windowTimer);
-          windowTimer = null;
+      const clearFallbackTimer = () => {
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
         }
-        if (started || sourceRaceIdRef.current !== raceId || collected.length === 0) return;
+      };
+
+      const startEpisodeWithList = (list: PlaybackSource[]) => {
+        clearFallbackTimer();
+        if (started || sourceRaceIdRef.current !== raceId || list.length === 0) return;
         started = true;
-        const ranked = rankSourcesForPlayback(collected);
+        const ranked = rankSourcesForPlayback(list);
         episodeLinksCacheRef.current.set(cacheKey, ranked);
         setAvailableSources(ranked);
         setPlayerStatusHint("");
@@ -424,32 +439,49 @@ export default function App() {
           pluginId: plugin.id
         };
         collected.push(mapped);
-        const rankedSnapshot = rankSourcesForPlayback(collected);
-        episodeLinksCacheRef.current.set(cacheKey, rankedSnapshot);
-        if (!started) {
-          if (getSourceQualityScore(mapped) >= 2160) {
-            flushBestEpisodeSource();
-          } else if (!windowTimer) {
-            windowTimer = setTimeout(flushBestEpisodeSource, 700);
-          }
-        } else {
-          setAvailableSources(prev => {
-            const existing = new Set(prev.map(s => s.url));
-            if (existing.has(mapped.url)) return prev;
-            return rankSourcesForPlayback([...prev, mapped]);
-          });
+
+        if (!started && !fallbackTimer) {
+          fallbackTimer = setTimeout(() => {
+            if (workingCollected.length > 0) {
+              startEpisodeWithList(workingCollected);
+            } else {
+              startEpisodeWithList(collected);
+            }
+          }, 1200);
         }
+
+        void probeStreamReachable(mapped.url, mapped.headers, 1500).then(status => {
+          if (sourceRaceIdRef.current !== raceId) return;
+          if (status === "dead") return;
+          if (status === "working") {
+            workingCollected.push(mapped);
+            episodeLinksCacheRef.current.set(
+              cacheKey,
+              rankSourcesForPlayback(workingCollected)
+            );
+          }
+          if (!started) {
+            if (status === "working") {
+              startEpisodeWithList([mapped]);
+            }
+          } else {
+            setAvailableSources(prev => {
+              const existing = new Set(prev.map(s => s.url));
+              if (existing.has(mapped.url)) return prev;
+              return rankSourcesForPlayback([...prev, mapped]);
+            });
+          }
+        });
       };
 
       if (plugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
         const finalLinks = await loadNativeLinksStream(plugin.id, ep.data, pushLink);
-        if (windowTimer) {
-          clearTimeout(windowTimer);
-          windowTimer = null;
-        }
+        clearFallbackTimer();
         if (!started && sourceRaceIdRef.current === raceId) {
-          if (collected.length > 0) {
-            flushBestEpisodeSource();
+          if (workingCollected.length > 0) {
+            startEpisodeWithList(workingCollected);
+          } else if (collected.length > 0) {
+            startEpisodeWithList(collected);
           } else if (finalLinks.length > 0) {
             const ranked = rankSourcesForPlayback(
               finalLinks.map((l, idx) => ({
@@ -1898,18 +1930,30 @@ export default function App() {
       serverName: item.serverName,
       headers: item.headers,
       posterUrl: item.posterUrl,
-      resumeAtSeconds: item.positionSeconds
+      resumeAtSeconds: item.positionSeconds,
+      showTitle: item.showTitle,
+      season: item.season,
+      episode: item.episode,
+      episodeName: item.episodeName,
+      episodeData: item.episodeData,
+      pluginId: item.pluginId
     };
     const sourcesList: PlaybackSource[] =
       item.sources && item.sources.length > 0
         ? item.sources.map(s => ({
             ...s,
             isLive: false,
-            posterUrl: item.posterUrl
+            posterUrl: item.posterUrl,
+            showTitle: item.showTitle,
+            season: item.season,
+            episode: item.episode,
+            episodeName: item.episodeName,
+            episodeData: item.episodeData,
+            pluginId: item.pluginId
           }))
         : [resumedSource];
     setAvailableSources(sourcesList);
-    setActiveEpisodes([]);
+    setActiveEpisodes(item.episodes && item.episodes.length > 0 ? item.episodes : []);
     setPlaybackSource(resumedSource);
     if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
       setManualFullscreen(true);

@@ -25,6 +25,7 @@ import type {
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
+import { CloseIcon, RefreshIcon, SearchIcon } from "../components/PlayerIcons";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
@@ -556,9 +557,12 @@ export function PluginsScreen({
                     onPress={() => void onRefreshRepo(activeRepo)}
                     style={[styles.modalActionBtn, { backgroundColor: theme.card }]}
                   >
-                    <Text style={[styles.modalActionText, { color: theme.accent }]}>
-                      ↻ Yenile
-                    </Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                      <RefreshIcon size={13} color={theme.accent} />
+                      <Text style={[styles.modalActionText, { color: theme.accent }]}>
+                        Yenile
+                      </Text>
+                    </View>
                   </FocusablePressable>
 
                   <FocusablePressable
@@ -583,12 +587,12 @@ export function PluginsScreen({
                     }}
                     style={[styles.closeBtn, { backgroundColor: theme.card }]}
                   >
-                    <Text style={styles.closeBtnText}>×</Text>
+                    <CloseIcon size={16} color={COLORS.text} />
                   </FocusablePressable>
                 </View>
 
                 <View style={[styles.searchBox, { backgroundColor: theme.surface }]}>
-                  <Text style={styles.searchGlyph}>⌕</Text>
+                  <SearchIcon size={15} color={COLORS.muted} />
                   <TextInput
                     onChangeText={setModalSearch}
                     placeholder={`${activeRepo.name} içinde eklenti ara…`}
@@ -601,7 +605,7 @@ export function PluginsScreen({
                       onPress={() => setModalSearch("")}
                       style={styles.clearBtn}
                     >
-                      <Text style={styles.clearBtnText}>×</Text>
+                      <CloseIcon size={14} color={COLORS.muted} />
                     </FocusablePressable>
                   )}
                 </View>

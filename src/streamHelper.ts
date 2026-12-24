@@ -187,3 +187,43 @@ export function rankSourcesForPlayback<
 
   return [...sources].sort((a, b) => score(b) - score(a));
 }
+
+export type StreamProbeResult = "working" | "dead" | "unknown";
+
+/**
+ * Fast non-blocking reachability check (HEAD, falling back to tiny Range GET on 405).
+ * Returns:
+ * - "working": server returned 2xx/3xx promptly
+ * - "dead": server returned 404/410/5xx (skip from Source Picker immediately)
+ * - "unknown": CDN blocked probe or timed out (keep as fallback without hiding valid streams)
+ */
+export async function probeStreamReachable(
+  url: string,
+  headers?: Record<string, string>,
+  timeoutMs = 1800
+): Promise<StreamProbeResult> {
+  if (!url || !/^https?:\/\//i.test(url)) return "dead";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let resp = await fetch(url, {
+      method: "HEAD",
+      headers,
+      signal: controller.signal
+    });
+    if (resp.status === 405 || resp.status === 501) {
+      resp = await fetch(url, {
+        method: "GET",
+        headers: { ...(headers || {}), Range: "bytes=0-255" },
+        signal: controller.signal
+      });
+    }
+    if (resp.status >= 200 && resp.status < 400) return "working";
+    if (resp.status === 404 || resp.status === 410 || resp.status >= 500) return "dead";
+    return "unknown";
+  } catch {
+    return "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}

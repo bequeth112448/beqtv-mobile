@@ -33,10 +33,12 @@ import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
 import {
+  CheckIcon,
   ChevronDownIcon,
   CloseIcon,
   EpisodesIcon,
   FolderIcon,
+  PlayIcon,
   RefreshIcon,
   SearchIcon,
   SlidersIcon
@@ -53,7 +55,11 @@ import {
   loadSearchHistory,
   saveSearchHistory
 } from "../searchHistoryStorage";
-import { getSourceQualityScore, rankSourcesForPlayback } from "../streamHelper";
+import {
+  getSourceQualityScore,
+  probeStreamReachable,
+  rankSourcesForPlayback
+} from "../streamHelper";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
 type DiscoverScreenProps = {
@@ -250,7 +256,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
           </Text>
         )}
       </View>
-      <Text style={[styles.playChevron, { color: theme.accent }]}>▶</Text>
+      <PlayIcon size={13} color={theme.accent} />
     </FocusablePressable>
   );
 });
@@ -268,7 +274,9 @@ export function DiscoverScreen({
   onGoToPlugins
 }: DiscoverScreenProps) {
   const theme = useTheme();
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isLandscape = screenWidth > screenHeight;
+  const useCompactBar = isTvLayout || isLandscape;
   const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
   const [tvPickerMode, setTvPickerMode] = useState<"none" | "repo" | "plugin">("none");
 
@@ -780,21 +788,25 @@ export function DiscoverScreen({
       reqId: number
     ): Promise<ExtractorLink[]> => {
       let startedPlayback = false;
-      let windowTimer: ReturnType<typeof setTimeout> | null = null;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
       const streamedUrls = new Set<string>();
       const collected: ExtractorLink[] = [];
-      const mappedCollected: PlaybackSource[] = [];
+      const workingLinks: ExtractorLink[] = [];
+      const candidateSources: PlaybackSource[] = [];
+      const workingSources: PlaybackSource[] = [];
 
-      const flushBestAndStart = () => {
-        if (windowTimer) {
-          clearTimeout(windowTimer);
-          windowTimer = null;
+      const clearFallbackTimer = () => {
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
         }
-        if (startedPlayback || linksReqIdRef.current !== reqId || mappedCollected.length === 0) {
-          return;
-        }
+      };
+
+      const startWithList = (list: PlaybackSource[]) => {
+        clearFallbackTimer();
+        if (startedPlayback || linksReqIdRef.current !== reqId || list.length === 0) return;
         startedPlayback = true;
-        const ranked = rankSourcesForPlayback(mappedCollected);
+        const ranked = rankSourcesForPlayback(list);
         setDetailVisible(false);
         onPlayStream(ranked[0], ranked, loadedData.episodes);
       };
@@ -811,17 +823,38 @@ export function DiscoverScreen({
           ep,
           plugin?.name || detailPluginNameRef.current
         );
-        mappedCollected.push(mapped);
-        if (!startedPlayback) {
-          const qualityScore = getSourceQualityScore(mapped);
-          if (qualityScore >= 2160) {
-            flushBestAndStart();
-          } else if (!windowTimer) {
-            windowTimer = setTimeout(flushBestAndStart, 700);
-          }
-        } else {
-          onAppendSources?.([mapped]);
+        candidateSources.push(mapped);
+
+        // Start a fast safety fallback timer (1.2s) in case CDNs block HEAD/Range probes
+        if (!startedPlayback && !fallbackTimer) {
+          fallbackTimer = setTimeout(() => {
+            if (workingSources.length > 0) {
+              startWithList(workingSources);
+            } else {
+              startWithList(candidateSources);
+            }
+          }, 1200);
         }
+
+        // Probe in parallel so we start on the fastest WORKING source immediately
+        // and never pollute the Source Picker with dead 404/5xx links
+        void probeStreamReachable(mapped.url, mapped.headers, 1500).then(status => {
+          if (linksReqIdRef.current !== reqId) return;
+          if (status === "dead") {
+            return;
+          }
+          if (status === "working") {
+            workingLinks.push(link);
+            workingSources.push(mapped);
+          }
+          if (!startedPlayback) {
+            if (status === "working") {
+              startWithList([mapped]);
+            }
+          } else {
+            onAppendSources?.([mapped]);
+          }
+        });
       };
 
       if (plugin?.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
@@ -830,13 +863,12 @@ export function DiscoverScreen({
           dataUrl,
           handleSingleLink
         );
-        if (windowTimer) {
-          clearTimeout(windowTimer);
-          windowTimer = null;
-        }
+        clearFallbackTimer();
         if (linksReqIdRef.current === reqId && !startedPlayback) {
-          if (mappedCollected.length > 0) {
-            flushBestAndStart();
+          if (workingSources.length > 0) {
+            startWithList(workingSources);
+          } else if (candidateSources.length > 0) {
+            startWithList(candidateSources);
           } else if (finalLinks.length > 0) {
             buildAndPlayRankedLinks(
               loadedData,
@@ -846,7 +878,11 @@ export function DiscoverScreen({
             );
           }
         }
-        return finalLinks.length > 0 ? finalLinks : collected;
+        return workingLinks.length > 0
+          ? workingLinks
+          : finalLinks.length > 0
+            ? finalLinks
+            : collected;
       }
 
       const extracted = await prov.loadLinks(dataUrl, bridge);

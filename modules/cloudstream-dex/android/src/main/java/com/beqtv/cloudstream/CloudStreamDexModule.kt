@@ -66,8 +66,8 @@ class CloudStreamDexModule : Module() {
   private val gson = Gson()
   private val loadedBundles = ConcurrentHashMap<String, LoadedPluginBundle>()
   private val httpClient = OkHttpClient.Builder()
-    .connectTimeout(25, TimeUnit.SECONDS)
-    .readTimeout(35, TimeUnit.SECONDS)
+    .connectTimeout(8, TimeUnit.SECONDS)
+    .readTimeout(12, TimeUnit.SECONDS)
     .followRedirects(true)
     .followSslRedirects(true)
     .build()
@@ -361,7 +361,7 @@ class CloudStreamDexModule : Module() {
           val seenUrls = ConcurrentHashMap.newKeySet<String>()
           val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
 
-          withTimeoutOrNull(9_000L) {
+          withTimeoutOrNull(7_000L) {
             api.loadLinks(
               data = data,
               isCasting = false,
@@ -398,7 +398,7 @@ class CloudStreamDexModule : Module() {
           val seenUrls = ConcurrentHashMap.newKeySet<String>()
           val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
 
-          withTimeoutOrNull(9_000L) {
+          withTimeoutOrNull(7_000L) {
             api.loadLinks(
               data = data,
               isCasting = false,

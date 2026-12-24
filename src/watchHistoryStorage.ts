@@ -14,6 +14,14 @@ export type WatchHistorySource = {
   headers?: Record<string, string>;
 };
 
+export type WatchHistoryEpisode = {
+  name: string;
+  data: string;
+  season?: number;
+  episode?: number;
+  posterUrl?: string;
+};
+
 export type WatchHistoryItem = {
   id: string;
   title: string;
@@ -21,6 +29,9 @@ export type WatchHistoryItem = {
   season?: number;
   episode?: number;
   episodeName?: string;
+  episodeData?: string;
+  pluginId?: string;
+  episodes?: WatchHistoryEpisode[];
   subtitle: string;
   url: string;
   isM3u8?: boolean;

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { FocusablePressable } from "../components/FocusablePressable";
+import { CheckIcon } from "../components/PlayerIcons";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
 import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
@@ -297,7 +298,7 @@ export function SettingsScreen({
                       }
                     ]}
                   >
-                    {pl.enabled && <Text style={styles.checkmark}>✓</Text>}
+                    {pl.enabled && <CheckIcon size={12} color="#050506" />}
                   </View>
                   <View style={styles.playlistInfo}>
                     <Text numberOfLines={1} style={styles.playlistName}>
