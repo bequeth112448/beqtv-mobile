@@ -305,11 +305,9 @@ export function HomeHubScreen({
             <Text style={[styles.brandTitle, isCompactLandscape && styles.brandTitleCompact]}>
               BeqTV
             </Text>
-            {!isCompactLandscape && (
-              <Text style={styles.brandSubtitle}>
-                {isTvLayout ? "Android TV Medya Merkezi" : "Yayın ve Medya Merkezi"}
-              </Text>
-            )}
+            <Text style={[styles.brandSubtitle, isCompactLandscape && styles.brandSubtitleCompact]}>
+              Ücretsiz Film, Dizi ve Canlı TV
+            </Text>
           </View>
         </View>
 
@@ -353,6 +351,7 @@ export function HomeHubScreen({
                 key={card.key}
                 hasTVPreferredFocus={index === 0}
                 accessibilityRole="button"
+                containerStyle={{ flex: 1 }}
                 onPress={() => onSelectSection(card.key)}
                 focusedStyle={{
                   backgroundColor: theme.active,
@@ -728,6 +727,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 1
   },
+  brandSubtitleCompact: {
+    fontSize: 10,
+    marginTop: 0
+  },
   statusRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -754,10 +757,11 @@ const styles = StyleSheet.create({
   },
   singleLandscapeRow: {
     flexDirection: "row",
+    width: "100%",
     gap: 10
   },
   landscapeRowCard: {
-    flex: 1,
+    width: "100%",
     borderRadius: RADII.lg,
     borderWidth: 1,
     overflow: "hidden"

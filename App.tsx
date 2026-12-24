@@ -112,6 +112,8 @@ import appConfig from "./app.json";
 const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
 
 const PLAYLIST_KEY = "beqtv.playlist-url";
+const DEFAULT_CLOUDSTREAM_REPO_URL =
+  "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
 const DEFAULT_GITHUB_PLAYLIST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u8";
@@ -875,6 +877,27 @@ export default function App() {
           hydrateLogoCache(cachedLogos);
           setRepos(dedupedRepos);
           setInstalledPlugins(syncedPlugins);
+
+          // First-time install: automatically add WioLand repository so user can browse immediately
+          if (dedupedRepos.length === 0) {
+            void (async () => {
+              try {
+                const defaultRepo = await fetchCloudStreamRepo(
+                  DEFAULT_CLOUDSTREAM_REPO_URL
+                );
+                if (!mounted) return;
+                const nextRepos = deduplicateRepos([defaultRepo]);
+                setRepos(nextRepos);
+                setPreferredRepoId(defaultRepo.id);
+                await saveCloudStreamState({
+                  repos: nextRepos,
+                  installedPlugins: syncedPlugins
+                });
+              } catch {
+                // Ignore if offline during first launch
+              }
+            })();
+          }
           const firstRunnable = syncedPlugins.find(
             p =>
               p.enabled &&

@@ -11,6 +11,7 @@ import { useTheme } from "../theme";
 
 type FocusablePressableProps = Omit<PressableProps, "style"> & {
   style?: StyleProp<ViewStyle>;
+  containerStyle?: StyleProp<ViewStyle>;
   focusedStyle?: StyleProp<ViewStyle>;
   pressedStyle?: StyleProp<ViewStyle>;
   disableFocusScale?: boolean;
@@ -18,6 +19,7 @@ type FocusablePressableProps = Omit<PressableProps, "style"> & {
 
 export function FocusablePressable({
   style,
+  containerStyle,
   focusedStyle,
   pressedStyle,
   disableFocusScale = false,
@@ -41,11 +43,12 @@ export function FocusablePressable({
 
   return (
     <Animated.View
-      style={
+      style={[
+        containerStyle,
         disableFocusScale
           ? undefined
           : { transform: [{ scale: scaleAnim }], zIndex: focused ? 10 : 0 }
-      }
+      ]}
     >
       <Pressable
         focusable
