@@ -108,8 +108,8 @@ type CategoryRowData = {
 
 const bridge = createCloudStreamBridge();
 const CARD_WIDTH = 120;
-const TV_CARD_WIDTH = 132;
-const TV_CARD_HEIGHT = 180;
+const TV_CARD_WIDTH = 104;
+const TV_CARD_HEIGHT = 136;
 const CARD_GAP = 12;
 const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 12;
@@ -159,33 +159,34 @@ const PosterCard = React.memo(function PosterCard({
           />
         ) : (
           <View style={[styles.posterImage, styles.posterFallback]}>
-            <Text style={[styles.posterFallbackText, isTvLayout && { fontSize: tv ? tv.font(12, 15) : 15 }]}>
+            <Text style={[styles.posterFallbackText, isTvLayout && { fontSize: tv ? tv.font(12, 14) : 14 }]}>
               {item.type}
             </Text>
           </View>
         )}
         {!!item.quality && (
           <View style={styles.qualityBadge}>
-            <Text style={[styles.qualityBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 11) : 11 }]}>
+            <Text style={[styles.qualityBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 10) : 10 }]}>
               {item.quality}
             </Text>
           </View>
         )}
         {!!item.rating && (
           <View style={styles.ratingBadge}>
-            <Text style={[styles.ratingBadgeText, isTvLayout && { fontSize: tv ? tv.font(10, 12) : 12 }]}>
+            <Text style={[styles.ratingBadgeText, isTvLayout && { fontSize: tv ? tv.font(10, 11) : 11 }]}>
               ★ {item.rating}
             </Text>
           </View>
         )}
       </View>
       <Text
-        numberOfLines={2}
+        numberOfLines={1}
         style={[
           styles.posterTitle,
           isTvLayout && {
-            fontSize: tv ? tv.font(12, 16) : 16,
-            lineHeight: tv ? tv.font(16, 21) : 21
+            fontSize: tv ? tv.font(12, 15) : 15,
+            lineHeight: tv ? tv.font(16, 19) : 19,
+            marginTop: 3
           }
         ]}
       >
@@ -193,7 +194,10 @@ const PosterCard = React.memo(function PosterCard({
       </Text>
       <Text
         numberOfLines={1}
-        style={[styles.posterMeta, isTvLayout && { fontSize: tv ? tv.font(10, 13) : 13 }]}
+        style={[
+          styles.posterMeta,
+          isTvLayout && { fontSize: tv ? tv.font(10, 12) : 12, marginTop: 1 }
+        ]}
       >
         {showPluginBadge
           ? `${item.pluginName} • ${item.type}`
@@ -238,12 +242,12 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   );
 
   return (
-    <View style={[styles.section, isTvLayout && { marginBottom: 14 }]}>
+    <View style={[styles.section, isTvLayout && { marginTop: 4, marginBottom: 4 }]}>
       <Text
         numberOfLines={1}
         style={[
           styles.sectionTitle,
-          isTvLayout && { fontSize: tv ? tv.font(15, 20) : 20, marginBottom: 8 }
+          isTvLayout && { fontSize: tv ? tv.font(15, 18) : 18, marginBottom: 2 }
         ]}
       >
         {category.name} ({category.items.length})
@@ -258,7 +262,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         initialNumToRender={5}
         maxToRenderPerBatch={5}
         windowSize={3}
-        contentContainerStyle={styles.carousel}
+        contentContainerStyle={[styles.carousel, isTvLayout && { paddingVertical: 2 }]}
       />
     </View>
   );
@@ -430,10 +434,51 @@ export function DiscoverScreen({
   const [searchProgress, setSearchProgress] = useState("");
   const [searchFilterVisible, setSearchFilterVisible] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [searchHistoryOpen, setSearchHistoryOpen] = useState(false);
   const [selectedSearchPluginIds, setSelectedSearchPluginIds] = useState<string[]>(
     () => runnablePlugins.map(p => p.id)
   );
   const searchReqIdRef = useRef(0);
+  const searchFocusCountRef = useRef(0);
+  const searchCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelSearchClose = useCallback(() => {
+    if (searchCloseTimerRef.current) {
+      clearTimeout(searchCloseTimerRef.current);
+      searchCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const handleSearchAreaFocus = useCallback(() => {
+    cancelSearchClose();
+    searchFocusCountRef.current += 1;
+    setSearchHistoryOpen(true);
+  }, [cancelSearchClose]);
+
+  const handleSearchAreaBlur = useCallback(() => {
+    searchFocusCountRef.current = Math.max(0, searchFocusCountRef.current - 1);
+    cancelSearchClose();
+    searchCloseTimerRef.current = setTimeout(() => {
+      if (searchFocusCountRef.current === 0) {
+        setSearchHistoryOpen(false);
+      }
+      searchCloseTimerRef.current = null;
+    }, 260);
+  }, [cancelSearchClose]);
+
+  const closeSearchHistory = useCallback(() => {
+    cancelSearchClose();
+    searchFocusCountRef.current = 0;
+    setSearchHistoryOpen(false);
+  }, [cancelSearchClose]);
+
+  useEffect(() => {
+    return () => {
+      if (searchCloseTimerRef.current) {
+        clearTimeout(searchCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -592,6 +637,7 @@ export function DiscoverScreen({
       return next;
     });
 
+    closeSearchHistory();
     Keyboard.dismiss();
     const isGlobal = overrideGlobal ?? searchGlobal;
     const checkedPlugins = runnablePlugins.filter(p =>
@@ -972,6 +1018,7 @@ export function DiscoverScreen({
 
   const openItemDetail = useCallback(
     async (item: DiscoverCardItem) => {
+      closeSearchHistory();
       const targetPlugin =
         runnablePlugins.find(p => p.id === item.pluginId) || activePlugin;
       if (!targetPlugin) return;
@@ -1139,6 +1186,7 @@ export function DiscoverScreen({
       buildAndPlayRankedLinks,
       cacheDetail,
       cacheLinks,
+      closeSearchHistory,
       getOrLoadProvider,
       onResolveStreamFailed,
       onStartResolvingStream,
@@ -1382,8 +1430,8 @@ export function DiscoverScreen({
         useCompactBar && styles.topControlsPinnedCompact,
         isTvLayout && {
           paddingHorizontal: tv.pad(14, 34),
-          paddingTop: tv.pad(8, 12),
-          paddingBottom: tv.pad(10, 14)
+          paddingTop: tv.pad(6, 6),
+          paddingBottom: tv.pad(8, 8)
         },
         { borderBottomColor: theme.borderTint }
       ]}
@@ -1395,14 +1443,19 @@ export function DiscoverScreen({
             style={[
               styles.searchBox,
               useCompactBar && styles.searchBoxCompact,
-              isTvLayout && { height: tv.dim(38, 52), paddingHorizontal: tv.pad(10, 16) },
-              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+              isTvLayout && { height: tv.dim(38, 46), paddingHorizontal: tv.pad(10, 14) },
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: searchHistoryOpen ? theme.accentBorder : theme.borderTint
+              }
             ]}
           >
             <View style={styles.searchIconWrap}>
-              <SearchIcon size={isTvLayout ? tv.dim(15, 20) : 15} color={COLORS.muted} />
+              <SearchIcon size={isTvLayout ? tv.dim(15, 19) : 15} color={searchHistoryOpen ? theme.accent : COLORS.muted} />
             </View>
             <TextInput
+              onFocus={handleSearchAreaFocus}
+              onBlur={handleSearchAreaBlur}
               onChangeText={text => {
                 setSearchQuery(text);
                 if (!text.trim()) {
@@ -1417,7 +1470,7 @@ export function DiscoverScreen({
               }
               placeholderTextColor={COLORS.muted}
               returnKeyType="search"
-              style={[styles.searchInput, isTvLayout && { fontSize: tv.font(13, 17) }]}
+              style={[styles.searchInput, isTvLayout && { fontSize: tv.font(13, 16) }]}
               value={searchQuery}
             />
             {!!searchQuery && (
@@ -1429,11 +1482,14 @@ export function DiscoverScreen({
 
           <FocusablePressable
             accessibilityLabel="Eklenti filtresi"
-            onPress={() => setSearchFilterVisible(true)}
+            onPress={() => {
+              closeSearchHistory();
+              setSearchFilterVisible(true);
+            }}
             style={[
               styles.filterPillBtn,
               useCompactBar && styles.filterPillBtnCompact,
-              isTvLayout && { height: tv.dim(38, 52), paddingHorizontal: tv.pad(10, 18), gap: 7 },
+              isTvLayout && { height: tv.dim(38, 46), paddingHorizontal: tv.pad(10, 16), gap: 7 },
               {
                 backgroundColor:
                   selectedSearchPluginIds.length < runnablePlugins.length
@@ -1447,7 +1503,7 @@ export function DiscoverScreen({
             ]}
           >
             <SlidersIcon
-              size={isTvLayout ? tv.dim(14, 19) : 14}
+              size={isTvLayout ? tv.dim(14, 18) : 14}
               color={
                 selectedSearchPluginIds.length < runnablePlugins.length
                   ? theme.onAccent
@@ -1457,7 +1513,7 @@ export function DiscoverScreen({
             <Text
               style={[
                 styles.filterPillText,
-                isTvLayout && { fontSize: tv.font(12, 16) },
+                isTvLayout && { fontSize: tv.font(12, 15) },
                 {
                   color:
                     selectedSearchPluginIds.length < runnablePlugins.length
@@ -1476,21 +1532,24 @@ export function DiscoverScreen({
           <FocusablePressable
             accessibilityLabel={`Repo seç, seçili: ${selectedRepoName || "Seçilmedi"}`}
             containerStyle={styles.pickerPillWrap}
-            onPress={() => setTvPickerMode("repo")}
+            onPress={() => {
+              closeSearchHistory();
+              setTvPickerMode("repo");
+            }}
             style={[
               styles.pickerPillBtn,
               useCompactBar && styles.pickerPillBtnCompact,
-              isTvLayout && { height: tv.dim(40, 52), paddingHorizontal: tv.pad(9, 14) },
+              isTvLayout && { height: tv.dim(40, 46), paddingHorizontal: tv.pad(9, 13) },
               { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
-            <FolderIcon size={isTvLayout ? tv.dim(14, 19) : 14} color={theme.accent} />
+            <FolderIcon size={isTvLayout ? tv.dim(14, 18) : 14} color={theme.accent} />
             <View style={styles.pickerPillMeta}>
               <Text
                 numberOfLines={1}
                 style={[
                   styles.pickerPillLabel,
-                  isTvLayout && { fontSize: tv.font(9, 11), lineHeight: 13 }
+                  isTvLayout && { fontSize: tv.font(9, 11), lineHeight: 12 }
                 ]}
               >
                 Repo
@@ -1499,33 +1558,36 @@ export function DiscoverScreen({
                 numberOfLines={1}
                 style={[
                   styles.pickerPillText,
-                  isTvLayout && { fontSize: tv.font(12, 16), lineHeight: 20 }
+                  isTvLayout && { fontSize: tv.font(12, 15), lineHeight: 18 }
                 ]}
               >
                 {selectedRepoName || "Seçilmedi"}
               </Text>
             </View>
-            <ChevronDownIcon size={isTvLayout ? 17 : 13} color={COLORS.textSecondary} />
+            <ChevronDownIcon size={isTvLayout ? 16 : 13} color={COLORS.textSecondary} />
           </FocusablePressable>
 
           <FocusablePressable
             accessibilityLabel={`Eklenti seç, seçili: ${activePlugin?.name || "Seçilmedi"}`}
             containerStyle={styles.pickerPillWrap}
-            onPress={() => setTvPickerMode("plugin")}
+            onPress={() => {
+              closeSearchHistory();
+              setTvPickerMode("plugin");
+            }}
             style={[
               styles.pickerPillBtn,
               useCompactBar && styles.pickerPillBtnCompact,
-              isTvLayout && { height: tv.dim(40, 52), paddingHorizontal: tv.pad(9, 14) },
+              isTvLayout && { height: tv.dim(40, 46), paddingHorizontal: tv.pad(9, 13) },
               { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
-            <EpisodesIcon size={isTvLayout ? tv.dim(14, 19) : 14} color={theme.accent} />
+            <EpisodesIcon size={isTvLayout ? tv.dim(14, 18) : 14} color={theme.accent} />
             <View style={styles.pickerPillMeta}>
               <Text
                 numberOfLines={1}
                 style={[
                   styles.pickerPillLabel,
-                  isTvLayout && { fontSize: tv.font(9, 11), lineHeight: 13 }
+                  isTvLayout && { fontSize: tv.font(9, 11), lineHeight: 12 }
                 ]}
               >
                 Eklenti
@@ -1534,36 +1596,37 @@ export function DiscoverScreen({
                 numberOfLines={1}
                 style={[
                   styles.pickerPillText,
-                  isTvLayout && { fontSize: tv.font(12, 16), lineHeight: 20 }
+                  isTvLayout && { fontSize: tv.font(12, 15), lineHeight: 18 }
                 ]}
               >
                 {activePlugin?.name || "Seçilmedi"}
               </Text>
             </View>
-            <ChevronDownIcon size={isTvLayout ? 17 : 13} color={COLORS.textSecondary} />
+            <ChevronDownIcon size={isTvLayout ? 16 : 13} color={COLORS.textSecondary} />
           </FocusablePressable>
 
           {activePlugin && searchResults === null && (
             <FocusablePressable
               accessibilityLabel="Kataloğu yenile"
               onPress={() => {
+                closeSearchHistory();
                 homeCacheRef.current.delete(activePlugin.id);
                 setRefreshNonce(n => n + 1);
               }}
               style={[
                 styles.refreshIconBtn,
                 useCompactBar && styles.refreshIconBtnCompact,
-                isTvLayout && { width: tv.dim(40, 52), height: tv.dim(40, 52) },
+                isTvLayout && { width: tv.dim(40, 46), height: tv.dim(40, 46) },
                 { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
               ]}
             >
-              <RefreshIcon size={isTvLayout ? tv.dim(14, 19) : 14} color={COLORS.text} />
+              <RefreshIcon size={isTvLayout ? tv.dim(14, 18) : 14} color={COLORS.text} />
             </FocusablePressable>
           )}
         </View>
       </View>
 
-      {searchResults === null && recentSearches.length > 0 && (
+      {searchHistoryOpen && searchResults === null && recentSearches.length > 0 && (
         <View
           style={[
             styles.recentListCard,
@@ -1573,7 +1636,7 @@ export function DiscoverScreen({
           <View
             style={[
               styles.recentListHeader,
-              isTvLayout && { paddingHorizontal: tv.pad(12, 18), paddingVertical: tv.pad(7, 11) },
+              isTvLayout && { paddingHorizontal: tv.pad(12, 18), paddingVertical: tv.pad(7, 10) },
               { borderBottomColor: theme.borderTint }
             ]}
           >
@@ -1585,40 +1648,63 @@ export function DiscoverScreen({
             >
               Son Aramalar
             </Text>
-            <FocusablePressable
-              disableFocusScale
-              onPress={() => {
-                setRecentSearches([]);
-                void saveSearchHistory([]);
-              }}
-              style={styles.recentClearAllBtn}
-            >
-              <Text
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <FocusablePressable
+                disableFocusScale
+                onFocus={handleSearchAreaFocus}
+                onBlur={handleSearchAreaBlur}
+                onPress={() => {
+                  setRecentSearches([]);
+                  void saveSearchHistory([]);
+                  closeSearchHistory();
+                }}
+                style={styles.recentClearAllBtn}
+              >
+                <Text
+                  style={[
+                    styles.recentClearAllText,
+                    isTvLayout && { fontSize: tv.font(12, 15) }
+                  ]}
+                >
+                  Tümünü Temizle
+                </Text>
+              </FocusablePressable>
+              <FocusablePressable
+                accessibilityLabel="Son aramaları kapat"
+                disableFocusScale
+                onFocus={handleSearchAreaFocus}
+                onBlur={handleSearchAreaBlur}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  closeSearchHistory();
+                }}
                 style={[
-                  styles.recentClearAllText,
-                  isTvLayout && { fontSize: tv.font(12, 15) }
+                  styles.recentRowDeleteBtn,
+                  isTvLayout && { width: tv.dim(28, 34), height: tv.dim(28, 34) }
                 ]}
               >
-                Tümünü Temizle
-              </Text>
-            </FocusablePressable>
+                <CloseIcon size={isTvLayout ? tv.dim(15, 19) : 15} color={COLORS.muted} />
+              </FocusablePressable>
+            </View>
           </View>
           {recentSearches.slice(0, 5).map((term, idx) => (
             <View
               key={`recent-${term}-${idx}`}
               style={[
                 styles.recentListRow,
-                isTvLayout && { paddingHorizontal: tv.pad(12, 18), minHeight: tv.dim(46, 56) },
+                isTvLayout && { paddingHorizontal: tv.pad(12, 18), minHeight: tv.dim(46, 54) },
                 idx > 0 && { borderTopWidth: 1, borderTopColor: theme.borderTint }
               ]}
             >
               <FocusablePressable
                 containerStyle={styles.recentRowWrap}
                 disableFocusScale
+                onFocus={handleSearchAreaFocus}
+                onBlur={handleSearchAreaBlur}
                 onPress={() => void handleSearch(true, term)}
                 style={[
                   styles.recentRowTouch,
-                  isTvLayout && { paddingVertical: tv.pad(10, 14), gap: tv.pad(8, 12) }
+                  isTvLayout && { paddingVertical: tv.pad(10, 12), gap: tv.pad(8, 12) }
                 ]}
               >
                 <SearchIcon size={isTvLayout ? tv.dim(16, 20) : 16} color={theme.accent} />
@@ -1635,14 +1721,21 @@ export function DiscoverScreen({
               <FocusablePressable
                 accessibilityLabel={`${term} aramasını sil`}
                 disableFocusScale
+                onFocus={handleSearchAreaFocus}
+                onBlur={handleSearchAreaBlur}
                 onPress={() => {
                   const next = recentSearches.filter(t => t !== term);
                   setRecentSearches(next);
                   void saveSearchHistory(next);
+                  if (next.length === 0) {
+                    closeSearchHistory();
+                  } else {
+                    cancelSearchClose();
+                  }
                 }}
                 style={[
                   styles.recentRowDeleteBtn,
-                  isTvLayout && { width: tv.dim(32, 42), height: tv.dim(32, 42) }
+                  isTvLayout && { width: tv.dim(32, 40), height: tv.dim(32, 40) }
                 ]}
               >
                 <CloseIcon size={isTvLayout ? tv.dim(16, 20) : 16} color={COLORS.muted} />
@@ -1677,7 +1770,12 @@ export function DiscoverScreen({
               </View>
             )}
           </View>
-          <FocusablePressable onPress={clearSearch}>
+          <FocusablePressable
+            onPress={() => {
+              closeSearchHistory();
+              clearSearch();
+            }}
+          >
             <Text style={[styles.linkText, { color: theme.accent }]}>
               Kataloğa Dön
             </Text>
@@ -1699,6 +1797,10 @@ export function DiscoverScreen({
           columnWrapperStyle={gridColumns > 1 ? styles.searchGridRow : undefined}
           keyExtractor={(item, idx) => `${item.pluginId}-${item.url}-${idx}`}
           renderItem={renderSearchCard}
+          onScrollBeginDrag={() => {
+            Keyboard.dismiss();
+            closeSearchHistory();
+          }}
           ListEmptyComponent={
             searching ? (
               <View style={styles.loadingBox}>
@@ -1725,6 +1827,10 @@ export function DiscoverScreen({
           data={loadingHome ? [] : categoryRows}
           keyExtractor={item => item.id}
           renderItem={renderCategoryRow}
+          onScrollBeginDrag={() => {
+            Keyboard.dismiss();
+            closeSearchHistory();
+          }}
           ListEmptyComponent={
             loadingHome ? (
               <View style={styles.loadingBox}>
@@ -1743,7 +1849,10 @@ export function DiscoverScreen({
           maxToRenderPerBatch={3}
           windowSize={5}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            isTvLayout && { paddingTop: 2, paddingBottom: 16 }
+          ]}
         />
       )}
 
