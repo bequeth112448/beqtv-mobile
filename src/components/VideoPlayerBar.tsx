@@ -16,7 +16,7 @@ import {
   View
 } from "react-native";
 import { VideoView, type VideoPlayer } from "expo-video";
-import Svg, { Circle, Defs, Line, LinearGradient, Rect, Stop } from "react-native-svg";
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
 import type { EpisodeItem } from "../cloudstream/types";
 import type { Channel } from "../playlist";
@@ -27,6 +27,26 @@ import { COLORS, RADII, useTheme } from "../theme";
 import { ChannelLogo } from "./ChannelLogo";
 import { FocusablePressable } from "./FocusablePressable";
 import { HomeIcon } from "./HomeIcon";
+import {
+  AlertCircleIcon,
+  ChannelsIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  EpisodesIcon,
+  ExpandIcon,
+  FolderIcon,
+  Forward15Icon,
+  PauseIcon,
+  PipIcon,
+  PlayIcon,
+  RefreshIcon,
+  Replay15Icon,
+  SearchIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+  SlidersIcon
+} from "./PlayerIcons";
 
 export type PlaybackSource = {
   id: string;
@@ -86,6 +106,315 @@ function formatTime(seconds: number): string {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
 
+function getSourceFormatLabel(source: PlaybackSource): string | null {
+  if (source.isLive) return null;
+  if (source.isM3u8) return "HLS";
+  if (source.contentType) return source.contentType.toUpperCase();
+  return null;
+}
+
+function buildSourceSubtitle(source: PlaybackSource): string {
+  const parts: string[] = [];
+  if (typeof source.season === "number" && typeof source.episode === "number") {
+    parts.push(`S${source.season} • B${source.episode}`);
+  } else if (typeof source.episode === "number") {
+    parts.push(`Bölüm ${source.episode}`);
+  }
+  if (source.episodeName) {
+    parts.push(source.episodeName);
+  } else if (source.showTitle && source.showTitle !== source.title) {
+    parts.push(source.showTitle);
+  } else if (source.serverName) {
+    parts.push(source.serverName);
+  } else if (source.subtitle && source.subtitle !== source.title) {
+    parts.push(source.subtitle);
+  }
+  return parts.join(" · ");
+}
+
+function SourcePickerModal({
+  visible,
+  sources,
+  activeUrl,
+  onSelect,
+  onClose
+}: {
+  visible: boolean;
+  sources: PlaybackSource[];
+  activeUrl: string;
+  onSelect: (source: PlaybackSource) => void;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onRequestClose={onClose}
+    >
+      <View style={styles.pickerBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View
+          style={[
+            styles.pickerCard,
+            {
+              backgroundColor: theme.surfaceElevated,
+              borderColor: theme.accentBorder
+            }
+          ]}
+        >
+          <View style={styles.pickerHeader}>
+            <View style={styles.pickerTitleWrap}>
+              <View style={[styles.pickerTitleIcon, { backgroundColor: theme.accentSoft }]}>
+                <SlidersIcon size={16} color={theme.accent} />
+              </View>
+              <View>
+                <Text style={styles.pickerTitle}>Kaynak Seç</Text>
+                <Text style={styles.pickerSubtitle}>{sources.length} kullanılabilir akış</Text>
+              </View>
+            </View>
+            <FocusablePressable
+              accessibilityLabel="Kapat"
+              onPress={onClose}
+              style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
+            >
+              <CloseIcon size={16} color={COLORS.text} />
+            </FocusablePressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
+            {sources.map((item, idx) => {
+              const active = item.url === activeUrl;
+              const fmt = item.isM3u8
+                ? "HLS"
+                : item.contentType
+                  ? item.contentType.toUpperCase()
+                  : "OTOMATİK";
+              return (
+                <FocusablePressable
+                  key={`${item.id}-${idx}`}
+                  hasTVPreferredFocus={active}
+                  onPress={() => {
+                    onClose();
+                    onSelect(item);
+                  }}
+                  style={[
+                    styles.pickerRow,
+                    { backgroundColor: theme.card },
+                    active && {
+                      backgroundColor: theme.active,
+                      borderColor: theme.accentBorder
+                    }
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.pickerCheck,
+                      active && {
+                        backgroundColor: theme.accent,
+                        borderColor: theme.accent
+                      }
+                    ]}
+                  >
+                    {active && <CheckIcon size={12} color="#050506" />}
+                  </View>
+                  <View style={styles.sourceOptionCopy}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.pickerRowText,
+                        active && { color: theme.accent, fontWeight: "800" }
+                      ]}
+                    >
+                      {item.serverName || item.subtitle || `Kaynak ${idx + 1}`}
+                    </Text>
+                    <View style={styles.optionBadgeRow}>
+                      {!!item.quality && (
+                        <View
+                          style={[
+                            styles.miniBadge,
+                            { backgroundColor: active ? theme.accentSoft : "rgba(255,255,255,0.08)" }
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.miniBadgeText,
+                              { color: active ? theme.accent : COLORS.textSecondary }
+                            ]}
+                          >
+                            {item.quality}
+                          </Text>
+                        </View>
+                      )}
+                      <View style={[styles.miniBadge, { backgroundColor: "rgba(255,255,255,0.06)" }]}>
+                        <Text style={styles.miniBadgeText}>{fmt}</Text>
+                      </View>
+                    </View>
+                  </View>
+                </FocusablePressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function EpisodePickerModal({
+  visible,
+  episodes,
+  activeEpisodeData,
+  seasons,
+  seasonFilter,
+  onChangeSeason,
+  onSelect,
+  onClose
+}: {
+  visible: boolean;
+  episodes: EpisodeItem[];
+  activeEpisodeData?: string;
+  seasons: number[];
+  seasonFilter: number | "all";
+  onChangeSeason: (season: number | "all") => void;
+  onSelect: (episode: EpisodeItem) => void;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onRequestClose={onClose}
+    >
+      <View style={styles.pickerBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View
+          style={[
+            styles.pickerCard,
+            {
+              backgroundColor: theme.surfaceElevated,
+              borderColor: theme.accentBorder
+            }
+          ]}
+        >
+          <View style={styles.pickerHeader}>
+            <View style={styles.pickerTitleWrap}>
+              <View style={[styles.pickerTitleIcon, { backgroundColor: theme.accentSoft }]}>
+                <EpisodesIcon size={16} color={theme.accent} />
+              </View>
+              <View>
+                <Text style={styles.pickerTitle}>Bölümler</Text>
+                <Text style={styles.pickerSubtitle}>{episodes.length} bölüm listeleniyor</Text>
+              </View>
+            </View>
+            <FocusablePressable
+              accessibilityLabel="Kapat"
+              onPress={onClose}
+              style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
+            >
+              <CloseIcon size={16} color={COLORS.text} />
+            </FocusablePressable>
+          </View>
+          {seasons.length > 1 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.seasonFilterRow}
+            >
+              {seasons.map(s => {
+                const active = seasonFilter === s;
+                return (
+                  <FocusablePressable
+                    key={`ep-season-${s}`}
+                    onPress={() => onChangeSeason(s)}
+                    style={[
+                      styles.seasonChip,
+                      {
+                        backgroundColor: active ? theme.active : theme.card,
+                        borderColor: active ? theme.accent : COLORS.border
+                      }
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.seasonChipText,
+                        active && { color: theme.accent }
+                      ]}
+                    >
+                      Sezon {s}
+                    </Text>
+                  </FocusablePressable>
+                );
+              })}
+            </ScrollView>
+          )}
+          <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
+            {episodes.map((ep, idx) => {
+              const active = activeEpisodeData === ep.data;
+              return (
+                <FocusablePressable
+                  key={`${ep.data}-${idx}`}
+                  hasTVPreferredFocus={active}
+                  onPress={() => {
+                    onClose();
+                    onSelect(ep);
+                  }}
+                  style={[
+                    styles.pickerRow,
+                    { backgroundColor: theme.card },
+                    active && {
+                      backgroundColor: theme.active,
+                      borderColor: theme.accentBorder
+                    }
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.episodeNumberBox,
+                      {
+                        backgroundColor: active ? theme.accent : "rgba(255,255,255,0.06)"
+                      }
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.episodeNumberText,
+                        { color: active ? "#050506" : COLORS.textSecondary }
+                      ]}
+                    >
+                      {typeof ep.episode === "number" ? ep.episode : idx + 1}
+                    </Text>
+                  </View>
+                  <View style={styles.sourceOptionCopy}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.pickerRowText,
+                        active && { color: theme.accent, fontWeight: "800" }
+                      ]}
+                    >
+                      {ep.name}
+                    </Text>
+                    {typeof ep.season === "number" && (
+                      <Text numberOfLines={1} style={styles.sourceOptionMeta}>
+                        Sezon {ep.season}
+                        {typeof ep.episode === "number" ? ` • Bölüm ${ep.episode}` : ""}
+                      </Text>
+                    )}
+                  </View>
+                  {active && <PlayIcon size={14} color={theme.accent} />}
+                </FocusablePressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 export function VideoPlayerBar({
   player,
   source,
@@ -106,7 +435,6 @@ export function VideoPlayerBar({
   onSelectChannel,
   onSelectSource,
   onSelectEpisode,
-  onEnterPip,
   onToggleFullscreen,
   onGoHome,
   onRetry,
@@ -116,6 +444,8 @@ export function VideoPlayerBar({
   const drawerListRef = useRef<FlatList<Channel>>(null);
   const videoViewRef = useRef<VideoView>(null);
   const [hudVisible, setHudVisible] = useState(false);
+  const [hudMounted, setHudMounted] = useState(false);
+  const hudOpacity = useRef(new Animated.Value(0)).current;
 
   const handleTriggerPip = async () => {
     try {
@@ -126,10 +456,11 @@ export function VideoPlayerBar({
     } catch {
       // System PiP unavailable on this build/device
     }
-    setZapPillText("Sistem PiP bu cihazda veya sürümde desteklenmiyor");
+    setZapPillText("Sistem PiP bu cihazda desteklenmiyor");
     if (zapTimerRef.current) clearTimeout(zapTimerRef.current);
     zapTimerRef.current = setTimeout(() => setZapPillText(""), 2400);
   };
+
   const [zapPillText, setZapPillText] = useState("");
   const [seekBadge, setSeekBadge] = useState<{ direction: "back" | "forward"; text: string } | null>(null);
   const [drawerCategory, setDrawerCategory] = useState("Tümü");
@@ -140,6 +471,33 @@ export function VideoPlayerBar({
   const [episodePickerVisible, setEpisodePickerVisible] = useState(false);
   const [episodeSeasonFilter, setEpisodeSeasonFilter] = useState<number | "all">("all");
   const [steppingEdge, setSteppingEdge] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [centerWidth, setCenterWidth] = useState(0);
+  const [isSeeking, setIsSeeking] = useState(false);
+  const [seekPreviewTime, setSeekPreviewTime] = useState(0);
+  const livePulse = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (hudVisible && !drawerOpen) {
+      setHudMounted(true);
+      Animated.timing(hudOpacity, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true
+      }).start();
+    } else {
+      Animated.timing(hudOpacity, {
+        toValue: 0,
+        duration: 160,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true
+      }).start(({ finished }) => {
+        if (finished) setHudMounted(false);
+      });
+    }
+  }, [drawerOpen, hudOpacity, hudVisible]);
 
   const episodeSeasons = useMemo(() => {
     const s = new Set<number>();
@@ -160,12 +518,6 @@ export function VideoPlayerBar({
     if (idx >= 0 && idx + 1 < episodes.length) return episodes[idx + 1];
     return null;
   }, [episodes, source?.episodeData]);
-  const [isPaused, setIsPaused] = useState(false);
-  const [trackWidth, setTrackWidth] = useState(0);
-  const [centerWidth, setCenterWidth] = useState(0);
-  const [isSeeking, setIsSeeking] = useState(false);
-  const [seekPreviewTime, setSeekPreviewTime] = useState(0);
-  const livePulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     if (!source?.isLive) {
@@ -175,14 +527,14 @@ export function VideoPlayerBar({
     const anim = Animated.loop(
       Animated.sequence([
         Animated.timing(livePulse, {
-          toValue: 0.35,
-          duration: 750,
+          toValue: 0.3,
+          duration: 720,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true
         }),
         Animated.timing(livePulse, {
           toValue: 1,
-          duration: 750,
+          duration: 720,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true
         })
@@ -203,8 +555,6 @@ export function VideoPlayerBar({
   const drawerOpenRef = useRef(drawerOpen);
   drawerOpenRef.current = drawerOpen;
   const prevDrawerOpenRef = useRef(false);
-  const hudVisibleRef = useRef(hudVisible);
-  hudVisibleRef.current = hudVisible;
   const isSeekingRef = useRef(isSeeking);
   isSeekingRef.current = isSeeking;
   const trackWidthRef = useRef(trackWidth);
@@ -298,7 +648,7 @@ export function VideoPlayerBar({
     setSeekBadge({ direction, text });
     seekBadgeTimerRef.current = setTimeout(() => {
       setSeekBadge(null);
-    }, 1400);
+    }, 1100);
   }
 
   function showHudTemporarily() {
@@ -350,6 +700,8 @@ export function VideoPlayerBar({
         singleTapTimerRef.current = null;
       }
       setHudVisible(false);
+      setHudMounted(false);
+      hudOpacity.setValue(0);
       setZapPillText("");
       setSeekBadge(null);
       setPickerMode("none");
@@ -366,7 +718,7 @@ export function VideoPlayerBar({
         singleTapTimerRef.current = null;
       }
     };
-  }, [isFullscreen]);
+  }, [hudOpacity, isFullscreen]);
 
   useEffect(() => {
     setIsPaused(false);
@@ -434,7 +786,7 @@ export function VideoPlayerBar({
         requestAnimationFrame(() => setSteppingEdge(false));
         showSeekBadgeBriefly(
           seconds < 0 ? "back" : "forward",
-          seconds < 0 ? `${Math.abs(seconds)} sn geri` : `${seconds} sn ileri`
+          seconds < 0 ? `-${Math.abs(seconds)} sn` : `+${seconds} sn`
         );
       } else if (isFullscreen) {
         showHudTemporarily();
@@ -479,6 +831,7 @@ export function VideoPlayerBar({
   const progressRatio = hasDuration
     ? Math.max(0, Math.min(1, displayedTime / duration))
     : 1;
+  const progressPct = Math.round(progressRatio * 100);
 
   const seekPanResponder = useMemo(
     () =>
@@ -535,6 +888,31 @@ export function VideoPlayerBar({
     return null;
   }
 
+  const formatLabel = getSourceFormatLabel(source);
+  const subtitleText = buildSourceSubtitle(source);
+
+  const sharedModals = (
+    <>
+      <SourcePickerModal
+        visible={sourcePickerVisible}
+        sources={availableSources}
+        activeUrl={source.url}
+        onSelect={item => onSelectSource?.(item)}
+        onClose={() => setSourcePickerVisible(false)}
+      />
+      <EpisodePickerModal
+        visible={episodePickerVisible}
+        episodes={filteredModalEpisodes}
+        activeEpisodeData={source.episodeData}
+        seasons={episodeSeasons}
+        seasonFilter={episodeSeasonFilter}
+        onChangeSeason={setEpisodeSeasonFilter}
+        onSelect={ep => onSelectEpisode?.(ep)}
+        onClose={() => setEpisodePickerVisible(false)}
+      />
+    </>
+  );
+
   if (isFullscreen) {
     return (
       <View style={styles.fullscreenRoot} {...panResponder.panHandlers}>
@@ -554,7 +932,7 @@ export function VideoPlayerBar({
           />
         ) : null}
 
-        {/* Blurred Atmospheric Backdrop while resolving / buffering (prevents ghost frame) */}
+        {/* Blurred Atmospheric Backdrop while resolving / buffering */}
         {(!source.url || isBuffering) && !error && (
           <View pointerEvents="none" style={styles.blurredBackdropWrap}>
             {source.posterUrl ? (
@@ -575,20 +953,20 @@ export function VideoPlayerBar({
                 <Defs>
                   <LinearGradient id="beqBg" x1="0" y1="0" x2="1" y2="1">
                     <Stop offset="0%" stopColor={theme.surfaceElevated} stopOpacity="1" />
-                    <Stop offset="55%" stopColor="#070a12" stopOpacity="1" />
+                    <Stop offset="55%" stopColor="#05070c" stopOpacity="1" />
                     <Stop offset="100%" stopColor={theme.active} stopOpacity="0.95" />
                   </LinearGradient>
                 </Defs>
                 <Rect x="0" y="0" width="100" height="100" fill="url(#beqBg)" />
-                <Circle cx="78" cy="24" r="32" fill={theme.accent} opacity="0.16" />
-                <Circle cx="20" cy="82" r="28" fill={theme.accent} opacity="0.1" />
+                <Circle cx="78" cy="24" r="32" fill={theme.accent} opacity="0.14" />
+                <Circle cx="20" cy="82" r="28" fill={theme.accent} opacity="0.09" />
               </Svg>
             )}
             <View style={styles.blurredBackdropScrim} />
           </View>
         )}
 
-        {/* D-Pad Up/Down (channel zap) & Left/Right (seek -10s/+10s) when controls & drawer are closed */}
+        {/* D-Pad edge triggers when controls & drawer are closed */}
         {!drawerOpen && !hudVisible && !steppingEdge && (
           <>
             {channels.length > 0 && (
@@ -622,7 +1000,7 @@ export function VideoPlayerBar({
           </>
         )}
 
-        {/* Center tap (double-tap left/right = -15s/+15s) / TV OK button (single press = toggle controls) */}
+        {/* Center tap / TV OK layer */}
         {!drawerOpen && (
           <Pressable
             focusable
@@ -634,73 +1012,137 @@ export function VideoPlayerBar({
           />
         )}
 
-        {/* Brief pill when zapping channels or seeking with Left/Right */}
+        {/* Brief pill when zapping channels */}
         {!!zapPillText && !hudVisible && !drawerOpen && (
           <View pointerEvents="none" style={styles.zapPillContainer}>
-            <View style={styles.fullscreenTitlePill}>
-              <View style={[styles.statusDot, !source.isLive && styles.vodDot]} />
-              <Text numberOfLines={1} style={styles.fullscreenTitle}>
+            <View style={styles.zapPill}>
+              <Animated.View
+                style={[
+                  styles.livePulseDot,
+                  {
+                    backgroundColor: source.isLive ? "#ff3b5c" : theme.accent,
+                    opacity: source.isLive ? livePulse : 1
+                  }
+                ]}
+              />
+              <Text numberOfLines={1} style={styles.zapPillText}>
                 {zapPillText}
               </Text>
             </View>
           </View>
         )}
 
-        {/* Big Centered Seek Time Overlay while dragging the progress dot or seeking 15s */}
+        {/* Centered Seek Preview while dragging the scrub bar */}
         {isSeeking && hasDuration && (
           <View pointerEvents="none" style={styles.bigSeekOverlay}>
-            <View style={styles.bigSeekBox}>
+            <View style={[styles.bigSeekBox, { borderColor: theme.accentBorder }]}>
               <Text style={styles.bigSeekTime}>{formatTime(seekPreviewTime)}</Text>
               <Text style={styles.bigSeekTotal}>/ {formatTime(duration)}</Text>
             </View>
           </View>
         )}
 
+        {/* Double-tap / D-Pad Seek Feedback Badge */}
         {seekBadge && !isSeeking && (
-          <View pointerEvents="none" style={styles.bigSeekOverlay}>
-            <View style={styles.bigSeekActionBox}>
-              <View style={styles.bigSeekCircle}>
-                <Text style={styles.bigSeekSymbol}>
-                  {seekBadge.direction === "back" ? "↺" : "↻"}
-                </Text>
-              </View>
-              <Text style={styles.bigSeekActionText}>{seekBadge.text}</Text>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.seekRippleWrap,
+              seekBadge.direction === "back" ? styles.seekRippleLeft : styles.seekRippleRight
+            ]}
+          >
+            <View style={styles.seekRippleBox}>
+              {seekBadge.direction === "back" ? (
+                <Replay15Icon size={34} color={COLORS.text} />
+              ) : (
+                <Forward15Icon size={34} color={COLORS.text} />
+              )}
+              <Text style={styles.seekRippleText}>{seekBadge.text}</Text>
             </View>
           </View>
         )}
 
-        {/* Auto-hiding Player Controls (shown on tap or TV OK press) */}
-        {hudVisible && !drawerOpen && (
-          <View pointerEvents="box-none" style={styles.fullscreenOverlay}>
+        {/* Cinematic Auto-Hiding HUD Overlay */}
+        {hudMounted && !drawerOpen && (
+          <Animated.View
+            pointerEvents="box-none"
+            style={[styles.fullscreenOverlay, { opacity: hudOpacity }]}
+          >
+            {/* Top Gradient Scrim */}
+            <View pointerEvents="none" style={styles.topGradientScrim}>
+              <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <Defs>
+                  <LinearGradient id="hudTopGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor="#03050a" stopOpacity="0.92" />
+                    <Stop offset="55%" stopColor="#03050a" stopOpacity="0.48" />
+                    <Stop offset="100%" stopColor="#03050a" stopOpacity="0" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100" height="100" fill="url(#hudTopGrad)" />
+              </Svg>
+            </View>
+
+            {/* Bottom Gradient Scrim */}
+            <View pointerEvents="none" style={styles.bottomGradientScrim}>
+              <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <Defs>
+                  <LinearGradient id="hudBotGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor="#03050a" stopOpacity="0" />
+                    <Stop offset="45%" stopColor="#03050a" stopOpacity="0.56" />
+                    <Stop offset="100%" stopColor="#03050a" stopOpacity="0.95" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100" height="100" fill="url(#hudBotGrad)" />
+              </Svg>
+            </View>
+
+            {/* TOP BAR */}
             <View style={styles.fullscreenTopBar}>
               <View style={styles.fullscreenTopLeft}>
                 <FocusablePressable
                   accessibilityLabel="Ana sayfaya dön"
                   onPress={onGoHome}
-                  style={[
-                    styles.homeIconBtn,
-                    {
-                      backgroundColor: "rgba(7, 9, 14, 0.78)",
-                      borderColor: "rgba(255, 255, 255, 0.16)"
-                    }
-                  ]}
+                  style={styles.hudCircleBtn}
                 >
                   <HomeIcon size={18} color={COLORS.text} />
                 </FocusablePressable>
 
-                <View style={styles.fullscreenTitlePill}>
-                  <Animated.View
-                    style={[
-                      styles.statusDot,
-                      {
-                        backgroundColor: theme.accent,
-                        opacity: source.isLive ? livePulse : 1
-                      }
-                    ]}
-                  />
-                  <Text numberOfLines={1} style={styles.fullscreenTitle}>
-                    {source.title}
-                  </Text>
+                <View style={styles.hudTitleBlock}>
+                  <View style={styles.hudTitleRow}>
+                    <Text numberOfLines={1} style={styles.hudTitle}>
+                      {source.title}
+                    </Text>
+                    {source.isLive && (
+                      <View style={styles.liveBadge}>
+                        <Animated.View
+                          style={[styles.liveBadgeDot, { opacity: livePulse }]}
+                        />
+                        <Text style={styles.liveBadgeText}>CANLI</Text>
+                      </View>
+                    )}
+                    {!!source.quality && (
+                      <View
+                        style={[
+                          styles.metaBadge,
+                          { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                        ]}
+                      >
+                        <Text style={[styles.metaBadgeText, { color: theme.accent }]}>
+                          {source.quality}
+                        </Text>
+                      </View>
+                    )}
+                    {!!formatLabel && (
+                      <View style={styles.metaBadgeNeutral}>
+                        <Text style={styles.metaBadgeNeutralText}>{formatLabel}</Text>
+                      </View>
+                    )}
+                  </View>
+                  {!!subtitleText && (
+                    <Text numberOfLines={1} style={styles.hudSubtitle}>
+                      {subtitleText}
+                    </Text>
+                  )}
                 </View>
               </View>
 
@@ -713,15 +1155,13 @@ export function VideoPlayerBar({
                       onSelectEpisode(nextEpisode);
                     }}
                     style={[
-                      styles.hudPillBtn,
-                      {
-                        borderColor: theme.accent,
-                        backgroundColor: theme.accent
-                      }
+                      styles.hudActionBtn,
+                      { backgroundColor: theme.accent, borderColor: theme.accent }
                     ]}
                   >
-                    <Text style={[styles.hudPillText, { color: COLORS.background }]}>
-                      Sonraki ⏭
+                    <SkipForwardIcon size={14} color={COLORS.background} />
+                    <Text style={[styles.hudActionText, { color: COLORS.background }]}>
+                      Sonraki Bölüm
                     </Text>
                   </FocusablePressable>
                 )}
@@ -732,9 +1172,10 @@ export function VideoPlayerBar({
                       clearHideTimer();
                       void handleTriggerPip();
                     }}
-                    style={styles.hudPillBtn}
+                    style={styles.hudActionBtn}
                   >
-                    <Text style={styles.hudPillText}>⧉ PiP</Text>
+                    <PipIcon size={15} color={COLORS.text} />
+                    <Text style={styles.hudActionText}>PiP</Text>
                   </FocusablePressable>
                 ) : null}
                 {episodes.length > 0 && onSelectEpisode && (
@@ -748,12 +1189,13 @@ export function VideoPlayerBar({
                       setEpisodePickerVisible(true);
                     }}
                     style={[
-                      styles.hudPillBtn,
-                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.85)" }
+                      styles.hudActionBtn,
+                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.72)" }
                     ]}
                   >
-                    <Text style={[styles.hudPillText, { color: theme.accent }]}>
-                      ≡ Bölümler ({episodes.length})
+                    <EpisodesIcon size={15} color={theme.accent} />
+                    <Text style={[styles.hudActionText, { color: theme.accent }]}>
+                      Bölümler ({episodes.length})
                     </Text>
                   </FocusablePressable>
                 )}
@@ -765,12 +1207,13 @@ export function VideoPlayerBar({
                       setSourcePickerVisible(true);
                     }}
                     style={[
-                      styles.hudPillBtn,
-                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.85)" }
+                      styles.hudActionBtn,
+                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.72)" }
                     ]}
                   >
-                    <Text style={[styles.hudPillText, { color: theme.accent }]}>
-                      ⚙ Kaynak ({availableSources.length})
+                    <SlidersIcon size={15} color={theme.accent} />
+                    <Text style={[styles.hudActionText, { color: theme.accent }]}>
+                      Kaynak ({availableSources.length})
                     </Text>
                   </FocusablePressable>
                 )}
@@ -778,97 +1221,142 @@ export function VideoPlayerBar({
                   <FocusablePressable
                     accessibilityLabel="Kanal listesi"
                     onPress={openDrawer}
-                    style={styles.hudPillBtn}
+                    style={styles.hudActionBtn}
                   >
-                    <Text style={styles.hudPillText}>☰ Kanallar</Text>
+                    <ChannelsIcon size={16} color={COLORS.text} />
+                    <Text style={styles.hudActionText}>Kanallar</Text>
                   </FocusablePressable>
                 )}
               </View>
             </View>
 
-            <View style={styles.fullscreenBottomRow}>
-              {/* Left-pinned Playback Buttons */}
-              <View style={styles.fullscreenBottomBar}>
-                {channels.length > 1 && (
-                  <FocusablePressable
-                    accessibilityLabel="Önceki kanal"
-                    onPress={() => handleStepChannel(-1)}
-                    style={styles.ctrlBtn}
-                  >
-                    <Text style={styles.ctrlBtnText}>⏮</Text>
-                  </FocusablePressable>
-                )}
-
-                {!source.isLive && (
-                  <FocusablePressable
-                    accessibilityLabel="15 saniye geri"
-                    onPress={() => handleSeek(-15)}
-                    style={styles.ctrlBtn}
-                  >
-                    <Text style={styles.ctrlBtnSmall}>-15s</Text>
-                  </FocusablePressable>
-                )}
-
+            {/* CENTER TRANSPORT CONTROLS */}
+            <View pointerEvents="box-none" style={styles.centerTransportRow}>
+              {channels.length > 1 && (
                 <FocusablePressable
-                  hasTVPreferredFocus={hudVisible}
-                  accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
-                  onPress={handleTogglePlay}
-                  style={[styles.ctrlBtn, styles.ctrlPlayBtn, { backgroundColor: theme.accent }]}
+                  accessibilityLabel="Önceki kanal"
+                  onPress={() => handleStepChannel(-1)}
+                  style={styles.centerSecondaryBtn}
                 >
-                  <Text style={styles.ctrlPlayText}>{isPaused ? "▶" : "Ⅱ"}</Text>
+                  <SkipBackIcon size={22} color={COLORS.text} />
                 </FocusablePressable>
+              )}
 
-                {!source.isLive && (
-                  <FocusablePressable
-                    accessibilityLabel="15 saniye ileri"
-                    onPress={() => handleSeek(15)}
-                    style={styles.ctrlBtn}
-                  >
-                    <Text style={styles.ctrlBtnSmall}>+15s</Text>
-                  </FocusablePressable>
+              {!source.isLive && (
+                <FocusablePressable
+                  accessibilityLabel="15 saniye geri"
+                  onPress={() => handleSeek(-15)}
+                  style={styles.centerSecondaryBtn}
+                >
+                  <Replay15Icon size={26} color={COLORS.text} />
+                </FocusablePressable>
+              )}
+
+              <FocusablePressable
+                hasTVPreferredFocus={hudVisible}
+                accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
+                onPress={handleTogglePlay}
+                style={[
+                  styles.centerPlayBtn,
+                  {
+                    backgroundColor: theme.accent,
+                    shadowColor: theme.accent
+                  }
+                ]}
+              >
+                {isPaused ? (
+                  <View style={{ marginLeft: 3 }}>
+                    <PlayIcon size={30} color={COLORS.background} />
+                  </View>
+                ) : (
+                  <PauseIcon size={30} color={COLORS.background} />
                 )}
+              </FocusablePressable>
 
-                {channels.length > 1 && (
-                  <FocusablePressable
-                    accessibilityLabel="Sonraki kanal"
-                    onPress={() => handleStepChannel(1)}
-                    style={styles.ctrlBtn}
-                  >
-                    <Text style={styles.ctrlBtnText}>⏭</Text>
-                  </FocusablePressable>
-                )}
-              </View>
+              {!source.isLive && (
+                <FocusablePressable
+                  accessibilityLabel="15 saniye ileri"
+                  onPress={() => handleSeek(15)}
+                  style={styles.centerSecondaryBtn}
+                >
+                  <Forward15Icon size={26} color={COLORS.text} />
+                </FocusablePressable>
+              )}
 
-              {/* Progress & Draggable Seek Bar right next to the buttons */}
+              {channels.length > 1 && (
+                <FocusablePressable
+                  accessibilityLabel="Sonraki kanal"
+                  onPress={() => handleStepChannel(1)}
+                  style={styles.centerSecondaryBtn}
+                >
+                  <SkipForwardIcon size={22} color={COLORS.text} />
+                </FocusablePressable>
+              )}
+            </View>
+
+            {/* BOTTOM SCRUB BAR */}
+            <View style={styles.fullscreenBottomWrap}>
               <View style={styles.progressRow}>
-                <Text style={styles.timeLabel}>
-                  {hasDuration ? formatTime(displayedTime) : "● CANLI"}
-                </Text>
+                {hasDuration ? (
+                  <Text style={styles.timeLabel}>{formatTime(displayedTime)}</Text>
+                ) : (
+                  <View style={styles.liveInlineTag}>
+                    <Animated.View
+                      style={[
+                        styles.liveBadgeDot,
+                        { backgroundColor: "#ff3b5c", opacity: livePulse }
+                      ]}
+                    />
+                    <Text style={styles.liveInlineText}>CANLI</Text>
+                  </View>
+                )}
 
                 <View
                   onLayout={e => setTrackWidth(e.nativeEvent.layout.width)}
                   {...seekPanResponder.panHandlers}
                   style={styles.progressTrackHit}
                 >
+                  {isSeeking && hasDuration && (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.seekTooltip,
+                        {
+                          left: `${Math.max(8, Math.min(92, progressPct))}%`,
+                          borderColor: theme.accentBorder
+                        }
+                      ]}
+                    >
+                      <Text style={[styles.seekTooltipText, { color: theme.accent }]}>
+                        {formatTime(seekPreviewTime)}
+                      </Text>
+                    </View>
+                  )}
+
                   <View style={styles.progressTrack}>
                     <View
                       style={[
                         styles.progressFill,
                         {
-                          backgroundColor: theme.accent,
-                          width: `${Math.round(progressRatio * 100)}%`
+                          backgroundColor: source.isLive && !hasDuration ? "#ff3b5c" : theme.accent,
+                          width: `${progressPct}%`
                         }
                       ]}
                     />
                   </View>
-                  <View
-                    style={[
-                      styles.progressThumb,
-                      { backgroundColor: theme.accent },
-                      isSeeking && styles.progressThumbActive,
-                      { left: `${Math.round(progressRatio * 100)}%` }
-                    ]}
-                  />
+                  {hasDuration && (
+                    <View
+                      style={[
+                        styles.progressThumb,
+                        {
+                          backgroundColor: theme.accent,
+                          shadowColor: theme.accent,
+                          left: `${progressPct}%`
+                        },
+                        isSeeking && styles.progressThumbActive
+                      ]}
+                    />
+                  )}
                 </View>
 
                 <Text style={styles.timeLabel}>
@@ -876,15 +1364,22 @@ export function VideoPlayerBar({
                 </Text>
               </View>
             </View>
-          </View>
+          </Animated.View>
         )}
 
-        {/* Left Side Compact Channel Drawer with Category Selector */}
+        {/* Left Side Channel Drawer */}
         {drawerOpen && (
           <View style={styles.drawerBackdrop}>
-            <View style={styles.drawerPanel}>
+            <View style={[styles.drawerPanel, { backgroundColor: "rgba(9, 13, 21, 0.96)" }]}>
               <View style={styles.drawerHeader}>
-                <Text style={styles.drawerTitle}>Kanallar ({drawerChannels.length})</Text>
+                <View style={styles.drawerTitleGroup}>
+                  <Text style={styles.drawerTitle}>Kanallar</Text>
+                  <View style={[styles.drawerCountPill, { backgroundColor: theme.accentSoft }]}>
+                    <Text style={[styles.drawerCountText, { color: theme.accent }]}>
+                      {drawerChannels.length}
+                    </Text>
+                  </View>
+                </View>
                 <View style={styles.drawerHeaderActions}>
                   <FocusablePressable
                     accessibilityLabel="Kanal ara"
@@ -897,7 +1392,7 @@ export function VideoPlayerBar({
                       }
                     }}
                     style={[
-                      styles.drawerCloseBtn,
+                      styles.drawerIconBtn,
                       drawerSearchVisible && {
                         backgroundColor: theme.active,
                         borderColor: theme.accentBorder,
@@ -905,37 +1400,24 @@ export function VideoPlayerBar({
                       }
                     ]}
                   >
-                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-                      <Circle
-                        cx="11"
-                        cy="11"
-                        r="7"
-                        stroke={drawerSearchVisible ? theme.accent : COLORS.text}
-                        strokeWidth="2.2"
-                      />
-                      <Line
-                        x1="16.5"
-                        y1="16.5"
-                        x2="21"
-                        y2="21"
-                        stroke={drawerSearchVisible ? theme.accent : COLORS.text}
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                      />
-                    </Svg>
+                    <SearchIcon
+                      size={15}
+                      color={drawerSearchVisible ? theme.accent : COLORS.text}
+                    />
                   </FocusablePressable>
                   <FocusablePressable
                     accessibilityLabel="Kanal listesini kapat"
                     onPress={closeDrawer}
-                    style={styles.drawerCloseBtn}
+                    style={styles.drawerIconBtn}
                   >
-                    <Text style={styles.drawerCloseText}>×</Text>
+                    <CloseIcon size={16} color={COLORS.text} />
                   </FocusablePressable>
                 </View>
               </View>
 
               {drawerSearchVisible && (
                 <View style={[styles.drawerSearchBox, { backgroundColor: theme.card }]}>
+                  <SearchIcon size={14} color={COLORS.muted} />
                   <TextInput
                     autoFocus
                     value={drawerSearchQuery}
@@ -946,14 +1428,14 @@ export function VideoPlayerBar({
                     style={styles.drawerSearchInput}
                   />
                   {!!drawerSearchQuery && (
-                    <Pressable onPress={() => setDrawerSearchQuery("")}>
-                      <Text style={styles.drawerSearchClear}>×</Text>
+                    <Pressable onPress={() => setDrawerSearchQuery("")} hitSlop={8}>
+                      <CloseIcon size={14} color={COLORS.muted} />
                     </Pressable>
                   )}
                 </View>
               )}
 
-              {/* Minimal 2-Button Filter Bar (opens clean TV-friendly Popups) */}
+              {/* Compact 2-Button Filter Bar */}
               <View style={styles.drawerFilterBar}>
                 {playlists.length > 0 && (
                   <FocusablePressable
@@ -963,13 +1445,13 @@ export function VideoPlayerBar({
                       { backgroundColor: theme.card, borderColor: COLORS.borderStrong }
                     ]}
                   >
+                    <FolderIcon size={14} color={theme.accent} />
                     <Text numberOfLines={1} style={styles.drawerFilterText}>
-                      📁{" "}
                       {playlists.filter(p => p.enabled).length === 1
                         ? playlists.find(p => p.enabled)?.name
                         : `${playlists.filter(p => p.enabled).length} Liste`}
                     </Text>
-                    <Text style={[styles.drawerFilterArrow, { color: theme.accent }]}>▾</Text>
+                    <ChevronDownIcon size={14} color={theme.accent} />
                   </FocusablePressable>
                 )}
 
@@ -984,7 +1466,7 @@ export function VideoPlayerBar({
                     <Text numberOfLines={1} style={styles.drawerFilterText}>
                       {getCategoryIcon(drawerCategory)} {drawerCategory}
                     </Text>
-                    <Text style={[styles.drawerFilterArrow, { color: theme.accent }]}>▾</Text>
+                    <ChevronDownIcon size={14} color={theme.accent} />
                   </FocusablePressable>
                 )}
               </View>
@@ -1034,6 +1516,9 @@ export function VideoPlayerBar({
                           {item.category}
                         </Text>
                       </View>
+                      {active && (
+                        <View style={[styles.drawerPlayingDot, { backgroundColor: theme.accent }]} />
+                      )}
                     </FocusablePressable>
                   );
                 }}
@@ -1048,7 +1533,7 @@ export function VideoPlayerBar({
               style={styles.drawerDismissArea}
             />
 
-            {/* TV & Mobile Friendly Popup Picker for M3U Lists or Categories */}
+            {/* Popup Picker for M3U Lists or Categories */}
             <Modal
               visible={pickerMode !== "none"}
               transparent
@@ -1056,6 +1541,7 @@ export function VideoPlayerBar({
               onRequestClose={() => setPickerMode("none")}
             >
               <View style={styles.pickerBackdrop}>
+                <Pressable style={StyleSheet.absoluteFill} onPress={() => setPickerMode("none")} />
                 <View
                   style={[
                     styles.pickerCard,
@@ -1068,13 +1554,13 @@ export function VideoPlayerBar({
                     </Text>
                     <FocusablePressable
                       onPress={() => setPickerMode("none")}
-                      style={styles.drawerCloseBtn}
+                      style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
                     >
-                      <Text style={styles.drawerCloseText}>×</Text>
+                      <CloseIcon size={16} color={COLORS.text} />
                     </FocusablePressable>
                   </View>
 
-                  <ScrollView contentContainerStyle={styles.pickerList}>
+                  <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
                     {pickerMode === "playlist"
                       ? playlists.map(pl => (
                           <FocusablePressable
@@ -1099,7 +1585,7 @@ export function VideoPlayerBar({
                                 }
                               ]}
                             >
-                              {pl.enabled && <Text style={styles.pickerCheckMark}>✓</Text>}
+                              {pl.enabled && <CheckIcon size={12} color="#050506" />}
                             </View>
                             <Text style={styles.pickerRowText}>
                               {pl.name} ({pl.channels.length} kanal)
@@ -1133,6 +1619,7 @@ export function VideoPlayerBar({
                               >
                                 {getCategoryIcon(cat)}  {cat}
                               </Text>
+                              {activeCat && <CheckIcon size={14} color={theme.accent} />}
                             </FocusablePressable>
                           );
                         })}
@@ -1145,16 +1632,21 @@ export function VideoPlayerBar({
 
         {isBuffering && !error && (
           <View pointerEvents="none" style={styles.bufferingOverlay}>
-            <ActivityIndicator color={theme.accent} size="large" />
-            {!!statusHint && (
-              <Text style={styles.statusHintText}>{statusHint}</Text>
-            )}
+            <View style={styles.bufferingCard}>
+              <ActivityIndicator color={theme.accent} size="large" />
+              {!!statusHint && (
+                <Text style={styles.statusHintText}>{statusHint}</Text>
+              )}
+            </View>
           </View>
         )}
 
         {!!error && (
           <View pointerEvents="box-none" style={styles.errorOverlay}>
             <View style={styles.errorCard}>
+              <View style={styles.errorIconWrap}>
+                <AlertCircleIcon size={24} color={COLORS.error} />
+              </View>
               <Text style={styles.errorTitle}>Yayın açılamadı</Text>
               <Text numberOfLines={3} style={styles.errorMsg}>
                 {error}
@@ -1164,6 +1656,7 @@ export function VideoPlayerBar({
                   onPress={onRetry}
                   style={[styles.retryBtn, { backgroundColor: theme.accent }]}
                 >
+                  <RefreshIcon size={14} color={COLORS.background} />
                   <Text style={styles.retryBtnText}>Tekrar Dene</Text>
                 </FocusablePressable>
                 {availableSources.length > 1 && onSelectSource && (
@@ -1178,6 +1671,7 @@ export function VideoPlayerBar({
                       }
                     ]}
                   >
+                    <SlidersIcon size={14} color={theme.accent} />
                     <Text style={[styles.retryBtnText, { color: theme.accent }]}>
                       Kaynak Değiştir
                     </Text>
@@ -1188,200 +1682,14 @@ export function VideoPlayerBar({
           </View>
         )}
 
-        {/* Fullscreen Source Picker Modal */}
-        <Modal
-          transparent
-          animationType="fade"
-          visible={sourcePickerVisible}
-          onRequestClose={() => setSourcePickerVisible(false)}
-        >
-          <View style={styles.pickerBackdrop}>
-            <View
-              style={[
-                styles.pickerCard,
-                {
-                  backgroundColor: theme.surfaceElevated,
-                  borderColor: theme.accentBorder
-                }
-              ]}
-            >
-              <View style={styles.pickerHeader}>
-                <Text style={styles.pickerTitle}>
-                  Kaynak Seç ({availableSources.length})
-                </Text>
-                <FocusablePressable
-                  onPress={() => setSourcePickerVisible(false)}
-                  style={styles.drawerCloseBtn}
-                >
-                  <Text style={styles.drawerCloseText}>×</Text>
-                </FocusablePressable>
-              </View>
-              <ScrollView contentContainerStyle={styles.pickerList}>
-                {availableSources.map((item, idx) => {
-                  const active = item.url === source.url;
-                  return (
-                    <FocusablePressable
-                      key={`${item.id}-${idx}`}
-                      hasTVPreferredFocus={active}
-                      onPress={() => {
-                        setSourcePickerVisible(false);
-                        onSelectSource?.(item);
-                      }}
-                      style={[
-                        styles.pickerRow,
-                        { backgroundColor: theme.card },
-                        active && {
-                          backgroundColor: theme.active,
-                          borderColor: theme.accentBorder
-                        }
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.pickerCheck,
-                          active && {
-                            backgroundColor: theme.accent,
-                            borderColor: theme.accent
-                          }
-                        ]}
-                      >
-                        {active && <Text style={styles.pickerCheckMark}>✓</Text>}
-                      </View>
-                      <View style={styles.sourceOptionCopy}>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.pickerRowText,
-                            active && { color: theme.accent, fontWeight: "800" }
-                          ]}
-                        >
-                          {item.serverName || item.subtitle || `Kaynak ${idx + 1}`}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.sourceOptionMeta}>
-                          {item.quality ? `${item.quality} • ` : ""}
-                          {item.isM3u8 ? "HLS" : item.contentType ? item.contentType.toUpperCase() : "Otomatik"}
-                        </Text>
-                      </View>
-                    </FocusablePressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
-
-        {/* Fullscreen Episode Picker Modal */}
-        <Modal
-          transparent
-          animationType="fade"
-          visible={episodePickerVisible}
-          onRequestClose={() => setEpisodePickerVisible(false)}
-        >
-          <View style={styles.pickerBackdrop}>
-            <View
-              style={[
-                styles.pickerCard,
-                {
-                  backgroundColor: theme.surfaceElevated,
-                  borderColor: theme.accentBorder
-                }
-              ]}
-            >
-              <View style={styles.pickerHeader}>
-                <Text style={styles.pickerTitle}>
-                  Bölümler ({filteredModalEpisodes.length})
-                </Text>
-                <FocusablePressable
-                  onPress={() => setEpisodePickerVisible(false)}
-                  style={styles.drawerCloseBtn}
-                >
-                  <Text style={styles.drawerCloseText}>×</Text>
-                </FocusablePressable>
-              </View>
-              {episodeSeasons.length > 1 && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 6, paddingBottom: 6 }}
-                >
-                  {episodeSeasons.map(s => {
-                    const active = episodeSeasonFilter === s;
-                    return (
-                      <FocusablePressable
-                        key={`ep-season-${s}`}
-                        onPress={() => setEpisodeSeasonFilter(s)}
-                        style={[
-                          styles.hudPillBtn,
-                          {
-                            backgroundColor: active ? theme.active : theme.card,
-                            borderColor: active ? theme.accent : COLORS.border
-                          }
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.hudPillText,
-                            active && { color: theme.accent }
-                          ]}
-                        >
-                          Sezon {s}
-                        </Text>
-                      </FocusablePressable>
-                    );
-                  })}
-                </ScrollView>
-              )}
-              <ScrollView contentContainerStyle={styles.pickerList}>
-                {filteredModalEpisodes.map((ep, idx) => {
-                  const active = source.episodeData === ep.data;
-                  return (
-                    <FocusablePressable
-                      key={`${ep.data}-${idx}`}
-                      hasTVPreferredFocus={active}
-                      onPress={() => {
-                        setEpisodePickerVisible(false);
-                        onSelectEpisode?.(ep);
-                      }}
-                      style={[
-                        styles.pickerRow,
-                        { backgroundColor: theme.card },
-                        active && {
-                          backgroundColor: theme.active,
-                          borderColor: theme.accentBorder
-                        }
-                      ]}
-                    >
-                      <View style={styles.sourceOptionCopy}>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.pickerRowText,
-                            active && { color: theme.accent, fontWeight: "800" }
-                          ]}
-                        >
-                          {typeof ep.season === "number" ? `S${ep.season} ` : ""}
-                          {typeof ep.episode === "number" ? `B${ep.episode} • ` : ""}
-                          {ep.name}
-                        </Text>
-                      </View>
-                      {active && (
-                        <Text style={[styles.pickerCheckMark, { color: theme.accent }]}>
-                          ▶
-                        </Text>
-                      )}
-                    </FocusablePressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
+        {sharedModals}
       </View>
     );
   }
 
+  /* INLINE PLAYER CARD */
   return (
-    <View style={styles.inlineContainer}>
+    <View style={[styles.inlineContainer, { backgroundColor: theme.surface }]}>
       <Pressable onPress={onToggleFullscreen} style={styles.inlineVideoBox}>
         {source.url ? (
           <VideoView
@@ -1417,15 +1725,52 @@ export function VideoPlayerBar({
                 <Defs>
                   <LinearGradient id="beqBgInl" x1="0" y1="0" x2="1" y2="1">
                     <Stop offset="0%" stopColor={theme.surfaceElevated} stopOpacity="1" />
-                    <Stop offset="55%" stopColor="#070a12" stopOpacity="1" />
+                    <Stop offset="55%" stopColor="#060910" stopOpacity="1" />
                     <Stop offset="100%" stopColor={theme.active} stopOpacity="0.95" />
                   </LinearGradient>
                 </Defs>
                 <Rect x="0" y="0" width="100" height="100" fill="url(#beqBgInl)" />
-                <Circle cx="78" cy="24" r="32" fill={theme.accent} opacity="0.16" />
+                <Circle cx="78" cy="24" r="32" fill={theme.accent} opacity="0.14" />
               </Svg>
             )}
             <View style={styles.blurredBackdropScrim} />
+          </View>
+        )}
+
+        {/* Top subtle badges on inline video */}
+        {!error && (
+          <View pointerEvents="none" style={styles.inlineOverlayBadges}>
+            {source.isLive ? (
+              <View style={styles.liveBadge}>
+                <Animated.View style={[styles.liveBadgeDot, { opacity: livePulse }]} />
+                <Text style={styles.liveBadgeText}>CANLI</Text>
+              </View>
+            ) : (
+              <View style={styles.inlineTimeBadge}>
+                <Text style={styles.inlineTimeBadgeText}>
+                  {hasDuration ? `${formatTime(currentTime)} / ${formatTime(duration)}` : formatTime(currentTime)}
+                </Text>
+              </View>
+            )}
+            <View style={styles.inlineBadgeRight}>
+              {!!source.quality && (
+                <View
+                  style={[
+                    styles.metaBadge,
+                    { backgroundColor: "rgba(7,9,14,0.75)", borderColor: theme.accentBorder }
+                  ]}
+                >
+                  <Text style={[styles.metaBadgeText, { color: theme.accent }]}>
+                    {source.quality}
+                  </Text>
+                </View>
+              )}
+              {!!formatLabel && (
+                <View style={[styles.metaBadgeNeutral, { backgroundColor: "rgba(7,9,14,0.75)" }]}>
+                  <Text style={styles.metaBadgeNeutralText}>{formatLabel}</Text>
+                </View>
+              )}
+            </View>
           </View>
         )}
 
@@ -1440,7 +1785,8 @@ export function VideoPlayerBar({
 
         {!!error && (
           <View style={styles.errorOverlay}>
-            <Text numberOfLines={2} style={styles.errorMsg}>
+            <AlertCircleIcon size={18} color={COLORS.error} />
+            <Text numberOfLines={2} style={[styles.errorMsg, { marginTop: 4 }]}>
               {error}
             </Text>
             <View style={styles.errorActionRow}>
@@ -1448,6 +1794,7 @@ export function VideoPlayerBar({
                 onPress={onRetry}
                 style={[styles.retryBtn, { backgroundColor: theme.accent }]}
               >
+                <RefreshIcon size={12} color={COLORS.background} />
                 <Text style={styles.retryBtnText}>Tekrar Dene</Text>
               </FocusablePressable>
               {availableSources.length > 1 && onSelectSource && (
@@ -1462,8 +1809,9 @@ export function VideoPlayerBar({
                     }
                   ]}
                 >
+                  <SlidersIcon size={12} color={theme.accent} />
                   <Text style={[styles.retryBtnText, { color: theme.accent }]}>
-                    Kaynak Değiştir
+                    Kaynak
                   </Text>
                 </FocusablePressable>
               )}
@@ -1472,26 +1820,33 @@ export function VideoPlayerBar({
         )}
       </Pressable>
 
-      {/* Thin progress indicator */}
+      {/* Progress Line */}
       <View style={styles.inlineProgressTrack}>
         <View
           style={[
             styles.inlineProgressFill,
             {
-              backgroundColor: theme.accent,
-              width: `${Math.round(progressRatio * 100)}%`
+              backgroundColor: source.isLive && !hasDuration ? "#ff3b5c" : theme.accent,
+              width: `${progressPct}%`
             }
           ]}
         />
       </View>
 
+      {/* Polished Control Strip */}
       <View style={[styles.controlStrip, { backgroundColor: theme.surfaceElevated }]}>
-        <View style={styles.stripInfo}>
-          <View style={[styles.statusDot, !source.isLive && styles.vodDot]} />
-          <Text numberOfLines={1} style={styles.stripTitle}>
-            {source.title}
-          </Text>
-        </View>
+        <Pressable onPress={onToggleFullscreen} style={styles.stripInfo}>
+          <View style={styles.stripTextCol}>
+            <Text numberOfLines={1} style={styles.stripTitle}>
+              {source.title}
+            </Text>
+            {!!subtitleText && (
+              <Text numberOfLines={1} style={styles.stripSubtitle}>
+                {subtitleText}
+              </Text>
+            )}
+          </View>
+        </Pressable>
 
         <View style={styles.stripControls}>
           {nextEpisode && onSelectEpisode && (
@@ -1499,14 +1854,12 @@ export function VideoPlayerBar({
               accessibilityLabel="Sonraki bölüm"
               onPress={() => onSelectEpisode(nextEpisode)}
               style={[
-                styles.stripBtn,
-                styles.stripSourceBtn,
+                styles.stripPillBtn,
                 { backgroundColor: theme.accent, borderColor: theme.accent }
               ]}
             >
-              <Text style={[styles.stripSourceText, { color: COLORS.background }]}>
-                ⏭ Sonraki
-              </Text>
+              <SkipForwardIcon size={13} color={COLORS.background} />
+              <Text style={[styles.stripPillText, { color: COLORS.background }]}>Sonraki</Text>
             </FocusablePressable>
           )}
           {episodes.length > 0 && onSelectEpisode && (
@@ -1518,29 +1871,21 @@ export function VideoPlayerBar({
                 );
                 setEpisodePickerVisible(true);
               }}
-              style={[
-                styles.stripBtn,
-                styles.stripSourceBtn,
-                { borderColor: theme.accentBorder }
-              ]}
+              style={[styles.stripPillBtn, { borderColor: theme.accentBorder, backgroundColor: theme.card }]}
             >
-              <Text style={[styles.stripSourceText, { color: theme.accent }]}>
-                ≡ {episodes.length}
-              </Text>
+              <EpisodesIcon size={13} color={theme.accent} />
+              <Text style={[styles.stripPillText, { color: theme.accent }]}>{episodes.length}</Text>
             </FocusablePressable>
           )}
           {availableSources.length > 1 && onSelectSource && (
             <FocusablePressable
               accessibilityLabel="Kaynak değiştir"
               onPress={() => setSourcePickerVisible(true)}
-              style={[
-                styles.stripBtn,
-                styles.stripSourceBtn,
-                { borderColor: theme.accentBorder }
-              ]}
+              style={[styles.stripPillBtn, { borderColor: theme.accentBorder, backgroundColor: theme.card }]}
             >
-              <Text style={[styles.stripSourceText, { color: theme.accent }]}>
-                ⚙ {availableSources.length}
+              <SlidersIcon size={13} color={theme.accent} />
+              <Text style={[styles.stripPillText, { color: theme.accent }]}>
+                {availableSources.length}
               </Text>
             </FocusablePressable>
           )}
@@ -1548,27 +1893,33 @@ export function VideoPlayerBar({
           <FocusablePressable
             accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
             onPress={handleTogglePlay}
-            style={styles.stripBtn}
+            style={[styles.stripBtn, styles.stripPlayBtn, { backgroundColor: theme.accent }]}
           >
-            <Text style={styles.stripBtnText}>{isPaused ? "▶" : "Ⅱ"}</Text>
+            {isPaused ? (
+              <View style={{ marginLeft: 1 }}>
+                <PlayIcon size={13} color={COLORS.background} />
+              </View>
+            ) : (
+              <PauseIcon size={13} color={COLORS.background} />
+            )}
           </FocusablePressable>
 
           {source.url ? (
             <FocusablePressable
               accessibilityLabel="Sistem PiP moduna geç"
               onPress={() => void handleTriggerPip()}
-              style={styles.stripBtn}
+              style={[styles.stripBtn, { backgroundColor: theme.card }]}
             >
-              <Text style={styles.stripBtnText}>⧉</Text>
+              <PipIcon size={14} color={COLORS.text} />
             </FocusablePressable>
           ) : null}
 
           <FocusablePressable
             accessibilityLabel="Tam ekran"
             onPress={onToggleFullscreen}
-            style={styles.stripBtn}
+            style={[styles.stripBtn, { backgroundColor: theme.card }]}
           >
-            <Text style={styles.stripBtnText}>⛶</Text>
+            <ExpandIcon size={14} color={COLORS.text} />
           </FocusablePressable>
 
           <FocusablePressable
@@ -1576,197 +1927,12 @@ export function VideoPlayerBar({
             onPress={onClose}
             style={[styles.stripBtn, styles.stripCloseBtn]}
           >
-            <Text style={styles.stripCloseText}>×</Text>
+            <CloseIcon size={14} color={COLORS.error} />
           </FocusablePressable>
         </View>
       </View>
 
-      {/* Inline Source Picker Modal */}
-      <Modal
-        transparent
-        animationType="fade"
-        visible={sourcePickerVisible}
-        onRequestClose={() => setSourcePickerVisible(false)}
-      >
-        <View style={styles.pickerBackdrop}>
-          <View
-            style={[
-              styles.pickerCard,
-              {
-                backgroundColor: theme.surfaceElevated,
-                borderColor: theme.accentBorder
-              }
-            ]}
-          >
-            <View style={styles.pickerHeader}>
-              <Text style={styles.pickerTitle}>
-                Kaynak Seç ({availableSources.length})
-              </Text>
-              <FocusablePressable
-                onPress={() => setSourcePickerVisible(false)}
-                style={styles.drawerCloseBtn}
-              >
-                <Text style={styles.drawerCloseText}>×</Text>
-              </FocusablePressable>
-            </View>
-            <ScrollView contentContainerStyle={styles.pickerList}>
-              {availableSources.map((item, idx) => {
-                const active = item.url === source.url;
-                return (
-                  <FocusablePressable
-                    key={`${item.id}-${idx}`}
-                    onPress={() => {
-                      setSourcePickerVisible(false);
-                      onSelectSource?.(item);
-                    }}
-                    style={[
-                      styles.pickerRow,
-                      { backgroundColor: theme.card },
-                      active && {
-                        backgroundColor: theme.active,
-                        borderColor: theme.accentBorder
-                      }
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.pickerCheck,
-                        active && {
-                          backgroundColor: theme.accent,
-                          borderColor: theme.accent
-                        }
-                      ]}
-                    >
-                      {active && <Text style={styles.pickerCheckMark}>✓</Text>}
-                    </View>
-                    <View style={styles.sourceOptionCopy}>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.pickerRowText,
-                          active && { color: theme.accent, fontWeight: "800" }
-                        ]}
-                      >
-                        {item.serverName || item.subtitle || `Kaynak ${idx + 1}`}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.sourceOptionMeta}>
-                        {item.quality ? `${item.quality} • ` : ""}
-                        {item.isM3u8 ? "HLS" : item.contentType ? item.contentType.toUpperCase() : "Otomatik"}
-                      </Text>
-                    </View>
-                  </FocusablePressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-      {/* Inline Episode Picker Modal */}
-      <Modal
-        transparent
-        animationType="fade"
-        visible={episodePickerVisible}
-        onRequestClose={() => setEpisodePickerVisible(false)}
-      >
-        <View style={styles.pickerBackdrop}>
-          <View
-            style={[
-              styles.pickerCard,
-              {
-                backgroundColor: theme.surfaceElevated,
-                borderColor: theme.accentBorder
-              }
-            ]}
-          >
-            <View style={styles.pickerHeader}>
-              <Text style={styles.pickerTitle}>
-                Bölümler ({filteredModalEpisodes.length})
-              </Text>
-              <FocusablePressable
-                onPress={() => setEpisodePickerVisible(false)}
-                style={styles.drawerCloseBtn}
-              >
-                <Text style={styles.drawerCloseText}>×</Text>
-              </FocusablePressable>
-            </View>
-            {episodeSeasons.length > 1 && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6, paddingBottom: 6 }}
-              >
-                {episodeSeasons.map(s => {
-                  const active = episodeSeasonFilter === s;
-                  return (
-                    <FocusablePressable
-                      key={`inl-ep-season-${s}`}
-                      onPress={() => setEpisodeSeasonFilter(s)}
-                      style={[
-                        styles.hudPillBtn,
-                        {
-                          backgroundColor: active ? theme.active : theme.card,
-                          borderColor: active ? theme.accent : COLORS.border
-                        }
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.hudPillText,
-                          active && { color: theme.accent }
-                        ]}
-                      >
-                        Sezon {s}
-                      </Text>
-                    </FocusablePressable>
-                  );
-                })}
-              </ScrollView>
-            )}
-            <ScrollView contentContainerStyle={styles.pickerList}>
-              {filteredModalEpisodes.map((ep, idx) => {
-                const active = source.episodeData === ep.data;
-                return (
-                  <FocusablePressable
-                    key={`inl-${ep.data}-${idx}`}
-                    hasTVPreferredFocus={active}
-                    onPress={() => {
-                      setEpisodePickerVisible(false);
-                      onSelectEpisode?.(ep);
-                    }}
-                    style={[
-                      styles.pickerRow,
-                      { backgroundColor: theme.card },
-                      active && {
-                        backgroundColor: theme.active,
-                        borderColor: theme.accentBorder
-                      }
-                    ]}
-                  >
-                    <View style={styles.sourceOptionCopy}>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.pickerRowText,
-                          active && { color: theme.accent, fontWeight: "800" }
-                        ]}
-                      >
-                        {typeof ep.season === "number" ? `S${ep.season} ` : ""}
-                        {typeof ep.episode === "number" ? `B${ep.episode} • ` : ""}
-                        {ep.name}
-                      </Text>
-                    </View>
-                    {active && (
-                      <Text style={[styles.pickerCheckMark, { color: theme.accent }]}>
-                        ▶
-                      </Text>
-                    )}
-                  </FocusablePressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      {sharedModals}
     </View>
   );
 }
@@ -1842,9 +2008,31 @@ const styles = StyleSheet.create({
   },
   zapPillContainer: {
     position: "absolute",
-    top: 16,
-    left: 18,
+    top: 20,
+    left: 22,
     zIndex: 9
+  },
+  zapPill: {
+    maxWidth: 320,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: RADII.pill,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "rgba(7, 10, 16, 0.84)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)"
+  },
+  zapPillText: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  livePulseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4
   },
   fullscreenOverlay: {
     position: "absolute",
@@ -1854,146 +2042,246 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 10,
     justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingVertical: 16
+    paddingHorizontal: 24,
+    paddingVertical: 20
+  },
+  topGradientScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 120
+  },
+  bottomGradientScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 140
   },
   fullscreenTopBar: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "space-between",
-    gap: 12
+    gap: 14,
+    zIndex: 2
   },
   fullscreenTopLeft: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 12,
     minWidth: 0
   },
-  homeIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  hudCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1
+    backgroundColor: "rgba(10, 14, 22, 0.64)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.18)"
   },
-  homeIconText: {
-    fontSize: 16
+  hudTitleBlock: {
+    flex: 1,
+    minWidth: 0
   },
-  fullscreenTitlePill: {
-    maxWidth: "78%",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADII.pill,
+  hudTitleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    backgroundColor: "rgba(7, 9, 14, 0.78)",
+    flexWrap: "wrap",
+    gap: 8
+  },
+  hudTitle: {
+    color: COLORS.text,
+    fontSize: 17,
+    fontWeight: "800",
+    letterSpacing: -0.2,
+    flexShrink: 1
+  },
+  hudSubtitle: {
+    color: "rgba(230, 237, 247, 0.78)",
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 2
+  },
+  liveBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+    backgroundColor: "rgba(255, 46, 76, 0.22)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 59, 92, 0.55)"
+  },
+  liveBadgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#ff3b5c"
+  },
+  liveBadgeText: {
+    color: "#ff5c77",
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 0.8
+  },
+  metaBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1
+  },
+  metaBadgeText: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.4
+  },
+  metaBadgeNeutral: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.14)"
   },
-  fullscreenTitle: {
+  metaBadgeNeutralText: {
     color: COLORS.text,
-    fontSize: 12,
-    fontWeight: "700"
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.4
   },
   fullscreenTopActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8
+    gap: 8,
+    flexShrink: 0
   },
-  hudPillBtn: {
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(7, 9, 14, 0.78)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)"
-  },
-  hudPillText: {
-    color: COLORS.text,
-    fontSize: 11,
-    fontWeight: "700"
-  },
-  hudIconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(7, 9, 14, 0.78)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)"
-  },
-  hudIconText: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: "700"
-  },
-  hudCloseText: {
-    color: COLORS.text,
-    fontSize: 20,
-    lineHeight: 22
-  },
-  fullscreenBottomRow: {
-    width: "100%",
+  hudActionBtn: {
+    height: 36,
+    paddingHorizontal: 13,
+    borderRadius: RADII.pill,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "rgba(10, 14, 22, 0.64)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.18)"
+  },
+  hudActionText: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  centerTransportRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 28,
+    zIndex: 2
+  },
+  centerSecondaryBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(8, 12, 20, 0.56)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.18)"
+  },
+  centerPlayBtn: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 12,
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 }
+  },
+  fullscreenBottomWrap: {
+    width: "100%",
+    zIndex: 2
   },
   progressRow: {
-    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: RADII.pill,
-    backgroundColor: "rgba(7, 9, 14, 0.78)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.14)"
+    gap: 12
   },
   timeLabel: {
     color: COLORS.text,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
-    minWidth: 40,
-    textAlign: "center"
+    minWidth: 48,
+    textAlign: "center",
+    fontVariant: ["tabular-nums"]
+  },
+  liveInlineTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+    backgroundColor: "rgba(255, 59, 92, 0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 59, 92, 0.4)"
+  },
+  liveInlineText: {
+    color: "#ff5c77",
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 0.8
   },
   progressTrackHit: {
     flex: 1,
-    height: 28,
+    height: 30,
     justifyContent: "center"
+  },
+  seekTooltip: {
+    position: "absolute",
+    top: -32,
+    marginLeft: -28,
+    minWidth: 56,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: "rgba(9, 13, 21, 0.92)",
+    borderWidth: 1,
+    alignItems: "center"
+  },
+  seekTooltipText: {
+    fontSize: 11,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"]
   },
   progressTrack: {
     height: 5,
     borderRadius: 3,
-    backgroundColor: "rgba(255, 255, 255, 0.22)",
+    backgroundColor: "rgba(255, 255, 255, 0.24)",
     overflow: "hidden"
   },
   progressFill: {
     height: "100%",
-    borderRadius: 3,
-    backgroundColor: COLORS.accent
-  },
-  progressFillLive: {
-    backgroundColor: COLORS.green
+    borderRadius: 3
   },
   progressThumb: {
     position: "absolute",
-    width: 16,
-    height: 16,
-    marginLeft: -8,
-    borderRadius: 8,
-    backgroundColor: COLORS.accent,
+    width: 14,
+    height: 14,
+    marginLeft: -7,
+    borderRadius: 7,
     borderWidth: 2,
-    borderColor: "#ffffff"
-  },
-  progressThumbLive: {
-    backgroundColor: COLORS.green
+    borderColor: "#ffffff",
+    shadowOpacity: 0.55,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 }
   },
   progressThumbActive: {
     width: 22,
@@ -2012,101 +2300,58 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   bigSeekBox: {
-    paddingHorizontal: 24,
+    paddingHorizontal: 26,
     paddingVertical: 14,
-    borderRadius: 18,
-    backgroundColor: "rgba(180, 190, 205, 0.16)",
+    borderRadius: 20,
+    backgroundColor: "rgba(8, 12, 20, 0.82)",
+    borderWidth: 1,
     alignItems: "center"
   },
   bigSeekTime: {
     color: COLORS.text,
-    fontSize: 42,
+    fontSize: 40,
     fontWeight: "900",
-    letterSpacing: 1
+    letterSpacing: 0.5,
+    fontVariant: ["tabular-nums"]
   },
   bigSeekTotal: {
-    color: "rgba(255, 255, 255, 0.72)",
-    fontSize: 15,
+    color: "rgba(255, 255, 255, 0.68)",
+    fontSize: 14,
     fontWeight: "700",
-    marginTop: 2
+    marginTop: 2,
+    fontVariant: ["tabular-nums"]
   },
-  bigSeekActionBox: {
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    borderRadius: 20,
-    backgroundColor: "rgba(180, 190, 205, 0.14)",
-    alignItems: "center",
-    gap: 8
-  },
-  bigSeekCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: "rgba(255, 255, 255, 0.14)",
+  seekRippleWrap: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    width: "34%",
+    zIndex: 22,
     alignItems: "center",
     justifyContent: "center"
   },
-  bigSeekSymbol: {
-    color: "rgba(255, 255, 255, 0.92)",
-    fontSize: 28,
-    fontWeight: "800"
+  seekRippleLeft: {
+    left: 0
   },
-  bigSeekActionText: {
-    color: "rgba(255, 255, 255, 0.92)",
-    fontSize: 20,
-    fontWeight: "800"
+  seekRippleRight: {
+    right: 0
   },
-  inlineProgressTrack: {
-    height: 3,
-    width: "100%",
-    backgroundColor: "rgba(255, 255, 255, 0.14)"
-  },
-  inlineProgressFill: {
-    height: "100%",
-    backgroundColor: COLORS.accent
-  },
-  fullscreenBottomBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: RADII.pill,
-    backgroundColor: "rgba(7, 9, 14, 0.78)",
+  seekRippleBox: {
+    paddingHorizontal: 22,
+    paddingVertical: 16,
+    borderRadius: 24,
+    backgroundColor: "rgba(8, 12, 20, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.14)"
-  },
-  ctrlBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    borderColor: "rgba(255, 255, 255, 0.14)",
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
-    borderWidth: 1,
-    borderColor: "transparent"
+    gap: 6
   },
-  ctrlBtnText: {
+  seekRippleText: {
     color: COLORS.text,
-    fontSize: 13,
-    fontWeight: "700"
-  },
-  ctrlBtnSmall: {
-    color: COLORS.text,
-    fontSize: 10,
+    fontSize: 14,
     fontWeight: "800"
   },
-  ctrlPlayBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: COLORS.accent
-  },
-  ctrlPlayText: {
-    color: COLORS.background,
-    fontSize: 15,
-    fontWeight: "900"
-  },
+  /* DRAWER */
   drawerBackdrop: {
     position: "absolute",
     top: 0,
@@ -2115,56 +2360,75 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 20,
     flexDirection: "row",
-    backgroundColor: "rgba(0, 0, 0, 0.38)"
+    backgroundColor: "rgba(0, 0, 0, 0.44)"
   },
   drawerPanel: {
-    width: 280,
-    maxWidth: "43%",
+    width: 300,
+    maxWidth: "45%",
     height: "100%",
-    backgroundColor: "rgba(10, 14, 21, 0.96)",
     borderRightWidth: 1,
     borderRightColor: COLORS.borderStrong,
-    paddingTop: 12,
+    paddingTop: 14,
     paddingHorizontal: 12
   },
   drawerHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingBottom: 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border
+  },
+  drawerTitleGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  drawerTitle: {
+    color: COLORS.text,
+    fontSize: 16,
+    fontWeight: "800"
+  },
+  drawerCountPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADII.pill
+  },
+  drawerCountText: {
+    fontSize: 11,
+    fontWeight: "800"
   },
   drawerHeaderActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6
   },
+  drawerIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
   drawerSearchBox: {
-    height: 36,
-    marginTop: 8,
+    height: 38,
+    marginTop: 10,
     paddingHorizontal: 10,
     borderRadius: RADII.md,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
     flexDirection: "row",
-    alignItems: "center"
+    alignItems: "center",
+    gap: 8
   },
   drawerSearchInput: {
     flex: 1,
     color: COLORS.text,
     fontSize: 12,
     paddingVertical: 0
-  },
-  drawerSearchClear: {
-    color: COLORS.muted,
-    fontSize: 18,
-    paddingHorizontal: 4
-  },
-  drawerTitle: {
-    color: COLORS.text,
-    fontSize: 16,
-    fontWeight: "800"
   },
   drawerFilterBar: {
     flexDirection: "row",
@@ -2174,8 +2438,8 @@ const styles = StyleSheet.create({
   },
   drawerFilterBtn: {
     flex: 1,
-    height: 40,
-    paddingHorizontal: 12,
+    height: 38,
+    paddingHorizontal: 10,
     borderRadius: RADII.md,
     borderWidth: 1,
     flexDirection: "row",
@@ -2186,155 +2450,8 @@ const styles = StyleSheet.create({
   drawerFilterText: {
     flex: 1,
     color: COLORS.text,
-    fontSize: 13,
-    fontWeight: "700"
-  },
-  drawerFilterArrow: {
-    fontSize: 14,
-    fontWeight: "800"
-  },
-  pickerBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.72)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24
-  },
-  pickerCard: {
-    width: "100%",
-    maxWidth: 420,
-    maxHeight: "80%",
-    borderRadius: RADII.xl,
-    borderWidth: 1,
-    padding: 18
-  },
-  pickerHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 14
-  },
-  pickerTitle: {
-    color: COLORS.text,
-    fontSize: 17,
-    fontWeight: "800"
-  },
-  pickerList: {
-    gap: 8,
-    paddingBottom: 8
-  },
-  pickerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  pickerCheck: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: COLORS.muted,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  pickerCheckMark: {
-    color: "#050506",
     fontSize: 12,
-    fontWeight: "900"
-  },
-  pickerRowText: {
-    flex: 1,
-    color: COLORS.text,
-    fontSize: 14,
     fontWeight: "700"
-  },
-  drawerCloseBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.card
-  },
-  drawerCloseText: {
-    color: COLORS.text,
-    fontSize: 18,
-    lineHeight: 20
-  },
-  drawerPlaylistScroll: {
-    flexGrow: 0,
-    marginTop: 8
-  },
-  drawerPlaylistRow: {
-    gap: 6,
-    paddingRight: 8
-  },
-  drawerPlaylistChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  drawerCheck: {
-    width: 15,
-    height: 15,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: COLORS.muted,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  drawerCheckMark: {
-    color: "#050506",
-    fontSize: 9,
-    fontWeight: "900"
-  },
-  drawerPlaylistText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: "600"
-  },
-  drawerCategoryScroll: {
-    flexGrow: 0,
-    maxHeight: 112,
-    marginTop: 8,
-    marginBottom: 10
-  },
-  drawerCategoryList: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 7
-  },
-  drawerCatChip: {
-    flexShrink: 0,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  drawerCatChipActive: {
-    backgroundColor: COLORS.active,
-    borderColor: COLORS.accentBorder
-  },
-  drawerCatText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: "600"
-  },
-  drawerCatTextActive: {
-    color: COLORS.accent,
-    fontWeight: "800"
   },
   drawerList: {
     paddingBottom: 20
@@ -2348,11 +2465,8 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     backgroundColor: "rgba(255, 255, 255, 0.04)",
     borderWidth: 1,
-    borderColor: "transparent"
-  },
-  drawerRowActive: {
-    backgroundColor: COLORS.active,
-    borderColor: COLORS.activeBorder
+    borderColor: "transparent",
+    gap: 8
   },
   drawerRowText: {
     flex: 1,
@@ -2363,29 +2477,174 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700"
   },
-  drawerChannelNameActive: {
-    color: COLORS.accent
-  },
   drawerChannelCat: {
     color: COLORS.muted,
     fontSize: 10,
     marginTop: 2
   },
+  drawerPlayingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    marginRight: 4
+  },
   drawerDismissArea: {
     flex: 1
   },
+  /* PICKER MODALS */
+  pickerBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.76)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24
+  },
+  pickerCard: {
+    width: "100%",
+    maxWidth: 440,
+    maxHeight: "82%",
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    padding: 18
+  },
+  pickerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14
+  },
+  pickerTitleWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
+  pickerTitleIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  pickerTitle: {
+    color: COLORS.text,
+    fontSize: 16,
+    fontWeight: "800"
+  },
+  pickerSubtitle: {
+    color: COLORS.muted,
+    fontSize: 11,
+    marginTop: 1
+  },
+  modalIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  seasonFilterRow: {
+    gap: 8,
+    paddingBottom: 10
+  },
+  seasonChip: {
+    height: 32,
+    paddingHorizontal: 14,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  seasonChipText: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  pickerList: {
+    gap: 8,
+    paddingBottom: 6
+  },
+  pickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  pickerCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: COLORS.muted,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  pickerRowText: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  episodeNumberBox: {
+    minWidth: 32,
+    height: 32,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  episodeNumberText: {
+    fontSize: 12,
+    fontWeight: "800"
+  },
+  sourceOptionCopy: {
+    flex: 1,
+    minWidth: 0
+  },
+  sourceOptionMeta: {
+    color: COLORS.muted,
+    fontSize: 10,
+    marginTop: 2
+  },
+  optionBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 4
+  },
+  miniBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5
+  },
+  miniBadgeText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.3
+  },
+  /* INLINE PLAYER */
   inlineContainer: {
     marginHorizontal: 16,
-    marginTop: 2,
-    marginBottom: 4,
+    marginTop: 4,
+    marginBottom: 8,
     borderRadius: RADII.lg,
     overflow: "hidden",
-    backgroundColor: "#04060a",
     borderWidth: 1,
-    borderColor: COLORS.borderStrong
+    borderColor: COLORS.borderStrong,
+    elevation: 6,
+    shadowColor: "#000000",
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 }
   },
   inlineVideoBox: {
-    height: 172,
+    height: 192,
     width: "100%",
     backgroundColor: "#000000"
   },
@@ -2393,37 +2652,71 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%"
   },
+  inlineOverlayBadges: {
+    position: "absolute",
+    top: 10,
+    left: 10,
+    right: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  inlineBadgeRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5
+  },
+  inlineTimeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+    backgroundColor: "rgba(7, 9, 14, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)"
+  },
+  inlineTimeBadgeText: {
+    color: COLORS.text,
+    fontSize: 10,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"]
+  },
+  inlineProgressTrack: {
+    height: 3,
+    width: "100%",
+    backgroundColor: "rgba(255, 255, 255, 0.14)"
+  },
+  inlineProgressFill: {
+    height: "100%"
+  },
   controlStrip: {
-    height: 40,
+    minHeight: 50,
     paddingHorizontal: 12,
+    paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: COLORS.surfaceElevated,
+    gap: 8,
     borderTopWidth: 1,
     borderTopColor: COLORS.border
   },
   stripInfo: {
     flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingRight: 10
+    minWidth: 0
   },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: COLORS.green
-  },
-  vodDot: {
-    backgroundColor: COLORS.accent
+  stripTextCol: {
+    flex: 1,
+    minWidth: 0
   },
   stripTitle: {
-    flex: 1,
     color: COLORS.text,
-    fontSize: 12,
-    fontWeight: "700"
+    fontSize: 13,
+    fontWeight: "800"
+  },
+  stripSubtitle: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: "600",
+    marginTop: 1
   },
   stripControls: {
     flexDirection: "row",
@@ -2431,30 +2724,35 @@ const styles = StyleSheet.create({
     gap: 6
   },
   stripBtn: {
-    width: 30,
-    height: 28,
-    borderRadius: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.border
   },
-  stripBtnText: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: "700"
+  stripPlayBtn: {
+    borderColor: "transparent"
+  },
+  stripPillBtn: {
+    height: 32,
+    paddingHorizontal: 9,
+    borderRadius: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderWidth: 1
+  },
+  stripPillText: {
+    fontSize: 11,
+    fontWeight: "800"
   },
   stripCloseBtn: {
     backgroundColor: COLORS.errorSoft,
     borderColor: "transparent"
   },
-  stripCloseText: {
-    color: COLORS.error,
-    fontSize: 17,
-    lineHeight: 19,
-    fontWeight: "700"
-  },
+  /* BUFFERING / ERROR */
   bufferingOverlay: {
     position: "absolute",
     top: 0,
@@ -2463,7 +2761,16 @@ const styles = StyleSheet.create({
     bottom: 0,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(3, 5, 8, 0.45)"
+    backgroundColor: "rgba(3, 5, 8, 0.36)"
+  },
+  bufferingCard: {
+    paddingHorizontal: 22,
+    paddingVertical: 18,
+    borderRadius: RADII.lg,
+    alignItems: "center",
+    backgroundColor: "rgba(8, 12, 20, 0.68)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.1)"
   },
   errorOverlay: {
     position: "absolute",
@@ -2475,44 +2782,50 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 24,
-    backgroundColor: "rgba(5, 7, 11, 0.72)"
+    backgroundColor: "rgba(5, 7, 11, 0.78)"
   },
   errorCard: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderRadius: RADII.lg,
-    backgroundColor: "rgba(18, 22, 30, 0.85)",
+    paddingHorizontal: 22,
+    paddingVertical: 18,
+    borderRadius: RADII.xl,
+    backgroundColor: "rgba(15, 20, 29, 0.94)",
     borderWidth: 1,
     borderColor: "rgba(255, 107, 132, 0.35)",
     alignItems: "center",
-    maxWidth: 340
+    maxWidth: 360
+  },
+  errorIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.errorSoft,
+    marginBottom: 10
   },
   errorTitle: {
-    color: COLORS.error,
-    fontSize: 13,
+    color: COLORS.text,
+    fontSize: 15,
     fontWeight: "800",
     marginBottom: 4
   },
   errorMsg: {
     color: COLORS.textSecondary,
-    fontSize: 11,
-    textAlign: "center"
-  },
-  errorActions: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 10
+    fontSize: 12,
+    textAlign: "center",
+    lineHeight: 17
   },
   retryBtn: {
-    marginTop: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.accent
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: RADII.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
   },
   retryBtnText: {
     color: COLORS.background,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "800"
   },
   errorActionRow: {
@@ -2520,47 +2833,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    marginTop: 10,
+    marginTop: 14,
     flexWrap: "wrap"
   },
   statusHintText: {
     color: COLORS.text,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
-    marginTop: 8,
-    backgroundColor: "rgba(5, 8, 13, 0.72)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999
-  },
-  sourceOptionCopy: {
-    flex: 1,
-    minWidth: 0
-  },
-  sourceOptionMeta: {
-    color: COLORS.muted,
-    fontSize: 10,
-    marginTop: 2
-  },
-  stripSourceBtn: {
-    width: "auto",
-    paddingHorizontal: 9,
-    borderWidth: 1
-  },
-  stripSourceText: {
-    fontSize: 11,
-    fontWeight: "800"
-  },
-  closeErrorBtn: {
-    marginTop: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.card
-  },
-  closeErrorBtnText: {
-    color: COLORS.text,
-    fontSize: 11,
-    fontWeight: "700"
+    marginTop: 10
   }
 });

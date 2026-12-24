@@ -13,6 +13,14 @@ import {
 } from "react-native";
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  EditIcon,
+  TrashIcon,
+  UploadIcon
+} from "./PlayerIcons";
 
 type SourceModalProps = {
   visible: boolean;
@@ -78,7 +86,7 @@ export function SourceModal({
                 </Text>
               </View>
               <Pressable accessibilityLabel="Kapat" onPress={onClose} style={styles.modalClose}>
-                <Text style={styles.modalCloseText}>×</Text>
+                <CloseIcon size={16} color={COLORS.text} />
               </Pressable>
             </View>
 
@@ -136,18 +144,18 @@ export function SourceModal({
               style={({ pressed }) => [
                 styles.fileButton,
                 { backgroundColor: theme.card },
-                pressed && styles.fileButtonPressed,
+                pressed && { borderColor: theme.accentBorder },
                 loading && styles.disabled
               ]}
             >
               <View style={[styles.fileIcon, { backgroundColor: theme.accentSoft }]}>
-                <Text style={[styles.fileIconText, { color: theme.accent }]}>↓</Text>
+                <UploadIcon size={18} color={theme.accent} />
               </View>
               <View style={styles.fileButtonCopy}>
                 <Text style={styles.fileButtonText}>Telefondan dosya seç</Text>
                 <Text style={styles.fileButtonHint}>.m3u veya .m3u8 (Maks. 10 MB)</Text>
               </View>
-              <Text style={styles.fileButtonArrow}>›</Text>
+              <ChevronRightIcon size={18} color={COLORS.muted} />
             </Pressable>
 
             {!!notice && <Text style={styles.notice}>{notice}</Text>}
@@ -183,7 +191,7 @@ export function SourceModal({
                           }
                         ]}
                       >
-                        {pl.enabled && <Text style={styles.checkmark}>✓</Text>}
+                        {pl.enabled && <CheckIcon size={12} color="#050506" />}
                       </View>
                       <View style={styles.savedInfo}>
                         <Text numberOfLines={1} style={styles.savedName}>
@@ -197,17 +205,19 @@ export function SourceModal({
                     </Pressable>
 
                     <Pressable
+                      accessibilityLabel="Listeyi düzenle"
                       onPress={() => onEditPlaylist(pl)}
-                      style={[styles.editBtn, { borderColor: theme.accentBorder }]}
+                      style={[styles.iconActionBtn, { borderColor: theme.accentBorder, backgroundColor: theme.accentSoft }]}
                     >
-                      <Text style={[styles.editBtnText, { color: theme.accent }]}>Düzenle</Text>
+                      <EditIcon size={14} color={theme.accent} />
                     </Pressable>
 
                     <Pressable
+                      accessibilityLabel="Listeyi sil"
                       onPress={() => onRemovePlaylist(pl.id)}
-                      style={styles.deleteBtn}
+                      style={[styles.iconActionBtn, styles.deleteBtn]}
                     >
-                      <Text style={styles.deleteBtnText}>Sil</Text>
+                      <TrashIcon size={14} color={COLORS.error} />
                     </Pressable>
                   </View>
                 ))}
@@ -430,11 +440,17 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 2
   },
-  deleteBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+  iconActionBtn: {
+    width: 32,
+    height: 32,
     borderRadius: RADII.sm,
-    backgroundColor: COLORS.errorSoft
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1
+  },
+  deleteBtn: {
+    backgroundColor: COLORS.errorSoft,
+    borderColor: "transparent"
   },
   deleteBtnText: {
     color: COLORS.error,

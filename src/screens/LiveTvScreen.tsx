@@ -11,6 +11,15 @@ import {
 import { getCategoryIcon } from "../categoryIcons";
 import { ChannelLogo } from "../components/ChannelLogo";
 import { FocusablePressable } from "../components/FocusablePressable";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  PauseIcon,
+  PlayIcon,
+  SearchIcon,
+  TvIcon
+} from "../components/PlayerIcons";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
@@ -80,19 +89,28 @@ export function LiveTvScreen({
             <Text numberOfLines={1} style={styles.channelCategory}>
               {item.category}
             </Text>
-            {selected && <Text style={styles.playingTag}>● Oynatılıyor</Text>}
+            {selected && (
+              <View style={[styles.playingPill, { backgroundColor: theme.accentSoft }]}>
+                <View style={[styles.playingDot, { backgroundColor: theme.accent }]} />
+                <Text style={[styles.playingTag, { color: theme.accent }]}>Oynatılıyor</Text>
+              </View>
+            )}
           </View>
         </View>
         <View
           style={[
             styles.channelPlay,
             { backgroundColor: theme.card },
-            selected && { backgroundColor: theme.accentSoft }
+            selected && { backgroundColor: theme.accent, borderColor: theme.accent }
           ]}
         >
-          <Text style={[styles.playMark, selected && { color: theme.accent }]}>
-            {selected ? "Ⅱ" : "▶"}
-          </Text>
+          {selected ? (
+            <PauseIcon size={12} color={COLORS.background} />
+          ) : (
+            <View style={{ marginLeft: 1.5 }}>
+              <PlayIcon size={12} color={COLORS.textSecondary} />
+            </View>
+          )}
         </View>
       </FocusablePressable>
     );
@@ -103,7 +121,7 @@ export function LiveTvScreen({
       <View style={styles.emptyLibrary}>
         {loadingSavedPlaylist ? (
           <View style={styles.restoreState}>
-            <ActivityIndicator color={COLORS.accent} />
+            <ActivityIndicator color={theme.accent} />
             <Text style={styles.helperText}>Kanal listen kontrol ediliyor…</Text>
           </View>
         ) : (
@@ -120,7 +138,7 @@ export function LiveTvScreen({
                 { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
               ]}
             >
-              <Text style={[styles.emptyIllustrationText, { color: theme.accent }]}>TV</Text>
+              <TvIcon size={30} color={theme.accent} />
             </View>
             <Text style={styles.emptyTitle}>Canlı TV listeni ekle</Text>
             <Text style={styles.emptyDescription}>
@@ -133,7 +151,9 @@ export function LiveTvScreen({
               style={[styles.emptyAction, { backgroundColor: theme.accent }]}
             >
               <Text style={styles.emptyActionText}>M3U Kanal Listesi Ekle</Text>
-              <Text style={styles.emptyActionArrow}>›</Text>
+              <View style={styles.emptyActionArrowWrap}>
+                <ChevronRightIcon size={18} color={COLORS.background} />
+              </View>
             </FocusablePressable>
           </>
         )}
@@ -210,7 +230,7 @@ export function LiveTvScreen({
                       }
                     ]}
                   >
-                    {pl.enabled && <Text style={styles.playlistCheckMark}>✓</Text>}
+                    {pl.enabled && <CheckIcon size={10} color="#050506" />}
                   </View>
                   <Text
                     numberOfLines={1}
@@ -227,7 +247,9 @@ export function LiveTvScreen({
           )}
 
           <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
-            <Text style={styles.searchGlyph}>⌕</Text>
+            <View style={styles.searchIconWrap}>
+              <SearchIcon size={16} color={COLORS.muted} />
+            </View>
             <TextInput
               accessibilityLabel="Kanal ara"
               onChangeText={onChangeSearch}
@@ -238,8 +260,12 @@ export function LiveTvScreen({
               value={search}
             />
             {!!search && (
-              <FocusablePressable accessibilityLabel="Aramayı temizle" onPress={() => onChangeSearch("")}>
-                <Text style={styles.clearSearch}>×</Text>
+              <FocusablePressable
+                accessibilityLabel="Aramayı temizle"
+                onPress={() => onChangeSearch("")}
+                style={styles.clearSearchBtn}
+              >
+                <CloseIcon size={15} color={COLORS.muted} />
               </FocusablePressable>
             )}
           </View>
@@ -382,11 +408,17 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     backgroundColor: COLORS.surfaceElevated
   },
-  searchGlyph: {
+  searchIconWrap: {
     width: 24,
-    color: COLORS.muted,
-    fontSize: 21,
-    textAlign: "center"
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  clearSearchBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center"
   },
   searchInput: {
     flex: 1,
@@ -496,10 +528,22 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontSize: 11
   },
+  playingPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: RADII.pill
+  },
+  playingDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5
+  },
   playingTag: {
-    color: COLORS.green,
-    fontSize: 10,
-    fontWeight: "700"
+    fontSize: 9,
+    fontWeight: "800"
   },
   channelPlay: {
     width: 32,
@@ -508,6 +552,8 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 1,
+    borderColor: COLORS.border,
     backgroundColor: COLORS.card
   },
   channelPlaySelected: {
@@ -595,11 +641,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800"
   },
-  emptyActionArrow: {
+  emptyActionArrowWrap: {
     position: "absolute",
-    right: 16,
-    color: COLORS.background,
-    fontSize: 22
+    right: 16
   },
   restoreState: {
     alignItems: "center",

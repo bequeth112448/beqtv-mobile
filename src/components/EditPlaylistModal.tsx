@@ -13,6 +13,7 @@ import {
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
 import { FocusablePressable } from "./FocusablePressable";
+import { CloseIcon } from "./PlayerIcons";
 
 type EditPlaylistModalProps = {
   playlist: SavedPlaylist | null;
@@ -58,8 +59,8 @@ export function EditPlaylistModal({
           >
             <View style={styles.header}>
               <Text style={styles.title}>M3U Listesini Düzenle</Text>
-              <FocusablePressable onPress={onClose} style={styles.closeBtn}>
-                <Text style={styles.closeText}>×</Text>
+              <FocusablePressable accessibilityLabel="Kapat" onPress={onClose} style={styles.closeBtn}>
+                <CloseIcon size={16} color={COLORS.text} />
               </FocusablePressable>
             </View>
 
