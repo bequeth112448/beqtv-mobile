@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  FlatList,
   Image,
+  Keyboard,
   Modal,
-  Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
+  useWindowDimensions
 } from "react-native";
 import { createNativeCs3Provider, isNativeCs3Supported } from "../cloudstream/nativeBridge";
 import { createCloudStreamBridge, loadProviderFromPlugin } from "../cloudstream/runtime";
@@ -21,8 +24,15 @@ import type {
   LoadResponse,
   SearchResponseItem
 } from "../cloudstream/types";
+import { FocusablePressable } from "../components/FocusablePressable";
+import { LanguageFlag } from "../components/LanguageFlag";
 import type { PlaybackSource } from "../components/VideoPlayerBar";
-import { COLORS, RADII, useTheme } from "../theme";
+import {
+  buildProviderQueryVariants,
+  matchesSearchQuery,
+  tokenizeSearchQuery
+} from "../searchUtils";
+import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
 type DiscoverScreenProps = {
   installedPlugins: InstalledPlugin[];
@@ -32,456 +42,39 @@ type DiscoverScreenProps = {
   onGoToPlugins: () => void;
 };
 
+type DiscoverCardItem = SearchResponseItem & {
+  pluginId: string;
+  pluginName: string;
+  repoName: string;
+};
+
+type CategoryRowData = {
+  id: string;
+  name: string;
+  items: DiscoverCardItem[];
+};
+
 const bridge = createCloudStreamBridge();
+const CARD_WIDTH = 124;
+const CARD_GAP = 12;
+const CARD_SLOT = CARD_WIDTH + CARD_GAP;
+const MAX_HOME_CACHE = 12;
+const GLOBAL_SEARCH_CONCURRENCY = 3;
 
-export function DiscoverScreen({
-  installedPlugins,
-  activePluginId,
-  onSelectPlugin,
-  onPlayStream,
-  onGoToPlugins
-}: DiscoverScreenProps) {
-  const theme = useTheme();
-  const nativeCs3Available = isNativeCs3Supported();
-  const runnablePlugins = installedPlugins.filter(
-    p =>
-      p.enabled &&
-      p.hasMainApi !== false &&
-      (p.runtimeType === "js-provider" || (nativeCs3Available && p.runtimeType === "cs3-dex"))
-  );
-  const activePlugin =
-    runnablePlugins.find(p => p.id === activePluginId) || runnablePlugins[0] || null;
-
-  const [provider, setProvider] = useState<CloudStreamJsProvider | null>(null);
-  const [homeLists, setHomeLists] = useState<HomePageList[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<SearchResponseItem[] | null>(null);
-  const [loadingHome, setLoadingHome] = useState(false);
-  const [homeError, setHomeError] = useState("");
-
-  // Detail modal state
-  const [detailVisible, setDetailVisible] = useState(false);
-  const [loadingDetail, setLoadingDetail] = useState(false);
-  const [detailData, setDetailData] = useState<LoadResponse | null>(null);
-  const [detailError, setDetailError] = useState("");
-  const [links, setLinks] = useState<ExtractorLink[]>([]);
-  const [loadingLinks, setLoadingLinks] = useState(false);
-  const [selectedEpisodeName, setSelectedEpisodeName] = useState<string>("");
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function initProvider() {
-      if (!activePlugin) {
-        setProvider(null);
-        setHomeLists([]);
-        return;
-      }
-
-      setLoadingHome(true);
-      setHomeError("");
-      setSearchResults(null);
-      setSearchQuery("");
-
-      try {
-        const compiled =
-          activePlugin.runtimeType === "cs3-dex"
-            ? createNativeCs3Provider(activePlugin)
-            : await loadProviderFromPlugin(activePlugin);
-        const pages = await compiled.getMainPage(bridge);
-        if (!cancelled) {
-          setProvider(compiled);
-          setHomeLists(pages);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setProvider(null);
-          setHomeLists([]);
-          setHomeError(
-            err instanceof Error ? err.message : "Eklenti içeriği yüklenemedi."
-          );
-        }
-      } finally {
-        if (!cancelled) setLoadingHome(false);
-      }
-    }
-
-    void initProvider();
-    return () => {
-      cancelled = true;
-    };
-  }, [activePlugin?.id, activePlugin?.url]);
-
-  async function handleSearch() {
-    if (!provider) return;
-    const q = searchQuery.trim();
-    if (!q) {
-      setSearchResults(null);
-      return;
-    }
-
-    setLoadingHome(true);
-    setHomeError("");
-    try {
-      const results = await provider.search(q, bridge);
-      setSearchResults(results);
-    } catch (err) {
-      setHomeError(err instanceof Error ? err.message : "Arama sırasında hata oluştu.");
-    } finally {
-      setLoadingHome(false);
-    }
-  }
-
-  async function openItemDetail(item: SearchResponseItem) {
-    if (!provider) return;
-    setDetailVisible(true);
-    setLoadingDetail(true);
-    setDetailData(null);
-    setDetailError("");
-    setLinks([]);
-    setSelectedEpisodeName("");
-
-    try {
-      const loaded = await provider.load(item.url, bridge);
-      setDetailData(loaded);
-
-      // If movie / live without episodes, automatically fetch links if dataUrl is present
-      if ((!loaded.episodes || loaded.episodes.length === 0) && loaded.dataUrl) {
-        setLoadingLinks(true);
-        try {
-          const extracted = await provider.loadLinks(loaded.dataUrl, bridge);
-          setLinks(extracted);
-        } finally {
-          setLoadingLinks(false);
-        }
-      }
-    } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "İçerik detayları alınamadı.");
-    } finally {
-      setLoadingDetail(false);
-    }
-  }
-
-  async function handleSelectEpisode(episode: EpisodeItem) {
-    if (!provider) return;
-    setSelectedEpisodeName(episode.name);
-    setLoadingLinks(true);
-    setDetailError("");
-    try {
-      const extracted = await provider.loadLinks(episode.data, bridge);
-      setLinks(extracted);
-      if (extracted.length === 0) {
-        setDetailError("Bu bölüm için oynatılabilir akış bulunamadı.");
-      }
-    } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "Akış bağlantıları alınamadı.");
-    } finally {
-      setLoadingLinks(false);
-    }
-  }
-
-  function playExtractorLink(link: ExtractorLink) {
-    if (!detailData) return;
-    const title = selectedEpisodeName
-      ? `${detailData.name} • ${selectedEpisodeName}`
-      : detailData.name;
-    setDetailVisible(false);
-    onPlayStream({
-      id: `${detailData.url}-${link.url}`,
-      title,
-      subtitle: `${link.source}${link.quality ? ` (${link.quality})` : ""}`,
-      url: link.url,
-      isLive: detailData.type === "Live",
-      headers: link.headers
-    });
-  }
-
-  if (runnablePlugins.length === 0) {
-    return (
-      <View style={styles.emptyState}>
-        <View style={styles.emptyBadge}>
-          <Text style={styles.emptyBadgeText}>CS</Text>
-        </View>
-        <Text style={styles.emptyTitle}>Yüklü içerik eklentisi yok</Text>
-        <Text style={styles.emptyDesc}>
-          CloudStream repo ve eklentilerini (.cs3 veya JS/JSON) yükleyerek film, dizi ve canlı yayınları doğrudan buradan izleyebilirsin.
-        </Text>
-        <Pressable onPress={onGoToPlugins} style={[styles.ctaBtn, { backgroundColor: theme.accent }]}>
-          <Text style={styles.ctaBtnText}>Eklentilere Git</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* Active provider selector */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.providerBar}
-        >
-          {runnablePlugins.map(plugin => {
-            const active = activePlugin?.id === plugin.id;
-            return (
-              <Pressable
-                key={plugin.id}
-                onPress={() => onSelectPlugin(plugin.id)}
-                style={[
-                  styles.providerChip,
-                  { backgroundColor: theme.surfaceElevated },
-                  active && { borderColor: theme.accentBorder, backgroundColor: theme.active }
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.providerChipText,
-                    active && { color: theme.accent, fontWeight: "800" }
-                  ]}
-                >
-                  {plugin.name}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Search box */}
-        <View style={styles.searchRow}>
-          <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
-            <Text style={styles.searchGlyph}>⌕</Text>
-            <TextInput
-              onChangeText={text => {
-                setSearchQuery(text);
-                if (!text.trim()) setSearchResults(null);
-              }}
-              onSubmitEditing={() => void handleSearch()}
-              placeholder={`${activePlugin?.name || "Eklenti"} içinde ara…`}
-              placeholderTextColor={COLORS.muted}
-              returnKeyType="search"
-              style={styles.searchInput}
-              value={searchQuery}
-            />
-            {!!searchQuery && (
-              <Pressable
-                onPress={() => {
-                  setSearchQuery("");
-                  setSearchResults(null);
-                }}
-              >
-                <Text style={styles.clearText}>×</Text>
-              </Pressable>
-            )}
-          </View>
-          <Pressable onPress={() => void handleSearch()} style={[styles.searchBtn, { backgroundColor: theme.accent }]}>
-            <Text style={styles.searchBtnText}>Ara</Text>
-          </Pressable>
-        </View>
-
-        {!!homeError && (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorBannerText}>{homeError}</Text>
-          </View>
-        )}
-
-        {loadingHome ? (
-          <View style={styles.loadingBox}>
-            <ActivityIndicator color={COLORS.accent} size="large" />
-            <Text style={styles.loadingText}>İçerikler yükleniyor…</Text>
-          </View>
-        ) : searchResults !== null ? (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Arama Sonuçları ({searchResults.length})</Text>
-              <Pressable onPress={() => setSearchResults(null)}>
-                <Text style={styles.linkText}>Ana Sayfaya Dön</Text>
-              </Pressable>
-            </View>
-            {searchResults.length === 0 ? (
-              <Text style={styles.emptySearchText}>Eşleşen içerik bulunamadı.</Text>
-            ) : (
-              <View style={styles.grid}>
-                {searchResults.map((item, idx) => (
-                  <PosterCard key={`${item.url}-${idx}`} item={item} onPress={() => void openItemDetail(item)} />
-                ))}
-              </View>
-            )}
-          </View>
-        ) : (
-          homeLists.map((category, catIdx) => (
-            <View key={`${category.name}-${catIdx}`} style={styles.section}>
-              <Text style={styles.sectionTitle}>{category.name}</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.carousel}
-              >
-                {category.list.map((item, idx) => (
-                  <PosterCard
-                    key={`${item.url}-${idx}`}
-                    item={item}
-                    onPress={() => void openItemDetail(item)}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          ))
-        )}
-      </ScrollView>
-
-      {/* Content Detail Modal */}
-      <Modal
-        animationType="slide"
-        transparent
-        visible={detailVisible}
-        onRequestClose={() => setDetailVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.detailSheet, { backgroundColor: theme.surfaceElevated }]}>
-            <View style={styles.modalHandle} />
-            <Pressable onPress={() => setDetailVisible(false)} style={styles.detailCloseBtn}>
-              <Text style={styles.detailCloseText}>×</Text>
-            </Pressable>
-
-            {loadingDetail ? (
-              <View style={styles.loadingBox}>
-                <ActivityIndicator color={COLORS.accent} size="large" />
-                <Text style={styles.loadingText}>Detaylar getiriliyor…</Text>
-              </View>
-            ) : detailError && !detailData ? (
-              <View style={styles.loadingBox}>
-                <Text style={styles.errorBannerText}>{detailError}</Text>
-              </View>
-            ) : detailData ? (
-              <ScrollView contentContainerStyle={styles.detailScroll}>
-                <View style={styles.detailHeader}>
-                  {detailData.posterUrl ? (
-                    <Image
-                      source={{
-                        uri: detailData.posterUrl,
-                        headers: detailData.posterHeaders
-                      }}
-                      style={styles.detailPoster}
-                    />
-                  ) : (
-                    <View style={[styles.detailPoster, styles.posterFallback]}>
-                      <Text style={styles.posterFallbackText}>CS</Text>
-                    </View>
-                  )}
-                  <View style={styles.detailMeta}>
-                    <Text style={styles.detailTitle}>{detailData.name}</Text>
-                    <View style={styles.badgesRow}>
-                      <View style={styles.typeBadge}>
-                        <Text style={styles.typeBadgeText}>{detailData.type}</Text>
-                      </View>
-                      {!!detailData.year && (
-                        <Text style={styles.metaText}>{detailData.year}</Text>
-                      )}
-                      {!!detailData.rating && (
-                        <Text style={styles.ratingText}>★ {detailData.rating}</Text>
-                      )}
-                    </View>
-                    {!!detailData.tags?.length && (
-                      <Text style={styles.tagsText} numberOfLines={2}>
-                        {detailData.tags.join(" • ")}
-                      </Text>
-                    )}
-                  </View>
-                </View>
-
-                {!!detailData.plot && <Text style={styles.plotText}>{detailData.plot}</Text>}
-
-                {/* Episodes list for TvSeries / Anime */}
-                {!!detailData.episodes?.length && (
-                  <View style={styles.subSection}>
-                    <Text style={styles.subSectionTitle}>Bölümler ({detailData.episodes.length})</Text>
-                    {detailData.episodes.map((ep, idx) => {
-                      const activeEp = selectedEpisodeName === ep.name;
-                      return (
-                        <Pressable
-                          key={`${ep.name}-${idx}`}
-                          onPress={() => void handleSelectEpisode(ep)}
-                          style={[styles.episodeCard, activeEp && styles.episodeCardActive]}
-                        >
-                          <View style={styles.episodeNum}>
-                            <Text style={styles.episodeNumText}>
-                              {ep.episode ?? idx + 1}
-                            </Text>
-                          </View>
-                          <View style={styles.episodeCopy}>
-                            <Text style={styles.episodeTitle} numberOfLines={1}>
-                              {ep.season ? `S${ep.season} ` : ""}
-                              {ep.name}
-                            </Text>
-                            {!!ep.description && (
-                              <Text style={styles.episodeDesc} numberOfLines={2}>
-                                {ep.description}
-                              </Text>
-                            )}
-                          </View>
-                          <Text style={styles.playChevron}>▶</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                )}
-
-                {/* Stream Links */}
-                <View style={styles.subSection}>
-                  <Text style={styles.subSectionTitle}>
-                    {selectedEpisodeName ? `${selectedEpisodeName} • Kaynaklar` : "Oynatma Kaynakları"}
-                  </Text>
-                  {loadingLinks ? (
-                    <ActivityIndicator color={COLORS.accent} style={{ marginTop: 12 }} />
-                  ) : links.length > 0 ? (
-                    links.map((link, idx) => (
-                      <Pressable
-                        key={`${link.url}-${idx}`}
-                        onPress={() => playExtractorLink(link)}
-                        style={styles.linkCard}
-                      >
-                        <View style={styles.linkInfo}>
-                          <Text style={styles.linkName}>{link.name}</Text>
-                          <Text style={styles.linkMeta}>
-                            {link.source} {link.quality ? `• ${link.quality}` : ""}{" "}
-                            {link.isM3u8 ? "• HLS" : ""}
-                          </Text>
-                        </View>
-                        <View style={styles.playPill}>
-                          <Text style={styles.playPillText}>İzle ▶</Text>
-                        </View>
-                      </Pressable>
-                    ))
-                  ) : detailData.episodes?.length && !selectedEpisodeName ? (
-                    <Text style={styles.hintText}>Kaynakları görmek için yukarıdan bir bölüm seç.</Text>
-                  ) : (
-                    <Text style={styles.hintText}>
-                      {detailError || "Henüz oynatılabilir kaynak bulunamadı."}
-                    </Text>
-                  )}
-                </View>
-              </ScrollView>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
-    </View>
-  );
-}
-
-function PosterCard({
+const PosterCard = React.memo(function PosterCard({
   item,
+  showPluginBadge,
   onPress
 }: {
-  item: SearchResponseItem;
-  onPress: () => void;
+  item: DiscoverCardItem;
+  showPluginBadge?: boolean;
+  onPress: (item: DiscoverCardItem) => void;
 }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.posterCard, pressed && { opacity: 0.8 }]}>
+    <FocusablePressable
+      onPress={() => onPress(item)}
+      style={styles.posterCard}
+    >
       <View style={styles.posterImageWrap}>
         {item.posterUrl ? (
           <Image
@@ -489,6 +82,7 @@ function PosterCard({
               uri: item.posterUrl,
               headers: item.posterHeaders
             }}
+            resizeMode="cover"
             style={styles.posterImage}
           />
         ) : (
@@ -510,11 +104,1132 @@ function PosterCard({
       <Text numberOfLines={2} style={styles.posterTitle}>
         {item.name}
       </Text>
-      <Text style={styles.posterMeta}>
-        {item.type}
-        {item.year ? ` • ${item.year}` : ""}
+      <Text numberOfLines={1} style={styles.posterMeta}>
+        {showPluginBadge
+          ? `${item.pluginName} • ${item.type}`
+          : `${item.type}${item.year ? ` • ${item.year}` : ""}`}
       </Text>
-    </Pressable>
+    </FocusablePressable>
+  );
+});
+
+const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
+  category,
+  onPressItem
+}: {
+  category: CategoryRowData;
+  onPressItem: (item: DiscoverCardItem) => void;
+}) {
+  const renderPoster = useCallback(
+    ({ item }: { item: DiscoverCardItem }) => (
+      <PosterCard item={item} onPress={onPressItem} />
+    ),
+    [onPressItem]
+  );
+
+  const keyExtractor = useCallback(
+    (item: DiscoverCardItem, idx: number) => `${item.pluginId}-${item.url}-${idx}`,
+    []
+  );
+
+  const getItemLayout = useCallback(
+    (_: ArrayLike<DiscoverCardItem> | null | undefined, index: number) => ({
+      length: CARD_SLOT,
+      offset: CARD_SLOT * index,
+      index
+    }),
+    []
+  );
+
+  return (
+    <View style={styles.section}>
+      <Text numberOfLines={1} style={styles.sectionTitle}>
+        {category.name} ({category.items.length})
+      </Text>
+      <FlatList
+        horizontal
+        data={category.items}
+        keyExtractor={keyExtractor}
+        renderItem={renderPoster}
+        getItemLayout={getItemLayout}
+        showsHorizontalScrollIndicator={false}
+        initialNumToRender={5}
+        maxToRenderPerBatch={5}
+        windowSize={3}
+        removeClippedSubviews={Platform.OS === "android"}
+        contentContainerStyle={styles.carousel}
+      />
+    </View>
+  );
+});
+
+const EpisodeRowItem = React.memo(function EpisodeRowItem({
+  episode,
+  index,
+  active,
+  theme,
+  onSelect
+}: {
+  episode: EpisodeItem;
+  index: number;
+  active: boolean;
+  theme: ThemePreset;
+  onSelect: (ep: EpisodeItem) => void;
+}) {
+  return (
+    <FocusablePressable
+      onPress={() => onSelect(episode)}
+      style={[
+        styles.episodeCard,
+        { backgroundColor: theme.card },
+        active && {
+          borderColor: theme.accentBorder,
+          backgroundColor: theme.active
+        }
+      ]}
+    >
+      <View style={[styles.episodeNum, { backgroundColor: theme.surface }]}>
+        <Text style={[styles.episodeNumText, { color: theme.accent }]}>
+          {episode.episode ?? index + 1}
+        </Text>
+      </View>
+      <View style={styles.episodeCopy}>
+        <Text style={styles.episodeTitle} numberOfLines={1}>
+          {episode.season ? `S${episode.season} • ` : ""}
+          {episode.name}
+        </Text>
+        {!!episode.description && (
+          <Text style={styles.episodeDesc} numberOfLines={2}>
+            {episode.description}
+          </Text>
+        )}
+      </View>
+      <Text style={[styles.playChevron, { color: theme.accent }]}>▶</Text>
+    </FocusablePressable>
+  );
+});
+
+export function DiscoverScreen({
+  installedPlugins,
+  activePluginId,
+  onSelectPlugin,
+  onPlayStream,
+  onGoToPlugins
+}: DiscoverScreenProps) {
+  const theme = useTheme();
+  const { width: screenWidth } = useWindowDimensions();
+  const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
+
+  const runnablePlugins = useMemo(
+    () =>
+      installedPlugins.filter(
+        p =>
+          p.enabled &&
+          p.hasMainApi !== false &&
+          (p.runtimeType === "js-provider" ||
+            (nativeCs3Available && p.runtimeType === "cs3-dex"))
+      ),
+    [installedPlugins, nativeCs3Available]
+  );
+
+  // Group installed runnable plugins by repository name
+  const repoGroups = useMemo(() => {
+    const map = new Map<string, InstalledPlugin[]>();
+    for (const plugin of runnablePlugins) {
+      const repoKey = plugin.repoName || "Diğer";
+      const list = map.get(repoKey);
+      if (list) {
+        list.push(plugin);
+      } else {
+        map.set(repoKey, [plugin]);
+      }
+    }
+    return Array.from(map.entries()).map(([repoName, plugins]) => ({
+      repoName,
+      plugins
+    }));
+  }, [runnablePlugins]);
+
+  const activePlugin = useMemo(
+    () =>
+      runnablePlugins.find(p => p.id === activePluginId) ||
+      runnablePlugins[0] ||
+      null,
+    [activePluginId, runnablePlugins]
+  );
+
+  const [selectedRepoName, setSelectedRepoName] = useState<string>(
+    () => activePlugin?.repoName || repoGroups[0]?.repoName || ""
+  );
+
+  useEffect(() => {
+    if (activePlugin && activePlugin.repoName !== selectedRepoName) {
+      setSelectedRepoName(activePlugin.repoName || "Diğer");
+    } else if (
+      repoGroups.length > 0 &&
+      !repoGroups.some(g => g.repoName === selectedRepoName)
+    ) {
+      setSelectedRepoName(repoGroups[0].repoName);
+    }
+  }, [activePlugin?.id, activePlugin?.repoName, repoGroups]);
+
+  const pluginsInSelectedRepo = useMemo(() => {
+    const found = repoGroups.find(g => g.repoName === selectedRepoName);
+    return found ? found.plugins : runnablePlugins;
+  }, [repoGroups, runnablePlugins, selectedRepoName]);
+
+  // Provider & Home catalog caches to eliminate lag when switching tabs
+  const providerCacheRef = useRef<Map<string, CloudStreamJsProvider>>(new Map());
+  const homeCacheRef = useRef<Map<string, HomePageList[]>>(new Map());
+
+  const [homeLists, setHomeLists] = useState<HomePageList[]>([]);
+  const [loadingHome, setLoadingHome] = useState(false);
+  const [homeError, setHomeError] = useState("");
+  const [refreshNonce, setRefreshNonce] = useState(0);
+
+  // Search state (supports Global Search across ALL installed plugins or Active Plugin)
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchGlobal, setSearchGlobal] = useState(true);
+  const [searchResults, setSearchResults] = useState<DiscoverCardItem[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchProgress, setSearchProgress] = useState("");
+  const searchReqIdRef = useRef(0);
+
+  // Detail modal state
+  const [detailVisible, setDetailVisible] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailData, setDetailData] = useState<LoadResponse | null>(null);
+  const [detailPluginName, setDetailPluginName] = useState("");
+  const [detailError, setDetailError] = useState("");
+  const [links, setLinks] = useState<ExtractorLink[]>([]);
+  const [loadingLinks, setLoadingLinks] = useState(false);
+  const [selectedEpisodeName, setSelectedEpisodeName] = useState<string>("");
+  const [selectedSeason, setSelectedSeason] = useState<number | "all">("all");
+  const detailProviderRef = useRef<CloudStreamJsProvider | null>(null);
+
+  const getOrLoadProvider = useCallback(
+    async (plugin: InstalledPlugin): Promise<CloudStreamJsProvider> => {
+      const cacheKey = `${plugin.id}@@${plugin.url}`;
+      const existing = providerCacheRef.current.get(cacheKey);
+      if (existing) return existing;
+
+      const compiled =
+        plugin.runtimeType === "cs3-dex"
+          ? createNativeCs3Provider(plugin)
+          : await loadProviderFromPlugin(plugin);
+      providerCacheRef.current.set(cacheKey, compiled);
+      return compiled;
+    },
+    []
+  );
+
+  const cacheHomePages = useCallback((pluginId: string, pages: HomePageList[]) => {
+    const cache = homeCacheRef.current;
+    if (cache.has(pluginId)) {
+      cache.delete(pluginId);
+    } else if (cache.size >= MAX_HOME_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey) cache.delete(oldestKey);
+    }
+    cache.set(pluginId, pages);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function initActiveHome() {
+      if (!activePlugin) {
+        setHomeLists([]);
+        return;
+      }
+
+      setHomeError("");
+
+      // Serve instantaneously from memory cache unless explicitly refreshed
+      const cached = homeCacheRef.current.get(activePlugin.id);
+      if (cached && refreshNonce === 0) {
+        setHomeLists(cached);
+        setLoadingHome(false);
+        return;
+      }
+
+      setLoadingHome(true);
+      try {
+        const compiled = await getOrLoadProvider(activePlugin);
+        const pages = await compiled.getMainPage(bridge);
+        if (!cancelled) {
+          cacheHomePages(activePlugin.id, pages);
+          setHomeLists(pages);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setHomeLists([]);
+          setHomeError(
+            err instanceof Error ? err.message : "Eklenti içeriği yüklenemedi."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingHome(false);
+      }
+    }
+
+    void initActiveHome();
+    return () => {
+      cancelled = true;
+    };
+  }, [activePlugin?.id, activePlugin?.url, cacheHomePages, getOrLoadProvider, refreshNonce]);
+
+  function handleSelectRepo(repoName: string) {
+    setSelectedRepoName(repoName);
+    const group = repoGroups.find(g => g.repoName === repoName);
+    if (group && group.plugins.length > 0) {
+      const alreadyInRepo = group.plugins.some(p => p.id === activePlugin?.id);
+      if (!alreadyInRepo) {
+        setRefreshNonce(0);
+        onSelectPlugin(group.plugins[0].id);
+      }
+    }
+  }
+
+  function handleSelectProviderChip(pluginId: string) {
+    setRefreshNonce(0);
+    onSelectPlugin(pluginId);
+    if (!searchGlobal && searchResults !== null) {
+      setSearchResults(null);
+    }
+  }
+
+  function clearSearch() {
+    searchReqIdRef.current += 1;
+    setSearching(false);
+    setSearchProgress("");
+    setSearchQuery("");
+    setSearchResults(null);
+  }
+
+  async function handleSearch(overrideGlobal?: boolean) {
+    const q = searchQuery.trim();
+    if (!q) {
+      clearSearch();
+      return;
+    }
+
+    Keyboard.dismiss();
+    const isGlobal = overrideGlobal ?? searchGlobal;
+    const targets = isGlobal
+      ? runnablePlugins
+      : activePlugin
+        ? [activePlugin]
+        : [];
+    if (targets.length === 0) return;
+
+    const reqId = ++searchReqIdRef.current;
+    const tokens = tokenizeSearchQuery(q);
+    const queryVariants = buildProviderQueryVariants(q);
+
+    setSearching(true);
+    setHomeError("");
+    setSearchResults([]);
+    setSearchProgress(
+      targets.length > 1 ? `0 / ${targets.length} eklenti tarandı…` : "Aranıyor…"
+    );
+
+    const seenKeys = new Set<string>();
+    const accumulated: DiscoverCardItem[] = [];
+
+    const pushMatches = (plugin: InstalledPlugin, items: SearchResponseItem[]) => {
+      let added = false;
+      for (const item of items) {
+        if (!item?.url || !item?.name) continue;
+        const dedupKey = `${plugin.id}@@${item.url}`;
+        if (seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+        accumulated.push({
+          ...item,
+          pluginId: plugin.id,
+          pluginName: plugin.name,
+          repoName: plugin.repoName
+        });
+        added = true;
+      }
+      if (added && searchReqIdRef.current === reqId) {
+        setSearchResults([...accumulated]);
+      }
+    };
+
+    // 1. Instant local match across already-cached main pages (case- & Turkish-diacritic-insensitive)
+    for (const plugin of targets) {
+      const cachedPages = homeCacheRef.current.get(plugin.id);
+      if (cachedPages) {
+        const localHits: SearchResponseItem[] = [];
+        for (const cat of cachedPages) {
+          for (const item of cat.list) {
+            if (matchesSearchQuery(item.name, q, tokens)) {
+              localHits.push(item);
+            }
+          }
+        }
+        if (localHits.length > 0) {
+          pushMatches(plugin, localHits);
+        }
+      }
+    }
+
+    // 2. Concurrent worker pool (3 plugins at a time) so UI stays 60fps
+    let completed = 0;
+    let cursor = 0;
+
+    async function searchOnePlugin(plugin: InstalledPlugin) {
+      try {
+        const prov = await getOrLoadProvider(plugin);
+        let remoteResults: SearchResponseItem[] = [];
+
+        for (const variant of queryVariants) {
+          try {
+            const res = await prov.search(variant, bridge);
+            if (res && res.length > 0) {
+              remoteResults = res;
+              break;
+            }
+          } catch {
+            // Provider may not implement remote search
+          }
+        }
+
+        if (remoteResults.length > 0) {
+          // Prioritize items matching normalized query tokens first, keep rest as fuzzy hits
+          const exactMatches: SearchResponseItem[] = [];
+          const fuzzyMatches: SearchResponseItem[] = [];
+          for (const r of remoteResults) {
+            if (matchesSearchQuery(r.name, q, tokens)) {
+              exactMatches.push(r);
+            } else {
+              fuzzyMatches.push(r);
+            }
+          }
+          pushMatches(plugin, [...exactMatches, ...fuzzyMatches]);
+        } else if (!homeCacheRef.current.has(plugin.id)) {
+          // Fallback for live/catalog providers that only expose items via getMainPage()
+          const pages = await prov.getMainPage(bridge);
+          cacheHomePages(plugin.id, pages);
+          const pageHits: SearchResponseItem[] = [];
+          for (const cat of pages) {
+            for (const item of cat.list) {
+              if (matchesSearchQuery(item.name, q, tokens)) {
+                pageHits.push(item);
+              }
+            }
+          }
+          if (pageHits.length > 0) {
+            pushMatches(plugin, pageHits);
+          }
+        }
+      } catch {
+        // Ignore individual failing plugin during global search
+      } finally {
+        completed += 1;
+        if (searchReqIdRef.current === reqId && targets.length > 1) {
+          setSearchProgress(`${completed} / ${targets.length} eklenti tarandı`);
+        }
+      }
+    }
+
+    const workers = Array.from(
+      { length: Math.min(GLOBAL_SEARCH_CONCURRENCY, targets.length) },
+      async () => {
+        while (cursor < targets.length) {
+          if (searchReqIdRef.current !== reqId) return;
+          const nextIdx = cursor++;
+          await searchOnePlugin(targets[nextIdx]);
+        }
+      }
+    );
+
+    await Promise.all(workers);
+
+    if (searchReqIdRef.current === reqId) {
+      setSearching(false);
+      setSearchResults([...accumulated]);
+      setSearchProgress(
+        targets.length > 1 ? `${targets.length} eklenti tarandı` : ""
+      );
+    }
+  }
+
+  const openItemDetail = useCallback(
+    async (item: DiscoverCardItem) => {
+      const targetPlugin =
+        runnablePlugins.find(p => p.id === item.pluginId) || activePlugin;
+      if (!targetPlugin) return;
+
+      setDetailVisible(true);
+      setLoadingDetail(true);
+      setDetailData(null);
+      setDetailPluginName(targetPlugin.name);
+      setDetailError("");
+      setLinks([]);
+      setSelectedEpisodeName("");
+      setSelectedSeason("all");
+
+      try {
+        const prov = await getOrLoadProvider(targetPlugin);
+        detailProviderRef.current = prov;
+        const loaded = await prov.load(item.url, bridge);
+        setDetailData(loaded);
+
+        if ((!loaded.episodes || loaded.episodes.length === 0) && loaded.dataUrl) {
+          setLoadingLinks(true);
+          try {
+            const extracted = await prov.loadLinks(loaded.dataUrl, bridge);
+            setLinks(extracted);
+          } finally {
+            setLoadingLinks(false);
+          }
+        }
+      } catch (err) {
+        setDetailError(
+          err instanceof Error ? err.message : "İçerik detayları alınamadı."
+        );
+      } finally {
+        setLoadingDetail(false);
+      }
+    },
+    [activePlugin, getOrLoadProvider, runnablePlugins]
+  );
+
+  const handleSelectEpisode = useCallback(async (episode: EpisodeItem) => {
+    const prov = detailProviderRef.current;
+    if (!prov) return;
+    setSelectedEpisodeName(episode.name);
+    setLoadingLinks(true);
+    setDetailError("");
+    try {
+      const extracted = await prov.loadLinks(episode.data, bridge);
+      setLinks(extracted);
+      if (extracted.length === 0) {
+        setDetailError("Bu bölüm için oynatılabilir akış bulunamadı.");
+      }
+    } catch (err) {
+      setDetailError(
+        err instanceof Error ? err.message : "Akış bağlantıları alınamadı."
+      );
+    } finally {
+      setLoadingLinks(false);
+    }
+  }, []);
+
+  function playExtractorLink(link: ExtractorLink) {
+    if (!detailData) return;
+    const title = selectedEpisodeName
+      ? `${detailData.name} • ${selectedEpisodeName}`
+      : detailData.name;
+    setDetailVisible(false);
+    onPlayStream({
+      id: `${detailData.url}-${link.url}`,
+      title,
+      subtitle: `${detailPluginName ? `${detailPluginName} • ` : ""}${link.source}${link.quality ? ` (${link.quality})` : ""}`,
+      url: link.url,
+      isLive: detailData.type === "Live",
+      headers: link.headers
+    });
+  }
+
+  const categoryRows = useMemo<CategoryRowData[]>(() => {
+    if (!activePlugin) return [];
+    return homeLists
+      .filter(cat => cat.list && cat.list.length > 0)
+      .map((cat, idx) => ({
+        id: `${activePlugin.id}-cat-${idx}-${cat.name}`,
+        name: cat.name,
+        items: cat.list.map(item => ({
+          ...item,
+          pluginId: activePlugin.id,
+          pluginName: activePlugin.name,
+          repoName: activePlugin.repoName
+        }))
+      }));
+  }, [activePlugin, homeLists]);
+
+  const availableSeasons = useMemo(() => {
+    if (!detailData?.episodes?.length) return [];
+    const set = new Set<number>();
+    for (const ep of detailData.episodes) {
+      if (typeof ep.season === "number") set.add(ep.season);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [detailData?.episodes]);
+
+  const filteredEpisodes = useMemo(() => {
+    const eps = detailData?.episodes || [];
+    if (selectedSeason === "all" || availableSeasons.length <= 1) return eps;
+    return eps.filter(ep => ep.season === selectedSeason);
+  }, [availableSeasons.length, detailData?.episodes, selectedSeason]);
+
+  const gridColumns = useMemo(
+    () => Math.max(2, Math.floor((screenWidth - 20) / (CARD_WIDTH + 12))),
+    [screenWidth]
+  );
+
+  const renderCategoryRow = useCallback(
+    ({ item }: { item: CategoryRowData }) => (
+      <CategoryCarouselRow category={item} onPressItem={openItemDetail} />
+    ),
+    [openItemDetail]
+  );
+
+  const renderSearchCard = useCallback(
+    ({ item }: { item: DiscoverCardItem }) => (
+      <PosterCard
+        item={item}
+        showPluginBadge={searchGlobal}
+        onPress={openItemDetail}
+      />
+    ),
+    [openItemDetail, searchGlobal]
+  );
+
+  const renderEpisodeItem = useCallback(
+    ({ item, index }: { item: EpisodeItem; index: number }) => (
+      <EpisodeRowItem
+        episode={item}
+        index={index}
+        active={selectedEpisodeName === item.name}
+        theme={theme}
+        onSelect={handleSelectEpisode}
+      />
+    ),
+    [handleSelectEpisode, selectedEpisodeName, theme]
+  );
+
+  if (runnablePlugins.length === 0) {
+    return (
+      <View style={styles.emptyState}>
+        <View
+          style={[
+            styles.emptyBadge,
+            { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+          ]}
+        >
+          <Text style={[styles.emptyBadgeText, { color: theme.accent }]}>CS</Text>
+        </View>
+        <Text style={styles.emptyTitle}>Yüklü içerik eklentisi yok</Text>
+        <Text style={styles.emptyDesc}>
+          CloudStream repo ve eklentilerini (.cs3 veya JS/JSON) yükleyerek film, dizi ve canlı yayınları doğrudan buradan izleyebilirsin.
+        </Text>
+        <FocusablePressable
+          onPress={onGoToPlugins}
+          style={[styles.ctaBtn, { backgroundColor: theme.accent }]}
+        >
+          <Text style={styles.ctaBtnText}>Eklentilere Git</Text>
+        </FocusablePressable>
+      </View>
+    );
+  }
+
+  const topControlsHeader = (
+    <View style={styles.topControls}>
+      {/* Level 1: Repository Selector */}
+      <View style={styles.selectorGroup}>
+        <Text style={styles.selectorLabel}>Repo</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
+          {repoGroups.map(group => {
+            const active = group.repoName === selectedRepoName;
+            return (
+              <FocusablePressable
+                key={group.repoName}
+                onPress={() => handleSelectRepo(group.repoName)}
+                style={[
+                  styles.repoChip,
+                  { backgroundColor: theme.surfaceElevated },
+                  active && {
+                    borderColor: theme.accentBorder,
+                    backgroundColor: theme.active
+                  }
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.repoChipText,
+                    active && { color: theme.accent, fontWeight: "800" }
+                  ]}
+                >
+                  {group.repoName}
+                </Text>
+                <View style={[styles.countPill, { backgroundColor: theme.card }]}>
+                  <Text
+                    style={[
+                      styles.countPillText,
+                      active && { color: theme.accent }
+                    ]}
+                  >
+                    {group.plugins.length}
+                  </Text>
+                </View>
+              </FocusablePressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Level 2: Installed Plugins inside Selected Repository */}
+      <View style={styles.selectorGroup}>
+        <View style={styles.selectorTitleRow}>
+          <Text style={styles.selectorLabel}>
+            {selectedRepoName} Eklentileri ({pluginsInSelectedRepo.length})
+          </Text>
+          {activePlugin && searchResults === null && (
+            <FocusablePressable
+              onPress={() => {
+                homeCacheRef.current.delete(activePlugin.id);
+                setRefreshNonce(n => n + 1);
+              }}
+              style={[styles.refreshMiniBtn, { backgroundColor: theme.surfaceElevated }]}
+            >
+              <Text style={[styles.refreshMiniText, { color: theme.accent }]}>
+                ↻ Yenile
+              </Text>
+            </FocusablePressable>
+          )}
+        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
+          {pluginsInSelectedRepo.map(plugin => {
+            const active = activePlugin?.id === plugin.id;
+            return (
+              <FocusablePressable
+                key={plugin.id}
+                onPress={() => handleSelectProviderChip(plugin.id)}
+                style={[
+                  styles.providerChip,
+                  { backgroundColor: theme.surfaceElevated },
+                  active && {
+                    borderColor: theme.accentBorder,
+                    backgroundColor: theme.active
+                  }
+                ]}
+              >
+                {!!plugin.language && <LanguageFlag language={plugin.language} />}
+                <Text
+                  style={[
+                    styles.providerChipText,
+                    active && { color: theme.accent, fontWeight: "800" }
+                  ]}
+                >
+                  {plugin.name}
+                </Text>
+              </FocusablePressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Search Bar + Global / Single Plugin Scope Switch */}
+      <View style={styles.searchBlock}>
+        <View style={styles.searchRow}>
+          <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
+            <Text style={styles.searchGlyph}>⌕</Text>
+            <TextInput
+              onChangeText={text => {
+                setSearchQuery(text);
+                if (!text.trim()) {
+                  clearSearch();
+                }
+              }}
+              onSubmitEditing={() => void handleSearch()}
+              placeholder={
+                searchGlobal
+                  ? `Tüm kurulu eklentilerde (${runnablePlugins.length}) film, dizi, kanal ara…`
+                  : `${activePlugin?.name || "Eklenti"} içinde ara…`
+              }
+              placeholderTextColor={COLORS.muted}
+              returnKeyType="search"
+              style={styles.searchInput}
+              value={searchQuery}
+            />
+            {!!searchQuery && (
+              <FocusablePressable onPress={clearSearch} style={styles.clearTouch}>
+                <Text style={styles.clearText}>×</Text>
+              </FocusablePressable>
+            )}
+          </View>
+          <FocusablePressable
+            onPress={() => void handleSearch()}
+            style={[styles.searchBtn, { backgroundColor: theme.accent }]}
+          >
+            <Text style={styles.searchBtnText}>Ara</Text>
+          </FocusablePressable>
+        </View>
+
+        {runnablePlugins.length > 1 && (
+          <View style={styles.scopeSwitchRow}>
+            <FocusablePressable
+              onPress={() => {
+                setSearchGlobal(true);
+                if (searchQuery.trim() && searchResults !== null) {
+                  void handleSearch(true);
+                }
+              }}
+              style={[
+                styles.scopeChip,
+                { backgroundColor: theme.surfaceElevated },
+                searchGlobal && {
+                  borderColor: theme.accentBorder,
+                  backgroundColor: theme.active
+                }
+              ]}
+            >
+              <Text
+                style={[
+                  styles.scopeChipText,
+                  searchGlobal && { color: theme.accent, fontWeight: "800" }
+                ]}
+              >
+                🌐 Tüm İçeriklerde ({runnablePlugins.length} Eklenti)
+              </Text>
+            </FocusablePressable>
+
+            <FocusablePressable
+              onPress={() => {
+                setSearchGlobal(false);
+                if (searchQuery.trim() && searchResults !== null) {
+                  void handleSearch(false);
+                }
+              }}
+              style={[
+                styles.scopeChip,
+                { backgroundColor: theme.surfaceElevated },
+                !searchGlobal && {
+                  borderColor: theme.accentBorder,
+                  backgroundColor: theme.active
+                }
+              ]}
+            >
+              <Text
+                style={[
+                  styles.scopeChipText,
+                  !searchGlobal && { color: theme.accent, fontWeight: "800" }
+                ]}
+              >
+                📌 Sadece {activePlugin?.name || "Seçili"}
+              </Text>
+            </FocusablePressable>
+          </View>
+        )}
+      </View>
+
+      {!!homeError && searchResults === null && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorBannerText}>{homeError}</Text>
+        </View>
+      )}
+
+      {searchResults !== null && (
+        <View style={styles.searchResultsHeader}>
+          <View style={styles.searchStatusWrap}>
+            <Text style={styles.sectionTitleInline}>
+              Arama Sonuçları ({searchResults.length})
+            </Text>
+            {!!searchProgress && (
+              <View style={styles.progressRow}>
+                {searching && (
+                  <ActivityIndicator
+                    size="small"
+                    color={theme.accent}
+                    style={{ marginRight: 6 }}
+                  />
+                )}
+                <Text style={styles.progressText}>{searchProgress}</Text>
+              </View>
+            )}
+          </View>
+          <FocusablePressable onPress={clearSearch}>
+            <Text style={[styles.linkText, { color: theme.accent }]}>
+              Kataloğa Dön
+            </Text>
+          </FocusablePressable>
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      {searchResults !== null ? (
+        <FlatList
+          key={`search-grid-${gridColumns}`}
+          data={searchResults}
+          numColumns={gridColumns}
+          columnWrapperStyle={gridColumns > 1 ? styles.searchGridRow : undefined}
+          keyExtractor={(item, idx) => `${item.pluginId}-${item.url}-${idx}`}
+          renderItem={renderSearchCard}
+          ListHeaderComponent={topControlsHeader}
+          ListEmptyComponent={
+            searching ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator color={theme.accent} size="large" />
+                <Text style={styles.loadingText}>
+                  {searchProgress || "Eklentiler taranıyor…"}
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.emptySearchText}>
+                "{searchQuery}" için eşleşen içerik bulunamadı.
+              </Text>
+            )
+          }
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === "android"}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.scrollContent}
+        />
+      ) : (
+        <FlatList
+          key={`home-list-${activePlugin?.id || "none"}`}
+          data={loadingHome ? [] : categoryRows}
+          keyExtractor={item => item.id}
+          renderItem={renderCategoryRow}
+          ListHeaderComponent={topControlsHeader}
+          ListEmptyComponent={
+            loadingHome ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator color={theme.accent} size="large" />
+                <Text style={styles.loadingText}>
+                  {activePlugin?.name} kataloğu yükleniyor…
+                </Text>
+              </View>
+            ) : !homeError ? (
+              <Text style={styles.emptySearchText}>
+                Bu eklentide ana sayfa vitrini yok. Yukarıdan arama yapabilirsin.
+              </Text>
+            ) : undefined
+          }
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === "android"}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.scrollContent}
+        />
+      )}
+
+      {/* Virtualized Content Detail Modal */}
+      <Modal
+        animationType="slide"
+        transparent
+        visible={detailVisible}
+        onRequestClose={() => setDetailVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.detailSheet, { backgroundColor: theme.surfaceElevated }]}>
+            <View style={styles.modalHandle} />
+            <FocusablePressable
+              onPress={() => setDetailVisible(false)}
+              style={[styles.detailCloseBtn, { backgroundColor: theme.card }]}
+            >
+              <Text style={styles.detailCloseText}>×</Text>
+            </FocusablePressable>
+
+            {loadingDetail ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator color={theme.accent} size="large" />
+                <Text style={styles.loadingText}>Detaylar getiriliyor…</Text>
+              </View>
+            ) : detailError && !detailData ? (
+              <View style={styles.loadingBox}>
+                <Text style={styles.errorBannerText}>{detailError}</Text>
+              </View>
+            ) : detailData ? (
+              <FlatList
+                data={filteredEpisodes}
+                keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
+                renderItem={renderEpisodeItem}
+                initialNumToRender={16}
+                maxToRenderPerBatch={16}
+                windowSize={5}
+                removeClippedSubviews={Platform.OS === "android"}
+                contentContainerStyle={styles.detailScroll}
+                ListHeaderComponent={
+                  <View>
+                    <View style={styles.detailHeader}>
+                      {detailData.posterUrl ? (
+                        <Image
+                          source={{
+                            uri: detailData.posterUrl,
+                            headers: detailData.posterHeaders
+                          }}
+                          style={styles.detailPoster}
+                        />
+                      ) : (
+                        <View style={[styles.detailPoster, styles.posterFallback]}>
+                          <Text style={styles.posterFallbackText}>CS</Text>
+                        </View>
+                      )}
+                      <View style={styles.detailMeta}>
+                        <Text style={styles.detailTitle}>{detailData.name}</Text>
+                        <View style={styles.badgesRow}>
+                          {!!detailPluginName && (
+                            <View
+                              style={[
+                                styles.typeBadge,
+                                { backgroundColor: theme.accentSoft }
+                              ]}
+                            >
+                              <Text
+                                style={[styles.typeBadgeText, { color: theme.accent }]}
+                              >
+                                {detailPluginName}
+                              </Text>
+                            </View>
+                          )}
+                          <View style={[styles.typeBadge, { backgroundColor: theme.card }]}>
+                            <Text style={styles.typeBadgeText}>{detailData.type}</Text>
+                          </View>
+                          {!!detailData.year && (
+                            <Text style={styles.metaText}>{detailData.year}</Text>
+                          )}
+                          {!!detailData.rating && (
+                            <Text style={styles.ratingText}>★ {detailData.rating}</Text>
+                          )}
+                        </View>
+                        {!!detailData.tags?.length && (
+                          <Text style={styles.tagsText} numberOfLines={2}>
+                            {detailData.tags.join(" • ")}
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+
+                    {!!detailData.plot && (
+                      <Text style={styles.plotText}>{detailData.plot}</Text>
+                    )}
+
+                    {/* Stream Links placed ABOVE episodes so user never has to scroll past 100 episodes */}
+                    <View style={styles.subSection}>
+                      <Text style={styles.subSectionTitle}>
+                        {selectedEpisodeName
+                          ? `${selectedEpisodeName} • Oynatma Kaynakları`
+                          : "Oynatma Kaynakları"}
+                      </Text>
+                      {loadingLinks ? (
+                        <ActivityIndicator
+                          color={theme.accent}
+                          style={{ marginVertical: 10 }}
+                        />
+                      ) : links.length > 0 ? (
+                        links.map((link, idx) => (
+                          <FocusablePressable
+                            key={`${link.url}-${idx}`}
+                            onPress={() => playExtractorLink(link)}
+                            style={[styles.linkCard, { backgroundColor: theme.card }]}
+                          >
+                            <View style={styles.linkInfo}>
+                              <Text style={styles.linkName}>{link.name}</Text>
+                              <Text style={styles.linkMeta}>
+                                {link.source}
+                                {link.quality ? ` • ${link.quality}` : ""}
+                                {link.isM3u8 ? " • HLS" : ""}
+                              </Text>
+                            </View>
+                            <View
+                              style={[styles.playPill, { backgroundColor: theme.accent }]}
+                            >
+                              <Text style={styles.playPillText}>İzle ▶</Text>
+                            </View>
+                          </FocusablePressable>
+                        ))
+                      ) : detailData.episodes?.length && !selectedEpisodeName ? (
+                        <Text style={styles.hintText}>
+                          Kaynakları yüklemek için aşağıdan bir bölüm seç.
+                        </Text>
+                      ) : (
+                        <Text style={styles.hintText}>
+                          {detailError || "Henüz oynatılabilir kaynak bulunamadı."}
+                        </Text>
+                      )}
+                    </View>
+
+                    {/* Season Filter & Episodes Header */}
+                    {!!detailData.episodes?.length && (
+                      <View style={styles.subSection}>
+                        <Text style={styles.subSectionTitle}>
+                          Bölümler ({filteredEpisodes.length})
+                        </Text>
+                        {availableSeasons.length > 1 && (
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.seasonRow}
+                          >
+                            <FocusablePressable
+                              onPress={() => setSelectedSeason("all")}
+                              style={[
+                                styles.seasonChip,
+                                { backgroundColor: theme.card },
+                                selectedSeason === "all" && {
+                                  borderColor: theme.accentBorder,
+                                  backgroundColor: theme.active
+                                }
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.seasonChipText,
+                                  selectedSeason === "all" && {
+                                    color: theme.accent,
+                                    fontWeight: "800"
+                                  }
+                                ]}
+                              >
+                                Tümü
+                              </Text>
+                            </FocusablePressable>
+                            {availableSeasons.map(s => (
+                              <FocusablePressable
+                                key={`season-${s}`}
+                                onPress={() => setSelectedSeason(s)}
+                                style={[
+                                  styles.seasonChip,
+                                  { backgroundColor: theme.card },
+                                  selectedSeason === s && {
+                                    borderColor: theme.accentBorder,
+                                    backgroundColor: theme.active
+                                  }
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.seasonChipText,
+                                    selectedSeason === s && {
+                                      color: theme.accent,
+                                      fontWeight: "800"
+                                    }
+                                  ]}
+                                >
+                                  Sezon {s}
+                                </Text>
+                              </FocusablePressable>
+                            ))}
+                          </ScrollView>
+                        )}
+                      </View>
+                    )}
+                  </View>
+                }
+              />
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
@@ -525,117 +1240,203 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: 28
   },
-  providerBar: {
+  topControls: {
+    paddingTop: 10,
+    gap: 10
+  },
+  selectorGroup: {
+    gap: 5
+  },
+  selectorTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16
+  },
+  selectorLabel: {
+    color: COLORS.muted,
+    fontSize: 11,
+    fontWeight: "800",
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 8,
+    letterSpacing: 0.3
+  },
+  refreshMiniBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  refreshMiniText: {
+    fontSize: 10,
+    fontWeight: "800"
+  },
+  chipRow: {
+    paddingHorizontal: 16,
     gap: 8
   },
+  repoChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  repoChipText: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  countPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: RADII.pill
+  },
+  countPillText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: "800"
+  },
   providerChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: RADII.pill,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceElevated
-  },
-  providerChipActive: {
-    borderColor: COLORS.accentBorder,
-    backgroundColor: COLORS.active
+    borderColor: COLORS.border
   },
   providerChipText: {
     color: COLORS.textSecondary,
     fontSize: 12,
     fontWeight: "600"
   },
-  providerChipTextActive: {
-    color: COLORS.accent,
-    fontWeight: "800"
+  searchBlock: {
+    paddingHorizontal: 16,
+    gap: 8,
+    marginTop: 2
   },
   searchRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 6,
     gap: 8
   },
   searchBox: {
     flex: 1,
-    height: 44,
+    height: 42,
     paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
-    borderRadius: RADII.md,
-    backgroundColor: COLORS.surfaceElevated
+    borderRadius: RADII.md
   },
   searchGlyph: {
     color: COLORS.muted,
-    fontSize: 19,
+    fontSize: 18,
     marginRight: 6
   },
   searchInput: {
     flex: 1,
     color: COLORS.text,
-    fontSize: 13
+    fontSize: 12
+  },
+  clearTouch: {
+    paddingHorizontal: 5,
+    paddingVertical: 2
   },
   clearText: {
     color: COLORS.muted,
-    fontSize: 20,
-    paddingHorizontal: 4
+    fontSize: 20
   },
   searchBtn: {
-    height: 44,
+    height: 42,
     paddingHorizontal: 16,
     borderRadius: RADII.md,
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.accent
+    justifyContent: "center"
   },
   searchBtnText: {
     color: COLORS.background,
     fontSize: 12,
     fontWeight: "800"
   },
-  section: {
-    marginTop: 18
-  },
-  sectionHeader: {
+  scopeSwitchRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8
+  },
+  scopeChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  scopeChipText: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "700"
+  },
+  searchResultsHeader: {
+    flexDirection: "row",
     alignItems: "center",
-    paddingRight: 16
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    marginTop: 6,
+    marginBottom: 8
+  },
+  searchStatusWrap: {
+    flex: 1,
+    gap: 3
+  },
+  sectionTitleInline: {
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  progressRow: {
+    flexDirection: "row",
+    alignItems: "center"
+  },
+  progressText: {
+    color: COLORS.muted,
+    fontSize: 11
+  },
+  searchGridRow: {
+    paddingHorizontal: 16,
+    gap: 12,
+    marginBottom: 14
+  },
+  section: {
+    marginTop: 16
   },
   sectionTitle: {
     color: COLORS.text,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "800",
     paddingHorizontal: 16,
-    marginBottom: 10
+    marginBottom: 9
   },
   linkText: {
     color: COLORS.accent,
     fontSize: 12,
-    fontWeight: "700",
-    marginBottom: 10
+    fontWeight: "800"
   },
   carousel: {
     paddingHorizontal: 16,
-    gap: 12
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    paddingHorizontal: 16,
-    gap: 12
+    gap: CARD_GAP
   },
   posterCard: {
-    width: 126
+    width: CARD_WIDTH
   },
   posterImageWrap: {
-    width: 126,
-    height: 178,
+    width: CARD_WIDTH,
+    height: 174,
     borderRadius: RADII.md,
     overflow: "hidden",
     backgroundColor: COLORS.card,
@@ -653,7 +1454,7 @@ const styles = StyleSheet.create({
   },
   posterFallbackText: {
     color: COLORS.muted,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "800"
   },
   qualityBadge: {
@@ -661,8 +1462,8 @@ const styles = StyleSheet.create({
     top: 6,
     left: 6,
     paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
     backgroundColor: COLORS.overlay
   },
   qualityBadgeText: {
@@ -675,8 +1476,8 @@ const styles = StyleSheet.create({
     bottom: 6,
     right: 6,
     paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
     backgroundColor: COLORS.overlay
   },
   ratingBadgeText: {
@@ -688,7 +1489,7 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 12,
     fontWeight: "700",
-    marginTop: 7
+    marginTop: 6
   },
   posterMeta: {
     color: COLORS.muted,
@@ -698,7 +1499,7 @@ const styles = StyleSheet.create({
   loadingBox: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 48,
+    paddingVertical: 44,
     gap: 10
   },
   loadingText: {
@@ -707,7 +1508,7 @@ const styles = StyleSheet.create({
   },
   errorBanner: {
     marginHorizontal: 16,
-    marginTop: 12,
+    marginTop: 4,
     padding: 12,
     borderRadius: RADII.md,
     backgroundColor: COLORS.errorSoft,
@@ -722,7 +1523,8 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontSize: 12,
     paddingHorizontal: 16,
-    paddingTop: 8
+    paddingTop: 18,
+    textAlign: "center"
   },
   emptyState: {
     flex: 1,
@@ -736,13 +1538,10 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.accentSoft,
     borderWidth: 1,
-    borderColor: COLORS.accentBorder,
     marginBottom: 16
   },
   emptyBadgeText: {
-    color: COLORS.accent,
     fontSize: 18,
     fontWeight: "900"
   },
@@ -763,8 +1562,7 @@ const styles = StyleSheet.create({
     marginTop: 18,
     paddingHorizontal: 20,
     paddingVertical: 12,
-    borderRadius: RADII.md,
-    backgroundColor: COLORS.accent
+    borderRadius: RADII.md
   },
   ctaBtnText: {
     color: COLORS.background,
@@ -774,13 +1572,12 @@ const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.76)"
+    backgroundColor: "rgba(0,0,0,0.78)"
   },
   detailSheet: {
-    maxHeight: "88%",
+    maxHeight: "90%",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    backgroundColor: COLORS.surfaceElevated,
     borderTopWidth: 1,
     borderColor: COLORS.borderStrong,
     paddingTop: 10
@@ -802,8 +1599,7 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 10,
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.card
+    justifyContent: "center"
   },
   detailCloseText: {
     color: COLORS.text,
@@ -821,8 +1617,8 @@ const styles = StyleSheet.create({
     paddingRight: 36
   },
   detailPoster: {
-    width: 96,
-    height: 138,
+    width: 92,
+    height: 134,
     borderRadius: RADII.md,
     backgroundColor: COLORS.card
   },
@@ -832,23 +1628,23 @@ const styles = StyleSheet.create({
   },
   detailTitle: {
     color: COLORS.text,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "800"
   },
   badgesRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    marginTop: 8
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 7
   },
   typeBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
-    backgroundColor: COLORS.accentSoft
+    borderRadius: 6
   },
   typeBadgeText: {
-    color: COLORS.accent,
+    color: COLORS.text,
     fontSize: 10,
     fontWeight: "800"
   },
@@ -865,36 +1661,48 @@ const styles = StyleSheet.create({
   tagsText: {
     color: COLORS.muted,
     fontSize: 11,
-    marginTop: 8
+    marginTop: 7
   },
   plotText: {
     color: COLORS.textSecondary,
     fontSize: 12,
     lineHeight: 18,
-    marginTop: 14
+    marginTop: 12
   },
   subSection: {
-    marginTop: 20
+    marginTop: 18,
+    marginBottom: 6
   },
   subSectionTitle: {
     color: COLORS.text,
     fontSize: 14,
     fontWeight: "800",
-    marginBottom: 10
+    marginBottom: 9
+  },
+  seasonRow: {
+    gap: 8,
+    paddingBottom: 8
+  },
+  seasonChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  seasonChipText: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "700"
   },
   episodeCard: {
     flexDirection: "row",
     alignItems: "center",
     padding: 10,
-    marginBottom: 8,
+    marginBottom: 7,
     borderRadius: RADII.md,
-    backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.border
-  },
-  episodeCardActive: {
-    borderColor: COLORS.accentBorder,
-    backgroundColor: COLORS.active
   },
   episodeNum: {
     width: 32,
@@ -902,11 +1710,9 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.surface,
     marginRight: 10
   },
   episodeNumText: {
-    color: COLORS.accent,
     fontSize: 12,
     fontWeight: "800"
   },
@@ -915,7 +1721,7 @@ const styles = StyleSheet.create({
   },
   episodeTitle: {
     color: COLORS.text,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700"
   },
   episodeDesc: {
@@ -924,7 +1730,6 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
   playChevron: {
-    color: COLORS.accent,
     fontSize: 12,
     marginLeft: 8
   },
@@ -932,10 +1737,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: 12,
+    padding: 11,
     marginBottom: 8,
     borderRadius: RADII.md,
-    backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.borderStrong
   },
@@ -951,13 +1755,12 @@ const styles = StyleSheet.create({
   linkMeta: {
     color: COLORS.textSecondary,
     fontSize: 11,
-    marginTop: 3
+    marginTop: 2
   },
   playPill: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 7,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.accent
+    borderRadius: RADII.sm
   },
   playPillText: {
     color: COLORS.background,
@@ -966,6 +1769,7 @@ const styles = StyleSheet.create({
   },
   hintText: {
     color: COLORS.muted,
-    fontSize: 12
+    fontSize: 12,
+    marginTop: 2
   }
 });

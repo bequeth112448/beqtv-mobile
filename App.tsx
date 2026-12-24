@@ -44,6 +44,7 @@ import {
   setAutoResolveLogos
 } from "./src/logoResolver";
 import { Channel, parseM3U } from "./src/playlist";
+import { matchesSearchQuery, tokenizeSearchQuery } from "./src/searchUtils";
 import {
   loadSavedPlaylists,
   prefixPlaylistChannels,
@@ -407,11 +408,11 @@ export default function App() {
   );
 
   const filteredChannels = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase("tr-TR");
+    const tokens = tokenizeSearchQuery(search);
     return channels.filter(
       channel =>
         (selectedCategory === "Tümü" || channel.category === selectedCategory) &&
-        (!query || channel.name.toLocaleLowerCase("tr-TR").includes(query))
+        (tokens.length === 0 || matchesSearchQuery(channel.name, search, tokens))
     );
   }, [channels, search, selectedCategory]);
 

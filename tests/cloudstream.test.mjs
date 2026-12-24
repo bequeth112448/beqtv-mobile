@@ -10,6 +10,11 @@ import {
   compileJsProvider,
   createCloudStreamBridge
 } from "../src/cloudstream/runtime.ts";
+import {
+  buildProviderQueryVariants,
+  matchesSearchQuery,
+  normalizeSearchText
+} from "../src/searchUtils.ts";
 
 test("normalizes cloudstreamrepo://, cs.repo share links, and GitHub blob URLs", () => {
   assert.equal(
@@ -149,4 +154,15 @@ test("compiles and runs declarative JSON provider and custom CommonJS provider",
   const customLinks = await custom.loadLinks(customLoaded.dataUrl || "", bridge);
   assert.equal(customLinks[0].url, "https://example.test/stream.m3u8");
   assert.equal(customLinks[0].isM3u8, true);
+});
+
+test("matches Turkish and case-insensitive queries across İ/I/ı/i and diacritics", () => {
+  assert.equal(normalizeSearchText("BEİN SPORTS 1 HD"), "bein sports 1 hd");
+  assert.ok(matchesSearchQuery("beIN SPORTS 1 HD", "BEİN 1"));
+  assert.ok(matchesSearchQuery("BEIN SPORTS HABER", "bein haber"));
+  assert.ok(matchesSearchQuery("Recep İvedik 6", "RECEP IVEDIK"));
+  assert.ok(matchesSearchQuery("Düğün Dernek 2: Sünnet", "dugun sunnet"));
+  assert.ok(matchesSearchQuery("İçerde", "ICERDE"));
+  assert.equal(matchesSearchQuery("Recep İvedik", "kurtlar vadisi"), false);
+  assert.ok(buildProviderQueryVariants("recep ivedik").includes("Recep İvedik"));
 });

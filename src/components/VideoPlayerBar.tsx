@@ -17,6 +17,7 @@ import Svg, { Circle, Line, Path, Polyline } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
+import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import { COLORS, RADII, useTheme } from "../theme";
 import { ChannelLogo } from "./ChannelLogo";
 import { FocusablePressable } from "./FocusablePressable";
@@ -125,11 +126,11 @@ export function VideoPlayerBar({
   );
 
   const drawerChannels = useMemo(() => {
-    const q = drawerSearchQuery.trim().toLocaleLowerCase("tr-TR");
+    const tokens = tokenizeSearchQuery(drawerSearchQuery);
     return channels.filter(
       c =>
         (drawerCategory === "Tümü" || c.category === drawerCategory) &&
-        (!q || c.name.toLocaleLowerCase("tr-TR").includes(q))
+        (tokens.length === 0 || matchesSearchQuery(c.name, drawerSearchQuery, tokens))
     );
   }, [channels, drawerCategory, drawerSearchQuery]);
 

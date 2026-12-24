@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  FlatList,
   Image,
   Keyboard,
-  Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,7 +18,10 @@ import type {
   CloudStreamRepo,
   InstalledPlugin
 } from "../cloudstream/types";
-import { COLORS, RADII, useTheme } from "../theme";
+import { FocusablePressable } from "../components/FocusablePressable";
+import { LanguageFlag } from "../components/LanguageFlag";
+import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
+import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 
 type PluginsScreenProps = {
   repos: CloudStreamRepo[];
@@ -34,7 +38,145 @@ type PluginsScreenProps = {
   onOpenInDiscover: (pluginId: string) => void;
 };
 
-type PluginFilter = "all" | "js" | "installed";
+type PluginRowItem = {
+  key: string;
+  plugin: CloudStreamPluginEntry;
+  repoName: string;
+};
+
+const INSTALLED_SCOPE = "__installed__";
+
+type PluginCardProps = {
+  plugin: CloudStreamPluginEntry;
+  repoName: string;
+  isInstalled: boolean;
+  canRunInDiscover: boolean;
+  runTargetId: string;
+  nativeCs3Available: boolean;
+  busy: boolean;
+  theme: ThemePreset;
+  onInstall: (plugin: CloudStreamPluginEntry, repoName: string) => void;
+  onUninstall: (pluginId: string) => void;
+  onOpenInDiscover: (pluginId: string) => void;
+  onShowDexNotice: (pluginName: string) => void;
+};
+
+const PluginItemCard = React.memo(function PluginItemCard({
+  plugin,
+  repoName,
+  isInstalled,
+  canRunInDiscover,
+  runTargetId,
+  nativeCs3Available,
+  busy,
+  theme,
+  onInstall,
+  onUninstall,
+  onOpenInDiscover,
+  onShowDexNotice
+}: PluginCardProps) {
+  const isJs = plugin.runtimeType === "js-provider";
+  const statusInfo = getPluginStatusInfo(plugin.status);
+  const sizeText = formatFileSize(plugin.fileSize);
+
+  return (
+    <View style={[styles.pluginCard, { backgroundColor: theme.surfaceElevated }]}>
+      <View style={styles.pluginTop}>
+        {plugin.iconUrl ? (
+          <Image source={{ uri: plugin.iconUrl }} style={styles.pluginIcon} />
+        ) : (
+          <View style={[styles.pluginIcon, styles.pluginIconFallback]}>
+            <Text style={[styles.pluginIconText, { color: theme.accent }]}>
+              {plugin.name.slice(0, 2).toUpperCase()}
+            </Text>
+          </View>
+        )}
+        <View style={styles.pluginMeta}>
+          <View style={styles.pluginTitleRow}>
+            <Text numberOfLines={1} style={styles.pluginName}>
+              {plugin.name}
+            </Text>
+            <Text style={styles.pluginVersion}>v{plugin.version}</Text>
+          </View>
+          <View style={styles.badgeRow}>
+            {!!plugin.language && <LanguageFlag language={plugin.language} />}
+            <View style={[styles.runtimeBadge, isJs ? styles.jsBadge : styles.dexBadge]}>
+              <Text
+                style={[
+                  styles.runtimeBadgeText,
+                  isJs ? styles.jsBadgeText : styles.dexBadgeText
+                ]}
+              >
+                {isJs ? "JS" : ".cs3"}
+              </Text>
+            </View>
+            <Text style={styles.statusText}>• {statusInfo.label}</Text>
+            {!!sizeText && <Text style={styles.langText}>• {sizeText}</Text>}
+          </View>
+        </View>
+      </View>
+
+      {!!plugin.description && (
+        <Text numberOfLines={2} style={styles.pluginDesc}>
+          {plugin.description}
+        </Text>
+      )}
+
+      <View style={styles.pluginFooter}>
+        <Text numberOfLines={1} style={styles.repoTag}>
+          {repoName}
+          {plugin.tvTypes.length ? ` • ${plugin.tvTypes.join(", ")}` : ""}
+        </Text>
+
+        <View style={styles.pluginActions}>
+          {isJs || nativeCs3Available ? (
+            isInstalled ? (
+              <>
+                {canRunInDiscover ? (
+                  <FocusablePressable
+                    onPress={() => onOpenInDiscover(runTargetId)}
+                    style={styles.runBtn}
+                  >
+                    <Text style={styles.runBtnText}>Çalıştır</Text>
+                  </FocusablePressable>
+                ) : (
+                  <View style={styles.installedInfoPill}>
+                    <Text style={styles.installedInfoText}>Kuruldu ✓</Text>
+                  </View>
+                )}
+                <FocusablePressable
+                  onPress={() => onUninstall(plugin.id)}
+                  style={styles.removeSmallBtn}
+                >
+                  <Text style={styles.removeSmallText}>Kaldır</Text>
+                </FocusablePressable>
+              </>
+            ) : (
+              <FocusablePressable
+                disabled={busy}
+                onPress={() => onInstall(plugin, repoName)}
+                style={[
+                  styles.installBtn,
+                  { backgroundColor: theme.accent },
+                  busy && styles.disabled
+                ]}
+              >
+                <Text style={styles.installBtnText}>Yükle</Text>
+              </FocusablePressable>
+            )
+          ) : (
+            <FocusablePressable
+              onPress={() => onShowDexNotice(plugin.name)}
+              style={styles.dexInfoBtn}
+            >
+              <Text style={styles.dexInfoBtnText}>DEX Bilgisi</Text>
+            </FocusablePressable>
+          )}
+        </View>
+      </View>
+    </View>
+  );
+});
 
 export function PluginsScreen({
   repos,
@@ -51,53 +193,96 @@ export function PluginsScreen({
   onOpenInDiscover
 }: PluginsScreenProps) {
   const theme = useTheme();
-  const nativeCs3Available = isNativeCs3Supported();
+  const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
   const [inputUrl, setInputUrl] = useState("");
+  const [showAddForm, setShowAddForm] = useState(() => repos.length === 0);
+  const [selectedScope, setSelectedScope] = useState<string>(() =>
+    repos[0]?.id ?? INSTALLED_SCOPE
+  );
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<PluginFilter>("all");
+  const [searchAllRepos, setSearchAllRepos] = useState(false);
   const [selectedPluginNotice, setSelectedPluginNotice] = useState("");
 
-  const installedIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of installedPlugins) {
-      set.add(p.id);
-      set.add(p.id.split("::")[0]);
+  useEffect(() => {
+    if (repos.length === 0) {
+      setShowAddForm(true);
+      if (selectedScope !== INSTALLED_SCOPE) {
+        setSelectedScope(INSTALLED_SCOPE);
+      }
+      return;
     }
-    return set;
+    if (
+      selectedScope !== INSTALLED_SCOPE &&
+      !repos.some(r => r.id === selectedScope)
+    ) {
+      setSelectedScope(repos[0].id);
+    }
+  }, [repos, selectedScope]);
+
+  const installedLookup = useMemo(() => {
+    const map = new Map<string, InstalledPlugin>();
+    for (const p of installedPlugins) {
+      map.set(p.id, p);
+      const baseId = p.id.split("::")[0];
+      if (!map.has(baseId)) {
+        map.set(baseId, p);
+      }
+    }
+    return map;
   }, [installedPlugins]);
 
-  const allRepoPlugins = useMemo(() => {
-    const items: Array<{ plugin: CloudStreamPluginEntry; repoName: string }> = [];
-    for (const repo of repos) {
-      for (const plugin of repo.plugins) {
-        items.push({ plugin, repoName: repo.name });
-      }
-    }
-    return items;
-  }, [repos]);
+  const selectedRepo = useMemo(
+    () => repos.find(r => r.id === selectedScope) || null,
+    [repos, selectedScope]
+  );
 
-  const filteredPlugins = useMemo(() => {
-    const q = search.trim().toLocaleLowerCase("tr-TR");
-    if (filter === "installed") {
+  const visibleItems = useMemo<PluginRowItem[]>(() => {
+    const tokens = tokenizeSearchQuery(search);
+
+    const matchesEntry = (plugin: CloudStreamPluginEntry, repoName: string) => {
+      if (tokens.length === 0) return true;
+      const combined = `${plugin.name} ${plugin.description || ""} ${plugin.language || ""} ${plugin.tvTypes.join(" ")} ${repoName}`;
+      return matchesSearchQuery(combined, search, tokens);
+    };
+
+    if (selectedScope === INSTALLED_SCOPE && !(tokens.length > 0 && searchAllRepos)) {
       return installedPlugins
-        .filter(p => !q || p.name.toLocaleLowerCase("tr-TR").includes(q))
-        .map(p => ({ plugin: p as CloudStreamPluginEntry, repoName: p.repoName }));
+        .filter(p => matchesEntry(p, p.repoName))
+        .map(p => ({
+          key: `inst-${p.id}`,
+          plugin: p,
+          repoName: p.repoName
+        }));
     }
 
-    return allRepoPlugins.filter(({ plugin }) => {
-      if (filter === "js" && plugin.runtimeType !== "js-provider" && !nativeCs3Available) {
-        return false;
+    if (tokens.length > 0 && searchAllRepos) {
+      const results: PluginRowItem[] = [];
+      for (const repo of repos) {
+        for (const plugin of repo.plugins) {
+          if (matchesEntry(plugin, repo.name)) {
+            results.push({
+              key: `${repo.id}-${plugin.id}`,
+              plugin,
+              repoName: repo.name
+            });
+          }
+        }
       }
-      if (!q) return true;
-      return (
-        plugin.name.toLocaleLowerCase("tr-TR").includes(q) ||
-        (plugin.language || "").toLocaleLowerCase("tr-TR").includes(q) ||
-        plugin.tvTypes.some(t => t.toLocaleLowerCase("tr-TR").includes(q))
-      );
-    });
-  }, [allRepoPlugins, installedPlugins, filter, search]);
+      return results;
+    }
+
+    if (!selectedRepo) return [];
+    return selectedRepo.plugins
+      .filter(plugin => matchesEntry(plugin, selectedRepo.name))
+      .map(plugin => ({
+        key: `${selectedRepo.id}-${plugin.id}`,
+        plugin,
+        repoName: selectedRepo.name
+      }));
+  }, [installedPlugins, repos, search, searchAllRepos, selectedRepo, selectedScope]);
 
   async function handleSubmitRepo() {
+    if (!inputUrl.trim()) return;
     Keyboard.dismiss();
     setSelectedPluginNotice("");
     await onAddRepo(inputUrl);
@@ -105,291 +290,340 @@ export function PluginsScreen({
   }
 
   async function handleSubmitJsProvider() {
+    if (!inputUrl.trim()) return;
     Keyboard.dismiss();
     setSelectedPluginNotice("");
     await onAddJsProviderUrl(inputUrl);
     setInputUrl("");
   }
 
-  return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      {/* Add Repo / JS Provider Card */}
-      <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
-        <Text style={styles.cardTitle}>CloudStream Repo & Eklenti Ekle</Text>
-        <Text style={styles.cardSubtitle}>
-          repo.json, GitHub repo adresi, cloudstreamrepo://, cs.repo bağlantısı, kısa kod (!turksinema) veya .js sağlayıcı gir
-        </Text>
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          onChangeText={setInputUrl}
-          placeholder="https://.../repo.json, github.com/... veya !kısakod"
-          placeholderTextColor={COLORS.muted}
-          style={[styles.input, { backgroundColor: theme.surface }]}
-          value={inputUrl}
+  const handleShowDexNotice = useCallback((pluginName: string) => {
+    setSelectedPluginNotice(
+      `${pluginName} bir .cs3 (Android Kotlin DEX) eklentisidir. Expo Go'da çalıştırılamaz; derlenmiş BeqTV APK ile çalıştırılabilir.`
+    );
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: PluginRowItem }) => {
+      const baseId = item.plugin.id.split("::")[0];
+      const installedEntry =
+        installedLookup.get(item.plugin.id) || installedLookup.get(baseId);
+      const isInstalled = Boolean(installedEntry);
+      const canRunInDiscover = installedEntry?.hasMainApi !== false;
+      const runTargetId = installedEntry?.id || item.plugin.id;
+
+      return (
+        <PluginItemCard
+          plugin={item.plugin}
+          repoName={item.repoName}
+          isInstalled={isInstalled}
+          canRunInDiscover={canRunInDiscover}
+          runTargetId={runTargetId}
+          nativeCs3Available={nativeCs3Available}
+          busy={busy}
+          theme={theme}
+          onInstall={onInstallPlugin}
+          onUninstall={onUninstallPlugin}
+          onOpenInDiscover={onOpenInDiscover}
+          onShowDexNotice={handleShowDexNotice}
         />
-        <View style={styles.actionRow}>
-          <Pressable
-            disabled={busy}
-            onPress={() => void handleSubmitRepo()}
-            style={({ pressed }) => [
-              styles.primaryBtn,
-              { backgroundColor: theme.accent },
-              pressed && styles.pressed,
-              busy && styles.disabled
-            ]}
-          >
-            {busy ? (
-              <ActivityIndicator color={COLORS.background} size="small" />
-            ) : (
-              <Text style={styles.primaryBtnText}>Repo Ekle</Text>
+      );
+    },
+    [
+      busy,
+      handleShowDexNotice,
+      installedLookup,
+      nativeCs3Available,
+      onInstallPlugin,
+      onOpenInDiscover,
+      onUninstallPlugin,
+      theme
+    ]
+  );
+
+  const keyExtractor = useCallback((item: PluginRowItem) => item.key, []);
+
+  const headerElement = (
+    <View style={styles.headerBlock}>
+      {/* Compact / Collapsible Repo & JS Provider Add Card */}
+      <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
+        <View style={styles.cardHeaderRow}>
+          <View style={styles.cardTitleWrap}>
+            <Text style={styles.cardTitle}>CloudStream Repo & Eklenti</Text>
+            {!showAddForm && repos.length > 0 && (
+              <Text style={styles.cardSubtitleCompact}>
+                {repos.length} repo ekli • {installedPlugins.length} eklenti kurulu
+              </Text>
             )}
-          </Pressable>
-          <Pressable
-            disabled={busy}
-            onPress={() => void handleSubmitJsProvider()}
-            style={({ pressed }) => [
-              styles.secondaryBtn,
-              { backgroundColor: theme.card, borderColor: theme.accentBorder },
-              pressed && styles.pressed,
-              busy && styles.disabled
-            ]}
-          >
-            <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>JS Sağlayıcı Ekle</Text>
-          </Pressable>
+          </View>
+          {repos.length > 0 && (
+            <FocusablePressable
+              onPress={() => setShowAddForm(prev => !prev)}
+              style={[
+                styles.toggleFormBtn,
+                { backgroundColor: theme.card, borderColor: theme.accentBorder }
+              ]}
+            >
+              <Text style={[styles.toggleFormText, { color: theme.accent }]}>
+                {showAddForm ? "Gizle" : "+ Yeni Repo Ekle"}
+              </Text>
+            </FocusablePressable>
+          )}
         </View>
+
+        {showAddForm && (
+          <>
+            <Text style={styles.cardSubtitle}>
+              repo.json, GitHub repo adresi, cloudstreamrepo://, cs.repo bağlantısı, kısa kod (!turksinema) veya .js sağlayıcı gir
+            </Text>
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              onChangeText={setInputUrl}
+              placeholder="https://.../repo.json, github.com/... veya !kısakod"
+              placeholderTextColor={COLORS.muted}
+              style={[styles.input, { backgroundColor: theme.surface }]}
+              value={inputUrl}
+            />
+            <View style={styles.actionRow}>
+              <FocusablePressable
+                disabled={busy}
+                onPress={() => void handleSubmitRepo()}
+                style={[
+                  styles.primaryBtn,
+                  { backgroundColor: theme.accent },
+                  busy && styles.disabled
+                ]}
+              >
+                {busy ? (
+                  <ActivityIndicator color={COLORS.background} size="small" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Repo Ekle</Text>
+                )}
+              </FocusablePressable>
+              <FocusablePressable
+                disabled={busy}
+                onPress={() => void handleSubmitJsProvider()}
+                style={[
+                  styles.secondaryBtn,
+                  { backgroundColor: theme.card, borderColor: theme.accentBorder },
+                  busy && styles.disabled
+                ]}
+              >
+                <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+                  JS Sağlayıcı Ekle
+                </Text>
+              </FocusablePressable>
+            </View>
+          </>
+        )}
 
         {!!notice && <Text style={styles.noticeText}>{notice}</Text>}
         {!!error && <Text style={styles.errorText}>{error}</Text>}
       </View>
 
-      {/* Runtime compatibility info */}
-      <View style={[styles.infoBox, { backgroundColor: theme.surfaceElevated }]}>
-        <Text style={styles.infoTitle}>Çalışma Ortamı Bilgisi</Text>
-        <Text style={styles.infoBody}>
-          • <Text style={styles.infoHighlight}>JS Sağlayıcı (.js / .json)</Text>: Doğrudan Keşfet sekmesinde çalışır, içerik arar ve video akışlarını oynatır.{"\n"}
-          • <Text style={styles.infoWarn}>Android DEX (.cs3)</Text>:{" "}
-          {nativeCs3Available
-            ? "Native Android DEX motoru aktif; .cs3 eklentilerini yükleyip Film ve Diziler sekmesinde çalıştırabilirsin."
-            : "Derlenmiş Kotlin DEX dosyalarını çalıştırmak için derlenmiş BeqTV APK gerekir (Expo Go'da yalnızca JS sağlayıcılar çalışır)."}
-        </Text>
-      </View>
-
-      {/* Added Repositories */}
-      {repos.length > 0 && (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Ekli Repolar ({repos.length})</Text>
-          {repos.map(repo => (
-            <View key={repo.id} style={[styles.repoCard, { backgroundColor: theme.surfaceElevated }]}>
-              <View style={styles.repoInfo}>
-                <Text style={styles.repoName}>{repo.name}</Text>
-                <Text numberOfLines={1} style={styles.repoUrl}>
-                  {repo.plugins.length} eklenti • {repo.url}
-                </Text>
-              </View>
-              <Pressable
-                disabled={busy}
-                onPress={() => void onRefreshRepo(repo)}
-                style={styles.iconBtn}
-              >
-                <Text style={styles.iconBtnText}>↻</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => onRemoveRepo(repo.id)}
-                style={[styles.iconBtn, styles.deleteBtn]}
-              >
-                <Text style={styles.deleteBtnText}>Sil</Text>
-              </Pressable>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {/* Filter & Search */}
+      {/* Repository Selector Tabs */}
       <View style={styles.section}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Eklentiler ({filteredPlugins.length})</Text>
-        </View>
-
-        <View style={styles.filterRow}>
-          {(
-            [
-              { key: "all", label: "Tümü" },
-              {
-                key: "js",
-                label: nativeCs3Available ? "Çalıştırılabilir" : "Çalıştırılabilir (JS)"
-              },
-              { key: "installed", label: `Yüklü (${installedPlugins.length})` }
-            ] as const
-          ).map(tab => {
-            const active = filter === tab.key;
+        <Text style={styles.sectionTitle}>Repolar ({repos.length})</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.repoTabsRow}
+        >
+          {repos.map(repo => {
+            const active = selectedScope === repo.id && !(search.trim() && searchAllRepos);
             return (
-              <Pressable
-                key={tab.key}
-                onPress={() => setFilter(tab.key)}
+              <FocusablePressable
+                key={repo.id}
+                onPress={() => {
+                  setSelectedScope(repo.id);
+                  setSearchAllRepos(false);
+                }}
                 style={[
-                  styles.filterChip,
+                  styles.repoTabChip,
                   { backgroundColor: theme.surfaceElevated },
-                  active && { borderColor: theme.accentBorder, backgroundColor: theme.active }
+                  active && {
+                    backgroundColor: theme.active,
+                    borderColor: theme.accentBorder
+                  }
                 ]}
               >
                 <Text
+                  numberOfLines={1}
                   style={[
-                    styles.filterChipText,
-                    active && { color: theme.accent, fontWeight: "800" }
+                    styles.repoTabTitle,
+                    active && { color: theme.accent }
                   ]}
                 >
-                  {tab.label}
+                  {repo.name}
                 </Text>
-              </Pressable>
+                <View
+                  style={[
+                    styles.repoCountBadge,
+                    { backgroundColor: active ? theme.accentSoft : theme.card }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.repoCountText,
+                      active && { color: theme.accent }
+                    ]}
+                  >
+                    {repo.plugins.length}
+                  </Text>
+                </View>
+              </FocusablePressable>
             );
           })}
+
+          <FocusablePressable
+            onPress={() => {
+              setSelectedScope(INSTALLED_SCOPE);
+              setSearchAllRepos(false);
+            }}
+            style={[
+              styles.repoTabChip,
+              { backgroundColor: theme.surfaceElevated },
+              selectedScope === INSTALLED_SCOPE &&
+                !(search.trim() && searchAllRepos) && {
+                  backgroundColor: theme.active,
+                  borderColor: theme.accentBorder
+                }
+            ]}
+          >
+            <Text
+              style={[
+                styles.repoTabTitle,
+                selectedScope === INSTALLED_SCOPE &&
+                  !(search.trim() && searchAllRepos) && { color: theme.accent }
+              ]}
+            >
+              Yüklü Eklentiler
+            </Text>
+            <View style={[styles.repoCountBadge, { backgroundColor: theme.card }]}>
+              <Text style={styles.repoCountText}>{installedPlugins.length}</Text>
+            </View>
+          </FocusablePressable>
+        </ScrollView>
+
+        {/* Active Repo Info & Actions Bar */}
+        {selectedRepo && selectedScope !== INSTALLED_SCOPE && (
+          <View style={[styles.selectedRepoBar, { backgroundColor: theme.surfaceElevated }]}>
+            <View style={styles.repoInfo}>
+              <Text numberOfLines={1} style={styles.repoName}>
+                {selectedRepo.name} ({selectedRepo.plugins.length} eklenti)
+              </Text>
+              <Text numberOfLines={1} style={styles.repoUrl}>
+                {selectedRepo.description || selectedRepo.url}
+              </Text>
+            </View>
+            <FocusablePressable
+              disabled={busy}
+              onPress={() => void onRefreshRepo(selectedRepo)}
+              style={[styles.iconBtn, { backgroundColor: theme.card }]}
+            >
+              <Text style={[styles.iconBtnText, { color: theme.accent }]}>↻ Yenile</Text>
+            </FocusablePressable>
+            <FocusablePressable
+              onPress={() => onRemoveRepo(selectedRepo.id)}
+              style={[styles.iconBtn, styles.deleteBtn]}
+            >
+              <Text style={styles.deleteBtnText}>Sil</Text>
+            </FocusablePressable>
+          </View>
+        )}
+      </View>
+
+      {/* Search within Selected Repo or All Repos */}
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>
+            {search.trim() && searchAllRepos
+              ? `Tüm Repolarda Arama (${visibleItems.length})`
+              : selectedScope === INSTALLED_SCOPE
+                ? `Yüklü Eklentiler (${visibleItems.length})`
+                : `${selectedRepo?.name || "Eklentiler"} (${visibleItems.length})`}
+          </Text>
+
+          {repos.length > 1 && (
+            <FocusablePressable
+              onPress={() => setSearchAllRepos(prev => !prev)}
+              style={[
+                styles.scopeToggleChip,
+                { backgroundColor: theme.surfaceElevated },
+                searchAllRepos && {
+                  borderColor: theme.accentBorder,
+                  backgroundColor: theme.active
+                }
+              ]}
+            >
+              <Text
+                style={[
+                  styles.scopeToggleText,
+                  searchAllRepos && { color: theme.accent, fontWeight: "800" }
+                ]}
+              >
+                {searchAllRepos ? "🌐 Tüm Repolarda Ara" : "📁 Seçili Repoda Ara"}
+              </Text>
+            </FocusablePressable>
+          )}
         </View>
 
-        <TextInput
-          onChangeText={setSearch}
-          placeholder="Eklenti, dil (tr) veya tür (Movie) ara…"
-          placeholderTextColor={COLORS.muted}
-          style={[styles.searchInput, { backgroundColor: theme.surfaceElevated }]}
-          value={search}
-        />
+        <View style={[styles.searchBox, { backgroundColor: theme.surfaceElevated }]}>
+          <Text style={styles.searchGlyph}>⌕</Text>
+          <TextInput
+            onChangeText={setSearch}
+            placeholder={
+              searchAllRepos
+                ? "Tüm ekli repolardaki eklentilerde ara…"
+                : `${selectedRepo?.name || "Liste"} içinde eklenti ara…`
+            }
+            placeholderTextColor={COLORS.muted}
+            style={styles.searchInput}
+            value={search}
+          />
+          {!!search && (
+            <FocusablePressable onPress={() => setSearch("")} style={styles.clearBtn}>
+              <Text style={styles.clearBtnText}>×</Text>
+            </FocusablePressable>
+          )}
+        </View>
 
         {!!selectedPluginNotice && (
           <View style={styles.warnBanner}>
             <Text style={styles.warnBannerText}>{selectedPluginNotice}</Text>
           </View>
         )}
-
-        {filteredPlugins.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyText}>
-              {repos.length === 0 && filter !== "installed"
-                ? "Henüz CloudStream reposu eklemedin. Yukarıdan repo.json bağlantısı ekleyebilirsin."
-                : "Seçili filtreye uygun eklenti bulunamadı."}
-            </Text>
-          </View>
-        ) : (
-          filteredPlugins.map(({ plugin, repoName }) => {
-            const isInstalled = installedIds.has(plugin.id);
-            const baseId = plugin.id.split("::")[0];
-            const installedEntry = isInstalled
-              ? installedPlugins.find(
-                  p => p.id === plugin.id || p.id === baseId || p.id.startsWith(`${baseId}::`)
-                )
-              : undefined;
-            const canRunInDiscover = installedEntry?.hasMainApi !== false;
-            const isJs = plugin.runtimeType === "js-provider";
-            const statusInfo = getPluginStatusInfo(plugin.status);
-            const sizeText = formatFileSize(plugin.fileSize);
-
-            return (
-              <View key={`${repoName}-${plugin.id}`} style={[styles.pluginCard, { backgroundColor: theme.surfaceElevated }]}>
-                <View style={styles.pluginTop}>
-                  {plugin.iconUrl ? (
-                    <Image source={{ uri: plugin.iconUrl }} style={styles.pluginIcon} />
-                  ) : (
-                    <View style={[styles.pluginIcon, styles.pluginIconFallback]}>
-                      <Text style={styles.pluginIconText}>
-                        {plugin.name.slice(0, 2).toUpperCase()}
-                      </Text>
-                    </View>
-                  )}
-                  <View style={styles.pluginMeta}>
-                    <View style={styles.pluginTitleRow}>
-                      <Text numberOfLines={1} style={styles.pluginName}>
-                        {plugin.name}
-                      </Text>
-                      <Text style={styles.pluginVersion}>v{plugin.version}</Text>
-                    </View>
-                    <View style={styles.badgeRow}>
-                      <View style={[styles.runtimeBadge, isJs ? styles.jsBadge : styles.dexBadge]}>
-                        <Text
-                          style={[
-                            styles.runtimeBadgeText,
-                            isJs ? styles.jsBadgeText : styles.dexBadgeText
-                          ]}
-                        >
-                          {isJs ? "JS Sağlayıcı" : ".cs3 DEX"}
-                        </Text>
-                      </View>
-                      <Text style={styles.statusText}>• {statusInfo.label}</Text>
-                      {!!plugin.language && (
-                        <Text style={styles.langText}>• {plugin.language.toUpperCase()}</Text>
-                      )}
-                      {!!sizeText && <Text style={styles.langText}>• {sizeText}</Text>}
-                    </View>
-                  </View>
-                </View>
-
-                {!!plugin.description && (
-                  <Text numberOfLines={2} style={styles.pluginDesc}>
-                    {plugin.description}
-                  </Text>
-                )}
-
-                <View style={styles.pluginFooter}>
-                  <Text numberOfLines={1} style={styles.repoTag}>
-                    {repoName}
-                    {plugin.tvTypes.length ? ` • ${plugin.tvTypes.join(", ")}` : ""}
-                  </Text>
-
-                  <View style={styles.pluginActions}>
-                    {isJs || nativeCs3Available ? (
-                      isInstalled ? (
-                        <>
-                          {canRunInDiscover ? (
-                            <Pressable
-                              onPress={() => onOpenInDiscover(installedEntry?.id || plugin.id)}
-                              style={styles.runBtn}
-                            >
-                              <Text style={styles.runBtnText}>Çalıştır</Text>
-                            </Pressable>
-                          ) : (
-                            <View style={styles.installedInfoPill}>
-                              <Text style={styles.installedInfoText}>Kuruldu ✓</Text>
-                            </View>
-                          )}
-                          <Pressable
-                            onPress={() => onUninstallPlugin(plugin.id)}
-                            style={styles.removeSmallBtn}
-                          >
-                            <Text style={styles.removeSmallText}>Kaldır</Text>
-                          </Pressable>
-                        </>
-                      ) : (
-                        <Pressable
-                          disabled={busy}
-                          onPress={() => onInstallPlugin(plugin, repoName)}
-                          style={[styles.installBtn, { backgroundColor: theme.accent }]}
-                        >
-                          <Text style={styles.installBtnText}>Yükle</Text>
-                        </Pressable>
-                      )
-                    ) : (
-                      <Pressable
-                        onPress={() =>
-                          setSelectedPluginNotice(
-                            `${plugin.name} bir .cs3 (Android Kotlin DEX) eklentisidir. Expo Go'da çalıştırılamaz; derlenmiş BeqTV APK ile çalıştırılabilir.`
-                          )
-                        }
-                        style={styles.dexInfoBtn}
-                      >
-                        <Text style={styles.dexInfoBtnText}>DEX Bilgisi</Text>
-                      </Pressable>
-                    )}
-                  </View>
-                </View>
-              </View>
-            );
-          })
-        )}
       </View>
-    </ScrollView>
+    </View>
+  );
+
+  return (
+    <FlatList
+      data={visibleItems}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      ListHeaderComponent={headerElement}
+      ListEmptyComponent={
+        <View style={[styles.emptyBox, { backgroundColor: theme.surfaceElevated }]}>
+          <Text style={styles.emptyText}>
+            {repos.length === 0 && selectedScope !== INSTALLED_SCOPE
+              ? "Henüz CloudStream reposu eklemedin. Yukarıdan repo.json veya GitHub bağlantısı ekleyebilirsin."
+              : selectedScope === INSTALLED_SCOPE && installedPlugins.length === 0
+                ? "Henüz kurulu eklenti yok. Yukarıdan bir repo seçip istediğin eklentiyi yükleyebilirsin."
+                : "Aramaya uygun eklenti bulunamadı."}
+          </Text>
+        </View>
+      }
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={5}
+      removeClippedSubviews={Platform.OS === "android"}
+      keyboardShouldPersistTaps="handled"
+      style={styles.container}
+      contentContainerStyle={styles.content}
+    />
   );
 }
 
@@ -400,29 +634,57 @@ const styles = StyleSheet.create({
   content: {
     padding: 16,
     paddingBottom: 32,
-    gap: 14
+    gap: 10
+  },
+  headerBlock: {
+    gap: 14,
+    marginBottom: 4
   },
   card: {
-    padding: 16,
+    padding: 14,
     borderRadius: RADII.lg,
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.borderStrong
   },
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10
+  },
+  cardTitleWrap: {
+    flex: 1
+  },
   cardTitle: {
     color: COLORS.text,
-    fontSize: 16,
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  cardSubtitleCompact: {
+    color: COLORS.muted,
+    fontSize: 11,
+    marginTop: 2
+  },
+  toggleFormBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADII.sm,
+    borderWidth: 1
+  },
+  toggleFormText: {
+    fontSize: 11,
     fontWeight: "800"
   },
   cardSubtitle: {
     color: COLORS.textSecondary,
     fontSize: 11,
     lineHeight: 16,
-    marginTop: 4
+    marginTop: 6
   },
   input: {
-    height: 46,
-    marginTop: 12,
+    height: 44,
+    marginTop: 10,
     paddingHorizontal: 12,
     borderRadius: RADII.md,
     borderWidth: 1,
@@ -438,7 +700,7 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     flex: 1,
-    height: 44,
+    height: 42,
     borderRadius: RADII.md,
     alignItems: "center",
     justifyContent: "center",
@@ -451,7 +713,7 @@ const styles = StyleSheet.create({
   },
   secondaryBtn: {
     flex: 1,
-    height: 44,
+    height: 42,
     borderRadius: RADII.md,
     alignItems: "center",
     justifyContent: "center",
@@ -463,9 +725,6 @@ const styles = StyleSheet.create({
     color: COLORS.accent,
     fontSize: 12,
     fontWeight: "800"
-  },
-  pressed: {
-    opacity: 0.8
   },
   disabled: {
     opacity: 0.55
@@ -480,51 +739,58 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 10
   },
-  infoBox: {
-    padding: 13,
-    borderRadius: RADII.md,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  infoTitle: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: "800",
-    marginBottom: 4
-  },
-  infoBody: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    lineHeight: 17
-  },
-  infoHighlight: {
-    color: COLORS.green,
-    fontWeight: "700"
-  },
-  infoWarn: {
-    color: COLORS.amber,
-    fontWeight: "700"
-  },
   section: {
-    gap: 10
+    gap: 9
   },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between"
+    justifyContent: "space-between",
+    gap: 8
   },
   sectionTitle: {
     color: COLORS.text,
-    fontSize: 15,
-    fontWeight: "800"
+    fontSize: 14,
+    fontWeight: "800",
+    flexShrink: 1
   },
-  repoCard: {
+  repoTabsRow: {
+    gap: 8,
+    paddingVertical: 2
+  },
+  repoTabChip: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 12,
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: RADII.md,
-    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    maxWidth: 220
+  },
+  repoTabTitle: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700",
+    flexShrink: 1
+  },
+  repoCountBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADII.pill
+  },
+  repoCountText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: "800"
+  },
+  selectedRepoBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADII.md,
     borderWidth: 1,
     borderColor: COLORS.border,
     gap: 8
@@ -535,23 +801,23 @@ const styles = StyleSheet.create({
   },
   repoName: {
     color: COLORS.text,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700"
   },
   repoUrl: {
     color: COLORS.muted,
-    fontSize: 11,
+    fontSize: 10,
     marginTop: 2
   },
   iconBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: RADII.sm,
     backgroundColor: COLORS.card
   },
   iconBtnText: {
     color: COLORS.accent,
-    fontSize: 14,
+    fontSize: 11,
     fontWeight: "800"
   },
   deleteBtn: {
@@ -562,40 +828,44 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700"
   },
-  filterRow: {
-    flexDirection: "row",
-    gap: 8
-  },
-  filterChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+  scopeToggleChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: RADII.pill,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceElevated
+    borderColor: COLORS.border
   },
-  filterChipActive: {
-    borderColor: COLORS.accentBorder,
-    backgroundColor: COLORS.active
-  },
-  filterChipText: {
+  scopeToggleText: {
     color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: "600"
+    fontSize: 10,
+    fontWeight: "700"
   },
-  filterChipTextActive: {
-    color: COLORS.accent,
-    fontWeight: "800"
-  },
-  searchInput: {
+  searchBox: {
     height: 42,
     paddingHorizontal: 12,
     borderRadius: RADII.md,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceElevated,
+    flexDirection: "row",
+    alignItems: "center"
+  },
+  searchGlyph: {
+    color: COLORS.muted,
+    fontSize: 17,
+    marginRight: 6
+  },
+  searchInput: {
+    flex: 1,
     color: COLORS.text,
     fontSize: 12
+  },
+  clearBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 2
+  },
+  clearBtnText: {
+    color: COLORS.muted,
+    fontSize: 19
   },
   warnBanner: {
     padding: 11,
@@ -623,7 +893,7 @@ const styles = StyleSheet.create({
     textAlign: "center"
   },
   pluginCard: {
-    padding: 13,
+    padding: 12,
     borderRadius: RADII.md,
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
@@ -635,9 +905,9 @@ const styles = StyleSheet.create({
     gap: 11
   },
   pluginIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 11,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
     backgroundColor: COLORS.card
   },
   pluginIconFallback: {
@@ -648,7 +918,7 @@ const styles = StyleSheet.create({
   },
   pluginIconText: {
     color: COLORS.accent,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "800"
   },
   pluginMeta: {
@@ -676,12 +946,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 4
+    marginTop: 5
   },
   runtimeBadge: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 6
+    borderRadius: 5
   },
   jsBadge: {
     backgroundColor: COLORS.greenSoft
@@ -711,13 +981,13 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 11,
     lineHeight: 16,
-    marginTop: 9
+    marginTop: 8
   },
   pluginFooter: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 11,
+    marginTop: 10,
     gap: 8
   },
   repoTag: {
@@ -741,7 +1011,7 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   },
   runBtn: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: RADII.sm,
     backgroundColor: COLORS.green

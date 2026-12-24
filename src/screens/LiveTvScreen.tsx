@@ -149,6 +149,10 @@ export function LiveTvScreen({
       data={filteredChannels}
       keyExtractor={item => item.id}
       renderItem={renderChannel}
+      initialNumToRender={16}
+      maxToRenderPerBatch={16}
+      windowSize={5}
+      removeClippedSubviews
       style={styles.channelListContainer}
       contentContainerStyle={styles.channelList}
       keyboardShouldPersistTaps="handled"
