@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  AppState,
   BackHandler,
   Keyboard,
   Platform,
@@ -946,56 +947,72 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
-    // Check GitHub latest release for BeqTV.apk
-    fetch(GITHUB_LATEST_RELEASE_API, {
-      headers: { Accept: "application/vnd.github+json" }
-    })
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: { tag_name?: string; assets?: Array<{ name?: string; browser_download_url?: string }> } | null) => {
-        if (!mounted || !data?.assets?.length) return;
-        const apkAsset = data.assets.find(
-          a =>
-            typeof a.name === "string" &&
-            (a.name.toLowerCase() === "beqtv.apk" || a.name.toLowerCase().endsWith(".apk")) &&
-            typeof a.browser_download_url === "string"
-        );
-        if (apkAsset?.browser_download_url) {
-          const remoteTag = data.tag_name || "";
-          setApkUpdateUrl(apkAsset.browser_download_url);
-          setApkUpdateVersion(remoteTag || "Yeni");
-          if (isRemoteVersionNewer(remoteTag, CURRENT_APP_VERSION)) {
-            setMandatoryApkUpdate(true);
-            setApkModalVisible(true);
-          }
-        }
-      })
-      .catch(() => {});
 
-    if (!__DEV__ && Updates.isEnabled) {
-      Updates.checkForUpdateAsync()
-        .then(result => {
-          if (mounted && result.isAvailable) {
-            setUpdateAvailable(true);
-            setUpdateDismissed(false);
-            setMandatoryOtaUpdate(true);
-            setMandatoryUpdateError("");
-            setIsUpdating(true);
-            Updates.fetchUpdateAsync()
-              .then(() => Updates.reloadAsync())
-              .catch(() => {
-                if (mounted) {
-                  setIsUpdating(false);
-                  setMandatoryUpdateError(
-                    "Güncelleme indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
-                  );
-                }
-              });
+    const runUpdateChecks = () => {
+      // Check GitHub latest release for BeqTV.apk
+      fetch(GITHUB_LATEST_RELEASE_API, {
+        headers: { Accept: "application/vnd.github+json" }
+      })
+        .then(res => (res.ok ? res.json() : null))
+        .then((data: { tag_name?: string; assets?: Array<{ name?: string; browser_download_url?: string }> } | null) => {
+          if (!mounted || !data?.assets?.length) return;
+          const apkAsset = data.assets.find(
+            a =>
+              typeof a.name === "string" &&
+              (a.name.toLowerCase() === "beqtv.apk" || a.name.toLowerCase().endsWith(".apk")) &&
+              typeof a.browser_download_url === "string"
+          );
+          if (apkAsset?.browser_download_url) {
+            const remoteTag = data.tag_name || "";
+            if (isRemoteVersionNewer(remoteTag, CURRENT_APP_VERSION)) {
+              setApkUpdateUrl(apkAsset.browser_download_url);
+              setApkUpdateVersion(remoteTag || "Yeni");
+              setMandatoryApkUpdate(true);
+              setApkModalVisible(true);
+            } else {
+              setApkUpdateUrl(null);
+              setApkUpdateVersion("");
+              setMandatoryApkUpdate(false);
+            }
           }
         })
         .catch(() => {});
-    }
+
+      if (!__DEV__ && Updates.isEnabled) {
+        Updates.checkForUpdateAsync()
+          .then(result => {
+            if (mounted && result.isAvailable) {
+              setUpdateAvailable(true);
+              setUpdateDismissed(false);
+              setMandatoryOtaUpdate(true);
+              setMandatoryUpdateError("");
+              setIsUpdating(true);
+              Updates.fetchUpdateAsync()
+                .then(() => Updates.reloadAsync())
+                .catch(() => {
+                  if (mounted) {
+                    setIsUpdating(false);
+                    setMandatoryUpdateError(
+                      "Güncelleme indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
+                    );
+                  }
+                });
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    runUpdateChecks();
+    const appStateSub = AppState.addEventListener("change", nextState => {
+      if (nextState === "active") {
+        runUpdateChecks();
+      }
+    });
+
     return () => {
       mounted = false;
+      appStateSub.remove();
     };
   }, []);
 
