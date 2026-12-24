@@ -14,13 +14,11 @@ import {
 } from "react-native";
 import Svg, {
   Circle,
-  Defs,
   Line,
-  LinearGradient,
+  Path,
   Polygon,
   Polyline,
-  Rect,
-  Stop
+  Rect
 } from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
@@ -67,14 +65,9 @@ type HubCardConfig = {
   title: string;
   shortTitle?: string;
   subtitle: string;
-  artwork: ImageSourcePropType;
 };
 
 const APP_ICON = require("../../assets/icon.png") as ImageSourcePropType;
-const ARTWORK_LIVE = require("../../assets/hub-live.jpg") as ImageSourcePropType;
-const ARTWORK_MOVIES = require("../../assets/hub-movies.jpg") as ImageSourcePropType;
-const ARTWORK_PLUGINS = require("../../assets/hub-plugins.jpg") as ImageSourcePropType;
-const ARTWORK_SETTINGS = require("../../assets/hub-settings.jpg") as ImageSourcePropType;
 
 function HubVectorIcon({
   section,
@@ -132,26 +125,131 @@ function HubVectorIcon({
   }
 }
 
-/** Calm neutral matte scrim so card photography looks crisp and understated. */
-function MinimalCardScrim({ idSuffix, baseColor }: { idSuffix: string; baseColor: string }) {
-  const gradId = `minimal-scrim-${idSuffix}`;
+/** Refined minimalist architectural vector background tucked softly at bottom-right. */
+function CardVectorArt({
+  section,
+  accent,
+  compact = false
+}: {
+  section: HubSection;
+  accent: string;
+  compact?: boolean;
+}) {
   return (
-    <Svg
-      pointerEvents="none"
-      width="100%"
-      height="100%"
-      style={styles.fillLayer}
-      preserveAspectRatio="none"
-    >
-      <Defs>
-        <LinearGradient id={gradId} x1="0%" y1="0%" x2="0%" y2="100%">
-          <Stop offset="0%" stopColor={baseColor} stopOpacity="0.48" />
-          <Stop offset="50%" stopColor={baseColor} stopOpacity="0.70" />
-          <Stop offset="100%" stopColor={baseColor} stopOpacity="0.94" />
-        </LinearGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradId})`} />
-    </Svg>
+    <View pointerEvents="none" style={styles.fillLayer}>
+      <Svg
+        width="100%"
+        height="100%"
+        viewBox={compact ? "0 0 180 80" : "0 0 260 170"}
+        preserveAspectRatio="xMaxYMax slice"
+        fill="none"
+      >
+        {section === "live" && (
+          <>
+            <Path
+              d="M118 164 A126 126 0 0 1 244 38"
+              stroke="#ffffff"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              opacity="0.09"
+            />
+            <Path
+              d="M148 164 A96 96 0 0 1 244 68"
+              stroke="#ffffff"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              opacity="0.14"
+            />
+            <Path
+              d="M178 164 A66 66 0 0 1 244 98"
+              stroke={accent}
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              opacity="0.34"
+            />
+            <Path
+              d="M208 164 A36 36 0 0 1 244 128"
+              stroke={accent}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              opacity="0.52"
+            />
+            <Circle cx="244" cy="164" r="6" fill={accent} opacity="0.58" />
+          </>
+        )}
+
+        {section === "discover" && (
+          <>
+            <Circle cx="212" cy="116" r="76" stroke="#ffffff" strokeWidth="1.4" opacity="0.09" />
+            <Circle
+              cx="212"
+              cy="116"
+              r="54"
+              stroke="#ffffff"
+              strokeWidth="1.4"
+              strokeDasharray="6 6"
+              opacity="0.15"
+            />
+            <Circle cx="212" cy="116" r="32" stroke={accent} strokeWidth="1.8" opacity="0.36" />
+            <Polygon points="205 103 226 116 205 129" fill={accent} opacity="0.46" />
+            <Line x1="126" y1="30" x2="256" y2="30" stroke="#ffffff" strokeWidth="1.2" opacity="0.07" />
+            <Rect x="148" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
+            <Rect x="174" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
+            <Rect x="200" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
+            <Rect x="226" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
+          </>
+        )}
+
+        {section === "plugins" &&
+          (compact ? (
+            <>
+              <Rect x="122" y="12" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.4" opacity="0.11" />
+              <Rect x="150" y="12" width="22" height="22" rx="6" stroke={accent} strokeWidth="1.6" opacity="0.38" />
+              <Rect x="122" y="40" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.4" opacity="0.08" />
+              <Rect x="150" y="40" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.4" opacity="0.14" />
+            </>
+          ) : (
+            <>
+              <Rect x="146" y="46" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.12" />
+              <Rect x="202" y="46" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.08" />
+              <Rect x="146" y="102" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.09" />
+              <Rect x="202" y="102" width="44" height="44" rx="11" stroke={accent} strokeWidth="2" opacity="0.44" />
+              <Circle cx="224" cy="124" r="5" fill={accent} opacity="0.52" />
+              <Line x1="190" y1="68" x2="202" y2="68" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
+              <Line x1="168" y1="90" x2="168" y2="102" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
+              <Line x1="224" y1="90" x2="224" y2="102" stroke={accent} strokeWidth="1.4" opacity="0.30" />
+              <Line x1="190" y1="124" x2="202" y2="124" stroke={accent} strokeWidth="1.4" opacity="0.30" />
+            </>
+          ))}
+
+        {section === "settings" &&
+          (compact ? (
+            <>
+              <Circle cx="152" cy="40" r="28" stroke="#ffffff" strokeWidth="1.4" strokeDasharray="4 4" opacity="0.12" />
+              <Circle cx="152" cy="40" r="16" stroke="#ffffff" strokeWidth="1.4" opacity="0.14" />
+              <Circle cx="152" cy="40" r="5" fill={accent} opacity="0.48" />
+            </>
+          ) : (
+            <>
+              <Circle
+                cx="210"
+                cy="108"
+                r="64"
+                stroke="#ffffff"
+                strokeWidth="1.4"
+                strokeDasharray="6 6"
+                opacity="0.12"
+              />
+              <Circle cx="210" cy="108" r="42" stroke="#ffffff" strokeWidth="1.4" opacity="0.16" />
+              <Circle cx="210" cy="108" r="18" stroke={accent} strokeWidth="1.8" opacity="0.42" />
+              <Circle cx="210" cy="108" r="5" fill={accent} opacity="0.58" />
+              <Line x1="146" y1="108" x2="168" y2="108" stroke="#ffffff" strokeWidth="1.4" opacity="0.12" />
+              <Line x1="252" y1="108" x2="260" y2="108" stroke="#ffffff" strokeWidth="1.4" opacity="0.12" />
+              <Line x1="210" y1="44" x2="210" y2="66" stroke={accent} strokeWidth="1.6" opacity="0.36" />
+            </>
+          ))}
+      </Svg>
+    </View>
   );
 }
 
@@ -205,14 +303,12 @@ export function HomeHubScreen({
     {
       key: "live",
       title: "Canlı TV",
-      subtitle: channelCount > 0 ? `${channelCount} kanal` : "Liste ekle",
-      artwork: ARTWORK_LIVE
+      subtitle: channelCount > 0 ? `${channelCount} kanal` : "Liste ekle"
     },
     {
       key: "discover",
       title: "Film ve Diziler",
-      subtitle: pluginCount > 0 ? `${pluginCount} eklenti` : "Eklenti kur",
-      artwork: ARTWORK_MOVIES
+      subtitle: pluginCount > 0 ? `${pluginCount} eklenti` : "Eklenti kur"
     }
   ];
 
@@ -221,14 +317,12 @@ export function HomeHubScreen({
       key: "plugins",
       title: "Eklentiler ve Repolar",
       shortTitle: "Eklentiler",
-      subtitle: repoCount > 0 ? `${repoCount} repo` : "Repo yönet",
-      artwork: ARTWORK_PLUGINS
+      subtitle: repoCount > 0 ? `${repoCount} repo` : "Repo yönet"
     },
     {
       key: "settings",
       title: "Ayarlar",
-      subtitle: sourceLabel ? sourceLabel : "Tema ve sistem",
-      artwork: ARTWORK_SETTINGS
+      subtitle: sourceLabel ? sourceLabel : "Tema ve sistem"
     }
   ];
 
@@ -503,12 +597,7 @@ export function HomeHubScreen({
                     }
                   ]}
                 >
-                  <Image
-                    source={card.artwork}
-                    style={styles.cardArtwork}
-                    resizeMode="cover"
-                  />
-                  <MinimalCardScrim idSuffix={`land-${card.key}`} baseColor={theme.background} />
+                  <CardVectorArt section={card.key} accent={theme.accent} />
 
                   <View
                     style={[
@@ -518,7 +607,7 @@ export function HomeHubScreen({
                   >
                     <HubVectorIcon
                       section={card.key}
-                      color={COLORS.text}
+                      color={theme.accent}
                       size={isCompactLandscape ? 22 : tv.dim(24, 34)}
                     />
                     <View style={styles.cardCopy}>
@@ -569,15 +658,10 @@ export function HomeHubScreen({
                       }
                     ]}
                   >
-                    <Image
-                      source={card.artwork}
-                      style={styles.cardArtwork}
-                      resizeMode="cover"
-                    />
-                    <MinimalCardScrim idSuffix={`port-${card.key}`} baseColor={theme.background} />
+                    <CardVectorArt section={card.key} accent={theme.accent} />
 
                     <View style={styles.heroCardInner}>
-                      <HubVectorIcon section={card.key} color={COLORS.text} size={24} />
+                      <HubVectorIcon section={card.key} color={theme.accent} size={24} />
                       <View style={styles.heroBottomRow}>
                         <View style={styles.cardCopy}>
                           <Text numberOfLines={1} style={styles.heroTitle}>
@@ -590,7 +674,7 @@ export function HomeHubScreen({
                             {card.subtitle}
                           </Text>
                         </View>
-                        <ChevronRightIcon size={18} color={COLORS.textSecondary} />
+                        <ChevronRightIcon size={18} color={theme.accent} />
                       </View>
                     </View>
                   </FocusablePressable>
@@ -613,7 +697,8 @@ export function HomeHubScreen({
                       }
                     ]}
                   >
-                    <HubVectorIcon section={card.key} color={COLORS.textSecondary} size={20} />
+                    <CardVectorArt section={card.key} accent={theme.accent} compact />
+                    <HubVectorIcon section={card.key} color={theme.accent} size={20} />
                     <View style={styles.secondaryCopy}>
                       <Text numberOfLines={1} style={styles.secondaryTitle}>
                         {card.shortTitle || card.title}
@@ -798,7 +883,7 @@ export function HomeHubScreen({
                   >
                     <WifiIcon
                       size={isTvMode ? tv.dim(15, 22) : 15}
-                      color={connectedPeer ? theme.accent : COLORS.textSecondary}
+                      color={theme.accent}
                     />
                   </View>
                   <View style={{ minWidth: 0, flex: 1 }}>
@@ -844,7 +929,7 @@ export function HomeHubScreen({
                       }
                     ]}
                   >
-                    <RefreshIcon size={isTvMode ? tv.dim(13, 18) : 13} color={COLORS.text} />
+                    <RefreshIcon size={isTvMode ? tv.dim(13, 18) : 13} color={theme.accent} />
                     <Text
                       style={[
                         styles.devicesMiniBtnText,
@@ -1107,15 +1192,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden"
   },
-  cardArtwork: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: "100%",
-    height: "100%"
-  },
   landscapeRowInner: {
     flex: 1,
     padding: 15,
@@ -1183,7 +1259,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 11
+    gap: 11,
+    overflow: "hidden"
   },
   secondaryCopy: {
     flex: 1,
