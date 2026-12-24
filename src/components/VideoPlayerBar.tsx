@@ -36,6 +36,8 @@ export type PlaybackSource = {
   serverName?: string;
   contentType?: StreamContentType;
   headers?: Record<string, string>;
+  posterUrl?: string;
+  resumeAtSeconds?: number;
 };
 
 type VideoPlayerBarProps = {

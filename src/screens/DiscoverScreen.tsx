@@ -40,6 +40,15 @@ type DiscoverScreenProps = {
   installedPlugins: InstalledPlugin[];
   activePluginId: string | null;
   onSelectPlugin: (pluginId: string) => void;
+  onStartResolvingStream: (meta: {
+    id: string;
+    title: string;
+    subtitle: string;
+    isLive: boolean;
+    posterUrl?: string;
+    statusHint?: string;
+  }) => void;
+  onResolveStreamFailed: (message: string) => void;
   onPlayStream: (source: PlaybackSource, allSources?: PlaybackSource[]) => void;
   onGoToPlugins: () => void;
 };
@@ -217,6 +226,8 @@ export function DiscoverScreen({
   installedPlugins,
   activePluginId,
   onSelectPlugin,
+  onStartResolvingStream,
+  onResolveStreamFailed,
   onPlayStream,
   onGoToPlugins
 }: DiscoverScreenProps) {
@@ -602,7 +613,7 @@ export function DiscoverScreen({
       const title = epName ? `${loadedData.name} • ${epName}` : loadedData.name;
       const isLive = loadedData.type === "Live";
       const mapped: PlaybackSource[] = extractedLinks.map((l, idx) => ({
-        id: `${loadedData.url}-${idx}-${l.url}`,
+        id: `${loadedData.url}-${epName || "main"}-${idx}`,
         title,
         subtitle: `${pluginName ? `${pluginName} • ` : ""}${l.source}${l.quality ? ` (${l.quality})` : ""}`,
         serverName: l.name || l.source || `Kaynak ${idx + 1}`,
@@ -610,7 +621,8 @@ export function DiscoverScreen({
         url: l.url,
         isLive,
         isM3u8: l.isM3u8,
-        headers: l.headers
+        headers: l.headers,
+        posterUrl: loadedData.posterUrl
       }));
       const ranked = rankSourcesForPlayback(mapped);
       if (ranked.length === 0) return;
@@ -629,43 +641,65 @@ export function DiscoverScreen({
       const reqId = ++detailReqIdRef.current;
       const lReqId = ++linksReqIdRef.current;
       const detailKey = `${targetPlugin.id}@@${item.url}`;
+      const isLikelyMovieOrLive = item.type !== "TvSeries" && item.type !== "Anime";
 
       detailPluginIdRef.current = targetPlugin.id;
-      setDetailVisible(true);
       setDetailPluginName(targetPlugin.name);
       setDetailError("");
       setSelectedEpisodeName("");
       setSelectedSeason("all");
 
-      // Show cached detail immediately if available (0ms), otherwise show instant preview from card metadata
+      // Fast path: cached detail with episodes -> open episode modal directly
       const cachedDetail = detailCacheRef.current.get(detailKey);
-      if (cachedDetail) {
+      if (cachedDetail && cachedDetail.episodes && cachedDetail.episodes.length > 0) {
         setDetailData(cachedDetail);
         setLoadingDetail(false);
-      } else {
-        setDetailData({
-          name: item.name,
-          url: item.url,
-          type: item.type,
-          posterUrl: item.posterUrl,
-          posterHeaders: item.posterHeaders,
-          year: item.year,
-          rating: item.rating
-        });
-        setLoadingDetail(true);
+        setDetailVisible(true);
+        setLinks([]);
+        try {
+          detailProviderRef.current = await getOrLoadProvider(targetPlugin);
+        } catch {
+          // ignore
+        }
+        return;
       }
 
-      // If cached detail already has dataUrl and cached links, auto-open player immediately
-      if (cachedDetail && (!cachedDetail.episodes || cachedDetail.episodes.length === 0) && cachedDetail.dataUrl) {
-        const cachedLinks = linksCacheRef.current.get(`${targetPlugin.id}@@${cachedDetail.dataUrl}`);
+      // Fast path: cached detail with cached links -> play immediately
+      if (cachedDetail && cachedDetail.dataUrl) {
+        const cachedLinks = linksCacheRef.current.get(
+          `${targetPlugin.id}@@${cachedDetail.dataUrl}`
+        );
         if (cachedLinks && cachedLinks.length > 0) {
-          setLinks(cachedLinks);
-          setLoadingLinks(false);
           buildAndPlayRankedLinks(cachedDetail, cachedLinks, undefined, targetPlugin.name);
           return;
         }
-        setLinks([]);
+      }
+
+      // Open player immediately for movies/live with "Kaynak aranıyor…" status!
+      if (isLikelyMovieOrLive) {
+        setDetailVisible(false);
+        onStartResolvingStream({
+          id: `${targetPlugin.id}@@${item.url}`,
+          title: item.name,
+          subtitle: targetPlugin.name,
+          isLive: item.type === "Live",
+          posterUrl: item.posterUrl,
+          statusHint: "Kaynak aranıyor…"
+        });
       } else {
+        setDetailVisible(true);
+        setDetailData(
+          cachedDetail || {
+            name: item.name,
+            url: item.url,
+            type: item.type,
+            posterUrl: item.posterUrl,
+            posterHeaders: item.posterHeaders,
+            year: item.year,
+            rating: item.rating
+          }
+        );
+        setLoadingDetail(!cachedDetail);
         setLinks([]);
       }
 
@@ -678,11 +712,20 @@ export function DiscoverScreen({
 
         if (!cachedDetail) {
           cacheDetail(detailKey, loaded);
-          setDetailData(loaded);
-          setLoadingDetail(false);
+        }
+        setDetailData(loaded);
+        setLoadingDetail(false);
+
+        // If it actually has episodes, switch to the episode picker modal
+        if (loaded.episodes && loaded.episodes.length > 0) {
+          if (isLikelyMovieOrLive) {
+            onResolveStreamFailed("");
+          }
+          setDetailVisible(true);
+          return;
         }
 
-        if ((!loaded.episodes || loaded.episodes.length === 0) && loaded.dataUrl) {
+        if (loaded.dataUrl) {
           const linksKey = `${targetPlugin.id}@@${loaded.dataUrl}`;
           const existingLinks = linksCacheRef.current.get(linksKey);
           if (existingLinks && existingLinks.length > 0) {
@@ -691,37 +734,73 @@ export function DiscoverScreen({
               setLoadingLinks(false);
               buildAndPlayRankedLinks(loaded, existingLinks, undefined, targetPlugin.name);
             }
+            return;
+          }
+
+          if (!isLikelyMovieOrLive) {
+            onStartResolvingStream({
+              id: `${targetPlugin.id}@@${item.url}`,
+              title: loaded.name,
+              subtitle: targetPlugin.name,
+              isLive: loaded.type === "Live",
+              posterUrl: loaded.posterUrl,
+              statusHint: "Kaynak aranıyor…"
+            });
           } else {
-            setLoadingLinks(true);
-            try {
-              const extracted = await prov.loadLinks(loaded.dataUrl, bridge);
+            onStartResolvingStream({
+              id: `${targetPlugin.id}@@${item.url}`,
+              title: loaded.name,
+              subtitle: targetPlugin.name,
+              isLive: loaded.type === "Live",
+              posterUrl: loaded.posterUrl,
+              statusHint: "Uygun yayın bağlantısı bulunuyor…"
+            });
+          }
+
+          setLoadingLinks(true);
+          try {
+            const extracted = await prov.loadLinks(loaded.dataUrl, bridge);
+            if (extracted.length > 0) {
+              cacheLinks(linksKey, extracted);
+            }
+            if (linksReqIdRef.current === lReqId) {
+              setLinks(extracted);
               if (extracted.length > 0) {
-                cacheLinks(linksKey, extracted);
-              }
-              if (linksReqIdRef.current === lReqId) {
-                setLinks(extracted);
-                if (extracted.length > 0) {
-                  buildAndPlayRankedLinks(loaded, extracted, undefined, targetPlugin.name);
-                }
-              }
-            } finally {
-              if (linksReqIdRef.current === lReqId) {
-                setLoadingLinks(false);
+                buildAndPlayRankedLinks(loaded, extracted, undefined, targetPlugin.name);
+              } else {
+                onResolveStreamFailed("Bu içerik için uygun kaynak bulunamadı.");
               }
             }
+          } finally {
+            if (linksReqIdRef.current === lReqId) {
+              setLoadingLinks(false);
+            }
           }
+        } else if (isLikelyMovieOrLive) {
+          onResolveStreamFailed("Bu içerik için oynatılabilir kaynak bulunamadı.");
         }
       } catch (err) {
         if (detailReqIdRef.current === reqId) {
           setLoadingDetail(false);
           setLoadingLinks(false);
-          setDetailError(
-            err instanceof Error ? err.message : "İçerik detayları alınamadı."
-          );
+          const msg = err instanceof Error ? err.message : "İçerik detayları alınamadı.";
+          setDetailError(msg);
+          if (isLikelyMovieOrLive) {
+            onResolveStreamFailed(msg);
+          }
         }
       }
     },
-    [activePlugin, buildAndPlayRankedLinks, cacheDetail, cacheLinks, getOrLoadProvider, runnablePlugins]
+    [
+      activePlugin,
+      buildAndPlayRankedLinks,
+      cacheDetail,
+      cacheLinks,
+      getOrLoadProvider,
+      onResolveStreamFailed,
+      onStartResolvingStream,
+      runnablePlugins
+    ]
   );
 
   const handleSelectEpisode = useCallback(async (episode: EpisodeItem) => {
@@ -748,6 +827,18 @@ export function DiscoverScreen({
       return;
     }
 
+    // Open player immediately with "Kaynak aranıyor…" status!
+    setDetailVisible(false);
+    const activeData = detailDataRef.current;
+    onStartResolvingStream({
+      id: `${linksKey}`,
+      title: activeData ? `${activeData.name} • ${episode.name}` : episode.name,
+      subtitle: detailPluginNameRef.current,
+      isLive: activeData?.type === "Live",
+      posterUrl: activeData?.posterUrl,
+      statusHint: "Bölüm için kaynak aranıyor…"
+    });
+
     setLinks([]);
     setLoadingLinks(true);
     try {
@@ -758,7 +849,7 @@ export function DiscoverScreen({
       if (linksReqIdRef.current !== reqId) return;
       setLinks(extracted);
       if (extracted.length === 0) {
-        setDetailError("Bu bölüm için oynatılabilir akış bulunamadı.");
+        onResolveStreamFailed("Bu bölüm için oynatılabilir kaynak bulunamadı.");
       } else if (detailDataRef.current) {
         buildAndPlayRankedLinks(
           detailDataRef.current,
@@ -769,16 +860,16 @@ export function DiscoverScreen({
       }
     } catch (err) {
       if (linksReqIdRef.current === reqId) {
-        setDetailError(
-          err instanceof Error ? err.message : "Akış bağlantıları alınamadı."
-        );
+        const msg = err instanceof Error ? err.message : "Akış bağlantıları alınamadı.";
+        setDetailError(msg);
+        onResolveStreamFailed(msg);
       }
     } finally {
       if (linksReqIdRef.current === reqId) {
         setLoadingLinks(false);
       }
     }
-  }, [buildAndPlayRankedLinks, cacheLinks]);
+  }, [buildAndPlayRankedLinks, cacheLinks, onResolveStreamFailed, onStartResolvingStream]);
 
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;

@@ -80,6 +80,12 @@ import {
   type AppSettings
 } from "./src/settingsStorage";
 import {
+  loadWatchHistory,
+  saveWatchHistory,
+  upsertWatchHistoryItem,
+  type WatchHistoryItem
+} from "./src/watchHistoryStorage";
+import {
   COLORS,
   RADII,
   THEME_PRESETS,
@@ -103,7 +109,7 @@ const NAV_ITEMS: ReadonlyArray<{ key: AppScreen; label: string; icon: string }> 
 const SECTION_TITLES: Record<HubSection, string> = {
   live: "Canlı TV",
   discover: "Film ve Diziler",
-  plugins: "Eklentiler",
+  plugins: "Eklentiler ve Repolar",
   settings: "Ayarlar"
 };
 
@@ -161,6 +167,11 @@ export default function App() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [watchHistory, setWatchHistory] = useState<WatchHistoryItem[]>([]);
+  const watchHistoryRef = React.useRef<WatchHistoryItem[]>([]);
+  watchHistoryRef.current = watchHistory;
+  const lastSavedAtRef = React.useRef<number>(0);
+  const pendingResumeSeekRef = React.useRef<number | null>(null);
   const fallbackTypesRef = React.useRef<StreamContentType[]>([]);
   const playbackSourceRef = React.useRef<PlaybackSource | null>(null);
   playbackSourceRef.current = playbackSource;
@@ -203,9 +214,59 @@ export default function App() {
     }
   }, [player, settings.bufferDurationSeconds]);
 
+  const persistProgressForSource = React.useCallback(
+    (src: PlaybackSource | null, pos: number, dur: number) => {
+      if (!src || src.isLive || !src.url || dur <= 0) return;
+      const entry: WatchHistoryItem = {
+        id: src.id,
+        title: src.title,
+        subtitle: src.subtitle,
+        url: src.url,
+        isM3u8: src.isM3u8,
+        quality: src.quality,
+        serverName: src.serverName,
+        headers: src.headers,
+        posterUrl: src.posterUrl,
+        positionSeconds: pos,
+        durationSeconds: dur,
+        updatedAt: new Date().toISOString(),
+        sources: availableSourcesRef.current
+          .filter(s => Boolean(s.url))
+          .slice(0, 8)
+          .map(s => ({
+            id: s.id,
+            title: s.title,
+            subtitle: s.subtitle,
+            url: s.url,
+            isM3u8: s.isM3u8,
+            quality: s.quality,
+            serverName: s.serverName,
+            headers: s.headers
+          }))
+      };
+      const next = upsertWatchHistoryItem(watchHistoryRef.current, entry);
+      if (next !== watchHistoryRef.current) {
+        watchHistoryRef.current = next;
+        setWatchHistory(next);
+        void saveWatchHistory(next);
+      }
+    },
+    []
+  );
+
   useEventListener(player, "timeUpdate", event => {
+    const dur = player.duration || 0;
     setCurrentTime(event.currentTime);
-    setDuration(player.duration || 0);
+    setDuration(dur);
+
+    const src = playbackSourceRef.current;
+    if (src && !src.isLive && src.url && dur > 0) {
+      const now = Date.now();
+      if (now - lastSavedAtRef.current >= 5000) {
+        lastSavedAtRef.current = now;
+        persistProgressForSource(src, event.currentTime, dur);
+      }
+    }
   });
 
   const loadStreamWithType = React.useCallback(
@@ -228,6 +289,15 @@ export default function App() {
       setIsBuffering(false);
       setPlayerStatusHint("");
       setPlayerError("");
+      if (pendingResumeSeekRef.current !== null && pendingResumeSeekRef.current > 0) {
+        const target = pendingResumeSeekRef.current;
+        pendingResumeSeekRef.current = null;
+        try {
+          player.currentTime = target;
+        } catch {
+          // Ignore seek error
+        }
+      }
     } else if (event.status === "idle") {
       setIsBuffering(false);
     } else if (event.status === "error") {
@@ -281,7 +351,20 @@ export default function App() {
     }
   });
 
+  function flushCurrentProgress() {
+    try {
+      persistProgressForSource(
+        playbackSourceRef.current,
+        player.currentTime || currentTime,
+        player.duration || duration
+      );
+    } catch {
+      // Ignore if player already released
+    }
+  }
+
   function goHome() {
+    flushCurrentProgress();
     setDrawerOpen(false);
     setPlaybackSource(null);
     setAvailableSources([]);
@@ -367,13 +450,18 @@ export default function App() {
 
     async function bootstrap() {
       try {
-        const [savedSource, storedPlaylists, csState, cachedLogos] =
+        const [savedSource, storedPlaylists, csState, cachedLogos, storedHistory] =
           await Promise.all([
             SecureStore.getItemAsync(PLAYLIST_KEY),
             loadSavedPlaylists(),
             loadCloudStreamState(),
-            loadPersistedLogoCache()
+            loadPersistedLogoCache(),
+            loadWatchHistory()
           ]);
+        if (mounted && storedHistory.length > 0) {
+          watchHistoryRef.current = storedHistory;
+          setWatchHistory(storedHistory);
+        }
 
         let initialPlaylists = storedPlaylists;
 
@@ -571,6 +659,7 @@ export default function App() {
     if (!playbackSource) {
       fallbackTypesRef.current = [];
       triedSourceUrlsRef.current.clear();
+      pendingResumeSeekRef.current = null;
       try {
         player.pause();
       } catch {
@@ -584,6 +673,26 @@ export default function App() {
       setManualFullscreen(false);
       return;
     }
+
+    // Resolving placeholder: open player immediately and display "Kaynak aranıyor…"
+    if (!playbackSource.url) {
+      fallbackTypesRef.current = [];
+      try {
+        player.pause();
+      } catch {
+        // Ignore if player released
+      }
+      setPlayerError("");
+      setIsBuffering(true);
+      setCurrentTime(0);
+      setDuration(0);
+      return;
+    }
+
+    pendingResumeSeekRef.current =
+      playbackSource.resumeAtSeconds && playbackSource.resumeAtSeconds > 5
+        ? playbackSource.resumeAtSeconds
+        : null;
 
     const initialType =
       playbackSource.contentType ||
@@ -1254,6 +1363,45 @@ export default function App() {
     void persistCloudStream([], []);
   }
 
+  function handleResumeHistory(item: WatchHistoryItem) {
+    triedSourceUrlsRef.current.clear();
+    lastSavedAtRef.current = 0;
+    const resumedSource: PlaybackSource = {
+      id: item.id,
+      title: item.title,
+      subtitle: item.subtitle,
+      url: item.url,
+      isLive: false,
+      isM3u8: item.isM3u8,
+      quality: item.quality,
+      serverName: item.serverName,
+      headers: item.headers,
+      posterUrl: item.posterUrl,
+      resumeAtSeconds: item.positionSeconds
+    };
+    const sourcesList: PlaybackSource[] =
+      item.sources && item.sources.length > 0
+        ? item.sources.map(s => ({
+            ...s,
+            isLive: false,
+            posterUrl: item.posterUrl
+          }))
+        : [resumedSource];
+    setAvailableSources(sourcesList);
+    setActiveScreen("discover");
+    setPlaybackSource(resumedSource);
+    if (Platform.isTV || isTvLayout) {
+      setManualFullscreen(true);
+    }
+  }
+
+  function handleRemoveHistory(id: string) {
+    const next = watchHistoryRef.current.filter(item => item.id !== id);
+    watchHistoryRef.current = next;
+    setWatchHistory(next);
+    void saveWatchHistory(next);
+  }
+
   function handleRetryPlayback() {
     if (!playbackSource) return;
     setPlaybackSource({ ...playbackSource });
@@ -1301,6 +1449,7 @@ export default function App() {
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
               onClose={() => {
+                flushCurrentProgress();
                 setPlaybackSource(null);
                 setAvailableSources([]);
               }}
@@ -1332,6 +1481,9 @@ export default function App() {
             repoCount={repos.length}
             pluginCount={installedPlugins.length}
             sourceLabel={sourceLabel}
+            watchHistory={watchHistory}
+            onResumeHistory={handleResumeHistory}
+            onRemoveHistory={handleRemoveHistory}
             onSelectSection={section => setActiveScreen(section)}
           />
         </View>
@@ -1395,6 +1547,7 @@ export default function App() {
               onGoHome={goHome}
               onRetry={handleRetryPlayback}
               onClose={() => {
+                flushCurrentProgress();
                 setPlaybackSource(null);
                 setAvailableSources([]);
               }}
@@ -1429,8 +1582,41 @@ export default function App() {
                 installedPlugins={installedPlugins}
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
+                onStartResolvingStream={meta => {
+                  triedSourceUrlsRef.current.clear();
+                  setDrawerOpen(false);
+                  setAvailableSources([]);
+                  setPlayerError("");
+                  setPlayerStatusHint(meta.statusHint || "Kaynak aranıyor…");
+                  setIsBuffering(true);
+                  setPlaybackSource({
+                    id: meta.id,
+                    title: meta.title,
+                    subtitle: meta.subtitle,
+                    url: "",
+                    isLive: meta.isLive,
+                    posterUrl: meta.posterUrl
+                  });
+                  if (Platform.isTV || isTvLayout) {
+                    setManualFullscreen(true);
+                  }
+                }}
+                onResolveStreamFailed={message => {
+                  if (!message) {
+                    setPlaybackSource(null);
+                    setAvailableSources([]);
+                    setPlayerStatusHint("");
+                    setPlayerError("");
+                    setIsBuffering(false);
+                    return;
+                  }
+                  setIsBuffering(false);
+                  setPlayerStatusHint("");
+                  setPlayerError(message);
+                }}
                 onPlayStream={(source, allSources) => {
                   triedSourceUrlsRef.current.clear();
+                  lastSavedAtRef.current = 0;
                   setDrawerOpen(false);
                   setAvailableSources(allSources && allSources.length > 0 ? allSources : [source]);
                   setPlaybackSource(source);

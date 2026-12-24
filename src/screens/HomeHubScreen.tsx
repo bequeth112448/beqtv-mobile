@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import {
   Animated,
   Easing,
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +11,10 @@ import {
 } from "react-native";
 import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from "react-native-svg";
 import { FocusablePressable } from "../components/FocusablePressable";
+import {
+  formatRemainingTime,
+  type WatchHistoryItem
+} from "../watchHistoryStorage";
 import { COLORS, RADII, useTheme } from "../theme";
 
 export type HubSection = "live" | "discover" | "plugins" | "settings";
@@ -20,6 +25,9 @@ type HomeHubScreenProps = {
   repoCount: number;
   pluginCount: number;
   sourceLabel: string;
+  watchHistory: WatchHistoryItem[];
+  onResumeHistory: (item: WatchHistoryItem) => void;
+  onRemoveHistory: (id: string) => void;
   onSelectSection: (section: HubSection) => void;
 };
 
@@ -28,7 +36,6 @@ type HubCardConfig = {
   title: string;
   subtitle: string;
   eyebrow: string;
-  glyph: string;
   isLiveCard?: boolean;
 };
 
@@ -92,12 +99,18 @@ export function HomeHubScreen({
   repoCount,
   pluginCount,
   sourceLabel,
+  watchHistory,
+  onResumeHistory,
+  onRemoveHistory,
   onSelectSection
 }: HomeHubScreenProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height || isTvLayout;
-  const landscapeCardHeight = Math.min(220, Math.max(134, height - 134));
+  const hasHistory = watchHistory.length > 0;
+  const landscapeCardHeight = hasHistory
+    ? Math.min(182, Math.max(122, height - 216))
+    : Math.min(228, Math.max(138, height - 134));
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(12)).current;
 
@@ -105,13 +118,13 @@ export function HomeHubScreen({
     Animated.parallel([
       Animated.timing(fadeAnim, {
         toValue: 1,
-        duration: 320,
+        duration: 300,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       }),
       Animated.timing(slideAnim, {
         toValue: 0,
-        duration: 320,
+        duration: 300,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       })
@@ -124,29 +137,28 @@ export function HomeHubScreen({
       title: "Canlı TV",
       subtitle: channelCount > 0 ? `${channelCount} kanal hazır` : "M3U listesi ekle",
       eyebrow: "CANLI YAYIN",
-      glyph: "▶",
       isLiveCard: true
     },
     {
       key: "discover",
       title: "Film ve Diziler",
-      subtitle: pluginCount > 0 ? `${pluginCount} aktif sağlayıcı` : "CloudStream arşivi",
-      eyebrow: "KÜTÜPHANE",
-      glyph: "◫"
+      subtitle: pluginCount > 0 ? `${pluginCount} aktif eklenti` : "Kütüphaneyi keşfet",
+      eyebrow: "KÜTÜPHANE"
     },
     {
       key: "plugins",
-      title: "Eklentiler",
-      subtitle: repoCount > 0 ? `${repoCount} repo • ${pluginCount} eklenti` : "Repo ve sağlayıcılar",
-      eyebrow: "MODÜLLER",
-      glyph: "⊞"
+      title: "Eklentiler ve Repolar",
+      subtitle:
+        repoCount > 0
+          ? `${repoCount} repo • ${pluginCount} kurulu`
+          : "Repo ve eklenti ekle",
+      eyebrow: "MODÜLLER"
     },
     {
       key: "settings",
       title: "Ayarlar",
-      subtitle: sourceLabel ? `Kaynak: ${sourceLabel}` : "Önbellek, tema ve oynatıcı",
-      eyebrow: "SİSTEM",
-      glyph: "≡"
+      subtitle: sourceLabel ? `Aktif: ${sourceLabel}` : "Tema, önbellek ve oynatıcı",
+      eyebrow: "SİSTEM"
     }
   ];
 
@@ -175,113 +187,221 @@ export function HomeHubScreen({
           </View>
         </View>
 
-        <View
-          style={[
-            styles.statusPill,
-            { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
-          ]}
-        >
-          <View style={[styles.statusDot, { backgroundColor: theme.accent }]} />
-          <Text style={styles.statusText}>
-            {channelCount > 0 ? `${channelCount} Kanal` : "Hazır"}
-          </Text>
+        <View style={styles.statusRow}>
+          {pluginCount > 0 && (
+            <View
+              style={[
+                styles.statusPill,
+                { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+              ]}
+            >
+              <Text style={styles.statusText}>{pluginCount} Eklenti</Text>
+            </View>
+          )}
+          <View
+            style={[
+              styles.statusPill,
+              { backgroundColor: theme.surfaceElevated, borderColor: COLORS.borderStrong }
+            ]}
+          >
+            <View style={[styles.statusDot, { backgroundColor: theme.accent }]} />
+            <Text style={styles.statusText}>
+              {channelCount > 0 ? `${channelCount} Kanal` : "Hazır"}
+            </Text>
+          </View>
         </View>
       </View>
 
       <Animated.View
         style={[
-          styles.grid,
-          isLandscape && styles.gridLandscape,
+          styles.animatedBody,
           { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }
         ]}
       >
-        {cards.map((card, index) => (
-          <FocusablePressable
-            key={card.key}
-            hasTVPreferredFocus={index === 0}
-            accessibilityRole="button"
-            onPress={() => onSelectSection(card.key)}
-            focusedStyle={{
-              backgroundColor: theme.active,
-              borderColor: theme.accent
-            }}
-            style={[
-              styles.card,
-              isLandscape && [styles.cardLandscape, { height: landscapeCardHeight }],
-              {
-                backgroundColor: theme.surfaceElevated,
-                borderColor: COLORS.borderStrong
-              }
-            ]}
-          >
-            <View pointerEvents="none" style={styles.cardBgSvg}>
-              {card.key === "live" && (
-                <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
-                  <Path d="M140 140 A70 70 0 0 1 210 70" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.22" />
-                  <Path d="M162 140 A48 48 0 0 1 210 92" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.32" />
-                  <Path d="M184 140 A26 26 0 0 1 210 114" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.45" />
-                  <Circle cx="210" cy="140" r="6" fill={theme.accent} opacity="0.6" />
-                </Svg>
-              )}
-              {card.key === "discover" && (
-                <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
-                  <Circle cx="198" cy="116" r="46" stroke="#ffffff" strokeWidth="2" opacity="0.22" />
-                  <Circle cx="198" cy="116" r="28" stroke="#ffffff" strokeWidth="2" opacity="0.3" />
-                  <Circle cx="198" cy="84" r="6" stroke="#ffffff" strokeWidth="1.8" opacity="0.34" />
-                  <Circle cx="228" cy="116" r="6" stroke="#ffffff" strokeWidth="1.8" opacity="0.34" />
-                  <Circle cx="168" cy="116" r="6" stroke="#ffffff" strokeWidth="1.8" opacity="0.34" />
-                  <Circle cx="198" cy="116" r="7" fill={theme.accent} opacity="0.55" />
-                </Svg>
-              )}
-              {card.key === "plugins" && (
-                <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
-                  <Rect x="138" y="48" width="40" height="40" rx="10" stroke="#ffffff" strokeWidth="2" opacity="0.24" />
-                  <Rect x="188" y="48" width="40" height="40" rx="10" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
-                  <Rect x="138" y="98" width="40" height="40" rx="10" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
-                  <Rect x="188" y="98" width="40" height="40" rx="10" stroke={theme.accent} strokeWidth="2.2" opacity="0.55" />
-                  <Circle cx="208" cy="118" r="5" fill={theme.accent} opacity="0.6" />
-                </Svg>
-              )}
-              {card.key === "settings" && (
-                <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
-                  <Circle cx="195" cy="112" r="44" stroke="#ffffff" strokeWidth="2" strokeDasharray="7 5" opacity="0.26" />
-                  <Circle cx="195" cy="112" r="24" stroke="#ffffff" strokeWidth="2" opacity="0.36" />
-                  <Circle cx="195" cy="112" r="8" fill={theme.accent} opacity="0.5" />
-                </Svg>
-              )}
-            </View>
-            <View pointerEvents="none" style={styles.cardBgScrim} />
-
-            <View style={[styles.cardInner, isLandscape && styles.cardInnerLandscape]}>
-              <View style={styles.cardTopRow}>
-                <Text style={styles.eyebrowText}>{card.eyebrow}</Text>
+        <View style={[styles.grid, isLandscape && styles.gridLandscape]}>
+          {cards.map((card, index) => (
+            <FocusablePressable
+              key={card.key}
+              hasTVPreferredFocus={index === 0 && !hasHistory}
+              accessibilityRole="button"
+              onPress={() => onSelectSection(card.key)}
+              focusedStyle={{
+                backgroundColor: theme.active,
+                borderColor: theme.accent
+              }}
+              style={[
+                styles.card,
+                isLandscape && [styles.cardLandscape, { height: landscapeCardHeight }],
+                {
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: COLORS.borderStrong
+                }
+              ]}
+            >
+              <View pointerEvents="none" style={styles.cardBgSvg}>
+                {card.key === "live" && (
+                  <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
+                    <Path d="M140 140 A70 70 0 0 1 210 70" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.22" />
+                    <Path d="M162 140 A48 48 0 0 1 210 92" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.32" />
+                    <Path d="M184 140 A26 26 0 0 1 210 114" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" opacity="0.45" />
+                    <Circle cx="210" cy="140" r="6" fill={theme.accent} opacity="0.6" />
+                  </Svg>
+                )}
+                {card.key === "discover" && (
+                  <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
+                    <Circle cx="198" cy="116" r="46" stroke="#ffffff" strokeWidth="2" opacity="0.22" />
+                    <Circle cx="198" cy="116" r="28" stroke="#ffffff" strokeWidth="2" opacity="0.3" />
+                    <Circle cx="198" cy="84" r="6" stroke="#ffffff" strokeWidth="1.8" opacity="0.34" />
+                    <Circle cx="228" cy="116" r="6" stroke="#ffffff" strokeWidth="1.8" opacity="0.34" />
+                    <Circle cx="168" cy="116" r="6" stroke="#ffffff" strokeWidth="1.8" opacity="0.34" />
+                    <Circle cx="198" cy="116" r="7" fill={theme.accent} opacity="0.55" />
+                  </Svg>
+                )}
+                {card.key === "plugins" && (
+                  <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
+                    <Rect x="138" y="48" width="40" height="40" rx="10" stroke="#ffffff" strokeWidth="2" opacity="0.24" />
+                    <Rect x="188" y="48" width="40" height="40" rx="10" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
+                    <Rect x="138" y="98" width="40" height="40" rx="10" stroke="#ffffff" strokeWidth="2" opacity="0.18" />
+                    <Rect x="188" y="98" width="40" height="40" rx="10" stroke={theme.accent} strokeWidth="2.2" opacity="0.55" />
+                    <Circle cx="208" cy="118" r="5" fill={theme.accent} opacity="0.6" />
+                  </Svg>
+                )}
+                {card.key === "settings" && (
+                  <Svg width="100%" height="100%" viewBox="0 0 240 160" fill="none">
+                    <Circle cx="195" cy="112" r="44" stroke="#ffffff" strokeWidth="2" strokeDasharray="7 5" opacity="0.26" />
+                    <Circle cx="195" cy="112" r="24" stroke="#ffffff" strokeWidth="2" opacity="0.36" />
+                    <Circle cx="195" cy="112" r="8" fill={theme.accent} opacity="0.5" />
+                  </Svg>
+                )}
               </View>
+              <View pointerEvents="none" style={styles.cardBgScrim} />
 
-              <View pointerEvents="none" style={styles.centerLogoWrap}>
-                <HubVectorIcon
-                  section={card.key}
-                  color={card.isLiveCard ? theme.accent : COLORS.text}
-                  size={isLandscape ? 56 : 64}
-                />
-              </View>
-
-              <View style={styles.cardBottom}>
-                <View style={styles.titleRow}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.cardTitle, isLandscape && styles.cardTitleLandscape]}
-                  >
-                    {card.title}
-                  </Text>
-                  <Text style={[styles.chevron, { color: theme.accent }]}>›</Text>
+              <View style={[styles.cardInner, isLandscape && styles.cardInnerLandscape]}>
+                <View style={styles.cardTopRow}>
+                  <Text style={styles.eyebrowText}>{card.eyebrow}</Text>
                 </View>
-                <Text numberOfLines={1} style={styles.cardSubtitle}>
-                  {card.subtitle}
-                </Text>
+
+                <View pointerEvents="none" style={styles.centerLogoWrap}>
+                  <HubVectorIcon
+                    section={card.key}
+                    color={card.isLiveCard ? theme.accent : COLORS.text}
+                    size={isLandscape ? (hasHistory ? 44 : 56) : 60}
+                  />
+                </View>
+
+                <View style={styles.cardBottom}>
+                  <View style={styles.titleRow}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.cardTitle, isLandscape && styles.cardTitleLandscape]}
+                    >
+                      {card.title}
+                    </Text>
+                    <Text style={[styles.chevron, { color: theme.accent }]}>›</Text>
+                  </View>
+                  <Text numberOfLines={1} style={styles.cardSubtitle}>
+                    {card.subtitle}
+                  </Text>
+                </View>
               </View>
+            </FocusablePressable>
+          ))}
+        </View>
+
+        {hasHistory && (
+          <View style={[styles.historySection, isLandscape && styles.historySectionLandscape]}>
+            <View style={styles.historyHeader}>
+              <View style={[styles.historyAccentBar, { backgroundColor: theme.accent }]} />
+              <Text style={styles.historyHeading}>Kaldığın Yerden Devam Et</Text>
             </View>
-          </FocusablePressable>
-        ))}
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.historyRow}
+            >
+              {watchHistory.map((item, idx) => {
+                const progress = Math.min(
+                  1,
+                  Math.max(0.03, item.durationSeconds > 0 ? item.positionSeconds / item.durationSeconds : 0)
+                );
+                return (
+                  <View
+                    key={item.id}
+                    style={[
+                      styles.historyCardWrap,
+                      isTvLayout && styles.historyCardWrapTv
+                    ]}
+                  >
+                    <FocusablePressable
+                      hasTVPreferredFocus={idx === 0}
+                      onPress={() => onResumeHistory(item)}
+                      focusedStyle={{
+                        backgroundColor: theme.active,
+                        borderColor: theme.accent
+                      }}
+                      style={[
+                        styles.historyCard,
+                        {
+                          backgroundColor: theme.surfaceElevated,
+                          borderColor: COLORS.borderStrong
+                        }
+                      ]}
+                    >
+                      {item.posterUrl ? (
+                        <Image
+                          source={{ uri: item.posterUrl }}
+                          style={styles.historyPoster}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.historyPoster,
+                            styles.historyPosterFallback,
+                            { backgroundColor: theme.card }
+                          ]}
+                        >
+                          <Text style={[styles.historyPlayGlyph, { color: theme.accent }]}>
+                            ▶
+                          </Text>
+                        </View>
+                      )}
+
+                      <View style={styles.historyMeta}>
+                        <Text numberOfLines={1} style={styles.historyTitle}>
+                          {item.title}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.historySub}>
+                          {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
+                        </Text>
+                        <View style={styles.progressTrack}>
+                          <View
+                            style={[
+                              styles.progressFill,
+                              {
+                                width: `${Math.round(progress * 100)}%`,
+                                backgroundColor: theme.accent
+                              }
+                            ]}
+                          />
+                        </View>
+                      </View>
+                    </FocusablePressable>
+
+                    <FocusablePressable
+                      accessibilityLabel={`${item.title} geçmişten kaldır`}
+                      onPress={() => onRemoveHistory(item.id)}
+                      style={styles.historyRemoveBtn}
+                    >
+                      <Text style={styles.historyRemoveText}>×</Text>
+                    </FocusablePressable>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
       </Animated.View>
     </>
   );
@@ -311,29 +431,32 @@ const styles = StyleSheet.create({
   },
   content: {
     flexGrow: 1,
-    paddingHorizontal: 18,
-    paddingTop: 18,
+    paddingHorizontal: 16,
+    paddingTop: 16,
     paddingBottom: 28,
     justifyContent: "center"
   },
   landscapeRoot: {
     flex: 1,
     paddingHorizontal: 22,
-    paddingVertical: 14,
+    paddingVertical: 12,
     justifyContent: "center"
   },
   landscapeRootTv: {
-    paddingHorizontal: 40,
-    paddingVertical: 24
+    paddingHorizontal: 38,
+    paddingVertical: 20
+  },
+  animatedBody: {
+    gap: 14
   },
   heroHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 22
+    marginBottom: 18
   },
   heroHeaderLandscape: {
-    marginBottom: 14
+    marginBottom: 12
   },
   brandRow: {
     flexDirection: "row",
@@ -348,9 +471,9 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   brandMarkLandscape: {
-    width: 48,
-    height: 48,
-    borderRadius: 14
+    width: 46,
+    height: 46,
+    borderRadius: 13
   },
   brandMarkText: {
     color: "#050506",
@@ -358,7 +481,7 @@ const styles = StyleSheet.create({
     fontWeight: "900"
   },
   brandMarkTextLandscape: {
-    fontSize: 23
+    fontSize: 22
   },
   brandTitle: {
     color: COLORS.text,
@@ -367,12 +490,17 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4
   },
   brandTitleLandscape: {
-    fontSize: 19
+    fontSize: 20
   },
   brandSubtitle: {
     color: COLORS.muted,
     fontSize: 11,
     marginTop: 1
+  },
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
   },
   statusPill: {
     flexDirection: "row",
@@ -404,28 +532,18 @@ const styles = StyleSheet.create({
   },
   card: {
     width: "47.8%",
-    minHeight: 164,
+    minHeight: 158,
     borderRadius: RADII.lg,
     borderWidth: 1,
     overflow: "hidden"
   },
   cardInner: {
     flex: 1,
-    padding: 16,
+    padding: 15,
     justifyContent: "space-between"
   },
   cardInnerLandscape: {
-    padding: 15
-  },
-  cardBgImage: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: "100%",
-    height: "100%",
-    opacity: 0.78
+    padding: 14
   },
   cardBgSvg: {
     position: "absolute",
@@ -457,7 +575,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    opacity: 0.72
+    opacity: 0.78
   },
   eyebrowText: {
     color: COLORS.muted,
@@ -466,7 +584,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1.1
   },
   cardBottom: {
-    marginTop: 14
+    marginTop: 10
   },
   titleRow: {
     flexDirection: "row",
@@ -477,12 +595,12 @@ const styles = StyleSheet.create({
   cardTitle: {
     flex: 1,
     color: COLORS.text,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "800",
     letterSpacing: -0.2
   },
   cardTitleLandscape: {
-    fontSize: 15
+    fontSize: 14
   },
   chevron: {
     fontSize: 20,
@@ -492,6 +610,107 @@ const styles = StyleSheet.create({
   cardSubtitle: {
     color: COLORS.textSecondary,
     fontSize: 11,
-    marginTop: 4
+    marginTop: 3
+  },
+  historySection: {
+    marginTop: 6,
+    gap: 9
+  },
+  historySectionLandscape: {
+    marginTop: 2,
+    gap: 7
+  },
+  historyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  historyAccentBar: {
+    width: 3,
+    height: 14,
+    borderRadius: 2
+  },
+  historyHeading: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.1
+  },
+  historyRow: {
+    gap: 10,
+    paddingRight: 8
+  },
+  historyCardWrap: {
+    width: 246,
+    position: "relative"
+  },
+  historyCardWrapTv: {
+    width: 268
+  },
+  historyCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 8,
+    paddingRight: 28,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    gap: 10
+  },
+  historyPoster: {
+    width: 44,
+    height: 60,
+    borderRadius: 7,
+    backgroundColor: COLORS.card
+  },
+  historyPosterFallback: {
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  historyPlayGlyph: {
+    fontSize: 16,
+    fontWeight: "800"
+  },
+  historyMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4
+  },
+  historyTitle: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "800"
+  },
+  historySub: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: "600"
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    overflow: "hidden",
+    marginTop: 2
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 2
+  },
+  historyRemoveBtn: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.45)"
+  },
+  historyRemoveText: {
+    color: COLORS.textSecondary,
+    fontSize: 14,
+    lineHeight: 16,
+    fontWeight: "700"
   }
 });
