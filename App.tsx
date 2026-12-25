@@ -80,7 +80,7 @@ import {
   preloadChannelLogos,
   setAutoResolveLogos
 } from "./src/logoResolver";
-import { Channel, parseM3U } from "./src/playlist";
+import { Channel, findMatchingChannelBackups, parseM3U } from "./src/playlist";
 import { DEFAULT_EMBEDDED_M3U } from "./src/defaultPlaylist";
 import { matchesSearchQuery, tokenizeSearchQuery } from "./src/searchUtils";
 import {
@@ -281,6 +281,17 @@ export default function App() {
     if (startupWatchdogRef.current) {
       clearTimeout(startupWatchdogRef.current);
       startupWatchdogRef.current = null;
+    }
+  }, []);
+
+  const liveFailoverTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveHadPlayedRef = React.useRef<boolean>(false);
+  const liveReconnectCountRef = React.useRef<number>(0);
+
+  const clearLiveFailoverTimer = React.useCallback(() => {
+    if (liveFailoverTimerRef.current) {
+      clearTimeout(liveFailoverTimerRef.current);
+      liveFailoverTimerRef.current = null;
     }
   }, []);
 
@@ -702,15 +713,109 @@ export default function App() {
     [player, clearStartupWatchdog]
   );
 
+  const scheduleLiveFailover = React.useCallback(
+    (currentSrc: PlaybackSource, reasonLabel: string, immediateOnError = false) => {
+      if (!currentSrc.isLive || !currentSrc.url) return;
+      clearLiveFailoverTimer();
+      clearStartupWatchdog();
+
+      const list = availableSourcesRef.current;
+      const hasNextSource = list.some(
+        s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
+      );
+
+      if (!hasNextSource && liveReconnectCountRef.current >= 2) {
+        setIsBuffering(false);
+        setPlayerStatusHint("");
+        if (immediateOnError) {
+          setPlayerError(
+            "Yayın kesildi ve yedek kaynak bulunamadı. Başka bir kanal seçebilirsin."
+          );
+        }
+        return;
+      }
+
+      setPlayerStatusHint(
+        hasNextSource
+          ? `${reasonLabel} • 3 saniye sonra yeni kaynağa geçiliyor…`
+          : `${reasonLabel} • 3 saniye sonra yeniden bağlanılıyor…`
+      );
+      setIsBuffering(true);
+      setPlayerError("");
+
+      liveFailoverTimerRef.current = setTimeout(() => {
+        liveFailoverTimerRef.current = null;
+        const activeSrc = playbackSourceRef.current;
+        if (!activeSrc || activeSrc.url !== currentSrc.url || !activeSrc.isLive) {
+          return;
+        }
+        const currentList = availableSourcesRef.current;
+        const nextIdx = currentList.findIndex(
+          s => s.url !== activeSrc.url && !triedSourceUrlsRef.current.has(s.url)
+        );
+        if (nextIdx >= 0) {
+          triedSourceUrlsRef.current.add(activeSrc.url);
+          setFailedSourceUrls(prev =>
+            prev.includes(activeSrc.url) ? prev : [...prev, activeSrc.url]
+          );
+          const nextSrc = currentList[nextIdx];
+          liveHadPlayedRef.current = false;
+          liveReconnectCountRef.current = 0;
+          setPlayerStatusHint(
+            `Yeni kaynağa geçiliyor (${triedSourceUrlsRef.current.size + 1}/${currentList.length})…`
+          );
+          setIsBuffering(true);
+          setPlayerError("");
+          setPlaybackSource({ ...nextSrc });
+          return;
+        }
+
+        if (liveReconnectCountRef.current < 2) {
+          liveReconnectCountRef.current += 1;
+          liveHadPlayedRef.current = false;
+          const retryType =
+            activeSrc.contentType ||
+            getCachedStreamContentType(activeSrc.url) ||
+            inferInitialContentType(activeSrc.url, activeSrc.isM3u8);
+          setPlayerStatusHint(
+            `Yayına yeniden bağlanılıyor (${liveReconnectCountRef.current}/2)…`
+          );
+          try {
+            loadStreamWithType(activeSrc, retryType);
+          } catch {
+            setIsBuffering(false);
+            setPlayerStatusHint("");
+            setPlayerError("Yayın yeniden başlatılamadı.");
+          }
+          return;
+        }
+
+        setIsBuffering(false);
+        setPlayerStatusHint("");
+        setPlayerError("Yayın kesildi. Başka bir kanal seçebilirsin.");
+      }, 3000);
+    },
+    [clearLiveFailoverTimer, clearStartupWatchdog, loadStreamWithType]
+  );
+
   useEventListener(player, "statusChange", event => {
     if (event.status === "loading") {
       setIsBuffering(true);
+      const activeSrc = playbackSourceRef.current;
+      if (activeSrc?.isLive && liveHadPlayedRef.current) {
+        scheduleLiveFailover(activeSrc, "Yayın kesildi");
+      }
     } else if (event.status === "readyToPlay") {
       clearStartupWatchdog();
+      clearLiveFailoverTimer();
+      liveReconnectCountRef.current = 0;
       setIsBuffering(false);
       setPlayerStatusHint("");
       setPlayerError("");
       const activeSrc = playbackSourceRef.current;
+      if (activeSrc?.isLive) {
+        liveHadPlayedRef.current = true;
+      }
       if (activeSrc?.url && activeStreamTypeRef.current !== "auto") {
         cacheStreamContentType(activeSrc.url, activeStreamTypeRef.current);
       }
@@ -791,7 +896,12 @@ export default function App() {
       }
     } else if (event.status === "idle") {
       clearStartupWatchdog();
-      setIsBuffering(false);
+      const activeSrc = playbackSourceRef.current;
+      if (activeSrc?.isLive && liveHadPlayedRef.current) {
+        scheduleLiveFailover(activeSrc, "Yayın durdu");
+      } else {
+        setIsBuffering(false);
+      }
     } else if (event.status === "error") {
       clearStartupWatchdog();
       const errMsg = event.error?.message || "";
@@ -814,6 +924,12 @@ export default function App() {
         } catch {
           // Fall through to source failover / error
         }
+      }
+
+      // Live stream dropped/errored: wait 3 seconds then switch to next live source (or reconnect)
+      if (currentSrc?.isLive) {
+        scheduleLiveFailover(currentSrc, "Yayın bağlantısı koptu", true);
+        return;
       }
 
       // Mark this source URL as failed so it is hidden from the source picker list
@@ -865,6 +981,10 @@ export default function App() {
 
   function closePlayerCompletely() {
     sourceRaceIdRef.current += 1;
+    clearStartupWatchdog();
+    clearLiveFailoverTimer();
+    liveHadPlayedRef.current = false;
+    liveReconnectCountRef.current = 0;
     flushCurrentProgress();
     setDrawerOpen(false);
     setIsPip(false);
@@ -2109,6 +2229,9 @@ export default function App() {
   useEffect(() => {
     if (!playbackSource) {
       clearStartupWatchdog();
+      clearLiveFailoverTimer();
+      liveHadPlayedRef.current = false;
+      liveReconnectCountRef.current = 0;
       fallbackTypesRef.current = [];
       triedSourceUrlsRef.current.clear();
       pendingResumeSeekRef.current = null;
@@ -2129,6 +2252,7 @@ export default function App() {
     // Resolving placeholder: clear previous video frame immediately and show blurred backdrop
     if (!playbackSource.url) {
       clearStartupWatchdog();
+      clearLiveFailoverTimer();
       fallbackTypesRef.current = [];
       try {
         player.pause();
@@ -2188,13 +2312,14 @@ export default function App() {
     return () => {
       cancelled = true;
       clearStartupWatchdog();
+      clearLiveFailoverTimer();
       try {
         player.pause();
       } catch {
         // Ignore on unmount
       }
     };
-  }, [player, playbackSource, loadStreamWithType, clearStartupWatchdog]);
+  }, [player, playbackSource, loadStreamWithType, clearStartupWatchdog, clearLiveFailoverTimer]);
 
   const categories = useMemo(
     () => ["Tümü", ...Array.from(new Set(channels.map(channel => channel.category)))],
@@ -2819,12 +2944,28 @@ export default function App() {
       handleSendPeerCommand({ action: "play_source", source: src });
       return;
     }
+    const matchingBackups = findMatchingChannelBackups(channel, channels);
+    const backupSources: PlaybackSource[] =
+      matchingBackups.length > 1
+        ? matchingBackups.map((ch, idx) => ({
+            id: ch.id,
+            title: ch.name,
+            subtitle: ch.category,
+            serverName: idx === 0 ? "Ana Kaynak" : `Yedek ${idx}`,
+            url: ch.url,
+            isLive: true
+          }))
+        : [];
     sourceRaceIdRef.current += 1;
+    clearStartupWatchdog();
+    clearLiveFailoverTimer();
+    liveHadPlayedRef.current = false;
+    liveReconnectCountRef.current = 0;
     triedSourceUrlsRef.current.clear();
     setFailedSourceUrls([]);
     setIsPip(false);
-    setAvailableSources([]);
-    setPlaybackSource(src);
+    setAvailableSources(backupSources);
+    setPlaybackSource(backupSources[0] || src);
     setManualFullscreen(true);
   }
 
