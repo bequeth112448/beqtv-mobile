@@ -18,7 +18,8 @@ import {
 import {
   buildProviderQueryVariants,
   matchesSearchQuery,
-  normalizeSearchText
+  normalizeSearchText,
+  scoreSearchRelevance
 } from "../src/searchUtils.ts";
 import {
   buildStreamHeaders,
@@ -355,4 +356,24 @@ test("extracts latest release tag from GitHub releases.atom XML feed", () => {
 </feed>`;
   assert.equal(extractReleaseTagFromAtom(sampleXml), "v1.3.0");
   assert.equal(extractReleaseTagFromAtom("<feed></feed>"), null);
+});
+
+test("ranks exact search matches ahead of whole-word and substring matches", () => {
+  const candidates = [
+    "Sparrow",
+    "Broken Arrow",
+    "Arrows of Fate",
+    "Arrow Season 1",
+    "Arrow"
+  ];
+  const ranked = [...candidates].sort(
+    (a, b) => scoreSearchRelevance(b, "arrow") - scoreSearchRelevance(a, "arrow")
+  );
+  assert.deepEqual(ranked, [
+    "Arrow",
+    "Arrow Season 1",
+    "Broken Arrow",
+    "Arrows of Fate",
+    "Sparrow"
+  ]);
 });

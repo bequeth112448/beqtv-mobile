@@ -49,6 +49,8 @@ import type { PlaybackSource } from "../components/VideoPlayerBar";
 import {
   buildProviderQueryVariants,
   matchesSearchQuery,
+  normalizeSearchText,
+  scoreSearchRelevance,
   tokenizeSearchQuery
 } from "../searchUtils";
 import {
@@ -1374,6 +1376,8 @@ export function DiscoverScreen({
 
   const searchRepoRows = useMemo<CategoryRowData[]>(() => {
     if (!searchResults || searchResults.length === 0) return [];
+    const normQuery = normalizeSearchText(searchQuery);
+    const tokens = tokenizeSearchQuery(searchQuery);
     const map = new Map<string, DiscoverCardItem[]>();
     for (const item of searchResults) {
       const repoKey = item.repoName || "Diğer";
@@ -1381,18 +1385,35 @@ export function DiscoverScreen({
       if (list) list.push(item);
       else map.set(repoKey, [item]);
     }
-    return Array.from(map.entries()).map(([name, items]) => {
-      const pluginNames = Array.from(
-        new Set(items.map(i => i.pluginName).filter(Boolean))
-      );
-      return {
-        id: `search-repo-${name}`,
-        name,
-        subtitle: pluginNames.length > 0 ? pluginNames.join(" • ") : undefined,
-        items
-      };
-    });
-  }, [searchResults]);
+    return Array.from(map.entries())
+      .map(([name, rawItems]) => {
+        const items = [...rawItems].sort((a, b) => {
+          const scoreDiff =
+            scoreSearchRelevance(b.name, searchQuery, normQuery, tokens) -
+            scoreSearchRelevance(a.name, searchQuery, normQuery, tokens);
+          if (scoreDiff !== 0) return scoreDiff;
+          return (b.year ?? 0) - (a.year ?? 0);
+        });
+        const bestScore =
+          items.length > 0
+            ? scoreSearchRelevance(items[0].name, searchQuery, normQuery, tokens)
+            : 0;
+        const pluginNames = Array.from(
+          new Set(items.map(i => i.pluginName).filter(Boolean))
+        );
+        return {
+          row: {
+            id: `search-repo-${name}`,
+            name,
+            subtitle: pluginNames.length > 0 ? pluginNames.join(" • ") : undefined,
+            items
+          },
+          bestScore
+        };
+      })
+      .sort((a, b) => b.bestScore - a.bestScore)
+      .map(entry => entry.row);
+  }, [searchQuery, searchResults]);
 
   const renderCategoryRow = useCallback(
     ({ item }: { item: CategoryRowData }) => (
