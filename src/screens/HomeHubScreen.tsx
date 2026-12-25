@@ -72,8 +72,14 @@ type HubCardConfig = {
 };
 
 import { APP_ICON_DATA_URI } from "../assets/appIconData";
+import {
+  LIVE_TV_BANNER_DATA_URI,
+  MOVIES_BANNER_DATA_URI
+} from "../assets/hubBanners";
 
 const APP_ICON: ImageSourcePropType = { uri: APP_ICON_DATA_URI };
+const LIVE_TV_BANNER: ImageSourcePropType = { uri: LIVE_TV_BANNER_DATA_URI };
+const MOVIES_BANNER: ImageSourcePropType = { uri: MOVIES_BANNER_DATA_URI };
 
 function HubVectorIcon({
   section,
@@ -322,7 +328,7 @@ function GradientIconTile({
   );
 }
 
-/** High-intensity luminous neon-glass card backdrop with multi-stop diagonal gradients, neon-tube ribbons, and specular top-edge sheen. */
+/** Photorealistic cinematic card backdrop for Live TV and Movies, and sleek dark-glass gradient for compact utility cards. */
 function CardVectorArt({
   section,
   accent,
@@ -338,6 +344,67 @@ function CardVectorArt({
   const streakColor = secondary || accent;
   const W = compact ? 200 : 340;
   const H = compact ? 90 : 176;
+  const isLive = section === "live";
+  const isDiscover = section === "discover";
+  const bannerSource = isLive ? LIVE_TV_BANNER : isDiscover ? MOVIES_BANNER : null;
+
+  if (bannerSource && !compact) {
+    return (
+      <View pointerEvents="none" style={styles.fillLayer}>
+        <Image
+          source={bannerSource}
+          style={[
+            styles.fillLayer,
+            {
+              width: "100%",
+              height: "100%",
+              opacity: isLive ? 0.94 : 0.96
+            }
+          ]}
+          resizeMode="cover"
+        />
+        <Svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          fill="none"
+          style={styles.fillLayer}
+        >
+          <Defs>
+            <LinearGradient id={`scrim-${uid}`} x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0%" stopColor={isLive ? "#030714" : "#0A0418"} stopOpacity="0.96" />
+              <Stop offset="34%" stopColor={isLive ? "#040A1A" : "#0C051C"} stopOpacity="0.80" />
+              <Stop offset="58%" stopColor={isLive ? "#040A1A" : "#0C051C"} stopOpacity="0.22" />
+              <Stop offset="100%" stopColor="#000000" stopOpacity="0.06" />
+            </LinearGradient>
+            <RadialGradient id={`tintL-${uid}`} cx="10%" cy="14%" r="58%">
+              <Stop offset="0%" stopColor={accent} stopOpacity="0.30" />
+              <Stop offset="55%" stopColor={accent} stopOpacity="0.08" />
+              <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
+            </RadialGradient>
+            <LinearGradient id={`botFade-${uid}`} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor="#000000" stopOpacity="0" />
+              <Stop offset="75%" stopColor="#000000" stopOpacity="0" />
+              <Stop offset="100%" stopColor={isLive ? "#030714" : "#0A0418"} stopOpacity="0.58" />
+            </LinearGradient>
+            <LinearGradient id={`topSheen-${uid}`} x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0%" stopColor={accent} stopOpacity="0.18" />
+              <Stop offset="30%" stopColor={accent} stopOpacity="0.88" />
+              <Stop offset="54%" stopColor="#FFFFFF" stopOpacity="0.92" />
+              <Stop offset="80%" stopColor={streakColor} stopOpacity="0.65" />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.08" />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width={W} height={H} fill={`url(#scrim-${uid})`} />
+          <Rect x="0" y="0" width={W} height={H} fill={`url(#tintL-${uid})`} />
+          <Rect x="0" y="0" width={W} height={H} fill={`url(#botFade-${uid})`} />
+          <Line x1="14" y1="1" x2={W - 14} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="1.8" />
+        </Svg>
+      </View>
+    );
+  }
+
   return (
     <View pointerEvents="none" style={styles.fillLayer}>
       <Svg
@@ -349,182 +416,26 @@ function CardVectorArt({
       >
         <Defs>
           <LinearGradient id={`base-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.34" : "0.40"} />
-            <Stop offset="45%" stopColor="#060B1A" stopOpacity="0.88" />
-            <Stop offset="100%" stopColor={streakColor} stopOpacity={compact ? "0.28" : "0.36"} />
+            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.30" : "0.34"} />
+            <Stop offset="48%" stopColor="#070B1A" stopOpacity="0.94" />
+            <Stop offset="100%" stopColor={streakColor} stopOpacity={compact ? "0.18" : "0.24"} />
           </LinearGradient>
-          <RadialGradient id={`flareA-${uid}`} cx="80%" cy="46%" r="65%">
-            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.44" : "0.52"} />
-            <Stop offset="45%" stopColor={accent} stopOpacity={compact ? "0.18" : "0.22"} />
-            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-          </RadialGradient>
-          <RadialGradient id={`flareB-${uid}`} cx="14%" cy="10%" r="54%">
-            <Stop offset="0%" stopColor={accent} stopOpacity="0.34" />
-            <Stop offset="60%" stopColor={streakColor} stopOpacity="0.06" />
+          <RadialGradient id={`flareA-${uid}`} cx="16%" cy="50%" r="64%">
+            <Stop offset="0%" stopColor={accent} stopOpacity="0.32" />
+            <Stop offset="52%" stopColor={accent} stopOpacity="0.08" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
           <LinearGradient id={`topSheen-${uid}`} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.05" />
-            <Stop offset="28%" stopColor={accent} stopOpacity="0.85" />
-            <Stop offset="52%" stopColor="#FFFFFF" stopOpacity="0.92" />
-            <Stop offset="78%" stopColor={streakColor} stopOpacity="0.72" />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
-          </LinearGradient>
-          <LinearGradient id={`ribbon-${uid}`} x1="0" y1="1" x2="1" y2="0">
-            <Stop offset="0%" stopColor={streakColor} stopOpacity="0.10" />
-            <Stop offset="45%" stopColor={accent} stopOpacity="0.95" />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.92" />
+            <Stop offset="0%" stopColor={accent} stopOpacity="0.16" />
+            <Stop offset="34%" stopColor={accent} stopOpacity="0.82" />
+            <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.84" />
+            <Stop offset="82%" stopColor={streakColor} stopOpacity="0.45" />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.05" />
           </LinearGradient>
         </Defs>
-
-        {/* Multi-stop diagonal neon glass base */}
         <Rect x="0" y="0" width={W} height={H} fill={`url(#base-${uid})`} />
         <Rect x="0" y="0" width={W} height={H} fill={`url(#flareA-${uid})`} />
-        <Rect x="0" y="0" width={W} height={H} fill={`url(#flareB-${uid})`} />
-
-        {/* Luminous specular top edge sheen */}
-        <Line x1="16" y1="1" x2={W - 16} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="2.2" />
-
-        {section === "live" && (
-          <>
-            {/* Sweeping electric neon tube ribbon */}
-            <Path
-              d="M158 184 C206 130, 258 104, 352 72"
-              stroke={accent}
-              strokeWidth="12"
-              opacity="0.22"
-            />
-            <Path
-              d="M158 184 C206 130, 258 104, 352 72"
-              stroke={accent}
-              strokeWidth="4.8"
-              opacity="0.62"
-            />
-            <Path
-              d="M158 184 C206 130, 258 104, 352 72"
-              stroke={`url(#ribbon-${uid})`}
-              strokeWidth="1.9"
-            />
-            {/* Secondary upper diagonal arc */}
-            <Path
-              d="M138 182 C196 106, 236 42, 314 -10"
-              stroke={streakColor}
-              strokeWidth="6"
-              opacity="0.16"
-            />
-            <Path
-              d="M138 182 C196 106, 236 42, 314 -10"
-              stroke="#C4B5FD"
-              strokeWidth="1.5"
-              opacity="0.54"
-            />
-            {/* Broadcast pulse rings */}
-            <Path
-              d="M214 166 A106 106 0 0 1 320 60"
-              stroke={accent}
-              strokeWidth="2"
-              strokeLinecap="round"
-              opacity="0.30"
-            />
-            <Path
-              d="M244 166 A76 76 0 0 1 320 90"
-              stroke={accent}
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              opacity="0.56"
-            />
-            <Path
-              d="M274 166 A46 46 0 0 1 320 120"
-              stroke="#FFFFFF"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              opacity="0.72"
-            />
-            <Circle cx="304" cy="138" r="24" fill={accent} opacity="0.28" />
-            <Circle cx="304" cy="138" r="10" fill={accent} opacity="0.65" />
-            <Circle cx="304" cy="138" r="4.5" fill="#FFFFFF" opacity="0.96" />
-          </>
-        )}
-
-        {section === "discover" && (
-          <>
-            {/* Sweeping violet neon ribbon */}
-            <Path
-              d="M134 180 C208 118, 266 104, 352 90"
-              stroke={accent}
-              strokeWidth="11"
-              opacity="0.22"
-            />
-            <Path
-              d="M134 180 C208 118, 266 104, 352 90"
-              stroke={accent}
-              strokeWidth="4.2"
-              opacity="0.56"
-            />
-            <Path
-              d="M134 180 C208 118, 266 104, 352 90"
-              stroke="#F3E8FF"
-              strokeWidth="1.6"
-              opacity="0.82"
-            />
-            {/* Glowing cinema reel */}
-            <Circle cx="264" cy="96" r="62" fill={accent} opacity="0.16" />
-            <Circle cx="264" cy="96" r="54" stroke={accent} strokeWidth="2.8" opacity="0.68" />
-            <Circle cx="264" cy="96" r="45" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.34" />
-            <Circle cx="264" cy="96" r="15" stroke={accent} strokeWidth="2.4" opacity="0.82" />
-            <Circle cx="264" cy="59" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
-            <Circle cx="264" cy="133" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
-            <Circle cx="227" cy="96" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
-            <Circle cx="301" cy="96" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
-            <Circle cx="264" cy="96" r="5" fill="#FFFFFF" opacity="0.95" />
-            <Path
-              d="M192 150 Q260 124 344 156"
-              stroke={accent}
-              strokeWidth="9"
-              opacity="0.18"
-            />
-            <Path
-              d="M200 150 Q260 128 340 156"
-              stroke="#F3E8FF"
-              strokeWidth="1.6"
-              strokeDasharray="6 6"
-              opacity="0.62"
-            />
-          </>
-        )}
-
-        {section === "plugins" &&
-          (compact ? (
-            <>
-              <Path d="M-4 82 Q72 48 206 16" stroke={accent} strokeWidth="5" opacity="0.18" />
-              <Path d="M-4 82 Q72 48 206 16" stroke={accent} strokeWidth="1.4" opacity="0.58" />
-              <Rect x="138" y="12" width="24" height="24" rx="7" stroke={accent} strokeWidth="1.8" opacity="0.50" />
-              <Rect x="166" y="42" width="24" height="24" rx="7" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.28" />
-            </>
-          ) : (
-            <>
-              <Rect x="208" y="34" width="44" height="44" rx="12" stroke="#FFFFFF" strokeWidth="1.5" opacity="0.24" />
-              <Rect x="264" y="34" width="44" height="44" rx="12" stroke={accent} strokeWidth="2.2" opacity="0.64" />
-              <Rect x="208" y="90" width="44" height="44" rx="12" stroke={accent} strokeWidth="2" opacity="0.50" />
-              <Rect x="264" y="90" width="44" height="44" rx="12" stroke="#FFFFFF" strokeWidth="1.5" opacity="0.28" />
-            </>
-          ))}
-
-        {section === "settings" &&
-          (compact ? (
-            <>
-              <Path d="M-4 80 Q95 44 206 16" stroke={accent} strokeWidth="5" opacity="0.18" />
-              <Path d="M-4 80 Q95 44 206 16" stroke={accent} strokeWidth="1.4" opacity="0.58" />
-              <Circle cx="164" cy="45" r="28" stroke={accent} strokeWidth="1.8" strokeDasharray="5 5" opacity="0.46" />
-              <Circle cx="164" cy="45" r="14" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.32" />
-            </>
-          ) : (
-            <>
-              <Circle cx="268" cy="90" r="60" stroke={accent} strokeWidth="2" strokeDasharray="6 6" opacity="0.48" />
-              <Circle cx="268" cy="90" r="36" stroke="#FFFFFF" strokeWidth="1.6" opacity="0.28" />
-              <Circle cx="268" cy="90" r="14" fill={accent} opacity="0.72" />
-            </>
-          ))}
+        <Line x1="12" y1="1" x2={W - 12} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="1.6" />
       </Svg>
     </View>
   );
@@ -946,30 +857,26 @@ export function HomeHubScreen({
                         isTvMode && { padding: tv.pad(15, 22) }
                       ]}
                     >
-                      <View
-                        style={[
-                          styles.glowIconTile,
-                          isTvMode && {
-                            width: tv.dim(40, 54),
-                            height: tv.dim(40, 54),
-                            borderRadius: tv.dim(12, 16)
-                          },
-                          { backgroundColor: cardSoft, borderColor: cardBorder }
-                        ]}
+                      <GradientIconTile
+                        id={`tv-${card.key}`}
+                        accent={cardAccent}
+                        secondary={card.key === "discover" || card.key === "settings" ? "#6D28D9" : "#2563EB"}
+                        size={isTvMode ? tv.dim(40, 54) : 44}
+                        radius={isTvMode ? tv.dim(12, 16) : 13}
                       >
                         {card.key === "discover" ? (
                           <ClapperVectorIcon
-                            color={cardAccent}
-                            size={isCompactLandscape ? 20 : tv.dim(21, 29)}
+                            color="#FFFFFF"
+                            size={isCompactLandscape ? 20 : tv.dim(21, 28)}
                           />
                         ) : (
                           <HubVectorIcon
                             section={card.key}
-                            color={cardAccent}
-                            size={isCompactLandscape ? 20 : tv.dim(21, 29)}
+                            color="#FFFFFF"
+                            size={isCompactLandscape ? 20 : tv.dim(21, 28)}
                           />
                         )}
-                      </View>
+                      </GradientIconTile>
                       <View style={styles.cardCopy}>
                         <Text
                           numberOfLines={1}
@@ -1365,9 +1272,7 @@ export function HomeHubScreen({
                   </Defs>
                   <Rect x="0" y="0" width="360" height="96" fill="url(#devicesBase)" />
                   <Rect x="0" y="0" width="360" height="96" fill="url(#devicesGlow)" />
-                  <Line x1="16" y1="1" x2="344" y2="1" stroke="url(#devicesSheen)" strokeWidth="2.2" />
-                  <Path d="M-8 90 Q140 60 368 18" stroke={theme.accentTertiary} strokeWidth="6" opacity="0.16" />
-                  <Path d="M-8 90 Q140 60 368 18" stroke="#A7F3D0" strokeWidth="1.2" opacity="0.48" />
+                  <Line x1="16" y1="1" x2="344" y2="1" stroke="url(#devicesSheen)" strokeWidth="2" />
                 </Svg>
               </View>
 
