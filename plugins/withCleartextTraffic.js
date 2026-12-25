@@ -4,7 +4,8 @@ const {
   withAndroidManifest,
   withAppBuildGradle,
   withDangerousMod,
-  withGradleProperties
+  withGradleProperties,
+  withMainApplication
 } = require("expo/config-plugins");
 
 /**
@@ -158,6 +159,31 @@ module.exports = function withCleartextTraffic(config) {
         /isShrinkResources\s*=\s*([^\n]+)/g,
         "isShrinkResources = false"
       );
+    }
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+
+  config = withMainApplication(config, modConfig => {
+    let contents = modConfig.modResults.contents;
+    if (contents.includes("BeqTvOtaModule.resolveBundleFile")) {
+      return modConfig;
+    }
+    if (modConfig.modResults.language === "kt") {
+      // Support DefaultReactNativeHost (older/bridge) templates
+      if (/override fun getJSMainModuleName\(\)/.test(contents) && !/override fun getJSBundleFile\(\)/.test(contents)) {
+        contents = contents.replace(
+          /override fun getJSMainModuleName\(\)/,
+          `override fun getJSBundleFile(): String? {\n            return com.beqtv.ota.BeqTvOtaModule.resolveBundleFile(applicationContext) ?: super.getJSBundleFile()\n          }\n\n          override fun getJSMainModuleName()`
+        );
+      }
+      // Support Expo SDK 58+ ReactHost templates (jsBundleFilePath parameter in getDefaultReactHost)
+      if (/getDefaultReactHost\(/.test(contents) && !contents.includes("jsBundleFilePath")) {
+        contents = contents.replace(
+          /getDefaultReactHost\(\s*context\s*=\s*applicationContext\s*,/,
+          `getDefaultReactHost(\n        context = applicationContext,\n        jsBundleFilePath = com.beqtv.ota.BeqTvOtaModule.resolveBundleFile(applicationContext),`
+        );
+      }
     }
     modConfig.modResults.contents = contents;
     return modConfig;

@@ -1,0 +1,100 @@
+name: BeqTV GitHub OTA Update
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Optional git ref/branch to publish OTA for (defaults to triggering ref)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ota:
+    name: Export & Publish GitHub OTA Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Export Android JS/Hermes bundle (local, zero Expo cloud)
+        env:
+          CI: "true"
+          NODE_ENV: production
+        run: npx expo export --platform android --output-dir dist-ota
+
+      - name: Build ota-manifest.json and prepare ota-updates payload
+        id: build_manifest
+        run: |
+          set -euo pipefail
+          rm -rf ota-dist
+          mkdir -p ota-dist/bundles
+
+          APP_VERSION=$(node -p "require('./app.json').expo.version")
+          COMMIT_SHA=$(git rev-parse --short HEAD)
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          CREATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          OTA_ID="${APP_VERSION}-${COMMIT_SHA}"
+
+          BUNDLE_FILE=$(find dist-ota/_expo/static/js/android -maxdepth 1 \( -name "*.hbc" -o -name "*.js" \) | head -n 1)
+          if [ -z "$BUNDLE_FILE" ] || [ ! -f "$BUNDLE_FILE" ]; then
+            echo "::error::Could not find exported Android bundle under dist-ota/_expo/static/js/android"
+            find dist-ota -maxdepth 5 || true
+            exit 1
+          fi
+
+          EXT="${BUNDLE_FILE##*.}"
+          TARGET_NAME="${OTA_ID}.${EXT}"
+          cp "$BUNDLE_FILE" "ota-dist/bundles/${TARGET_NAME}"
+          SHA256=$(sha256sum "ota-dist/bundles/${TARGET_NAME}" | awk '{print $1}')
+          BUNDLE_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ota-updates/bundles/${TARGET_NAME}"
+
+          node -e '
+            const fs = require("fs");
+            const manifest = {
+              otaId: process.env.OTA_ID,
+              appVersion: process.env.APP_VERSION,
+              bundleUrl: process.env.BUNDLE_URL,
+              sha256: process.env.SHA256,
+              message: process.env.COMMIT_MSG,
+              createdAt: process.env.CREATED_AT
+            };
+            fs.writeFileSync("ota-dist/ota-manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          ' \
+            OTA_ID="$OTA_ID" \
+            APP_VERSION="$APP_VERSION" \
+            BUNDLE_URL="$BUNDLE_URL" \
+            SHA256="$SHA256" \
+            COMMIT_MSG="$COMMIT_MSG" \
+            CREATED_AT="$CREATED_AT"
+
+          cat ota-dist/ota-manifest.json
+          ls -lh "ota-dist/bundles/${TARGET_NAME}"
+
+      - name: Publish to ota-updates branch
+        run: |
+          set -euo pipefail
+          cd ota-dist
+          git init -b ota-updates
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "ota: publish $(node -p "require('./ota-manifest.json').otaId")"
+          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ota-updates

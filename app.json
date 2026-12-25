@@ -11,7 +11,7 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/b010936f-9a52-40ed-b3eb-85751247c9cb"
+      "enabled": false
     },
     "android": {
       "package": "com.beqtv.mobile",
@@ -32,12 +32,6 @@
       ],
       "expo-secure-store",
       "./plugins/withCleartextTraffic.js"
-    ],
-    "extra": {
-      "eas": {
-        "projectId": "b010936f-9a52-40ed-b3eb-85751247c9cb"
-      }
-    },
-    "owner": "bequeth"
+    ]
   }
 }

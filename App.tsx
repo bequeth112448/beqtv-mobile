@@ -15,8 +15,14 @@ import { useEventListener } from "expo";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import * as ScreenOrientation from "expo-screen-orientation";
 import * as SecureStore from "expo-secure-store";
-import * as Updates from "expo-updates";
 import { useVideoPlayer } from "expo-video";
+import {
+  checkGitHubOtaUpdate,
+  downloadAndApplyGitHubOta,
+  isGitHubOtaSupported,
+  markGitHubOtaHealthy,
+  type GitHubOtaManifest
+} from "./src/ota/githubOtaBridge";
 import { discoverSubRepoUrlsForPlugin } from "./src/cloudstream/cs3SubRepos";
 import {
   createNativeCs3Provider,
@@ -267,6 +273,7 @@ export default function App() {
   const [mandatoryApkUpdate, setMandatoryApkUpdate] = useState(false);
   const [mandatoryOtaUpdate, setMandatoryOtaUpdate] = useState(false);
   const [mandatoryUpdateError, setMandatoryUpdateError] = useState("");
+  const pendingOtaManifestRef = React.useRef<GitHubOtaManifest | null>(null);
   const reposRef = React.useRef<CloudStreamRepo[]>([]);
   reposRef.current = repos;
   const installedPluginsRef = React.useRef<InstalledPlugin[]>([]);
@@ -2230,10 +2237,11 @@ export default function App() {
     };
 
     const runOtaCheck = () => {
-      if (!__DEV__ && Updates.isEnabled) {
-        Updates.checkForUpdateAsync()
+      if (!__DEV__ && isGitHubOtaSupported()) {
+        checkGitHubOtaUpdate()
           .then(result => {
-            if (mounted && result.isAvailable) {
+            if (mounted && result.isAvailable && result.manifest) {
+              pendingOtaManifestRef.current = result.manifest;
               setUpdateAvailable(true);
               setUpdateDismissed(false);
               setMandatoryOtaUpdate(true);
@@ -2244,6 +2252,8 @@ export default function App() {
       }
     };
 
+    markGitHubOtaHealthy();
+
     const runBothChecks = () => {
       const now = Date.now();
       if (now - lastCheckAt < 4000) return;
@@ -2253,7 +2263,7 @@ export default function App() {
     };
 
     runBothChecks();
-    // Safe 30s background polling: uses ONLY releases.atom + HEAD redirect + Expo OTA (never api.github.com)
+    // Safe 30s background polling: uses ONLY GitHub releases.atom + raw ota-manifest.json (zero Expo, zero api.github.com)
     const intervalId = setInterval(runBothChecks, 30_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
@@ -2278,8 +2288,21 @@ export default function App() {
     setIsUpdating(true);
     setMandatoryUpdateError("");
     try {
-      await Updates.fetchUpdateAsync();
-      await Updates.reloadAsync();
+      let manifest = pendingOtaManifestRef.current;
+      if (!manifest) {
+        const refreshed = await checkGitHubOtaUpdate();
+        if (refreshed.isAvailable && refreshed.manifest) {
+          manifest = refreshed.manifest;
+          pendingOtaManifestRef.current = manifest;
+        }
+      }
+      if (!manifest) {
+        setIsUpdating(false);
+        setMandatoryOtaUpdate(false);
+        setUpdateAvailable(false);
+        return;
+      }
+      await downloadAndApplyGitHubOta(manifest);
     } catch {
       setIsUpdating(false);
       setUpdateDismissed(false);
@@ -2299,14 +2322,15 @@ export default function App() {
         return `Yeni APK sürümü (${apkResult.version}) bulundu! Güncelleme ekranı açılıyor.`;
       }
     } catch {
-      // Continue to OTA check even if GitHub check fails
+      // Continue to GitHub OTA check even if APK check fails
     }
-    if (__DEV__ || !Updates.isEnabled) {
-      return "Expo Go veya geliştirme modunda OTA güncellemesi kapalıdır.";
+    if (__DEV__ || !isGitHubOtaSupported()) {
+      return "Geliştirme modunda veya eski APK sürümünde GitHub OTA kapalıdır.";
     }
     try {
-      const result = await Updates.checkForUpdateAsync();
-      if (result.isAvailable) {
+      const result = await checkGitHubOtaUpdate();
+      if (result.isAvailable && result.manifest) {
+        pendingOtaManifestRef.current = result.manifest;
         setUpdateAvailable(true);
         setUpdateDismissed(false);
         return "Yeni güncelleme bulundu! Üstteki veya aşağıdaki 'Hemen Güncelle' butonuna basabilirsin.";

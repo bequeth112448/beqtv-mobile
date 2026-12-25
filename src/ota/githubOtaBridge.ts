@@ -1,0 +1,151 @@
+const GITHUB_OTA_MANIFEST_URL =
+  "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/ota-updates/ota-manifest.json";
+
+export type GitHubOtaManifest = {
+  otaId: string;
+  appVersion: string;
+  bundleUrl: string;
+  sha256: string;
+  message?: string;
+  createdAt?: string;
+};
+
+export type GitHubOtaInfo = {
+  supported: boolean;
+  appVersion: string;
+  activeOtaId: string;
+  activeBundlePath: string;
+};
+
+type NativeBeqTvOtaModule = {
+  getOtaInfo(): GitHubOtaInfo;
+  markLaunchHealthy(): boolean;
+  clearOtaBundle(): boolean;
+  downloadAndVerifyBundle(
+    url: string,
+    expectedSha256: string,
+    otaId: string,
+    appVersion: string
+  ): Promise<{ ok: boolean; otaId: string; sha256: string; sizeBytes: number }>;
+  reloadApp(): boolean;
+};
+
+let cachedMod: NativeBeqTvOtaModule | null | undefined;
+
+function getNativeOta(): NativeBeqTvOtaModule | null {
+  if (cachedMod !== undefined) return cachedMod;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoCore = require("expo-modules-core") as {
+      requireOptionalNativeModule?: <T>(name: string) => T | null;
+    };
+    const mod = expoCore?.requireOptionalNativeModule?.<NativeBeqTvOtaModule>("BeqTvOta");
+    cachedMod =
+      mod &&
+      typeof mod.getOtaInfo === "function" &&
+      typeof mod.downloadAndVerifyBundle === "function" &&
+      typeof mod.reloadApp === "function"
+        ? mod
+        : null;
+  } catch {
+    cachedMod = null;
+  }
+  return cachedMod;
+}
+
+export function isGitHubOtaSupported(): boolean {
+  return getNativeOta() !== null;
+}
+
+export function markGitHubOtaHealthy(): void {
+  const mod = getNativeOta();
+  if (!mod) return;
+  try {
+    mod.markLaunchHealthy();
+  } catch {
+    // Ignore
+  }
+}
+
+export function getGitHubOtaInfo(): GitHubOtaInfo | null {
+  const mod = getNativeOta();
+  if (!mod) return null;
+  try {
+    return mod.getOtaInfo();
+  } catch {
+    return null;
+  }
+}
+
+export async function checkGitHubOtaUpdate(): Promise<{
+  isAvailable: boolean;
+  manifest?: GitHubOtaManifest;
+}> {
+  const mod = getNativeOta();
+  if (!mod) return { isAvailable: false };
+
+  const info = getGitHubOtaInfo();
+  if (!info || !info.appVersion) return { isAvailable: false };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(`${GITHUB_OTA_MANIFEST_URL}?t=${Date.now()}`, {
+      method: "GET",
+      headers: {
+        "Cache-Control": "no-cache",
+        Accept: "application/json"
+      },
+      signal: controller.signal
+    });
+    if (!resp.ok) return { isAvailable: false };
+    const manifest = (await resp.json()) as Partial<GitHubOtaManifest>;
+    if (
+      !manifest ||
+      typeof manifest.otaId !== "string" ||
+      !manifest.otaId ||
+      typeof manifest.appVersion !== "string" ||
+      typeof manifest.bundleUrl !== "string" ||
+      !manifest.bundleUrl.startsWith("https://")
+    ) {
+      return { isAvailable: false };
+    }
+    if (manifest.appVersion !== info.appVersion) {
+      return { isAvailable: false };
+    }
+    if (manifest.otaId === info.activeOtaId) {
+      return { isAvailable: false };
+    }
+    return {
+      isAvailable: true,
+      manifest: {
+        otaId: manifest.otaId,
+        appVersion: manifest.appVersion,
+        bundleUrl: manifest.bundleUrl,
+        sha256: typeof manifest.sha256 === "string" ? manifest.sha256 : "",
+        message: manifest.message,
+        createdAt: manifest.createdAt
+      }
+    };
+  } catch {
+    return { isAvailable: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function downloadAndApplyGitHubOta(
+  manifest: GitHubOtaManifest
+): Promise<void> {
+  const mod = getNativeOta();
+  if (!mod) {
+    throw new Error("GitHub OTA modülü bu APK sürümünde bulunmuyor.");
+  }
+  await mod.downloadAndVerifyBundle(
+    manifest.bundleUrl,
+    manifest.sha256,
+    manifest.otaId,
+    manifest.appVersion
+  );
+  mod.reloadApp();
+}

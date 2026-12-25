@@ -105,21 +105,6 @@ jobs:
             echo "No custom keystore secrets set; using Expo default debug signingConfig for release APK."
           fi
 
-      - name: Configure expo-updates preview channel
-        run: |
-          set -euo pipefail
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY" "$MANIFEST"; then
-            node -e '
-              const fs = require("fs");
-              const p = "android/app/src/main/AndroidManifest.xml";
-              let xml = fs.readFileSync(p, "utf8");
-              const meta = `    <meta-data android:name="expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY" android:value="{&quot;expo-channel-name&quot;:&quot;preview&quot;}"/>\n`;
-              xml = xml.replace("</application>", meta + "  </application>");
-              fs.writeFileSync(p, xml);
-            '
-          fi
-
       - name: Build release APK with Gradle
         working-directory: android
         env:
