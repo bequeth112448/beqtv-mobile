@@ -238,30 +238,37 @@ function QualityPickerModal({
                 }
               ]}
             >
-              <View
-                style={[
-                  styles.pickerCheck,
-                  selectedMaxHeight === null && {
-                    backgroundColor: theme.accent,
-                    borderColor: theme.accent
-                  }
-                ]}
-              >
-                {selectedMaxHeight === null && <CheckIcon size={12} color="#050506" />}
-              </View>
-              <View style={styles.sourceOptionCopy}>
-                <Text
-                  style={[
-                    styles.pickerRowText,
-                    selectedMaxHeight === null && { color: theme.accent, fontWeight: "800" }
-                  ]}
-                >
-                  Otomatik (En Yüksek)
-                </Text>
-                <Text style={styles.sourceOptionMeta}>
-                  Bağlantı hızına göre en yüksek mevcut çözünürlüğü seçer
-                </Text>
-              </View>
+              {({ focused }) => (
+                <>
+                  <View
+                    style={[
+                      styles.pickerCheck,
+                      selectedMaxHeight === null && {
+                        backgroundColor: theme.accent,
+                        borderColor: theme.accent
+                      }
+                    ]}
+                  >
+                    {selectedMaxHeight === null && <CheckIcon size={12} color="#050506" />}
+                  </View>
+                  <View style={styles.sourceOptionCopy}>
+                    <Text
+                      style={[
+                        styles.pickerRowText,
+                        (selectedMaxHeight === null || focused) && {
+                          color: theme.accent,
+                          fontWeight: selectedMaxHeight === null ? "800" : "700"
+                        }
+                      ]}
+                    >
+                      Otomatik (En Yüksek)
+                    </Text>
+                    <Text style={styles.sourceOptionMeta}>
+                      Bağlantı hızına göre en yüksek mevcut çözünürlüğü seçer
+                    </Text>
+                  </View>
+                </>
+              )}
             </FocusablePressable>
 
             {uniqueResolutions.map(res => {
@@ -284,28 +291,35 @@ function QualityPickerModal({
                     }
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.pickerCheck,
-                      active && {
-                        backgroundColor: theme.accent,
-                        borderColor: theme.accent
-                      }
-                    ]}
-                  >
-                    {active && <CheckIcon size={12} color="#050506" />}
-                  </View>
-                  <View style={styles.sourceOptionCopy}>
-                    <Text
-                      style={[
-                        styles.pickerRowText,
-                        active && { color: theme.accent, fontWeight: "800" }
-                      ]}
-                    >
-                      {res.label} ({res.width}×{res.height})
-                    </Text>
-                    {!!mbps && <Text style={styles.sourceOptionMeta}>{mbps}</Text>}
-                  </View>
+                  {({ focused }) => (
+                    <>
+                      <View
+                        style={[
+                          styles.pickerCheck,
+                          active && {
+                            backgroundColor: theme.accent,
+                            borderColor: theme.accent
+                          }
+                        ]}
+                      >
+                        {active && <CheckIcon size={12} color="#050506" />}
+                      </View>
+                      <View style={styles.sourceOptionCopy}>
+                        <Text
+                          style={[
+                            styles.pickerRowText,
+                            (active || focused) && {
+                              color: theme.accent,
+                              fontWeight: active ? "800" : "700"
+                            }
+                          ]}
+                        >
+                          {res.label} ({res.width}×{res.height})
+                        </Text>
+                        {!!mbps && <Text style={styles.sourceOptionMeta}>{mbps}</Text>}
+                      </View>
+                    </>
+                  )}
                 </FocusablePressable>
               );
             })}
@@ -399,50 +413,57 @@ function SourcePickerModal({
                     }
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.pickerCheck,
-                      active && {
-                        backgroundColor: theme.accent,
-                        borderColor: theme.accent
-                      }
-                    ]}
-                  >
-                    {active && <CheckIcon size={12} color="#050506" />}
-                  </View>
-                  <View style={styles.sourceOptionCopy}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.pickerRowText,
-                        active && { color: theme.accent, fontWeight: "800" }
-                      ]}
-                    >
-                      {item.serverName || item.subtitle || `Kaynak ${idx + 1}`}
-                    </Text>
-                    <View style={styles.optionBadgeRow}>
-                      {!!item.quality && (
-                        <View
+                  {({ focused }) => (
+                    <>
+                      <View
+                        style={[
+                          styles.pickerCheck,
+                          active && {
+                            backgroundColor: theme.accent,
+                            borderColor: theme.accent
+                          }
+                        ]}
+                      >
+                        {active && <CheckIcon size={12} color="#050506" />}
+                      </View>
+                      <View style={styles.sourceOptionCopy}>
+                        <Text
+                          numberOfLines={1}
                           style={[
-                            styles.miniBadge,
-                            { backgroundColor: active ? theme.accentSoft : "rgba(255,255,255,0.08)" }
+                            styles.pickerRowText,
+                            (active || focused) && {
+                              color: theme.accent,
+                              fontWeight: active ? "800" : "700"
+                            }
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.miniBadgeText,
-                              { color: active ? theme.accent : COLORS.textSecondary }
-                            ]}
-                          >
-                            {item.quality}
-                          </Text>
+                          {item.serverName || item.subtitle || `Kaynak ${idx + 1}`}
+                        </Text>
+                        <View style={styles.optionBadgeRow}>
+                          {!!item.quality && (
+                            <View
+                              style={[
+                                styles.miniBadge,
+                                { backgroundColor: active ? theme.accentSoft : "rgba(255,255,255,0.08)" }
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.miniBadgeText,
+                                  { color: active || focused ? theme.accent : COLORS.textSecondary }
+                                ]}
+                              >
+                                {item.quality}
+                              </Text>
+                            </View>
+                          )}
+                          <View style={[styles.miniBadge, { backgroundColor: "rgba(255,255,255,0.06)" }]}>
+                            <Text style={styles.miniBadgeText}>{fmt}</Text>
+                          </View>
                         </View>
-                      )}
-                      <View style={[styles.miniBadge, { backgroundColor: "rgba(255,255,255,0.06)" }]}>
-                        <Text style={styles.miniBadgeText}>{fmt}</Text>
                       </View>
-                    </View>
-                  </View>
+                    </>
+                  )}
                 </FocusablePressable>
               );
             })}
@@ -561,41 +582,48 @@ function EpisodePickerModal({
                     }
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.episodeNumberBox,
-                      {
-                        backgroundColor: active ? theme.accent : "rgba(255,255,255,0.06)"
-                      }
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.episodeNumberText,
-                        { color: active ? "#050506" : COLORS.textSecondary }
-                      ]}
-                    >
-                      {typeof ep.episode === "number" ? ep.episode : idx + 1}
-                    </Text>
-                  </View>
-                  <View style={styles.sourceOptionCopy}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.pickerRowText,
-                        active && { color: theme.accent, fontWeight: "800" }
-                      ]}
-                    >
-                      {ep.name}
-                    </Text>
-                    {typeof ep.season === "number" && (
-                      <Text numberOfLines={1} style={styles.sourceOptionMeta}>
-                        Sezon {ep.season}
-                        {typeof ep.episode === "number" ? ` • Bölüm ${ep.episode}` : ""}
-                      </Text>
-                    )}
-                  </View>
-                  {active && <PlayIcon size={14} color={theme.accent} />}
+                  {({ focused }) => (
+                    <>
+                      <View
+                        style={[
+                          styles.episodeNumberBox,
+                          {
+                            backgroundColor: active ? theme.accent : "rgba(255,255,255,0.06)"
+                          }
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.episodeNumberText,
+                            { color: active ? "#050506" : focused ? theme.accent : COLORS.textSecondary }
+                          ]}
+                        >
+                          {typeof ep.episode === "number" ? ep.episode : idx + 1}
+                        </Text>
+                      </View>
+                      <View style={styles.sourceOptionCopy}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.pickerRowText,
+                            (active || focused) && {
+                              color: theme.accent,
+                              fontWeight: active ? "800" : "700"
+                            }
+                          ]}
+                        >
+                          {ep.name}
+                        </Text>
+                        {typeof ep.season === "number" && (
+                          <Text numberOfLines={1} style={styles.sourceOptionMeta}>
+                            Sezon {ep.season}
+                            {typeof ep.episode === "number" ? ` • Bölüm ${ep.episode}` : ""}
+                          </Text>
+                        )}
+                      </View>
+                      {active && <PlayIcon size={14} color={theme.accent} />}
+                    </>
+                  )}
                 </FocusablePressable>
               );
             })}
@@ -1178,21 +1206,9 @@ export function VideoPlayerBar({
     const dur = durationRef.current;
     if (!Number.isFinite(dur) || dur <= 0) return;
     const now = Date.now();
-    if (now - lastScrubStepAtRef.current < 90) return;
+    if (now - lastScrubStepAtRef.current < 180) return;
     lastScrubStepAtRef.current = now;
-    if (now - lastScrubTapRef.current < 1000) {
-      rapidScrubCountRef.current += 1;
-    } else {
-      rapidScrubCountRef.current = 1;
-    }
-    lastScrubTapRef.current = now;
-    const step =
-      rapidScrubCountRef.current >= 8
-        ? 60
-        : rapidScrubCountRef.current >= 4
-          ? 30
-          : 15;
-    const target = Math.max(0, Math.min(dur, seekPreviewRef.current + direction * step));
+    const target = Math.max(0, Math.min(dur, seekPreviewRef.current + direction * 60));
     seekPreviewRef.current = target;
     setSeekPreviewTime(target);
     setDpadScrubActive(true);
@@ -1651,23 +1667,33 @@ export function VideoPlayerBar({
             </View>
 
             {/* TOP BAR */}
-            <View style={styles.fullscreenTopBar}>
-              <View style={[styles.fullscreenTopLeft, isTvUi && { gap: tv.pad(12, 16) }]}>
+            <View
+              pointerEvents={scrubLocked ? "none" : "box-none"}
+              importantForAccessibility={scrubLocked ? "no-hide-descendants" : "auto"}
+              style={[styles.fullscreenTopBar, scrubLocked && { opacity: 0.4 }]}
+            >
+              <View style={[styles.fullscreenTopLeft, isTvUi && { gap: tv.pad(10, 14) }]}>
                 <FocusablePressable
                   focusable={!scrubLocked}
+                  disabled={scrubLocked}
                   accessibilityLabel="Geri dön"
                   onFocus={showHudTemporarily}
-                  onPress={onClose}
+                  onPress={scrubLocked ? undefined : onClose}
                   style={[
                     styles.hudCircleBtn,
                     isTvUi && {
-                      width: tv.dim(40, 54),
-                      height: tv.dim(40, 54),
-                      borderRadius: tv.dim(20, 27)
+                      width: tv.dim(38, 46),
+                      height: tv.dim(38, 46),
+                      borderRadius: tv.dim(19, 23)
                     }
                   ]}
                 >
-                  <ArrowLeftIcon size={isTvUi ? tv.dim(20, 26) : 20} color={COLORS.text} />
+                  {({ focused }) => (
+                    <ArrowLeftIcon
+                      size={isTvUi ? tv.dim(19, 23) : 19}
+                      color={focused ? theme.accent : COLORS.text}
+                    />
+                  )}
                 </FocusablePressable>
 
                 <View style={styles.hudTitleBlock}>
@@ -1676,7 +1702,7 @@ export function VideoPlayerBar({
                       numberOfLines={1}
                       style={[
                         styles.hudTitle,
-                        isTvUi && { fontSize: tv.font(17, 27) }
+                        isTvUi && { fontSize: tv.font(16, 24) }
                       ]}
                     >
                       {source.title}
@@ -1685,20 +1711,20 @@ export function VideoPlayerBar({
                       <View
                         style={[
                           styles.liveBadge,
-                          isTvUi && { paddingHorizontal: 11, paddingVertical: 4 }
+                          isTvUi && { paddingHorizontal: 10, paddingVertical: 3 }
                         ]}
                       >
                         <Animated.View
                           style={[
                             styles.liveBadgeDot,
-                            isTvUi && { width: 8, height: 8, borderRadius: 4 },
+                            isTvUi && { width: 7, height: 7, borderRadius: 4 },
                             { opacity: livePulse }
                           ]}
                         />
                         <Text
                           style={[
                             styles.liveBadgeText,
-                            isTvUi && { fontSize: tv.font(9, 12) }
+                            isTvUi && { fontSize: tv.font(9, 11) }
                           ]}
                         >
                           CANLI
@@ -1708,16 +1734,14 @@ export function VideoPlayerBar({
                     {(actualTrackLabel || source.quality) && (
                       <View
                         style={[
-                          styles.metaBadge,
-                          isTvUi && { paddingHorizontal: 9, paddingVertical: 3 },
-                          { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                          styles.metaBadgeNeutral,
+                          isTvUi && { paddingHorizontal: 8, paddingVertical: 2 }
                         ]}
                       >
                         <Text
                           style={[
-                            styles.metaBadgeText,
-                            isTvUi && { fontSize: tv.font(10, 13) },
-                            { color: theme.accent }
+                            styles.metaBadgeNeutralText,
+                            isTvUi && { fontSize: tv.font(10, 12) }
                           ]}
                         >
                           {actualTrackLabel || source.quality}
@@ -1728,13 +1752,13 @@ export function VideoPlayerBar({
                       <View
                         style={[
                           styles.metaBadgeNeutral,
-                          isTvUi && { paddingHorizontal: 9, paddingVertical: 3 }
+                          isTvUi && { paddingHorizontal: 8, paddingVertical: 2 }
                         ]}
                       >
                         <Text
                           style={[
                             styles.metaBadgeNeutralText,
-                            isTvUi && { fontSize: tv.font(10, 13) }
+                            isTvUi && { fontSize: tv.font(10, 12) }
                           ]}
                         >
                           {formatLabel}
@@ -1747,7 +1771,7 @@ export function VideoPlayerBar({
                       numberOfLines={1}
                       style={[
                         styles.hudSubtitle,
-                        isTvUi && { fontSize: tv.font(12, 17), marginTop: 3 }
+                        isTvUi && { fontSize: tv.font(12, 15), marginTop: 2 }
                       ]}
                     >
                       {subtitleText}
@@ -1756,57 +1780,74 @@ export function VideoPlayerBar({
                 </View>
               </View>
 
-              <View style={[styles.fullscreenTopActions, isTvUi && { gap: tv.pad(8, 10) }]}>
-                {source.url ? (
+              <View style={[styles.fullscreenTopActions, isTvUi && { gap: tv.pad(6, 7) }]}>
+                {episodes.length > 0 && onSelectEpisode && (
                   <FocusablePressable
                     focusable={!scrubLocked}
-                    accessibilityLabel="Görüntü kalitesini seç"
+                    disabled={scrubLocked}
+                    accessibilityLabel="Bölüm seç"
                     onFocus={showHudTemporarily}
-                    onPress={() => {
-                      clearHideTimer();
-                      setQualityPickerVisible(true);
-                    }}
+                    onPress={
+                      scrubLocked
+                        ? undefined
+                        : () => {
+                            clearHideTimer();
+                            setEpisodeSeasonFilter(
+                              typeof source.season === "number" ? source.season : "all"
+                            );
+                            setEpisodePickerVisible(true);
+                          }
+                    }
                     style={[
                       styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
-                      actualTrackLabel && { borderColor: theme.accentBorder }
+                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) }
                     ]}
                   >
-                    <SlidersIcon
-                      size={isTvUi ? tv.dim(14, 18) : 14}
-                      color={actualTrackLabel ? theme.accent : COLORS.text}
-                    />
-                    <Text
-                      style={[
-                        styles.hudActionText,
-                        isTvUi && { fontSize: tv.font(12, 16) },
-                        actualTrackLabel && { color: theme.accent }
-                      ]}
-                    >
-                      {actualTrackLabel || "Kalite"}
-                    </Text>
+                    {({ focused }) => (
+                      <>
+                        <EpisodesIcon
+                          size={isTvUi ? tv.dim(13, 14) : 13}
+                          color={focused ? theme.accent : COLORS.text}
+                        />
+                        <Text
+                          style={[
+                            styles.hudActionText,
+                            isTvUi && { fontSize: tv.font(11, 13) },
+                            { color: focused ? theme.accent : COLORS.text }
+                          ]}
+                        >
+                          Bölümler ({episodes.length})
+                        </Text>
+                      </>
+                    )}
                   </FocusablePressable>
-                ) : null}
+                )}
                 {nextEpisode && onSelectEpisode && (
                   <FocusablePressable
                     focusable={!scrubLocked}
+                    disabled={scrubLocked}
+                    focusBorderColor="#ffffff"
                     accessibilityLabel="Sonraki bölüm"
                     onFocus={showHudTemporarily}
-                    onPress={() => {
-                      clearHideTimer();
-                      onSelectEpisode(nextEpisode);
-                    }}
+                    onPress={
+                      scrubLocked
+                        ? undefined
+                        : () => {
+                            clearHideTimer();
+                            onSelectEpisode(nextEpisode);
+                          }
+                    }
                     style={[
                       styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
+                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) },
                       { backgroundColor: theme.accent, borderColor: theme.accent }
                     ]}
                   >
-                    <SkipForwardIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.onAccent} />
+                    <SkipForwardIcon size={isTvUi ? tv.dim(13, 14) : 13} color={theme.onAccent} />
                     <Text
                       style={[
                         styles.hudActionText,
-                        isTvUi && { fontSize: tv.font(12, 16) },
+                        isTvUi && { fontSize: tv.font(11, 13) },
                         { color: theme.onAccent }
                       ]}
                     >
@@ -1817,105 +1858,108 @@ export function VideoPlayerBar({
                 {source.url ? (
                   <FocusablePressable
                     focusable={!scrubLocked}
-                    accessibilityLabel="Sistem PiP moduna geç"
+                    disabled={scrubLocked}
+                    accessibilityLabel="Görüntü kalitesini seç"
                     onFocus={showHudTemporarily}
-                    onPress={() => {
-                      clearHideTimer();
-                      void handleTriggerPip();
-                    }}
+                    onPress={
+                      scrubLocked
+                        ? undefined
+                        : () => {
+                            clearHideTimer();
+                            setQualityPickerVisible(true);
+                          }
+                    }
                     style={[
                       styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) }
+                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) }
                     ]}
                   >
-                    <PipIcon size={isTvUi ? tv.dim(15, 19) : 15} color={COLORS.text} />
-                    <Text
-                      style={[
-                        styles.hudActionText,
-                        isTvUi && { fontSize: tv.font(12, 16) }
-                      ]}
-                    >
-                      PiP
-                    </Text>
+                    {({ focused }) => (
+                      <>
+                        <SlidersIcon
+                          size={isTvUi ? tv.dim(13, 14) : 13}
+                          color={focused ? theme.accent : COLORS.text}
+                        />
+                        <Text
+                          style={[
+                            styles.hudActionText,
+                            isTvUi && { fontSize: tv.font(11, 13) },
+                            { color: focused ? theme.accent : COLORS.text }
+                          ]}
+                        >
+                          {actualTrackLabel || "Kalite"}
+                        </Text>
+                      </>
+                    )}
                   </FocusablePressable>
                 ) : null}
-                {episodes.length > 0 && onSelectEpisode && (
+                {source.url ? (
                   <FocusablePressable
                     focusable={!scrubLocked}
-                    accessibilityLabel="Bölüm seç"
+                    disabled={scrubLocked}
+                    accessibilityLabel="Sistem PiP moduna geç"
                     onFocus={showHudTemporarily}
-                    onPress={() => {
-                      clearHideTimer();
-                      setEpisodeSeasonFilter(
-                        typeof source.season === "number" ? source.season : "all"
-                      );
-                      setEpisodePickerVisible(true);
-                    }}
+                    onPress={
+                      scrubLocked
+                        ? undefined
+                        : () => {
+                            clearHideTimer();
+                            void handleTriggerPip();
+                          }
+                    }
                     style={[
                       styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
-                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.72)" }
+                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) }
                     ]}
                   >
-                    <EpisodesIcon size={isTvUi ? tv.dim(15, 19) : 15} color={theme.accent} />
-                    <Text
-                      style={[
-                        styles.hudActionText,
-                        isTvUi && { fontSize: tv.font(12, 16) },
-                        { color: theme.accent }
-                      ]}
-                    >
-                      Bölümler ({episodes.length})
-                    </Text>
+                    {({ focused }) => (
+                      <>
+                        <PipIcon
+                          size={isTvUi ? tv.dim(13, 14) : 13}
+                          color={focused ? theme.accent : COLORS.text}
+                        />
+                        <Text
+                          style={[
+                            styles.hudActionText,
+                            isTvUi && { fontSize: tv.font(11, 13) },
+                            { color: focused ? theme.accent : COLORS.text }
+                          ]}
+                        >
+                          PiP
+                        </Text>
+                      </>
+                    )}
                   </FocusablePressable>
-                )}
-                {availableSources.length > 1 && onSelectSource && (
-                  <FocusablePressable
-                    focusable={!scrubLocked}
-                    accessibilityLabel="Kaynak değiştir"
-                    onFocus={showHudTemporarily}
-                    onPress={() => {
-                      clearHideTimer();
-                      setSourcePickerVisible(true);
-                    }}
-                    style={[
-                      styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) },
-                      { borderColor: theme.accentBorder, backgroundColor: "rgba(10, 14, 22, 0.72)" }
-                    ]}
-                  >
-                    <SlidersIcon size={isTvUi ? tv.dim(15, 19) : 15} color={theme.accent} />
-                    <Text
-                      style={[
-                        styles.hudActionText,
-                        isTvUi && { fontSize: tv.font(12, 16) },
-                        { color: theme.accent }
-                      ]}
-                    >
-                      Kaynak ({availableSources.length})
-                    </Text>
-                  </FocusablePressable>
-                )}
+                ) : null}
                 {channels.length > 0 && (
                   <FocusablePressable
                     focusable={!scrubLocked}
+                    disabled={scrubLocked}
                     accessibilityLabel="Kanal listesi"
                     onFocus={showHudTemporarily}
-                    onPress={openDrawer}
+                    onPress={scrubLocked ? undefined : openDrawer}
                     style={[
                       styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(36, 46), paddingHorizontal: tv.pad(13, 18) }
+                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) }
                     ]}
                   >
-                    <ChannelsIcon size={isTvUi ? tv.dim(16, 20) : 16} color={COLORS.text} />
-                    <Text
-                      style={[
-                        styles.hudActionText,
-                        isTvUi && { fontSize: tv.font(12, 16) }
-                      ]}
-                    >
-                      Kanallar
-                    </Text>
+                    {({ focused }) => (
+                      <>
+                        <ChannelsIcon
+                          size={isTvUi ? tv.dim(13, 14) : 13}
+                          color={focused ? theme.accent : COLORS.text}
+                        />
+                        <Text
+                          style={[
+                            styles.hudActionText,
+                            isTvUi && { fontSize: tv.font(11, 13) },
+                            { color: focused ? theme.accent : COLORS.text }
+                          ]}
+                        >
+                          Kanallar
+                        </Text>
+                      </>
+                    )}
                   </FocusablePressable>
                 )}
               </View>
@@ -1923,62 +1967,86 @@ export function VideoPlayerBar({
 
             {/* CENTER TRANSPORT CONTROLS */}
             <View
-              pointerEvents="box-none"
-              style={[styles.centerTransportRow, isTvUi && { gap: tv.pad(28, 36) }]}
+              pointerEvents={scrubLocked ? "none" : "box-none"}
+              importantForAccessibility={scrubLocked ? "no-hide-descendants" : "auto"}
+              style={[
+                styles.centerTransportRow,
+                isTvUi && { gap: tv.pad(26, 34) },
+                scrubLocked && { opacity: 0.35 }
+              ]}
             >
               {channels.length > 1 && (
                 <FocusablePressable
                   focusable={!scrubLocked}
+                  disabled={scrubLocked}
                   accessibilityLabel="Önceki kanal"
                   onFocus={showHudTemporarily}
-                  onPress={() => handleStepChannel(-1)}
+                  onPress={scrubLocked ? undefined : () => handleStepChannel(-1)}
                   style={[
                     styles.centerSecondaryBtn,
                     isTvUi && {
-                      width: tv.dim(52, 68),
-                      height: tv.dim(52, 68),
-                      borderRadius: tv.dim(26, 34)
+                      width: tv.dim(50, 64),
+                      height: tv.dim(50, 64),
+                      borderRadius: tv.dim(25, 32)
                     }
                   ]}
                 >
-                  <SkipBackIcon size={isTvUi ? tv.dim(22, 28) : 22} color={COLORS.text} />
+                  {({ focused }) => (
+                    <SkipBackIcon
+                      size={isTvUi ? tv.dim(21, 26) : 21}
+                      color={focused ? theme.accent : COLORS.text}
+                    />
+                  )}
                 </FocusablePressable>
               )}
 
               {!source.isLive && (
                 <FocusablePressable
                   focusable={!scrubLocked}
+                  disabled={scrubLocked}
                   accessibilityLabel="15 saniye geri"
                   onFocus={showHudTemporarily}
-                  onPress={() => handleDpadScrub(-1)}
+                  onPress={scrubLocked ? undefined : () => handleDpadScrub(-1)}
                   style={[
                     styles.centerSecondaryBtn,
                     isTvUi && {
-                      width: tv.dim(52, 68),
-                      height: tv.dim(52, 68),
-                      borderRadius: tv.dim(26, 34)
+                      width: tv.dim(50, 64),
+                      height: tv.dim(50, 64),
+                      borderRadius: tv.dim(25, 32)
                     }
                   ]}
                 >
-                  <Replay15Icon size={isTvUi ? tv.dim(26, 34) : 26} color={COLORS.text} />
+                  {({ focused }) => (
+                    <Replay15Icon
+                      size={isTvUi ? tv.dim(25, 32) : 25}
+                      color={focused ? theme.accent : COLORS.text}
+                    />
+                  )}
                 </FocusablePressable>
               )}
 
               <FocusablePressable
                 focusable={!scrubLocked}
+                disabled={scrubLocked}
                 hasTVPreferredFocus={isTvUi && hudVisible && !scrubLocked}
+                focusBorderColor="#ffffff"
+                focusRadius={isTvUi ? tv.dim(35, 44) : 35}
                 accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
                 onFocus={showHudTemporarily}
-                onPress={() => {
-                  commitPendingDpadSeek();
-                  handleTogglePlay();
-                }}
+                onPress={
+                  scrubLocked
+                    ? undefined
+                    : () => {
+                        commitPendingDpadSeek();
+                        handleTogglePlay();
+                      }
+                }
                 style={[
                   styles.centerPlayBtn,
                   isTvUi && {
-                    width: tv.dim(72, 92),
-                    height: tv.dim(72, 92),
-                    borderRadius: tv.dim(36, 46)
+                    width: tv.dim(70, 88),
+                    height: tv.dim(70, 88),
+                    borderRadius: tv.dim(35, 44)
                   },
                   {
                     backgroundColor: theme.accent,
@@ -1988,66 +2056,78 @@ export function VideoPlayerBar({
               >
                 {isPaused ? (
                   <View style={{ marginLeft: 3 }}>
-                    <PlayIcon size={isTvUi ? tv.dim(30, 38) : 30} color={theme.onAccent} />
+                    <PlayIcon size={isTvUi ? tv.dim(28, 36) : 28} color={theme.onAccent} />
                   </View>
                 ) : (
-                  <PauseIcon size={isTvUi ? tv.dim(30, 38) : 30} color={theme.onAccent} />
+                  <PauseIcon size={isTvUi ? tv.dim(28, 36) : 28} color={theme.onAccent} />
                 )}
               </FocusablePressable>
 
               {!source.isLive && (
                 <FocusablePressable
                   focusable={!scrubLocked}
+                  disabled={scrubLocked}
                   accessibilityLabel="15 saniye ileri"
                   onFocus={showHudTemporarily}
-                  onPress={() => handleDpadScrub(1)}
+                  onPress={scrubLocked ? undefined : () => handleDpadScrub(1)}
                   style={[
                     styles.centerSecondaryBtn,
                     isTvUi && {
-                      width: tv.dim(52, 68),
-                      height: tv.dim(52, 68),
-                      borderRadius: tv.dim(26, 34)
+                      width: tv.dim(50, 64),
+                      height: tv.dim(50, 64),
+                      borderRadius: tv.dim(25, 32)
                     }
                   ]}
                 >
-                  <Forward15Icon size={isTvUi ? tv.dim(26, 34) : 26} color={COLORS.text} />
+                  {({ focused }) => (
+                    <Forward15Icon
+                      size={isTvUi ? tv.dim(25, 32) : 25}
+                      color={focused ? theme.accent : COLORS.text}
+                    />
+                  )}
                 </FocusablePressable>
               )}
 
               {channels.length > 1 && (
                 <FocusablePressable
                   focusable={!scrubLocked}
+                  disabled={scrubLocked}
                   accessibilityLabel="Sonraki kanal"
                   onFocus={showHudTemporarily}
-                  onPress={() => handleStepChannel(1)}
+                  onPress={scrubLocked ? undefined : () => handleStepChannel(1)}
                   style={[
                     styles.centerSecondaryBtn,
                     isTvUi && {
-                      width: tv.dim(52, 68),
-                      height: tv.dim(52, 68),
-                      borderRadius: tv.dim(26, 34)
+                      width: tv.dim(50, 64),
+                      height: tv.dim(50, 64),
+                      borderRadius: tv.dim(25, 32)
                     }
                   ]}
                 >
-                  <SkipForwardIcon size={isTvUi ? tv.dim(22, 28) : 22} color={COLORS.text} />
+                  {({ focused }) => (
+                    <SkipForwardIcon
+                      size={isTvUi ? tv.dim(21, 26) : 21}
+                      color={focused ? theme.accent : COLORS.text}
+                    />
+                  )}
                 </FocusablePressable>
               )}
             </View>
 
-            {/* BOTTOM SCRUB BAR (Touch drag + clean TV OK-to-grab scrub lock with visible arrows + native requestFocus bounce) */}
+            {/* BOTTOM SCRUB BAR (Touch drag + clean TV OK-to-grab 1-minute scrub lock + bottom-right Kaynak button) */}
             <View style={styles.fullscreenBottomWrap}>
               {(scrubLocked || scrubFocused) && hasDuration && (
                 <View pointerEvents="none" style={styles.dpadScrubHintRow}>
                   <Text
                     style={[
                       styles.dpadScrubHintText,
-                      isTvUi && { fontSize: tv.font(11, 15) },
+                      isTvUi && { fontSize: tv.font(11, 14) },
                       { color: scrubLocked ? theme.accent : COLORS.textSecondary }
                     ]}
                   >
                     {scrubLocked
-                      ? "◀ Geri  •  OK: Buradan Başlat  •  İleri ▶"
-                      : "OK tuşuna basıp sarma modunu aç"}
+                      ? "◀ -1 dk  •  OK: Buradan Başlat  •  +1 dk ▶"
+                      : "OK tuşuna basıp 1 dk sarma modunu aç"}
                   </Text>
                 </View>
               )}
@@ -2069,7 +2149,7 @@ export function VideoPlayerBar({
                   <Text
                     style={[
                       styles.timeLabel,
-                      isTvUi && { fontSize: tv.font(12, 18), minWidth: tv.dim(48, 74) }
+                      isTvUi && { fontSize: tv.font(12, 17), minWidth: tv.dim(48, 70) }
                     ]}
                   >
                     {formatTime(displayedTime)}
@@ -2085,7 +2165,7 @@ export function VideoPlayerBar({
                     <Text
                       style={[
                         styles.liveInlineText,
-                        isTvUi && { fontSize: tv.font(10, 13) }
+                        isTvUi && { fontSize: tv.font(10, 12) }
                       ]}
                     >
                       CANLI
@@ -2096,20 +2176,29 @@ export function VideoPlayerBar({
                 {hasDuration && scrubLocked && (
                   <Pressable
                     focusable
-                    accessibilityLabel="Sarma modunda geri"
+                    accessibilityLabel="1 dakika geri"
                     onFocus={() => stepScrubLock(-1)}
                     onPress={() => stepScrubLock(-1)}
                     style={[
                       styles.tvScrubArrowBtn,
                       {
-                        width: tv.dim(42, 52),
-                        height: tv.dim(34, 42),
+                        minWidth: tv.dim(52, 64),
+                        height: tv.dim(32, 38),
+                        paddingHorizontal: 8,
                         borderColor: theme.accentBorder,
                         backgroundColor: theme.card
                       }
                     ]}
                   >
-                    <Replay15Icon size={isTvUi ? tv.dim(18, 22) : 18} color={theme.accent} />
+                    <Text
+                      style={[
+                        styles.tvScrubArrowText,
+                        isTvUi && { fontSize: tv.font(11, 13) },
+                        { color: theme.accent }
+                      ]}
+                    >
+                      -1 dk
+                    </Text>
                   </Pressable>
                 )}
 
@@ -2119,8 +2208,8 @@ export function VideoPlayerBar({
                   hasTVPreferredFocus={isTvUi && scrubLocked && scrubCenterPreferFocus}
                   accessibilityLabel={
                     scrubLocked
-                      ? "Sarma modu aktif. Sağ veya sol ile kaydır, OK ile başlat."
-                      : "İlerleme çubuğu. OK ile sarma modunu aç."
+                      ? "Sarma modu aktif. Sağ veya sol ile 1 dakika kaydır, OK ile başlat."
+                      : "İlerleme çubuğu. OK ile 1 dakika sarma modunu aç."
                   }
                   onFocus={() => {
                     if (hasDuration) {
@@ -2161,7 +2250,7 @@ export function VideoPlayerBar({
                       });
                     }}
                     {...seekPanResponder.panHandlers}
-                    style={[styles.progressTrackHit, isTvUi && { height: tv.dim(30, 42) }]}
+                    style={[styles.progressTrackHit, isTvUi && { height: tv.dim(30, 40) }]}
                   >
                     {showScrubPreview && (() => {
                       const cardW = isTvUi ? tv.dim(176, 220) : 148;
@@ -2187,7 +2276,7 @@ export function VideoPlayerBar({
                             {
                               left: clampedLeft,
                               width: cardW,
-                              bottom: isTvUi ? tv.dim(34, 48) : 34,
+                              bottom: isTvUi ? tv.dim(34, 46) : 34,
                               borderColor: theme.accentBorder,
                               backgroundColor: "rgba(12, 13, 17, 0.96)"
                             }
@@ -2294,32 +2383,86 @@ export function VideoPlayerBar({
                 {hasDuration && scrubLocked && (
                   <Pressable
                     focusable
-                    accessibilityLabel="Sarma modunda ileri"
+                    accessibilityLabel="1 dakika ileri"
                     onFocus={() => stepScrubLock(1)}
                     onPress={() => stepScrubLock(1)}
                     style={[
                       styles.tvScrubArrowBtn,
                       {
-                        width: tv.dim(42, 52),
-                        height: tv.dim(34, 42),
+                        minWidth: tv.dim(52, 64),
+                        height: tv.dim(32, 38),
+                        paddingHorizontal: 8,
                         borderColor: theme.accentBorder,
                         backgroundColor: theme.card
                       }
                     ]}
                   >
-                    <Forward15Icon size={isTvUi ? tv.dim(18, 22) : 18} color={theme.accent} />
+                    <Text
+                      style={[
+                        styles.tvScrubArrowText,
+                        isTvUi && { fontSize: tv.font(11, 13) },
+                        { color: theme.accent }
+                      ]}
+                    >
+                      +1 dk
+                    </Text>
                   </Pressable>
                 )}
 
                 <Text
                   style={[
                     styles.timeLabel,
-                    isTvUi && { fontSize: tv.font(12, 18), minWidth: tv.dim(48, 74) }
+                    isTvUi && { fontSize: tv.font(12, 17), minWidth: tv.dim(48, 70) }
                   ]}
                 >
                   {hasDuration ? formatTime(duration) : formatTime(currentTime)}
                 </Text>
               </View>
+
+              {availableSources.length > 1 && onSelectSource && (
+                <View
+                  pointerEvents={scrubLocked ? "none" : "box-none"}
+                  importantForAccessibility={scrubLocked ? "no-hide-descendants" : "auto"}
+                  style={[styles.bottomActionsRow, scrubLocked && { opacity: 0.4 }]}
+                >
+                  <FocusablePressable
+                    focusable={!scrubLocked}
+                    disabled={scrubLocked}
+                    accessibilityLabel="Kaynak değiştir"
+                    onFocus={showHudTemporarily}
+                    onPress={
+                      scrubLocked
+                        ? undefined
+                        : () => {
+                            clearHideTimer();
+                            setSourcePickerVisible(true);
+                          }
+                    }
+                    style={[
+                      styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(30, 34), paddingHorizontal: tv.pad(10, 12) }
+                    ]}
+                  >
+                    {({ focused }) => (
+                      <>
+                        <SlidersIcon
+                          size={isTvUi ? tv.dim(12, 14) : 12}
+                          color={focused ? theme.accent : COLORS.text}
+                        />
+                        <Text
+                          style={[
+                            styles.hudActionText,
+                            isTvUi && { fontSize: tv.font(11, 13) },
+                            { color: focused ? theme.accent : COLORS.text }
+                          ]}
+                        >
+                          Kaynak ({availableSources.length})
+                        </Text>
+                      </>
+                    )}
+                  </FocusablePressable>
+                </View>
+              )}
             </View>
           </Animated.View>
         )}
@@ -2522,35 +2665,39 @@ export function VideoPlayerBar({
                         }
                       ]}
                     >
-                      <ChannelLogo
-                        uri={item.logo}
-                        name={item.name}
-                        selected={active}
-                        size={isTvUi ? tv.dim(32, 46) : 32}
-                      />
-                      <View style={styles.drawerRowText}>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.drawerChannelName,
-                            isTvUi && { fontSize: tv.font(13, 19) },
-                            active && { color: theme.accent }
-                          ]}
-                        >
-                          {item.name}
-                        </Text>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.drawerChannelCat,
-                            isTvUi && { fontSize: tv.font(10, 14) }
-                          ]}
-                        >
-                          {item.category}
-                        </Text>
-                      </View>
-                      {active && (
-                        <View style={[styles.drawerPlayingDot, { backgroundColor: theme.accent }]} />
+                      {({ focused }) => (
+                        <>
+                          <ChannelLogo
+                            uri={item.logo}
+                            name={item.name}
+                            selected={active || focused}
+                            size={isTvUi ? tv.dim(32, 46) : 32}
+                          />
+                          <View style={styles.drawerRowText}>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.drawerChannelName,
+                                isTvUi && { fontSize: tv.font(13, 19) },
+                                (active || focused) && { color: theme.accent }
+                              ]}
+                            >
+                              {item.name}
+                            </Text>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.drawerChannelCat,
+                                isTvUi && { fontSize: tv.font(10, 14) }
+                              ]}
+                            >
+                              {item.category}
+                            </Text>
+                          </View>
+                          {active && (
+                            <View style={[styles.drawerPlayingDot, { backgroundColor: theme.accent }]} />
+                          )}
+                        </>
                       )}
                     </FocusablePressable>
                   );
@@ -3188,25 +3335,32 @@ const styles = StyleSheet.create({
   fullscreenTopActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
     flexShrink: 0
   },
   hudActionBtn: {
-    height: 36,
-    paddingHorizontal: 13,
+    height: 30,
+    paddingHorizontal: 10,
     borderRadius: RADII.pill,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    backgroundColor: "rgba(10, 14, 22, 0.64)",
+    gap: 5,
+    backgroundColor: "rgba(10, 14, 22, 0.56)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.18)"
+    borderColor: "rgba(255, 255, 255, 0.16)"
   },
   hudActionText: {
     color: COLORS.text,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "700"
+  },
+  bottomActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    paddingHorizontal: 10,
+    paddingTop: 2
   },
   centerTransportRow: {
     flexDirection: "row",
@@ -3239,7 +3393,7 @@ const styles = StyleSheet.create({
   fullscreenBottomWrap: {
     width: "100%",
     zIndex: 2,
-    gap: 6
+    gap: 4
   },
   dpadScrubHintRow: {
     alignItems: "center"
@@ -3279,6 +3433,11 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center"
+  },
+  tvScrubArrowText: {
+    fontSize: 11,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"]
   },
   timeLabel: {
     color: COLORS.text,
