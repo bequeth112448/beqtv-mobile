@@ -9,6 +9,8 @@ on:
       - ".github/**"
       - "*.md"
       - "tests/**"
+      - "modules/**"
+      - "plugins/**"
   workflow_dispatch:
     inputs:
       ref:

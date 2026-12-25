@@ -137,12 +137,17 @@ class BeqTvOtaModule : Module() {
             }
 
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
+            val saved = prefs.edit()
               .putString(KEY_ACTIVE_BUNDLE_PATH, targetFile.absolutePath)
               .putString(KEY_ACTIVE_OTA_ID, otaId)
               .putString(KEY_ACTIVE_APP_VERSION, installedVersion)
               .putString(KEY_PENDING_OTA_ID, otaId)
-              .apply()
+              .commit()
+
+            if (!saved) {
+              promise.reject("OTA_SAVE_ERROR", "Güncelleme bilgisi kaydedilemedi.", null)
+              return@execute
+            }
 
             promise.resolve(
               mapOf(
@@ -165,16 +170,22 @@ class BeqTvOtaModule : Module() {
 
     Function("reloadApp") {
       val ctx = reactContext
-      Handler(Looper.getMainLooper()).post {
+      val handler = Handler(Looper.getMainLooper())
+      handler.post {
         try {
           val launchIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
           if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ctx.startActivity(launchIntent)
           }
-          Runtime.getRuntime().exit(0)
         } catch (_: Throwable) {
         }
+        handler.postDelayed({
+          try {
+            Runtime.getRuntime().exit(0)
+          } catch (_: Throwable) {
+          }
+        }, 250L)
       }
       true
     }
