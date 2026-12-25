@@ -1,5 +1,6 @@
 export type CuratedCatalogItem = {
   id: string;
+  rawId?: string;
   name: string;
   type: "Movie" | "TvSeries";
   posterUrl?: string;
@@ -9,6 +10,12 @@ export type CuratedCatalogItem = {
   ratingNum: number;
   description?: string;
   genres?: string[];
+};
+
+export type CuratedMetaDetail = CuratedCatalogItem & {
+  cast?: string[];
+  director?: string[];
+  runtime?: string;
 };
 
 export type CuratedCatalogSection = {
@@ -34,6 +41,7 @@ const CACHE_TTL_MS = 30 * 60 * 1000;
 
 let cachedPayload: { data: CuratedCatalogPayload; fetchedAt: number } | null = null;
 let inflightPromise: Promise<CuratedCatalogPayload> | null = null;
+const metaCache = new Map<string, CuratedMetaDetail>();
 
 function parseFourDigitYear(raw?: unknown): number | undefined {
   if (typeof raw === "number" && raw >= 1900 && raw <= 2100) return raw;
@@ -53,9 +61,25 @@ function stripHtmlTags(raw?: string): string | undefined {
   return cleaned || undefined;
 }
 
+function extractGenres(meta: any): string[] | undefined {
+  const raw = Array.isArray(meta?.genre)
+    ? meta.genre
+    : Array.isArray(meta?.genres)
+      ? meta.genres
+      : null;
+  if (!raw) return undefined;
+  const list = raw.filter((g: unknown): g is string => typeof g === "string" && g.trim().length > 0);
+  return list.length > 0 ? list : undefined;
+}
+
 export function mapCinemetaMeta(meta: any, type: "Movie" | "TvSeries"): CuratedCatalogItem | null {
   const name = typeof meta?.name === "string" ? meta.name.trim() : "";
-  const id = typeof meta?.id === "string" ? meta.id.trim() : name;
+  const rawId =
+    typeof meta?.imdb_id === "string" && meta.imdb_id.trim()
+      ? meta.imdb_id.trim()
+      : typeof meta?.id === "string" && meta.id.trim()
+        ? meta.id.trim()
+        : name;
   const posterUrl =
     typeof meta?.poster === "string" && /^https?:\/\//i.test(meta.poster)
       ? meta.poster.replace(/^http:\/\//i, "https://")
@@ -70,7 +94,8 @@ export function mapCinemetaMeta(meta: any, type: "Movie" | "TvSeries"): CuratedC
       : undefined;
 
   return {
-    id: `${type}-${id}`,
+    id: `${type}-${rawId}`,
+    rawId,
     name,
     type,
     posterUrl,
@@ -79,7 +104,7 @@ export function mapCinemetaMeta(meta: any, type: "Movie" | "TvSeries"): CuratedC
     rating: ratingNum > 0 ? ratingNum.toFixed(1) : undefined,
     ratingNum,
     description: typeof meta?.description === "string" ? meta.description.trim() : undefined,
-    genres: Array.isArray(meta?.genres) ? meta.genres.filter((g: unknown) => typeof g === "string") : undefined
+    genres: extractGenres(meta)
   };
 }
 
@@ -267,3 +292,43 @@ export function fetchCuratedCatalog(forceRefresh = false): Promise<CuratedCatalo
   inflightPromise = task;
   return task;
 }
+
+export async function fetchCuratedMeta(
+  type: "Movie" | "TvSeries",
+  rawId?: string
+): Promise<CuratedMetaDetail | null> {
+  if (!rawId || !/^tt\d+$/i.test(rawId.trim())) return null;
+  const imdbId = rawId.trim();
+  const cacheKey = `${type}:${imdbId}`;
+  const cached = metaCache.get(cacheKey);
+  if (cached) return cached;
+
+  const stremioType = type === "TvSeries" ? "series" : "movie";
+  const json = await fetchJson(
+    `https://v3-cinemeta.strem.io/meta/${stremioType}/${imdbId}.json`,
+    5000
+  );
+  const meta = json?.meta;
+  if (!meta) return null;
+  const base = mapCinemetaMeta(meta, type);
+  if (!base) return null;
+
+  const detail: CuratedMetaDetail = {
+    ...base,
+    cast: Array.isArray(meta.cast)
+      ? meta.cast.filter((c: unknown): c is string => typeof c === "string" && c.trim().length > 0).slice(0, 6)
+      : undefined,
+    director: Array.isArray(meta.director)
+      ? meta.director.filter((d: unknown): d is string => typeof d === "string" && d.trim().length > 0).slice(0, 3)
+      : undefined,
+    runtime: typeof meta.runtime === "string" && meta.runtime.trim() ? meta.runtime.trim() : undefined
+  };
+
+  if (metaCache.size >= 80) {
+    const firstKey = metaCache.keys().next().value;
+    if (firstKey) metaCache.delete(firstKey);
+  }
+  metaCache.set(cacheKey, detail);
+  return detail;
+}
+

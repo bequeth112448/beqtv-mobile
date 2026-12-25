@@ -390,7 +390,13 @@ test("deduplicates unified search list, excludes live streams, and preserves alt
   assert.equal(unified[1].url, "https://e/1");
 });
 
-import { buildCuratedPayloadFromMetas } from "../src/curatedCatalog.ts";
+import {
+  buildHomeFilterChips,
+  buildResultFilterChips,
+  classifyPluginCategories,
+  classifyUnifiedItemCategories
+} from "../src/unifiedSearchLogic.ts";
+import { buildCuratedPayloadFromMetas, mapCinemetaMeta } from "../src/curatedCatalog.ts";
 
 test("builds curated high-IMDb recent movie and series sections cleanly", () => {
   const curYear = new Date().getFullYear();
@@ -415,3 +421,84 @@ test("builds curated high-IMDb recent movie and series sections cleanly", () => 
   const highSeries = payload.sections.find(s => s.id === "curated-high-series");
   assert.equal(highSeries?.items[0].name, "New Show");
 });
+
+test("classifies plugins, items, and builds dynamic filter chips including sports and live", () => {
+  assert.deepEqual(classifyPluginCategories({ name: "MegaWio", internalName: "MegaWio", tvTypes: ["Others"] }), []);
+  assert.ok(classifyPluginCategories({ name: "WioSpor", internalName: "WioSpor", tvTypes: ["Live"] }).includes("sports"));
+  assert.ok(classifyPluginCategories({ name: "WioSpor", internalName: "WioSpor", tvTypes: ["Live"] }).includes("live"));
+  assert.ok(classifyPluginCategories({ name: "WioKids", internalName: "WioKids", tvTypes: ["Cartoon"] }).includes("cartoon"));
+  assert.ok(classifyPluginCategories({ name: "WioAsya", internalName: "WioAsya", tvTypes: ["AsianDrama"] }).includes("asian"));
+  assert.ok(classifyPluginCategories({ name: "BelgeselX", internalName: "BelgeselX", tvTypes: ["Documentary"] }).includes("documentary"));
+
+  assert.equal(
+    classifyUnifiedItemCategories({ name: "Alien vs. Predator", type: "Movie" }).includes("sports"),
+    false
+  );
+  assert.equal(
+    classifyUnifiedItemCategories({ name: "Süper Lig Maç Yayını", type: "Live", pluginName: "WioSpor", pluginTvTypes: ["Live"] }).includes("sports"),
+    true
+  );
+
+  const items = [
+    { name: "Dune", url: "https://a/1", type: "Movie", posterUrl: "https://img/d.jpg" },
+    { name: "Arrow", url: "https://a/2", type: "TvSeries", posterUrl: "https://img/a.jpg" },
+    { name: "Bein Sports 1", url: "https://a/3", type: "Live", pluginName: "WioSpor", pluginTvTypes: ["Live"] }
+  ];
+  const withLive = buildUnifiedSearchList(items, () => 1, it => Boolean(it.posterUrl), { includeLive: true });
+  assert.equal(withLive.length, 3);
+
+  const chips = buildResultFilterChips(withLive);
+  assert.deepEqual(
+    chips.map(c => c.key),
+    ["all", "movie", "series", "sports", "live"]
+  );
+  assert.equal(chips[0].count, 3);
+
+  const homeChips = buildHomeFilterChips([
+    { name: "WioSpor", internalName: "WioSpor", tvTypes: ["Live"] },
+    { name: "WioAnime", internalName: "WioAnime", tvTypes: ["Anime"] }
+  ]);
+  assert.ok(homeChips.some(c => c.key === "sports"));
+  assert.ok(homeChips.some(c => c.key === "anime"));
+  assert.ok(homeChips.some(c => c.key === "movie"));
+  assert.ok(homeChips.some(c => c.key === "series"));
+});
+
+test("collectUninstalledRepoPlugins includes Live and Sports when includeAllCategories is true", () => {
+  const repos = [
+    {
+      id: "r1",
+      url: "https://example.com/r1.json",
+      name: "Repo 1",
+      manifestVersion: 1,
+      pluginLists: [],
+      updatedAt: "",
+      plugins: [
+        { id: "m1", name: "Film", internalName: "Film", url: "https://x/m1.cs3", version: 1, apiVersion: 1, status: 1, authors: [], tvTypes: ["Movie"], repositoryUrl: "", runtimeType: "cs3-dex" },
+        { id: "s1", name: "WioSpor", internalName: "WioSpor", url: "https://x/s1.cs3", version: 1, apiVersion: 1, status: 1, authors: [], tvTypes: ["Live"], repositoryUrl: "", runtimeType: "cs3-dex" },
+        { id: "x1", name: "MegaWio", internalName: "MegaWio", url: "https://x/x1.cs3", version: 1, apiVersion: 1, status: 1, authors: [], tvTypes: ["Others"], repositoryUrl: "", runtimeType: "cs3-dex" },
+        { id: "n1", name: "Adult", internalName: "Adult", url: "https://x/n1.cs3", version: 1, apiVersion: 1, status: 1, authors: [], tvTypes: ["NSFW"], repositoryUrl: "", runtimeType: "cs3-dex" }
+      ]
+    }
+  ];
+  const all = collectUninstalledRepoPlugins(repos, [], true, { includeAllCategories: true });
+  assert.deepEqual(all.map(t => t.plugin.id), ["m1", "s1"]);
+});
+
+test("mapCinemetaMeta reads singular genre array and imdb_id rawId", () => {
+  const mapped = mapCinemetaMeta(
+    {
+      id: "tt1234567",
+      imdb_id: "tt1234567",
+      name: "Doc Sample",
+      year: "2026",
+      imdbRating: "8.4",
+      poster: "https://img/doc.jpg",
+      genre: ["Documentary", "Sport"]
+    },
+    "Movie"
+  );
+  assert.equal(mapped?.rawId, "tt1234567");
+  assert.deepEqual(mapped?.genres, ["Documentary", "Sport"]);
+});
+

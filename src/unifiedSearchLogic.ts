@@ -49,18 +49,99 @@ function normalizeTitleKey(raw?: string): string {
     .trim();
 }
 
-export function isMovieOrSeriesPlugin(entry: Pick<CloudStreamPluginEntry, "internalName" | "name" | "tvTypes">): boolean {
+export type UnifiedCategoryKey =
+  | "all"
+  | "movie"
+  | "series"
+  | "sports"
+  | "live"
+  | "anime"
+  | "cartoon"
+  | "asian"
+  | "documentary"
+  | "other";
+
+export const UNIFIED_CATEGORY_ORDER: UnifiedCategoryKey[] = [
+  "all",
+  "movie",
+  "series",
+  "sports",
+  "live",
+  "anime",
+  "cartoon",
+  "asian",
+  "documentary",
+  "other"
+];
+
+export const UNIFIED_CATEGORY_LABELS: Record<UnifiedCategoryKey, string> = {
+  all: "Tümü",
+  movie: "Filmler",
+  series: "Diziler",
+  sports: "Spor",
+  live: "Canlı",
+  anime: "Anime",
+  cartoon: "Çizgi Film",
+  asian: "Asya",
+  documentary: "Belgesel",
+  other: "Diğer"
+};
+
+const SPORTS_RE =
+  /(?:(?<![a-z])sport|spor|futbol|bein|taraftarium|selcukspor|trgoals|inattv|ssport|exxenspor|macizle|maçizle|canlimac|canlı\s*maç|süper\s*lig|super\s*lig|uefa|champions\s*league|nba|formula\s*1|\bf1\b)/i;
+const ANIME_RE = /(?:anime|ova|fansub|turkanime|anizm|crunchyroll)/i;
+const CARTOON_RE = /(?:kids|cocuk|çocuk|cartoon|cizgi|çizgi|animasyon|animation)/i;
+const ASIAN_RE = /(?:asya|asian|kore|korea|k-?drama|kdrama|j-?drama|cdrama|donghua)/i;
+const DOC_RE = /(?:belgesel|documentary|natgeo|national\s*geographic|discovery)/i;
+const LIVE_NAME_RE = /(?:canlı|canli|live\s*hub|iptv|tv\s*hub|canlitv)/i;
+
+export function isInstallerOrMetaPlugin(
+  entry: Pick<CloudStreamPluginEntry, "internalName" | "name">
+): boolean {
   const nameLower = `${entry.internalName || ""} ${entry.name || ""}`.toLowerCase();
+  return (
+    nameLower.includes("megawio") ||
+    nameLower.includes("repo-installer") ||
+    nameLower.includes("repomanager")
+  );
+}
+
+export function classifyPluginCategories(
+  entry: Pick<CloudStreamPluginEntry, "internalName" | "name" | "description" | "tvTypes">
+): UnifiedCategoryKey[] {
+  if (isInstallerOrMetaPlugin(entry)) return [];
+  const rawText = `${entry.name || ""} ${entry.internalName || ""} ${entry.description || ""}`;
+  const types = (entry.tvTypes || []).map(t => t.trim().toLowerCase()).filter(Boolean);
+  const cats = new Set<UnifiedCategoryKey>();
+
+  if (types.includes("movie") || types.includes("animemovie")) cats.add("movie");
+  if (types.includes("tvseries")) cats.add("series");
+  if (types.includes("anime") || types.includes("animemovie") || types.includes("ova")) cats.add("anime");
+  if (types.includes("cartoon")) cats.add("cartoon");
+  if (types.includes("asiandrama")) cats.add("asian");
+  if (types.includes("documentary")) cats.add("documentary");
+  if (types.includes("live")) cats.add("live");
+
+  if (SPORTS_RE.test(rawText)) cats.add("sports");
+  if (ANIME_RE.test(rawText)) cats.add("anime");
+  if (CARTOON_RE.test(rawText)) cats.add("cartoon");
+  if (ASIAN_RE.test(rawText)) cats.add("asian");
+  if (DOC_RE.test(rawText)) cats.add("documentary");
+  if (LIVE_NAME_RE.test(rawText) && (cats.size === 0 || types.includes("live") || types.includes("others"))) {
+    cats.add("live");
+  }
+
+  if (cats.size === 0) cats.add("other");
+  return UNIFIED_CATEGORY_ORDER.filter(k => k !== "all" && cats.has(k));
+}
+
+export function isMovieOrSeriesPlugin(entry: Pick<CloudStreamPluginEntry, "internalName" | "name" | "tvTypes">): boolean {
   const types = (entry.tvTypes || []).map(t => t.trim().toLowerCase()).filter(Boolean);
 
   if (types.some(t => MEDIA_TV_TYPES.has(t))) {
     return true;
   }
-  if (
-    nameLower.includes("megawio") ||
-    nameLower.includes("repo-installer") ||
-    nameLower.includes("repomanager")
-  ) {
+  if (isInstallerOrMetaPlugin(entry)) {
     return false;
   }
   if (types.length > 0 && types.every(t => NON_MEDIA_ONLY_TYPES.has(t))) {
@@ -75,13 +156,17 @@ export type UninstalledRepoPluginTarget = {
 };
 
 /**
- * Collects unique, runnable, movie/series-capable repo plugins that are not yet installed.
+ * Collects unique, runnable repo plugins that are not yet installed.
+ * By default filters to movie/series-capable plugins; pass { includeAllCategories: true }
+ * to include Live, Sports, Documentary, Kids, Asian, etc.
  */
 export function collectUninstalledRepoPlugins(
   repos: CloudStreamRepo[],
   installedPlugins: InstalledPlugin[],
-  nativeCs3Available: boolean
+  nativeCs3Available: boolean,
+  options?: { includeAllCategories?: boolean }
 ): UninstalledRepoPluginTarget[] {
+  const includeAll = Boolean(options?.includeAllCategories);
   const installedBaseIds = new Set<string>();
   const installedUrls = new Set<string>();
   const installedInternalNames = new Set<string>();
@@ -100,7 +185,14 @@ export function collectUninstalledRepoPlugins(
     for (const plugin of repo.plugins || []) {
       if (!plugin?.url) continue;
       if (plugin.runtimeType === "cs3-dex" && !nativeCs3Available) continue;
-      if (!isMovieOrSeriesPlugin(plugin)) continue;
+      if (isInstallerOrMetaPlugin(plugin)) continue;
+      if (!includeAll && !isMovieOrSeriesPlugin(plugin)) continue;
+      if (includeAll) {
+        const types = (plugin.tvTypes || []).map(t => t.trim().toLowerCase()).filter(Boolean);
+        if (types.length > 0 && types.every(t => t === "nsfw" || t === "podcast" || t === "audiobook")) {
+          continue;
+        }
+      }
 
       const baseId = plugin.id.split("::")[0];
       const urlKey = plugin.url.trim();
@@ -135,7 +227,113 @@ export type UnifiedSearchLikeItem = {
   quality?: string;
   year?: number;
   rating?: string;
+  pluginName?: string;
+  pluginTvTypes?: string[];
+  genres?: string[];
 };
+
+export function classifyUnifiedItemCategories(item: {
+  name: string;
+  type: ContentType | string;
+  pluginName?: string;
+  pluginTvTypes?: string[];
+  genres?: string[];
+}): UnifiedCategoryKey[] {
+  const cats = new Set<UnifiedCategoryKey>();
+  const t = String(item.type || "");
+  if (t === "Movie") cats.add("movie");
+  else if (t === "TvSeries") cats.add("series");
+  else if (t === "Anime") cats.add("anime");
+  else if (t === "Live") cats.add("live");
+  else if (t === "Other") cats.add("other");
+
+  const pluginCats = classifyPluginCategories({
+    name: item.pluginName || "",
+    internalName: item.pluginName || "",
+    tvTypes: item.pluginTvTypes || []
+  });
+
+  if (pluginCats.includes("sports") || SPORTS_RE.test(item.name || "")) {
+    cats.add("sports");
+  }
+  const hasOnlyCartoon = pluginCats.length === 1 && pluginCats[0] === "cartoon";
+  const hasOnlyAsian = pluginCats.length === 1 && pluginCats[0] === "asian";
+  const hasOnlyDoc = pluginCats.length === 1 && pluginCats[0] === "documentary";
+  const hasOnlyAnime = pluginCats.length === 1 && pluginCats[0] === "anime";
+  if (pluginCats.includes("cartoon") && (hasOnlyCartoon || CARTOON_RE.test(item.name || ""))) {
+    cats.add("cartoon");
+  }
+  if (pluginCats.includes("asian") && (hasOnlyAsian || ASIAN_RE.test(item.name || ""))) {
+    cats.add("asian");
+  }
+  if (pluginCats.includes("documentary") && (hasOnlyDoc || DOC_RE.test(item.name || ""))) {
+    cats.add("documentary");
+  }
+  if (pluginCats.includes("anime") && (hasOnlyAnime || ANIME_RE.test(item.name || ""))) {
+    cats.add("anime");
+  }
+  if (pluginCats.includes("live") && t === "Other") {
+    cats.add("live");
+  }
+
+  for (const g of item.genres || []) {
+    const gl = g.toLowerCase();
+    if (gl.includes("sport")) cats.add("sports");
+    else if (gl.includes("documentary")) cats.add("documentary");
+    else if (gl.includes("animation")) cats.add("cartoon");
+  }
+
+  if (cats.size === 0) cats.add("other");
+  return UNIFIED_CATEGORY_ORDER.filter(k => k !== "all" && cats.has(k));
+}
+
+export type UnifiedFilterChip = {
+  key: UnifiedCategoryKey;
+  label: string;
+  count?: number;
+};
+
+export function buildResultFilterChips(
+  items: Array<{
+    name: string;
+    type: ContentType | string;
+    pluginName?: string;
+    pluginTvTypes?: string[];
+    genres?: string[];
+  }>
+): UnifiedFilterChip[] {
+  const counts = new Map<UnifiedCategoryKey, number>();
+  for (const it of items) {
+    for (const cat of classifyUnifiedItemCategories(it)) {
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+  }
+  const chips: UnifiedFilterChip[] = [
+    { key: "all", label: UNIFIED_CATEGORY_LABELS.all, count: items.length }
+  ];
+  for (const key of UNIFIED_CATEGORY_ORDER) {
+    if (key === "all") continue;
+    const count = counts.get(key) || 0;
+    if (count > 0) {
+      chips.push({ key, label: UNIFIED_CATEGORY_LABELS[key], count });
+    }
+  }
+  return chips;
+}
+
+export function buildHomeFilterChips(
+  plugins: Array<Pick<CloudStreamPluginEntry, "internalName" | "name" | "description" | "tvTypes">>
+): UnifiedFilterChip[] {
+  const present = new Set<UnifiedCategoryKey>(["movie", "series"]);
+  for (const p of plugins) {
+    for (const cat of classifyPluginCategories(p)) {
+      present.add(cat);
+    }
+  }
+  return UNIFIED_CATEGORY_ORDER
+    .filter(key => key === "all" || present.has(key))
+    .map(key => ({ key, label: UNIFIED_CATEGORY_LABELS[key] }));
+}
 
 function itemRichnessScore<T extends UnifiedSearchLikeItem>(
   item: T,
@@ -150,23 +348,32 @@ function itemRichnessScore<T extends UnifiedSearchLikeItem>(
 }
 
 /**
- * Merges movie/series search results from all plugins into a single deduplicated list
- * without repo/plugin grouping, excluding Live streams.
+ * Merges search results from all plugins into a single deduplicated list
+ * without repo/plugin grouping. Pass { includeLive: true } to keep Live & Sports streams.
  */
 export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
   items: T[],
   scoreRelevance: (name: string) => number,
-  hasValidPoster: (item: T) => boolean
+  hasValidPoster: (item: T) => boolean,
+  options?: { includeLive?: boolean }
 ): T[] {
+  const includeLive = Boolean(options?.includeLive);
   const dedupMap = new Map<string, T>();
 
   for (const item of items) {
     if (!item?.name || !item?.url) continue;
-    if (item.type === "Live") continue;
+    if (!includeLive && item.type === "Live") continue;
 
     const titleKey = normalizeTitleKey(item.name);
     if (!titleKey) continue;
-    const bucket = item.type === "TvSeries" || item.type === "Anime" ? "series" : "movie";
+    const bucket =
+      item.type === "Live"
+        ? "live"
+        : item.type === "TvSeries" || item.type === "Anime"
+          ? "series"
+          : item.type === "Other"
+            ? "other"
+            : "movie";
     const key = `${bucket}::${titleKey}`;
 
     const existing = dedupMap.get(key);

@@ -70,13 +70,20 @@ import {
   type EpisodeProgressEntry,
   type WatchlistItem
 } from "../libraryLogic";
-import { cleanTitleForPosterLookup } from "../posterFallbackResolver";
+import { cleanTitleForPosterLookup, isStrictTitleMatch } from "../posterFallbackResolver";
 import {
+  buildHomeFilterChips,
+  buildResultFilterChips,
   buildUnifiedSearchList,
-  collectUninstalledRepoPlugins
+  classifyPluginCategories,
+  classifyUnifiedItemCategories,
+  collectUninstalledRepoPlugins,
+  isInstallerOrMetaPlugin,
+  type UnifiedCategoryKey
 } from "../unifiedSearchLogic";
 import {
   fetchCuratedCatalog,
+  fetchCuratedMeta,
   getCachedCuratedCatalog,
   type CuratedCatalogItem,
   type CuratedCatalogPayload
@@ -146,8 +153,13 @@ type DiscoverCardItem = SearchResponseItem & {
   pluginId: string;
   pluginName: string;
   repoName: string;
+  pluginTvTypes?: string[];
   altPosterUrl?: string;
   altPosterHeaders?: Record<string, string>;
+  genres?: string[];
+  description?: string;
+  backgroundPosterUrl?: string;
+  curatedRawId?: string;
 };
 
 type CategoryRowData = {
@@ -952,12 +964,22 @@ export function DiscoverScreen({
   const [heroPreviewMuted, setHeroPreviewMuted] = useState(true);
   const [heroPreviewPlaying, setHeroPreviewPlaying] = useState(false);
   const [seriesPreviewLinks, setSeriesPreviewLinks] = useState<ExtractorLink[]>([]);
+  const [curatedResolvingSource, setCuratedResolvingSource] = useState(false);
+  const [curatedSourceMessage, setCuratedSourceMessage] = useState("");
+  const [curatedCastLine, setCuratedCastLine] = useState("");
+  const curatedTargetRef = useRef<DiscoverCardItem | null>(null);
   const detailProviderRef = useRef<CloudStreamJsProvider | null>(null);
   const detailPluginIdRef = useRef<string>("");
   const detailDataRef = useRef<LoadResponse | null>(null);
   detailDataRef.current = detailData;
   const detailPluginNameRef = useRef<string>("");
   detailPluginNameRef.current = detailPluginName;
+
+  const [unifiedCategoryFilter, setUnifiedCategoryFilter] = useState<UnifiedCategoryKey>("all");
+  const [sourceCategoryRows, setSourceCategoryRows] = useState<CategoryRowData[]>([]);
+  const [loadingSourceCategory, setLoadingSourceCategory] = useState(false);
+  const sourceCatCacheRef = useRef<Map<UnifiedCategoryKey, CategoryRowData[]>>(new Map());
+  const sourceCatReqIdRef = useRef(0);
 
   const getOrLoadProvider = useCallback(
     async (plugin: InstalledPlugin): Promise<CloudStreamJsProvider> => {
@@ -978,9 +1000,24 @@ export function DiscoverScreen({
   const uninstalledRepoTargets = useMemo(
     () =>
       unifiedSearchEnabled
-        ? collectUninstalledRepoPlugins(repos, installedPlugins, nativeCs3Available)
+        ? collectUninstalledRepoPlugins(repos, installedPlugins, nativeCs3Available, {
+            includeAllCategories: true
+          })
         : [],
     [installedPlugins, nativeCs3Available, repos, unifiedSearchEnabled]
+  );
+
+  const allAvailableSourcePlugins = useMemo(
+    () => [
+      ...runnablePlugins.filter(p => !isInstallerOrMetaPlugin(p)),
+      ...uninstalledRepoTargets.map(t => t.plugin)
+    ],
+    [runnablePlugins, uninstalledRepoTargets]
+  );
+
+  const homeFilterChips = useMemo(
+    () => (unifiedSearchEnabled ? buildHomeFilterChips(allAvailableSourcePlugins) : []),
+    [allAvailableSourcePlugins, unifiedSearchEnabled]
   );
 
   const findPluginById = useCallback(
@@ -1114,6 +1151,122 @@ export function DiscoverScreen({
   }, [unifiedSearchEnabled]);
 
   useEffect(() => {
+    if (!unifiedSearchEnabled || searchResults !== null) return;
+    if (
+      unifiedCategoryFilter === "all" ||
+      unifiedCategoryFilter === "movie" ||
+      unifiedCategoryFilter === "series"
+    ) {
+      setLoadingSourceCategory(false);
+      return;
+    }
+
+    const cached = sourceCatCacheRef.current.get(unifiedCategoryFilter);
+    if (cached) {
+      setSourceCategoryRows(cached);
+      setLoadingSourceCategory(false);
+      return;
+    }
+
+    const reqId = ++sourceCatReqIdRef.current;
+    setSourceCategoryRows([]);
+    setLoadingSourceCategory(true);
+
+    const installedMatches = runnablePlugins.filter(p =>
+      classifyPluginCategories(p).includes(unifiedCategoryFilter)
+    );
+    const repoMatches = uninstalledRepoTargets.filter(t =>
+      classifyPluginCategories(t.plugin).includes(unifiedCategoryFilter)
+    );
+
+    const combined: Array<
+      | { kind: "installed"; plugin: InstalledPlugin }
+      | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
+    > = [
+      ...installedMatches.map(plugin => ({ kind: "installed" as const, plugin })),
+      ...repoMatches.map(t => ({ kind: "uninstalled" as const, plugin: t.plugin, repo: t.repo }))
+    ].slice(0, 8);
+
+    if (combined.length === 0) {
+      setLoadingSourceCategory(false);
+      return;
+    }
+
+    let cancelled = false;
+    const rows: CategoryRowData[] = [];
+    let cursor = 0;
+
+    const flush = () => {
+      if (!cancelled && sourceCatReqIdRef.current === reqId) {
+        setSourceCategoryRows([...rows]);
+      }
+    };
+
+    const workers = Array.from({ length: Math.min(4, combined.length) }, async () => {
+      while (cursor < combined.length) {
+        if (cancelled || sourceCatReqIdRef.current !== reqId) return;
+        const target = combined[cursor++];
+        try {
+          const pluginsToLoad =
+            target.kind === "installed"
+              ? [target.plugin]
+              : await loadTempRepoProviders(target.plugin, target.repo);
+          for (const p of pluginsToLoad.slice(0, 2)) {
+            if (cancelled || sourceCatReqIdRef.current !== reqId) return;
+            let pages = homeCacheRef.current.get(p.id);
+            if (!pages) {
+              const prov = await withTimeout(getOrLoadProvider(p), 5000);
+              pages = await withTimeout(prov.getMainPage(bridge), 5000);
+              cacheHomePages(p.id, pages);
+            }
+            for (const cat of pages || []) {
+              if (!cat?.list?.length) continue;
+              rows.push({
+                id: `src-cat-${unifiedCategoryFilter}-${p.id}-${rows.length}`,
+                name: cat.name || p.name,
+                subtitle: p.name,
+                items: cat.list.map(item => ({
+                  ...item,
+                  pluginId: p.id,
+                  pluginName: p.name,
+                  repoName: p.repoName,
+                  pluginTvTypes: p.tvTypes
+                }))
+              });
+            }
+            if (rows.length > 0) flush();
+          }
+        } catch {
+          // Skip slow or failing plugins so other category sources show immediately
+        }
+      }
+    });
+
+    void Promise.all(workers).finally(() => {
+      if (!cancelled && sourceCatReqIdRef.current === reqId) {
+        if (rows.length > 0) {
+          sourceCatCacheRef.current.set(unifiedCategoryFilter, rows);
+        }
+        setSourceCategoryRows([...rows]);
+        setLoadingSourceCategory(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cacheHomePages,
+    getOrLoadProvider,
+    loadTempRepoProviders,
+    runnablePlugins,
+    searchResults,
+    unifiedCategoryFilter,
+    unifiedSearchEnabled,
+    uninstalledRepoTargets
+  ]);
+
+  useEffect(() => {
     if (unifiedSearchEnabled) return;
     let cancelled = false;
 
@@ -1219,7 +1372,7 @@ export function DiscoverScreen({
       selectedSearchPluginIds.includes(p.id)
     );
     const targets = isUnified
-      ? runnablePlugins
+      ? runnablePlugins.filter(p => !isInstallerOrMetaPlugin(p))
       : isGlobal
         ? checkedPlugins.length > 0
           ? checkedPlugins
@@ -1292,7 +1445,6 @@ export function DiscoverScreen({
       let added = false;
       for (const item of items) {
         if (!item?.url || !item?.name) continue;
-        if (isUnified && item.type === "Live") continue;
         const dedupKey = `${plugin.id}@@${item.url}`;
         if (seenKeys.has(dedupKey)) continue;
         seenKeys.add(dedupKey);
@@ -1300,7 +1452,8 @@ export function DiscoverScreen({
           ...item,
           pluginId: plugin.id,
           pluginName: plugin.name,
-          repoName: plugin.repoName
+          repoName: plugin.repoName,
+          pluginTvTypes: plugin.tvTypes
         });
         added = true;
       }
@@ -1760,6 +1913,10 @@ export function DiscoverScreen({
       const detailKey = `${targetPlugin.id}@@${item.url}`;
 
       detailPluginIdRef.current = targetPlugin.id;
+      curatedTargetRef.current = null;
+      setCuratedResolvingSource(false);
+      setCuratedSourceMessage("");
+      setCuratedCastLine("");
       setDetailPluginName(targetPlugin.name);
       setDetailError("");
       setSelectedEpisodeName("");
@@ -1933,6 +2090,325 @@ export function DiscoverScreen({
       loadLinksFast,
       loadTempRepoProviders,
       repos
+    ]
+  );
+
+  const openCuratedDetail = useCallback(
+    async (item: DiscoverCardItem) => {
+      closeSearchHistory();
+      const reqId = ++detailReqIdRef.current;
+      const lReqId = ++linksReqIdRef.current;
+      const curatedType: "Movie" | "TvSeries" = item.type === "TvSeries" ? "TvSeries" : "Movie";
+      const rawId =
+        item.curatedRawId ||
+        item.url.replace(/^(Movie|TvSeries)-/i, "");
+
+      detailPluginIdRef.current = "__curated__";
+      detailProviderRef.current = null;
+      curatedTargetRef.current = item;
+
+      setDetailPluginName(curatedType === "Movie" ? "IMDb Film" : "IMDb Dizi");
+      setDetailError("");
+      setSelectedEpisodeName("");
+      setSelectedSeason("all");
+      setPlotExpanded(false);
+      setHeroPreviewMuted(true);
+      setHeroPreviewPlaying(false);
+      setSeriesPreviewLinks([]);
+      setLinks([]);
+      setLoadingLinks(false);
+      setLoadingDetail(false);
+      setCuratedResolvingSource(true);
+      setCuratedSourceMessage("Kaynaklarda eşleşen yayın aranıyor…");
+      setCuratedCastLine("");
+
+      setDetailVisible(true);
+      setDetailData({
+        name: item.name,
+        url: item.url,
+        type: curatedType,
+        posterUrl: item.posterUrl,
+        backgroundPosterUrl: item.backgroundPosterUrl,
+        plot: item.description,
+        year: item.year,
+        rating: item.rating,
+        tags: item.genres
+      });
+
+      // Task 1: Enrich rich metadata (plot, backdrop, genres, cast) from Cinemeta immediately
+      void fetchCuratedMeta(curatedType, rawId).then(meta => {
+        if (!meta || detailReqIdRef.current !== reqId) return;
+        setDetailData(prev => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            posterUrl: prev.posterUrl || meta.posterUrl,
+            backgroundPosterUrl: meta.backgroundPosterUrl || prev.backgroundPosterUrl,
+            plot: prev.plot && prev.plot.length > (meta.description?.length || 0) ? prev.plot : meta.description || prev.plot,
+            tags: prev.tags?.length ? prev.tags : meta.genres,
+            rating: meta.rating || prev.rating,
+            year: prev.year || meta.year
+          };
+        });
+        if (meta.cast?.length) {
+          setCuratedCastLine(`Oyuncular: ${meta.cast.join(", ")}`);
+        }
+      });
+
+      // Task 2: Silently match this title across installed & repo CloudStream plugins (no search jump!)
+      const desiredBucket = curatedType === "TvSeries" ? "series" : "movie";
+      const targetYear = item.year;
+      const queryVariants = buildProviderQueryVariants(item.name).slice(0, 2);
+
+      const matchesBucket = (t?: string) => {
+        if (!t) return true;
+        if (desiredBucket === "series") return t === "TvSeries" || t === "Anime";
+        return t === "Movie";
+      };
+
+      const scoreCandidate = (cand: SearchResponseItem): number => {
+        if (cand.type === "Live") return -1;
+        const strict = isStrictTitleMatch(item.name, cand.name);
+        if (!strict) return -1;
+        let score = 100;
+        if (matchesBucket(cand.type)) score += 30;
+        if (targetYear && cand.year) {
+          const diff = Math.abs(targetYear - cand.year);
+          if (diff === 0) score += 25;
+          else if (diff === 1) score += 10;
+        }
+        return score;
+      };
+
+      const installedPool = runnablePlugins.filter(p => {
+        if (isInstallerOrMetaPlugin(p)) return false;
+        const cats = classifyPluginCategories(p);
+        if (cats.includes("live") && cats.length === 1) return false;
+        return cats.includes(desiredBucket) || cats.includes("anime") || cats.includes("asian") || cats.includes("cartoon") || cats.includes("documentary") || cats.includes("other");
+      });
+
+      const uninstalledPool = uninstalledRepoTargets.filter(t => {
+        const cats = classifyPluginCategories(t.plugin);
+        if (cats.includes("live") && cats.length === 1) return false;
+        return cats.includes(desiredBucket) || cats.includes("anime") || cats.includes("asian") || cats.includes("cartoon") || cats.includes("documentary") || cats.includes("other");
+      });
+
+      type ResolvedCandidate = {
+        plugin: InstalledPlugin;
+        match: SearchResponseItem;
+        score: number;
+      };
+
+      const triedKeys = new Set<string>();
+      const candidateQueue: ResolvedCandidate[] = [];
+      let resolvedSuccess = false;
+      let tryingLoad = false;
+
+      const tryNextCandidate = async (): Promise<boolean> => {
+        if (tryingLoad || resolvedSuccess || detailReqIdRef.current !== reqId) return resolvedSuccess;
+        tryingLoad = true;
+        try {
+          let attempts = 0;
+          while (candidateQueue.length > 0 && attempts < 4 && !resolvedSuccess) {
+            if (detailReqIdRef.current !== reqId) return false;
+            candidateQueue.sort((a, b) => b.score - a.score);
+            const next = candidateQueue.shift()!;
+            attempts += 1;
+            const loadKey = `${next.plugin.id}@@${next.match.url}`;
+            if (triedKeys.has(loadKey)) continue;
+            triedKeys.add(loadKey);
+
+            try {
+              const prov = await getOrLoadProvider(next.plugin);
+              const cachedDet = detailCacheRef.current.get(loadKey);
+              const loaded = cachedDet || (await withTimeout(prov.load(next.match.url, bridge), 6000));
+              if (detailReqIdRef.current !== reqId) return false;
+              if (!cachedDet) cacheDetail(loadKey, loaded);
+
+              const hasEpisodes = Boolean(loaded.episodes && loaded.episodes.length > 0);
+              if (!hasEpisodes && !loaded.dataUrl) {
+                continue;
+              }
+
+              // Merge plugin load response with Cinemeta rich metadata (keep best of both!)
+              const prev = detailDataRef.current;
+              const merged: LoadResponse = {
+                ...loaded,
+                name: prev?.name || loaded.name,
+                type: loaded.type || curatedType,
+                posterUrl: loaded.posterUrl || prev?.posterUrl,
+                backgroundPosterUrl: prev?.backgroundPosterUrl || loaded.backgroundPosterUrl,
+                plot: prev?.plot || loaded.plot,
+                rating: prev?.rating || loaded.rating,
+                year: prev?.year || loaded.year,
+                tags: prev?.tags?.length ? prev.tags : loaded.tags
+              };
+
+              detailPluginIdRef.current = next.plugin.id;
+              detailProviderRef.current = prov;
+              setDetailPluginName(next.plugin.name);
+              setDetailData(merged);
+
+              if (hasEpisodes) {
+                resolvedSuccess = true;
+                setCuratedResolvingSource(false);
+                setCuratedSourceMessage("");
+                const previewEp = loaded.episodes![0];
+                if (previewEp?.data) {
+                  const epLinksKey = `${next.plugin.id}@@${previewEp.data}`;
+                  const cachedEp = linksCacheRef.current.get(epLinksKey);
+                  if (cachedEp && cachedEp.length > 0) {
+                    setSeriesPreviewLinks(cachedEp);
+                  } else {
+                    void prov
+                      .loadLinks(previewEp.data, bridge)
+                      .then(raw => {
+                        if (detailReqIdRef.current === reqId && raw.length > 0) {
+                          const ranked = rankSourcesForPlayback(
+                            raw.map(l => ({ ...l, serverName: l.name || l.source }))
+                          );
+                          cacheLinks(epLinksKey, ranked);
+                          setSeriesPreviewLinks(ranked);
+                        }
+                      })
+                      .catch(() => {});
+                  }
+                }
+                return true;
+              }
+
+              // Movie: check links right away; if this plugin has 0 links, keep trying next candidate!
+              const linksKey = `${next.plugin.id}@@${loaded.dataUrl}`;
+              const existingLinks = linksCacheRef.current.get(linksKey);
+              if (existingLinks && existingLinks.length > 0) {
+                resolvedSuccess = true;
+                setLinks(existingLinks);
+                setLoadingLinks(false);
+                setCuratedResolvingSource(false);
+                setCuratedSourceMessage("");
+                return true;
+              }
+
+              setLoadingLinks(true);
+              setCuratedSourceMessage(`${next.plugin.name} üzerinden kaynaklar alınıyor…`);
+              const extracted = await withTimeout(
+                loadLinksFast(next.plugin, prov, loaded.dataUrl!, merged, undefined, lReqId, {
+                  autoPlay: false
+                }),
+                9000
+              );
+              if (detailReqIdRef.current !== reqId) return false;
+              if (extracted.length > 0) {
+                cacheLinks(linksKey, extracted);
+                resolvedSuccess = true;
+                setLinks(extracted);
+                setLoadingLinks(false);
+                setCuratedResolvingSource(false);
+                setCuratedSourceMessage("");
+                return true;
+              }
+              setLoadingLinks(false);
+            } catch {
+              setLoadingLinks(false);
+            }
+          }
+        } finally {
+          tryingLoad = false;
+        }
+        return resolvedSuccess;
+      };
+
+      const searchPluginForMatch = async (plugin: InstalledPlugin) => {
+        if (resolvedSuccess || detailReqIdRef.current !== reqId) return;
+        const cachedPages = homeCacheRef.current.get(plugin.id);
+        if (cachedPages) {
+          for (const cat of cachedPages) {
+            for (const c of cat.list) {
+              const s = scoreCandidate(c);
+              if (s >= 100) {
+                candidateQueue.push({ plugin, match: c, score: s });
+              }
+            }
+          }
+          if (candidateQueue.length > 0) {
+            await tryNextCandidate();
+            if (resolvedSuccess) return;
+          }
+        }
+        try {
+          const prov = await getOrLoadProvider(plugin);
+          for (const variant of queryVariants) {
+            if (resolvedSuccess || detailReqIdRef.current !== reqId) return;
+            const res = await withTimeout(prov.search(variant, bridge), 4000);
+            for (const c of res || []) {
+              const s = scoreCandidate(c);
+              if (s >= 100) {
+                candidateQueue.push({ plugin, match: c, score: s });
+              }
+            }
+            if (candidateQueue.length > 0) {
+              await tryNextCandidate();
+              if (resolvedSuccess) return;
+              break;
+            }
+          }
+        } catch {
+          // Skip slow or failing plugin
+        }
+      };
+
+      let instIdx = 0;
+      const instWorkers = Array.from(
+        { length: Math.min(4, installedPool.length) },
+        async () => {
+          while (instIdx < installedPool.length && !resolvedSuccess) {
+            if (detailReqIdRef.current !== reqId) return;
+            const p = installedPool[instIdx++];
+            await searchPluginForMatch(p);
+          }
+        }
+      );
+
+      let uninstIdx = 0;
+      const uninstWorkers = Array.from(
+        { length: Math.min(4, uninstalledPool.length) },
+        async () => {
+          while (uninstIdx < uninstalledPool.length && !resolvedSuccess) {
+            if (detailReqIdRef.current !== reqId) return;
+            const entry = uninstalledPool[uninstIdx++];
+            try {
+              const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
+              for (const sub of loadedSubs) {
+                if (resolvedSuccess || detailReqIdRef.current !== reqId) return;
+                await searchPluginForMatch(sub);
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+      );
+
+      await Promise.all([...instWorkers, ...uninstWorkers]);
+      if (!resolvedSuccess && candidateQueue.length > 0) {
+        await tryNextCandidate();
+      }
+
+      if (detailReqIdRef.current === reqId && !resolvedSuccess) {
+        setLoadingLinks(false);
+        setCuratedResolvingSource(false);
+        setCuratedSourceMessage("Bu içerik mevcut kaynaklarda otomatik eşleştirilemedi.");
+      }
+    },
+    [
+      cacheDetail,
+      cacheLinks,
+      closeSearchHistory,
+      getOrLoadProvider,
+      loadLinksFast,
+      loadTempRepoProviders,
+      runnablePlugins,
+      uninstalledRepoTargets
     ]
   );
 
@@ -2151,6 +2627,10 @@ export function DiscoverScreen({
     }
     if (!loadingLinks && !loadingDetail && detailData.dataUrl) {
       void handleRetryDetailLinks();
+      return;
+    }
+    if (!curatedResolvingSource && curatedTargetRef.current) {
+      void openCuratedDetail(curatedTargetRef.current);
     }
   }
 
@@ -2176,13 +2656,32 @@ export function DiscoverScreen({
     linksReqIdRef.current += 1;
     setHeroPreviewPlaying(false);
     setSeriesPreviewLinks([]);
+    setCuratedResolvingSource(false);
+    setCuratedSourceMessage("");
+    setCuratedCastLine("");
+    curatedTargetRef.current = null;
     setDetailVisible(false);
   }
 
   useEffect(() => {
     if (!pendingDetailItem) return;
-    const matchedPlugin = findPluginById(pendingDetailItem.pluginId);
     onConsumePendingDetail?.();
+    if (pendingDetailItem.pluginId === "__curated__") {
+      void openCuratedDetail({
+        name: pendingDetailItem.name,
+        url: pendingDetailItem.url,
+        type: pendingDetailItem.type,
+        posterUrl: pendingDetailItem.posterUrl,
+        posterHeaders: pendingDetailItem.posterHeaders,
+        year: pendingDetailItem.year,
+        rating: pendingDetailItem.rating,
+        pluginId: "__curated__",
+        pluginName: pendingDetailItem.pluginName || (pendingDetailItem.type === "TvSeries" ? "IMDb Dizi" : "IMDb Film"),
+        repoName: ""
+      });
+      return;
+    }
+    const matchedPlugin = findPluginById(pendingDetailItem.pluginId);
     void openItemDetail({
       name: pendingDetailItem.name,
       url: pendingDetailItem.url,
@@ -2195,7 +2694,7 @@ export function DiscoverScreen({
       pluginName: matchedPlugin?.name || pendingDetailItem.pluginName,
       repoName: matchedPlugin?.repoName || ""
     });
-  }, [findPluginById, onConsumePendingDetail, openItemDetail, pendingDetailItem]);
+  }, [findPluginById, onConsumePendingDetail, openCuratedDetail, openItemDetail, pendingDetailItem]);
 
   const categoryRows = useMemo<CategoryRowData[]>(() => {
     if (!activePlugin) return [];
@@ -2381,9 +2880,23 @@ export function DiscoverScreen({
       item => {
         const valid = normalizePosterUrl(item.posterUrl, item.url);
         return Boolean(valid && !isKnownFailedPosterUrl(valid));
-      }
+      },
+      { includeLive: true }
     );
   }, [searchQuery, searchResults, unifiedSearchEnabled]);
+
+  const resultFilterChips = useMemo(
+    () => (unifiedSearchEnabled ? buildResultFilterChips(unifiedSearchItems) : []),
+    [unifiedSearchEnabled, unifiedSearchItems]
+  );
+
+  const filteredUnifiedSearchItems = useMemo<DiscoverCardItem[]>(() => {
+    if (!unifiedSearchEnabled) return [];
+    if (unifiedCategoryFilter === "all") return unifiedSearchItems;
+    return unifiedSearchItems.filter(it =>
+      classifyUnifiedItemCategories(it).includes(unifiedCategoryFilter)
+    );
+  }, [unifiedCategoryFilter, unifiedSearchEnabled, unifiedSearchItems]);
 
   const renderUnifiedPosterCard = useCallback(
     ({ item }: { item: DiscoverCardItem }) => (
@@ -2405,7 +2918,7 @@ export function DiscoverScreen({
 
   const curatedCategoryRows = useMemo<CategoryRowData[]>(() => {
     if (!unifiedSearchEnabled || !curatedCatalog?.sections?.length) return [];
-    return curatedCatalog.sections.map(sec => ({
+    const mapped = curatedCatalog.sections.map(sec => ({
       id: sec.id,
       name: sec.name,
       items: sec.items.map((it: CuratedCatalogItem) => ({
@@ -2413,18 +2926,49 @@ export function DiscoverScreen({
         url: it.id,
         type: it.type,
         posterUrl: it.posterUrl,
+        backgroundPosterUrl: it.backgroundPosterUrl,
         year: it.year,
         rating: it.rating,
+        genres: it.genres,
+        description: it.description,
+        curatedRawId: it.rawId,
         pluginId: "__curated__",
         pluginName: it.type === "Movie" ? "IMDb Film" : "IMDb Dizi",
         repoName: ""
       }))
     }));
-  }, [curatedCatalog, unifiedSearchEnabled]);
+    if (unifiedCategoryFilter === "all") return mapped;
+    return mapped
+      .map(row => ({
+        ...row,
+        items: row.items.filter(it =>
+          classifyUnifiedItemCategories(it).includes(unifiedCategoryFilter)
+        )
+      }))
+      .filter(row => row.items.length > 0);
+  }, [curatedCatalog, unifiedCategoryFilter, unifiedSearchEnabled]);
 
-  const handlePressCuratedItem = useCallback((item: DiscoverCardItem) => {
-    void handleSearchRef.current(true, item.name);
-  }, []);
+  const activeUnifiedHomeRows = useMemo<CategoryRowData[]>(() => {
+    if (
+      unifiedCategoryFilter === "all" ||
+      unifiedCategoryFilter === "movie" ||
+      unifiedCategoryFilter === "series"
+    ) {
+      return curatedCategoryRows;
+    }
+    return [...sourceCategoryRows, ...curatedCategoryRows];
+  }, [curatedCategoryRows, sourceCategoryRows, unifiedCategoryFilter]);
+
+  const handlePressCuratedItem = useCallback(
+    (item: DiscoverCardItem) => {
+      if (item.pluginId === "__curated__") {
+        void openCuratedDetail(item);
+      } else {
+        void openItemDetail(item);
+      }
+    },
+    [openCuratedDetail, openItemDetail]
+  );
 
   const renderCuratedRow = useCallback(
     ({ item }: { item: CategoryRowData }) => (
@@ -2878,7 +3422,9 @@ export function DiscoverScreen({
         <View style={styles.searchResultsHeaderCompact}>
           <View style={styles.searchStatusWrap}>
             <Text style={styles.sectionTitleInline}>
-              Sonuçlar ({unifiedSearchEnabled ? unifiedSearchItems.length : searchResults.length})
+              {unifiedSearchEnabled && unifiedCategoryFilter !== "all"
+                ? `Sonuçlar (${filteredUnifiedSearchItems.length} / ${unifiedSearchItems.length})`
+                : `Sonuçlar (${unifiedSearchEnabled ? unifiedSearchItems.length : searchResults.length})`}
             </Text>
             {!!searchProgress && (
               <View style={styles.progressRow}>
@@ -2905,25 +3451,86 @@ export function DiscoverScreen({
           </FocusablePressable>
         </View>
       )}
+
+      {unifiedSearchEnabled && (() => {
+        const chips = searchResults !== null ? resultFilterChips : homeFilterChips;
+        if (chips.length <= 1) return null;
+        return (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, marginTop: 8 }}
+            contentContainerStyle={{ gap: 7, paddingRight: 12, alignItems: "center" }}
+          >
+            {chips.map(chip => {
+              const active = unifiedCategoryFilter === chip.key;
+              return (
+                <FocusablePressable
+                  key={`unified-cat-${chip.key}`}
+                  disableFocusScale
+                  focusRadius={RADII.pill}
+                  onPress={() => setUnifiedCategoryFilter(chip.key)}
+                  style={[
+                    styles.seasonChip,
+                    {
+                      height: isTvLayout ? tv.dim(32, 38) : 31,
+                      paddingHorizontal: isTvLayout ? tv.pad(12, 16) : 12,
+                      paddingVertical: 0,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.accent : theme.surfaceElevated,
+                      borderColor: active ? theme.accent : theme.borderTint
+                    }
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.seasonChipText,
+                      isTvLayout && { fontSize: tv.font(11, 14) },
+                      {
+                        color: active ? theme.onAccent : COLORS.textSecondary,
+                        fontWeight: active ? "800" : "600"
+                      }
+                    ]}
+                  >
+                    {typeof chip.count === "number" ? `${chip.label} (${chip.count})` : chip.label}
+                  </Text>
+                </FocusablePressable>
+              );
+            })}
+          </ScrollView>
+        );
+      })()}
     </View>
   );
 
   const featuredHeroItem = useMemo<DiscoverCardItem | null>(() => {
     if (searchResults !== null) return null;
     if (unifiedSearchEnabled) {
-      if (loadingCurated || !curatedCatalog?.featured) return null;
-      const f = curatedCatalog.featured;
-      return {
-        name: f.name,
-        url: f.id,
-        type: f.type,
-        posterUrl: f.backgroundPosterUrl || f.posterUrl,
-        year: f.year,
-        rating: f.rating,
-        pluginId: "__curated__",
-        pluginName: f.type === "Movie" ? "IMDb Film" : "IMDb Dizi",
-        repoName: ""
-      };
+      if (unifiedCategoryFilter === "all") {
+        if (loadingCurated || !curatedCatalog?.featured) return null;
+        const f = curatedCatalog.featured;
+        return {
+          name: f.name,
+          url: f.id,
+          type: f.type,
+          posterUrl: f.posterUrl,
+          backgroundPosterUrl: f.backgroundPosterUrl,
+          year: f.year,
+          rating: f.rating,
+          genres: f.genres,
+          description: f.description,
+          curatedRawId: f.rawId,
+          pluginId: "__curated__",
+          pluginName: f.type === "Movie" ? "IMDb Film" : "IMDb Dizi",
+          repoName: ""
+        };
+      }
+      for (const row of activeUnifiedHomeRows) {
+        const candidate = row.items.find(it => Boolean(it.backgroundPosterUrl || it.posterUrl));
+        if (candidate) return candidate;
+      }
+      return null;
     }
     if (loadingHome) return null;
     for (const row of categoryRows) {
@@ -2931,7 +3538,16 @@ export function DiscoverScreen({
       if (candidate) return candidate;
     }
     return categoryRows[0]?.items[0] || null;
-  }, [categoryRows, curatedCatalog, loadingCurated, loadingHome, searchResults, unifiedSearchEnabled]);
+  }, [
+    activeUnifiedHomeRows,
+    categoryRows,
+    curatedCatalog,
+    loadingCurated,
+    loadingHome,
+    searchResults,
+    unifiedCategoryFilter,
+    unifiedSearchEnabled
+  ]);
 
   const heroBannerHeight = isTvLayout
     ? tv.dim(186, 252)
@@ -2969,7 +3585,7 @@ export function DiscoverScreen({
           ]}
         >
           <SmartPosterImage
-            uri={featuredHeroItem.posterUrl}
+            uri={featuredHeroItem.backgroundPosterUrl || featuredHeroItem.posterUrl}
             pageUrl={isCuratedHero ? undefined : featuredHeroItem.url}
             headers={featuredHeroItem.posterHeaders}
             title={featuredHeroItem.name}
@@ -3050,7 +3666,7 @@ export function DiscoverScreen({
               ]}
             >
               {[
-                featuredHeroItem.type === "Movie" ? "Film" : featuredHeroItem.type === "TvSeries" ? "Dizi" : featuredHeroItem.type,
+                formatContentTypeLabel(featuredHeroItem.type),
                 featuredHeroItem.year ? String(featuredHeroItem.year) : "",
                 isCuratedHero ? "" : featuredHeroItem.pluginName
               ]
@@ -3060,11 +3676,7 @@ export function DiscoverScreen({
 
             <View style={styles.heroBillboardActions}>
               <View style={[styles.heroPlayBtn, { backgroundColor: theme.accent }]}>
-                {isCuratedHero ? (
-                  <SearchIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
-                ) : (
-                  <PlayIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
-                )}
+                <PlayIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
                 <Text
                   style={[
                     styles.heroPlayBtnText,
@@ -3072,21 +3684,19 @@ export function DiscoverScreen({
                     isTvLayout && { fontSize: tv.font(13, 17) }
                   ]}
                 >
-                  {isCuratedHero ? "Kaynakları Ara" : "Hemen İzle"}
+                  Hemen İzle
                 </Text>
               </View>
-              {!isCuratedHero && (
-                <View style={[styles.heroInfoBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }]}>
-                  <Text
-                    style={[
-                      styles.heroInfoBtnText,
-                      isTvLayout && { fontSize: tv.font(12, 16) }
-                    ]}
-                  >
-                    Detaylar
-                  </Text>
-                </View>
-              )}
+              <View style={[styles.heroInfoBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }]}>
+                <Text
+                  style={[
+                    styles.heroInfoBtnText,
+                    isTvLayout && { fontSize: tv.font(12, 16) }
+                  ]}
+                >
+                  Detaylar
+                </Text>
+              </View>
             </View>
           </View>
         </FocusablePressable>
@@ -3101,8 +3711,8 @@ export function DiscoverScreen({
       {searchResults !== null ? (
         unifiedSearchEnabled ? (
           <FlatList
-            key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}`}
-            data={unifiedSearchItems}
+            key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}-${unifiedCategoryFilter}`}
+            data={filteredUnifiedSearchItems}
             numColumns={gridColumns}
             keyExtractor={(item, idx) => `${item.pluginId}-${item.url}-${idx}`}
             renderItem={renderUnifiedPosterCard}
@@ -3126,9 +3736,27 @@ export function DiscoverScreen({
                     {searchProgress || "Tüm repolar ve eklentiler taranıyor…"}
                   </Text>
                 </View>
+              ) : unifiedSearchItems.length > 0 && unifiedCategoryFilter !== "all" ? (
+                <View style={styles.loadingBox}>
+                  <Text style={styles.emptySearchText}>
+                    Bu kategoride eşleşen sonuç bulunamadı.
+                  </Text>
+                  <FocusablePressable
+                    disableFocusScale
+                    onPress={() => setUnifiedCategoryFilter("all")}
+                    style={[
+                      styles.ctaBtn,
+                      { backgroundColor: theme.accent, marginTop: 10 }
+                    ]}
+                  >
+                    <Text style={[styles.ctaBtnText, { color: theme.onAccent }]}>
+                      Tümünü Göster ({unifiedSearchItems.length})
+                    </Text>
+                  </FocusablePressable>
+                </View>
               ) : (
                 <Text style={styles.emptySearchText}>
-                  "{searchQuery}" için eşleşen film veya dizi bulunamadı.
+                  "{searchQuery}" için eşleşen içerik bulunamadı.
                 </Text>
               )
             }
@@ -3184,27 +3812,48 @@ export function DiscoverScreen({
         )
       ) : unifiedSearchEnabled ? (
         <FlatList
-          key="curated-home-list"
-          data={loadingCurated ? [] : curatedCategoryRows}
+          key={`curated-home-list-${unifiedCategoryFilter}`}
+          data={
+            (unifiedCategoryFilter === "all" ||
+              unifiedCategoryFilter === "movie" ||
+              unifiedCategoryFilter === "series") &&
+            loadingCurated
+              ? []
+              : activeUnifiedHomeRows
+          }
           keyExtractor={item => item.id}
           renderItem={renderCuratedRow}
           ListHeaderComponent={catalogHeroHeader ?? undefined}
+          ListFooterComponent={
+            loadingSourceCategory && activeUnifiedHomeRows.length > 0 ? (
+              <View style={[styles.loadingBox, { paddingVertical: 18 }]}>
+                <ActivityIndicator color={theme.accent} size="small" />
+                <Text style={styles.loadingText}>Diğer kaynaklar yükleniyor…</Text>
+              </View>
+            ) : undefined
+          }
           onScrollBeginDrag={() => {
             Keyboard.dismiss();
             closeSearchHistory();
           }}
           ListEmptyComponent={
-            loadingCurated ? (
+            loadingCurated || loadingSourceCategory ? (
               <View style={styles.loadingBox}>
                 <ActivityIndicator color={theme.accent} size="large" />
                 <Text style={styles.loadingText}>
-                  IMDb'si yüksek güncel filmler ve diziler yükleniyor…
+                  {loadingSourceCategory
+                    ? "Seçili kategoriye ait kaynaklar yükleniyor…"
+                    : "IMDb'si yüksek güncel filmler ve diziler yükleniyor…"}
                 </Text>
               </View>
             ) : (
-              <Text style={styles.emptySearchText}>
-                Vitrin şu an yüklenemedi. Yukarıdan tüm kaynaklarda arama yapabilirsin.
-              </Text>
+              <View style={styles.loadingBox}>
+                <Text style={styles.emptySearchText}>
+                  {unifiedCategoryFilter === "all"
+                    ? "Vitrin şu an yüklenemedi. Yukarıdan tüm kaynaklarda arama yapabilirsin."
+                    : "Bu kategori için vitrin içeriği bulunamadı. Yukarıdan arama yapabilirsin."}
+                </Text>
+              </View>
             )
           }
           initialNumToRender={3}
@@ -3307,9 +3956,10 @@ export function DiscoverScreen({
             : movieResume && movieResume.durationSeconds > 0
               ? Math.min(1, movieResume.positionSeconds / movieResume.durationSeconds)
               : 0;
+          const canRetryCurated = Boolean(!isSeries && !curatedResolvingSource && curatedTargetRef.current && links.length === 0 && !detailData?.dataUrl);
           const primaryBtnLabel = isSeries
             ? smartSeries?.label || "İzle"
-            : loadingLinks && links.length === 0
+            : curatedResolvingSource || (loadingLinks && links.length === 0)
               ? "Kaynak aranıyor…"
               : links.length > 0
                 ? movieResume
@@ -3317,19 +3967,19 @@ export function DiscoverScreen({
                   : detailData?.type === "Live"
                     ? "Canlı İzle"
                     : "Oynat"
-                : !loadingDetail && detailData?.dataUrl
+                : (!loadingDetail && detailData?.dataUrl) || canRetryCurated
                   ? "Tekrar Dene"
                   : "Kaynak bekleniyor…";
-          const primaryBusy = !isSeries && (loadingDetail || (loadingLinks && links.length === 0));
+          const primaryBusy = !isSeries && (loadingDetail || curatedResolvingSource || (loadingLinks && links.length === 0));
           const primaryDisabled =
             !detailData ||
             primaryBusy ||
-            (!isSeries && links.length === 0 && !detailData.dataUrl);
+            (!isSeries && links.length === 0 && !detailData.dataUrl && !canRetryCurated);
           const plotText = (detailData?.plot || "").trim();
           const showPlotToggle = plotText.length > 210;
           const showSourcesBlock =
             Boolean(detailData) &&
-            (!isSeries || Boolean(selectedEpisodeName) || loadingLinks);
+            (!isSeries || Boolean(selectedEpisodeName) || loadingLinks || curatedResolvingSource || Boolean(curatedSourceMessage));
           const maxInnerW = 1080;
 
           return (
@@ -3779,7 +4429,20 @@ export function DiscoverScreen({
                           </View>
                         ) : null}
 
-                        {/* Sources (shown for Movies/Live, or after selecting an episode) */}
+                        {!!curatedCastLine && (
+                          <Text
+                            numberOfLines={2}
+                            style={[
+                              styles.tagsText,
+                              { marginTop: -4, marginBottom: 4 },
+                              isTvLayout && { fontSize: tv.font(12, 15) }
+                            ]}
+                          >
+                            {curatedCastLine}
+                          </Text>
+                        )}
+
+                        {/* Sources (shown for Movies/Live, or after selecting an episode, or while resolving curated source) */}
                         {showSourcesBlock && (
                           <View style={styles.subSection}>
                             <View style={styles.subSectionHeaderRow}>
@@ -3793,13 +4456,19 @@ export function DiscoverScreen({
                                   ? `${selectedEpisodeName} • Kaynaklar`
                                   : "Oynatma Kaynakları"}
                               </Text>
-                              {loadingLinks && links.length > 0 && (
+                              {(loadingLinks || curatedResolvingSource) && links.length > 0 && (
                                 <ActivityIndicator size="small" color={theme.accent} />
                               )}
                             </View>
 
-                            {(loadingLinks || loadingDetail) && links.length === 0 ? (
+                            {(loadingLinks || loadingDetail || curatedResolvingSource) && links.length === 0 ? (
                               <View style={styles.shimmerLinksWrap}>
+                                {!!curatedSourceMessage && (
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                                    <ActivityIndicator size="small" color={theme.accent} />
+                                    <Text style={styles.hintText}>{curatedSourceMessage}</Text>
+                                  </View>
+                                )}
                                 <ShimmerPlaceholder height={58} borderRadius={12} />
                                 <ShimmerPlaceholder height={58} borderRadius={12} />
                               </View>
@@ -3882,9 +4551,38 @@ export function DiscoverScreen({
                                 </FocusablePressable>
                               ))
                             ) : (
-                              <Text style={styles.hintText}>
-                                {detailError || "Henüz oynatılabilir kaynak bulunamadı."}
-                              </Text>
+                              <View style={{ gap: 10 }}>
+                                <Text style={styles.hintText}>
+                                  {curatedSourceMessage || detailError || "Henüz oynatılabilir kaynak bulunamadı."}
+                                </Text>
+                                {curatedTargetRef.current && detailData && (
+                                  <FocusablePressable
+                                    disableFocusScale
+                                    onPress={() => {
+                                      const title = detailData.name;
+                                      closeDetailModal();
+                                      setUnifiedCategoryFilter("all");
+                                      void handleSearchRef.current(true, title);
+                                    }}
+                                    style={[
+                                      styles.seasonChip,
+                                      {
+                                        alignSelf: "flex-start",
+                                        flexDirection: "row",
+                                        alignItems: "center",
+                                        gap: 7,
+                                        backgroundColor: theme.surfaceElevated,
+                                        borderColor: theme.borderTint
+                                      }
+                                    ]}
+                                  >
+                                    <SearchIcon size={13} color={theme.accent} />
+                                    <Text style={[styles.seasonChipText, { color: COLORS.text }]}>
+                                      Tüm Kaynaklarda Manuel Ara
+                                    </Text>
+                                  </FocusablePressable>
+                                )}
+                              </View>
                             )}
                           </View>
                         )}
