@@ -62,6 +62,7 @@ import {
   findEpisodeProgress,
   findMovieResumeEntry,
   isInWatchlist,
+  normalizePosterUrl,
   resolveSmartSeriesResume,
   type EpisodeProgressEntry,
   type WatchlistItem
@@ -199,6 +200,8 @@ const PosterCard = React.memo(function PosterCard({
           uri={item.posterUrl}
           pageUrl={item.url}
           headers={item.posterHeaders}
+          title={item.name}
+          contentType={item.type}
           resizeMode="cover"
           style={styles.posterImage}
           fallbackStyle={[styles.posterImage, styles.posterFallback]}
@@ -1940,9 +1943,47 @@ export function DiscoverScreen({
     if (!searchResults || searchResults.length === 0) return [];
     const normQuery = normalizeSearchText(searchQuery);
     const tokens = tokenizeSearchQuery(searchQuery);
+    const posterByTitle = new Map<
+      string,
+      { posterUrl: string; posterHeaders?: Record<string, string> }
+    >();
+    const registerPoster = (
+      rawName: string,
+      rawPoster?: string,
+      rawPageUrl?: string,
+      rawHeaders?: Record<string, string>
+    ) => {
+      const key = normalizeSearchText(rawName);
+      if (!key || posterByTitle.has(key)) return;
+      const valid = normalizePosterUrl(rawPoster, rawPageUrl);
+      if (valid) {
+        posterByTitle.set(key, { posterUrl: valid, posterHeaders: rawHeaders });
+      }
+    };
+    for (const item of searchResults) {
+      registerPoster(item.name, item.posterUrl, item.url, item.posterHeaders);
+    }
+    for (const pages of homeCacheRef.current.values()) {
+      for (const cat of pages) {
+        for (const it of cat.list) {
+          registerPoster(it.name, it.posterUrl, it.url, it.posterHeaders);
+        }
+      }
+    }
+
     const repoMap = new Map<string, Map<string, { pluginName: string; items: DiscoverCardItem[] }>>();
 
-    for (const item of searchResults) {
+    for (const rawItem of searchResults) {
+      const ownPoster = normalizePosterUrl(rawItem.posterUrl, rawItem.url);
+      const borrowed = ownPoster ? null : posterByTitle.get(normalizeSearchText(rawItem.name));
+      const item: DiscoverCardItem = borrowed
+        ? {
+            ...rawItem,
+            posterUrl: borrowed.posterUrl,
+            posterHeaders: borrowed.posterHeaders
+          }
+        : rawItem;
+
       const repoKey = item.repoName || "Diğer";
       let pluginMap = repoMap.get(repoKey);
       if (!pluginMap) {
@@ -2514,6 +2555,8 @@ export function DiscoverScreen({
             uri={featuredHeroItem.posterUrl}
             pageUrl={featuredHeroItem.url}
             headers={featuredHeroItem.posterHeaders}
+            title={featuredHeroItem.name}
+            contentType={featuredHeroItem.type}
             resizeMode="cover"
             style={StyleSheet.absoluteFill}
             fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.surfaceElevated }]}
@@ -2934,6 +2977,8 @@ export function DiscoverScreen({
                               uri={detailData.posterUrl}
                               pageUrl={detailData.url}
                               headers={detailData.posterHeaders}
+                              title={detailData.name}
+                              contentType={detailData.type}
                               style={[
                                 styles.detailHeroPoster,
                                 isTvLayout && {

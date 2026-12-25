@@ -458,7 +458,18 @@ export function normalizePosterUrl(rawUrl?: string, pageUrl?: string): string {
     .trim()
     .replace(/&amp;/g, "&");
   if (!cleaned) return "";
+  const lower = cleaned.toLowerCase();
+  if (lower.startsWith("data:image/svg") || lower.startsWith("data:image/gif")) {
+    return "";
+  }
   if (cleaned.startsWith("data:image/")) return cleaned;
+  if (
+    /(?:^|[/._-])(?:blank|spacer|pixel|loading|no[-_]?image|no[-_]?poster|placeholder|default[-_]?poster|lazy)(?:[/._-]|$)/.test(
+      lower
+    )
+  ) {
+    return "";
+  }
 
   let resolved = cleaned;
   if (resolved.startsWith("//")) {

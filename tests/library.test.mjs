@@ -249,4 +249,14 @@ test("normalizes protocol-relative, relative, HTML-escaped, and spaced poster UR
   );
   assert.equal(normalizePosterUrl("not a url"), "");
   assert.equal(normalizePosterUrl(""), "");
+  assert.equal(normalizePosterUrl("data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="), "");
+  assert.equal(normalizePosterUrl("data:image/svg+xml;utf8,<svg/>"), "");
+  assert.equal(normalizePosterUrl("https://site.example.com/img/placeholder.jpg"), "");
+});
+
+import { cleanTitleForPosterLookup } from "../src/posterFallbackResolver.ts";
+
+test("strips noisy Turkish streaming suffixes for poster lookup", () => {
+  assert.equal(cleanTitleForPosterLookup("Arrow izle (2012) Türkçe Dublaj 1080p Full HD"), "Arrow");
+  assert.equal(cleanTitleForPosterLookup("Dune: Çöl Gezegeni [4K]"), "Dune Çöl Gezegeni");
 });
