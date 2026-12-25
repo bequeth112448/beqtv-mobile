@@ -270,6 +270,58 @@ function ClapperVectorIcon({ color, size = 22 }: { color: string; size?: number 
   );
 }
 
+function GradientIconTile({
+  id,
+  accent,
+  secondary,
+  size = 46,
+  radius = 14,
+  children
+}: {
+  id: string;
+  accent: string;
+  secondary?: string;
+  size?: number;
+  radius?: number;
+  children: React.ReactNode;
+}) {
+  const endColor = secondary || accent;
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: radius,
+        overflow: "hidden",
+        borderWidth: 1.2,
+        borderColor: accent,
+        alignItems: "center",
+        justifyContent: "center"
+      }}
+    >
+      <View pointerEvents="none" style={styles.fillLayer}>
+        <Svg width="100%" height="100%" viewBox="0 0 48 48" preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id={`icon-tile-${id}`} x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0%" stopColor={accent} stopOpacity="0.62" />
+              <Stop offset="52%" stopColor={endColor} stopOpacity="0.34" />
+              <Stop offset="100%" stopColor="#070C1B" stopOpacity="0.88" />
+            </LinearGradient>
+            <LinearGradient id={`icon-sheen-${id}`} x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.1" />
+              <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.85" />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.1" />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="48" height="48" fill={`url(#icon-tile-${id})`} />
+          <Line x1="8" y1="1.5" x2="40" y2="1.5" stroke={`url(#icon-sheen-${id})`} strokeWidth="1.6" />
+        </Svg>
+      </View>
+      {children}
+    </View>
+  );
+}
+
 /** High-intensity luminous neon-glass card backdrop with multi-stop diagonal gradients, neon-tube ribbons, and specular top-edge sheen. */
 function CardVectorArt({
   section,
@@ -991,25 +1043,23 @@ export function HomeHubScreen({
                       />
 
                       <View style={styles.heroCardInner}>
-                        <View
-                          style={[
-                            styles.glowIconTile,
-                            {
-                              backgroundColor: cardSoft,
-                              borderColor: cardBorder
-                            }
-                          ]}
+                        <GradientIconTile
+                          id={`hero-${card.key}`}
+                          accent={cardAccent}
+                          secondary={isLive ? "#2563EB" : "#6D28D9"}
+                          size={48}
+                          radius={14}
                         >
                           {isLive ? (
                             <HubVectorIcon
                               section="live"
-                              color={cardAccent}
+                              color="#FFFFFF"
                               size={24}
                             />
                           ) : (
-                            <ClapperVectorIcon color={cardAccent} size={24} />
+                            <ClapperVectorIcon color="#FFFFFF" size={24} />
                           )}
-                        </View>
+                        </GradientIconTile>
 
                         <View style={styles.heroContentBlock}>
                           <Text numberOfLines={1} style={styles.heroTitle}>
@@ -1036,30 +1086,34 @@ export function HomeHubScreen({
                           <View
                             style={[
                               styles.heroCtaPill,
-                              isLive
-                                ? {
-                                    borderColor: theme.accentBorder,
-                                    overflow: "hidden"
-                                  }
-                                : {
-                                    backgroundColor: "rgba(10, 14, 28, 0.72)",
-                                    borderColor: theme.secondaryBorder
-                                  }
+                              {
+                                overflow: "hidden",
+                                borderColor: isLive
+                                  ? "#7DD3FC"
+                                  : theme.secondaryBorder
+                              }
                             ]}
                           >
-                            {isLive && (
-                              <View pointerEvents="none" style={styles.fillLayer}>
-                                <Svg width="100%" height="100%" viewBox="0 0 160 40" preserveAspectRatio="none">
-                                  <Defs>
-                                    <LinearGradient id="ctaGrad" x1="0" y1="0" x2="1" y2="0">
+                            <View pointerEvents="none" style={styles.fillLayer}>
+                              <Svg width="100%" height="100%" viewBox="0 0 160 40" preserveAspectRatio="none">
+                                <Defs>
+                                  {isLive ? (
+                                    <LinearGradient id={`ctaGrad-${card.key}`} x1="0" y1="0" x2="1" y2="0">
                                       <Stop offset="0%" stopColor={theme.accent} />
+                                      <Stop offset="50%" stopColor="#2563EB" />
                                       <Stop offset="100%" stopColor={theme.accentSecondary} />
                                     </LinearGradient>
-                                  </Defs>
-                                  <Rect x="0" y="0" width="160" height="40" fill="url(#ctaGrad)" />
-                                </Svg>
-                              </View>
-                            )}
+                                  ) : (
+                                    <LinearGradient id={`ctaGrad-${card.key}`} x1="0" y1="0" x2="1" y2="0">
+                                      <Stop offset="0%" stopColor={theme.accentSecondary} stopOpacity="0.46" />
+                                      <Stop offset="100%" stopColor="#120B2E" stopOpacity="0.92" />
+                                    </LinearGradient>
+                                  )}
+                                </Defs>
+                                <Rect x="0" y="0" width="160" height="40" fill={`url(#ctaGrad-${card.key})`} />
+                                <Line x1="12" y1="1.2" x2="148" y2="1.2" stroke="#FFFFFF" strokeWidth="1.2" opacity={isLive ? "0.65" : "0.35"} />
+                              </Svg>
+                            </View>
                             {isLive && (
                               <PlayIcon size={12} color="#FFFFFF" />
                             )}
@@ -1084,9 +1138,6 @@ export function HomeHubScreen({
                   const cardBorder = isSettings
                     ? theme.secondaryBorder
                     : theme.accentBorder;
-                  const cardSoft = isSettings
-                    ? theme.secondarySoft
-                    : theme.accentSoft;
                   return (
                     <FocusablePressable
                       key={card.key}
@@ -1107,21 +1158,19 @@ export function HomeHubScreen({
                         accent={cardAccent}
                         compact
                       />
-                      <View
-                        style={[
-                          styles.glowIconTileCompact,
-                          {
-                            backgroundColor: cardSoft,
-                            borderColor: cardBorder
-                          }
-                        ]}
+                      <GradientIconTile
+                        id={`sec-${card.key}`}
+                        accent={cardAccent}
+                        secondary={isSettings ? "#5B21B6" : "#0369A1"}
+                        size={40}
+                        radius={12}
                       >
                         <HubVectorIcon
                           section={card.key}
-                          color={cardAccent}
+                          color="#FFFFFF"
                           size={19}
                         />
-                      </View>
+                      </GradientIconTile>
                       <View style={styles.secondaryCopy}>
                         <Text numberOfLines={1} style={styles.secondaryTitle}>
                           {card.shortTitle || card.title}
@@ -1130,7 +1179,7 @@ export function HomeHubScreen({
                           numberOfLines={1}
                           style={[
                             styles.secondarySub,
-                            { color: theme.textMuted }
+                            { color: COLORS.textSecondary }
                           ]}
                         >
                           {card.subtitle}
@@ -1324,20 +1373,15 @@ export function HomeHubScreen({
 
               <View style={styles.devicesHeader}>
                 <View style={styles.devicesTitleRow}>
-                  <View
-                    style={[
-                      styles.glowIconTileCompact,
-                      {
-                        width: 42,
-                        height: 42,
-                        borderRadius: 12,
-                        backgroundColor: theme.tertiarySoft,
-                        borderColor: theme.tertiaryBorder
-                      }
-                    ]}
+                  <GradientIconTile
+                    id="devices-wifi"
+                    accent={theme.accentTertiary}
+                    secondary="#0F766E"
+                    size={42}
+                    radius={12}
                   >
-                    <WifiIcon size={19} color={theme.accentTertiary} />
-                  </View>
+                    <WifiIcon size={19} color="#FFFFFF" />
+                  </GradientIconTile>
                   <View style={{ minWidth: 0, flex: 1 }}>
                     <Text numberOfLines={1} style={styles.devicesTitle}>
                       Yakındaki Cihazlar

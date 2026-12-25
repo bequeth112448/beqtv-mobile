@@ -134,7 +134,7 @@ export async function checkGitHubOtaUpdate(): Promise<{
   }
 }
 
-export async function downloadAndApplyGitHubOta(
+export async function downloadGitHubOta(
   manifest: GitHubOtaManifest
 ): Promise<void> {
   const mod = getNativeOta();
@@ -147,5 +147,12 @@ export async function downloadAndApplyGitHubOta(
     manifest.otaId,
     manifest.appVersion
   );
-  mod.reloadApp();
+}
+
+export async function downloadAndApplyGitHubOta(
+  manifest: GitHubOtaManifest
+): Promise<void> {
+  await downloadGitHubOta(manifest);
+  const mod = getNativeOta();
+  mod?.reloadApp();
 }
