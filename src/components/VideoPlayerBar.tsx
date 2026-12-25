@@ -97,6 +97,7 @@ type VideoPlayerBarProps = {
   onSelectChannel: (channel: Channel) => void;
   onSelectSource?: (source: PlaybackSource) => void;
   onSelectEpisode?: (episode: EpisodeItem) => void;
+  onAutoNextEpisode?: (fromEpisodeData: string, nextEpisode: EpisodeItem) => void;
   onToggleEpisodeWatched?: (showTitle: string, episode: EpisodeItem) => void;
   onCancelAutoNextEpisode?: (episodeData: string) => void;
   onFirstFrameRender?: () => void;
@@ -989,6 +990,7 @@ export function VideoPlayerBar({
   onSelectChannel,
   onSelectSource,
   onSelectEpisode,
+  onAutoNextEpisode,
   onToggleEpisodeWatched,
   onCancelAutoNextEpisode,
   onFirstFrameRender,
@@ -1150,6 +1152,7 @@ export function VideoPlayerBar({
       !nextEpisode ||
       !onSelectEpisode ||
       !source ||
+      !source.url ||
       source.isLive ||
       !Number.isFinite(duration) ||
       duration < 60 ||
@@ -1167,16 +1170,18 @@ export function VideoPlayerBar({
     !nextEpCancelled &&
     !drawerOpen &&
     !isSeeking &&
-    !scrubLocked;
+    !scrubLocked &&
+    !isBuffering;
 
   useEffect(() => {
     if (
       !nextEpisode ||
-      !onSelectEpisode ||
+      !source?.url ||
       !source?.episodeData ||
       nextEpCancelled ||
       nextEpRemainingSec === null ||
       isPaused ||
+      isBuffering ||
       isSeeking ||
       scrubLocked
     ) {
@@ -1184,17 +1189,24 @@ export function VideoPlayerBar({
     }
     if (nextEpRemainingSec <= 0.8 && nextEpAutoTriggeredRef.current !== source.episodeData) {
       nextEpAutoTriggeredRef.current = source.episodeData;
-      onSelectEpisode(nextEpisode);
+      if (onAutoNextEpisode) {
+        onAutoNextEpisode(source.episodeData, nextEpisode);
+      } else {
+        onSelectEpisode?.(nextEpisode);
+      }
     }
   }, [
+    isBuffering,
     isPaused,
     isSeeking,
     nextEpCancelled,
     nextEpRemainingSec,
     nextEpisode,
+    onAutoNextEpisode,
     onSelectEpisode,
     scrubLocked,
-    source?.episodeData
+    source?.episodeData,
+    source?.url
   ]);
 
   useEffect(() => {

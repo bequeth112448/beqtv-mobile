@@ -465,13 +465,25 @@ export default function App() {
     []
   );
 
+  const loadedEpisodeDataForPlayerRef = React.useRef<string | null>(null);
+  const lastAutoNextFromEpisodeRef = React.useRef<{ episodeData: string; at: number } | null>(
+    null
+  );
+  const episodeTransitionLockUntilRef = React.useRef<number>(0);
+
   useEventListener(player, "timeUpdate", event => {
+    const src = playbackSourceRef.current;
+    if (!src || !src.url) {
+      return;
+    }
+    if (src.episodeData && loadedEpisodeDataForPlayerRef.current !== src.episodeData) {
+      return;
+    }
     const dur = player.duration || 0;
     setCurrentTime(event.currentTime);
     setDuration(dur);
 
-    const src = playbackSourceRef.current;
-    if (src?.url) {
+    if (src.url) {
       if (
         lastPlaybackTimeRef.current < 0 ||
         Math.abs(event.currentTime - lastPlaybackTimeRef.current) >= 0.08
@@ -499,8 +511,21 @@ export default function App() {
     }
   });
 
-  const loadEpisodeDirectly = React.useCallback(async (ep: EpisodeItem) => {
+  const loadEpisodeDirectly = React.useCallback(async (ep: EpisodeItem, isAuto = false) => {
     const currentSrc = playbackSourceRef.current;
+    episodeTransitionLockUntilRef.current = Date.now() + 4500;
+    loadedEpisodeDataForPlayerRef.current = null;
+    if (!isAuto) {
+      lastAutoNextFromEpisodeRef.current = null;
+    }
+    setCurrentTime(0);
+    setDuration(0);
+    try {
+      player.pause();
+    } catch {
+      // Ignore if player is already idle/unloaded
+    }
+
     const pluginId = currentSrc?.pluginId || activePluginId;
     const plugin = installedPluginsRef.current.find(p => p.id === pluginId);
     if (!plugin) {
@@ -526,6 +551,7 @@ export default function App() {
     const cacheKey = `${plugin.id}@@${ep.data}`;
     const cachedSources = episodeLinksCacheRef.current.get(cacheKey);
     if (cachedSources && cachedSources.length > 0) {
+      playbackSourceRef.current = cachedSources[0];
       setAvailableSources(cachedSources);
       setPlayerStatusHint("");
       setIsBuffering(true);
@@ -533,10 +559,7 @@ export default function App() {
       return;
     }
 
-    setAvailableSources([]);
-    setIsBuffering(true);
-    setPlayerStatusHint("Sonraki bölüm için kaynak aranıyor…");
-    setPlaybackSource({
+    const loadingSrc: PlaybackSource = {
       id: `${plugin.id}@@${ep.data}`,
       title: nextTitle,
       subtitle: plugin.name,
@@ -549,7 +572,12 @@ export default function App() {
       episodeName: ep.name,
       episodeData: ep.data,
       pluginId: plugin.id
-    });
+    };
+    playbackSourceRef.current = loadingSrc;
+    setAvailableSources([]);
+    setIsBuffering(true);
+    setPlayerStatusHint("Sonraki bölüm için kaynak aranıyor…");
+    setPlaybackSource(loadingSrc);
 
     try {
       let started = false;
@@ -737,24 +765,64 @@ export default function App() {
         );
       }
     }
-  }, [activePluginId]);
+  }, [activePluginId, player]);
 
   const cancelledAutoNextEpisodeRef = React.useRef<string | null>(null);
 
+  const requestNextEpisodeFromCurrent = React.useCallback(
+    (expectedEpisodeData?: string, explicitNextEp?: EpisodeItem) => {
+      const currentSrc = playbackSourceRef.current;
+      const list = activeEpisodesRef.current;
+      if (!currentSrc || currentSrc.isLive || !currentSrc.episodeData || list.length < 2) {
+        return;
+      }
+      if (expectedEpisodeData && currentSrc.episodeData !== expectedEpisodeData) {
+        return;
+      }
+      if (cancelledAutoNextEpisodeRef.current === currentSrc.episodeData) {
+        return;
+      }
+      const now = Date.now();
+      if (now < episodeTransitionLockUntilRef.current) {
+        return;
+      }
+      if (
+        lastAutoNextFromEpisodeRef.current?.episodeData === currentSrc.episodeData &&
+        now - lastAutoNextFromEpisodeRef.current.at < 30_000
+      ) {
+        return;
+      }
+
+      const idx = list.findIndex(ep => ep.data === currentSrc.episodeData);
+      const nextEp =
+        idx >= 0 && idx + 1 < list.length
+          ? list[idx + 1]
+          : explicitNextEp && explicitNextEp.data !== currentSrc.episodeData
+            ? explicitNextEp
+            : null;
+      if (!nextEp) return;
+
+      lastAutoNextFromEpisodeRef.current = { episodeData: currentSrc.episodeData, at: now };
+      void loadEpisodeDirectly(nextEp, true);
+    },
+    [loadEpisodeDirectly]
+  );
+
   useEventListener(player, "playToEnd", () => {
     const currentSrc = playbackSourceRef.current;
-    const list = activeEpisodesRef.current;
-    if (!currentSrc || currentSrc.isLive || !currentSrc.episodeData || list.length === 0) {
+    if (!currentSrc || currentSrc.isLive || !currentSrc.url || !currentSrc.episodeData) {
       return;
     }
-    if (cancelledAutoNextEpisodeRef.current === currentSrc.episodeData) {
+    if (loadedEpisodeDataForPlayerRef.current !== currentSrc.episodeData) {
       return;
     }
-    const idx = list.findIndex(ep => ep.data === currentSrc.episodeData);
-    if (idx >= 0 && idx + 1 < list.length) {
-      const nextEp = list[idx + 1];
-      void loadEpisodeDirectly(nextEp);
+    const dur = player.duration || 0;
+    const cur = player.currentTime || 0;
+    // Ignore spurious early playToEnd events emitted while replacing sources
+    if (!Number.isFinite(dur) || dur < 15 || cur < Math.max(5, dur - 10)) {
+      return;
     }
+    requestNextEpisodeFromCurrent(currentSrc.episodeData);
   });
 
   const loadStreamWithType = React.useCallback(
@@ -765,6 +833,7 @@ export default function App() {
     ) => {
       activeStreamTypeRef.current = contentType;
       activeUaModeRef.current = forceUaMode;
+      loadedEpisodeDataForPlayerRef.current = src.episodeData || null;
       lastPlaybackProgressAtRef.current = Date.now();
       lastPlaybackTimeRef.current = -1;
       hasVideoFrameProgressRef.current = false;
@@ -3541,7 +3610,10 @@ export default function App() {
               }}
               onSelectEpisode={ep => {
                 cancelledAutoNextEpisodeRef.current = null;
-                void loadEpisodeDirectly(ep);
+                void loadEpisodeDirectly(ep, false);
+              }}
+              onAutoNextEpisode={(fromEpData, nextEp) => {
+                requestNextEpisodeFromCurrent(fromEpData, nextEp);
               }}
               onToggleEpisodeWatched={handleToggleEpisodeWatched}
               onCancelAutoNextEpisode={epData => {
@@ -3709,7 +3781,14 @@ export default function App() {
                 setPlaybackSource({ ...nextSrc });
               }}
               onSelectEpisode={ep => {
-                void loadEpisodeDirectly(ep);
+                cancelledAutoNextEpisodeRef.current = null;
+                void loadEpisodeDirectly(ep, false);
+              }}
+              onAutoNextEpisode={(fromEpData, nextEp) => {
+                requestNextEpisodeFromCurrent(fromEpData, nextEp);
+              }}
+              onCancelAutoNextEpisode={epData => {
+                cancelledAutoNextEpisodeRef.current = epData;
               }}
               onToggleEpisodeWatched={handleToggleEpisodeWatched}
               onFirstFrameRender={() => {
@@ -3774,6 +3853,11 @@ export default function App() {
                     return;
                   }
                   triedSourceUrlsRef.current.clear();
+                  loadedEpisodeDataForPlayerRef.current = null;
+                  lastAutoNextFromEpisodeRef.current = null;
+                  episodeTransitionLockUntilRef.current = Date.now() + 4000;
+                  setCurrentTime(0);
+                  setDuration(0);
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   setDrawerOpen(false);
@@ -3850,6 +3934,11 @@ export default function App() {
                   detectedLiveStreamRef.current = Boolean(source.isLive);
                   triedSourceUrlsRef.current.clear();
                   triedUaFlipUrlsRef.current.clear();
+                  loadedEpisodeDataForPlayerRef.current = null;
+                  lastAutoNextFromEpisodeRef.current = null;
+                  episodeTransitionLockUntilRef.current = Date.now() + 4000;
+                  setCurrentTime(0);
+                  setDuration(0);
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   lastSavedAtRef.current = 0;
