@@ -142,51 +142,96 @@ function AmbientNeonBackground({
     <View pointerEvents="none" style={styles.fillLayer}>
       <Svg width="100%" height="100%" viewBox="0 0 420 900" preserveAspectRatio="xMidYMid slice" fill="none">
         <Defs>
-          <RadialGradient id="bgGlowTop" cx="72%" cy="6%" r="55%">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.22" />
-            <Stop offset="55%" stopColor={primary} stopOpacity="0.05" />
+          <RadialGradient id="bgGlowTop" cx="68%" cy="4%" r="58%">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.38" />
+            <Stop offset="42%" stopColor={primary} stopOpacity="0.14" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
-          <RadialGradient id="bgGlowMid" cx="15%" cy="46%" r="48%">
-            <Stop offset="0%" stopColor={secondary} stopOpacity="0.16" />
-            <Stop offset="60%" stopColor={secondary} stopOpacity="0.03" />
+          <RadialGradient id="bgGlowLeft" cx="8%" cy="42%" r="50%">
+            <Stop offset="0%" stopColor={secondary} stopOpacity="0.28" />
+            <Stop offset="48%" stopColor={secondary} stopOpacity="0.08" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
-          <RadialGradient id="bgGlowBot" cx="25%" cy="94%" r="52%">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.20" />
-            <Stop offset="60%" stopColor={secondary} stopOpacity="0.06" />
+          <RadialGradient id="bgGlowBot" cx="24%" cy="94%" r="56%">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.34" />
+            <Stop offset="50%" stopColor={secondary} stopOpacity="0.14" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
-          <LinearGradient id="waveLineGrad" x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.65" />
-            <Stop offset="50%" stopColor={secondary} stopOpacity="0.48" />
+          <LinearGradient id="waveCoreGrad" x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.95" />
+            <Stop offset="38%" stopColor="#FFFFFF" stopOpacity="0.88" />
+            <Stop offset="68%" stopColor={secondary} stopOpacity="0.82" />
+            <Stop offset="100%" stopColor={primary} stopOpacity="0.15" />
+          </LinearGradient>
+          <LinearGradient id="waveGlowGrad" x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.85" />
+            <Stop offset="55%" stopColor={secondary} stopOpacity="0.72" />
             <Stop offset="100%" stopColor={primary} stopOpacity="0" />
+          </LinearGradient>
+          <LinearGradient id="playMarkGrad" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.34" />
+            <Stop offset="100%" stopColor={secondary} stopOpacity="0.08" />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowTop)" />
-        <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowMid)" />
+        <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowLeft)" />
         <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowBot)" />
+
+        {/* Top-right neon sweeping arc (triple-layer glow) */}
         <Path
-          d="M-30 130 C110 105, 220 40, 350 -10"
+          d="M-30 138 C110 110, 225 42, 360 -16"
           stroke={primary}
-          strokeWidth="1.6"
-          opacity="0.34"
+          strokeWidth="12"
+          opacity="0.16"
         />
         <Path
-          d="M-40 815 C70 760, 150 725, 260 765 C330 790, 390 770, 450 735"
-          stroke="url(#waveLineGrad)"
-          strokeWidth="2.2"
+          d="M-30 138 C110 110, 225 42, 360 -16"
+          stroke={primary}
+          strokeWidth="4.5"
+          opacity="0.42"
         />
         <Path
-          d="M-40 845 C90 790, 175 765, 290 805 C355 828, 405 815, 450 795"
-          stroke={secondary}
+          d="M-30 138 C110 110, 225 42, 360 -16"
+          stroke="#E0F7FF"
           strokeWidth="1.4"
-          opacity="0.36"
+          opacity="0.72"
         />
+
+        {/* Bottom luminous neon waves (triple-layer tube glow) */}
+        <Path
+          d="M-40 822 C75 760, 155 724, 265 766 C335 792, 395 770, 455 732"
+          stroke="url(#waveGlowGrad)"
+          strokeWidth="16"
+          opacity="0.22"
+        />
+        <Path
+          d="M-40 822 C75 760, 155 724, 265 766 C335 792, 395 770, 455 732"
+          stroke="url(#waveGlowGrad)"
+          strokeWidth="5.5"
+          opacity="0.55"
+        />
+        <Path
+          d="M-40 822 C75 760, 155 724, 265 766 C335 792, 395 770, 455 732"
+          stroke="url(#waveCoreGrad)"
+          strokeWidth="1.8"
+        />
+        <Path
+          d="M-40 854 C92 794, 178 768, 294 810 C360 834, 410 818, 455 796"
+          stroke={secondary}
+          strokeWidth="8"
+          opacity="0.16"
+        />
+        <Path
+          d="M-40 854 C92 794, 178 768, 294 810 C360 834, 410 818, 455 796"
+          stroke={secondary}
+          strokeWidth="1.8"
+          opacity="0.58"
+        />
+
+        {/* Faint glowing play watermark at bottom right */}
         <Polygon
-          points="298 760 368 800 298 840"
-          fill={primary}
-          opacity="0.09"
+          points="302 758 378 802 302 846"
+          fill="url(#playMarkGrad)"
         />
       </Svg>
     </View>
@@ -196,12 +241,12 @@ function AmbientNeonBackground({
 function VerifiedBadgeIcon({ color, size = 13 }: { color: string; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="10" fill={color} opacity="0.22" />
+      <Circle cx="12" cy="12" r="10" fill={color} opacity="0.28" />
       <Circle cx="12" cy="12" r="8" fill={color} />
       <Polyline
         points="8.5 12.2 10.8 14.5 15.6 9.6"
         stroke="#04101B"
-        strokeWidth="2.3"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -212,20 +257,20 @@ function VerifiedBadgeIcon({ color, size = 13 }: { color: string; size?: number 
 function ClapperVectorIcon({ color, size = 22 }: { color: string; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x="3" y="9" width="18" height="12" rx="2.5" stroke={color} strokeWidth="1.9" />
+      <Rect x="3" y="9" width="18" height="12" rx="2.5" stroke={color} strokeWidth="2" />
       <Path
         d="M3.5 9L20.5 5.2L19.6 2.8C19.3 2 18.4 1.6 17.6 1.8L4.2 4.8C3.4 5 2.9 5.8 3.1 6.6L3.5 9Z"
         stroke={color}
-        strokeWidth="1.8"
+        strokeWidth="1.9"
         strokeLinejoin="round"
       />
-      <Line x1="8" y1="4.1" x2="10.2" y2="7.5" stroke={color} strokeWidth="1.7" />
-      <Line x1="13" y1="3" x2="15.2" y2="6.4" stroke={color} strokeWidth="1.7" />
+      <Line x1="8" y1="4.1" x2="10.2" y2="7.5" stroke={color} strokeWidth="1.8" />
+      <Line x1="13" y1="3" x2="15.2" y2="6.4" stroke={color} strokeWidth="1.8" />
     </Svg>
   );
 }
 
-/** Rich luminous neon-glass card backdrop with gradient wash and glowing vector art. */
+/** High-intensity luminous neon-glass card backdrop with multi-stop diagonal gradients, neon-tube ribbons, and specular top-edge sheen. */
 function CardVectorArt({
   section,
   accent,
@@ -237,100 +282,161 @@ function CardVectorArt({
   secondary?: string;
   compact?: boolean;
 }) {
-  const gradId = `card-grad-${section}-${compact ? "c" : "f"}`;
+  const uid = `${section}-${compact ? "c" : "f"}`;
   const streakColor = secondary || accent;
+  const W = compact ? 200 : 340;
+  const H = compact ? 90 : 176;
   return (
     <View pointerEvents="none" style={styles.fillLayer}>
       <Svg
         width="100%"
         height="100%"
-        viewBox={compact ? "0 0 200 90" : "0 0 340 175"}
-        preserveAspectRatio="xMidYMid slice"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
         fill="none"
       >
         <Defs>
-          <RadialGradient id={gradId} cx="78%" cy="48%" r="72%">
-            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.26" : "0.30"} />
-            <Stop offset="52%" stopColor={streakColor} stopOpacity={compact ? "0.10" : "0.12"} />
-            <Stop offset="100%" stopColor="#040814" stopOpacity="0" />
+          <LinearGradient id={`base-${uid}`} x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.34" : "0.40"} />
+            <Stop offset="45%" stopColor="#060B1A" stopOpacity="0.88" />
+            <Stop offset="100%" stopColor={streakColor} stopOpacity={compact ? "0.28" : "0.36"} />
+          </LinearGradient>
+          <RadialGradient id={`flareA-${uid}`} cx="80%" cy="46%" r="65%">
+            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.44" : "0.52"} />
+            <Stop offset="45%" stopColor={accent} stopOpacity={compact ? "0.18" : "0.22"} />
+            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
+          <RadialGradient id={`flareB-${uid}`} cx="14%" cy="10%" r="54%">
+            <Stop offset="0%" stopColor={accent} stopOpacity="0.34" />
+            <Stop offset="60%" stopColor={streakColor} stopOpacity="0.06" />
+            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
+          </RadialGradient>
+          <LinearGradient id={`topSheen-${uid}`} x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.05" />
+            <Stop offset="28%" stopColor={accent} stopOpacity="0.85" />
+            <Stop offset="52%" stopColor="#FFFFFF" stopOpacity="0.92" />
+            <Stop offset="78%" stopColor={streakColor} stopOpacity="0.72" />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
+          </LinearGradient>
+          <LinearGradient id={`ribbon-${uid}`} x1="0" y1="1" x2="1" y2="0">
+            <Stop offset="0%" stopColor={streakColor} stopOpacity="0.10" />
+            <Stop offset="45%" stopColor={accent} stopOpacity="0.95" />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.92" />
+          </LinearGradient>
         </Defs>
-        <Rect
-          x="0"
-          y="0"
-          width={compact ? "200" : "340"}
-          height={compact ? "90" : "175"}
-          fill={`url(#${gradId})`}
-        />
+
+        {/* Multi-stop diagonal neon glass base */}
+        <Rect x="0" y="0" width={W} height={H} fill={`url(#base-${uid})`} />
+        <Rect x="0" y="0" width={W} height={H} fill={`url(#flareA-${uid})`} />
+        <Rect x="0" y="0" width={W} height={H} fill={`url(#flareB-${uid})`} />
+
+        {/* Luminous specular top edge sheen */}
+        <Line x1="16" y1="1" x2={W - 16} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="2.2" />
 
         {section === "live" && (
           <>
+            {/* Sweeping electric neon tube ribbon */}
             <Path
-              d="M170 178 C210 135, 255 110, 345 78"
+              d="M158 184 C206 130, 258 104, 352 72"
               stroke={accent}
-              strokeWidth="2.4"
-              opacity="0.72"
-            />
-            <Path
-              d="M148 180 C205 110, 238 46, 310 -8"
-              stroke={streakColor}
-              strokeWidth="1.5"
-              opacity="0.38"
-            />
-            <Path
-              d="M210 164 A110 110 0 0 1 320 54"
-              stroke={accent}
-              strokeWidth="1.6"
-              strokeLinecap="round"
+              strokeWidth="12"
               opacity="0.22"
             />
             <Path
-              d="M240 164 A80 80 0 0 1 320 84"
+              d="M158 184 C206 130, 258 104, 352 72"
+              stroke={accent}
+              strokeWidth="4.8"
+              opacity="0.62"
+            />
+            <Path
+              d="M158 184 C206 130, 258 104, 352 72"
+              stroke={`url(#ribbon-${uid})`}
+              strokeWidth="1.9"
+            />
+            {/* Secondary upper diagonal arc */}
+            <Path
+              d="M138 182 C196 106, 236 42, 314 -10"
+              stroke={streakColor}
+              strokeWidth="6"
+              opacity="0.16"
+            />
+            <Path
+              d="M138 182 C196 106, 236 42, 314 -10"
+              stroke="#C4B5FD"
+              strokeWidth="1.5"
+              opacity="0.54"
+            />
+            {/* Broadcast pulse rings */}
+            <Path
+              d="M214 166 A106 106 0 0 1 320 60"
               stroke={accent}
               strokeWidth="2"
               strokeLinecap="round"
-              opacity="0.44"
+              opacity="0.30"
             />
             <Path
-              d="M270 164 A50 50 0 0 1 320 114"
-              stroke="#ffffff"
-              strokeWidth="2"
+              d="M244 166 A76 76 0 0 1 320 90"
+              stroke={accent}
+              strokeWidth="2.4"
               strokeLinecap="round"
-              opacity="0.52"
+              opacity="0.56"
             />
-            <Circle cx="305" cy="138" r="18" fill={accent} opacity="0.20" />
-            <Circle cx="305" cy="138" r="6" fill="#ffffff" opacity="0.88" />
+            <Path
+              d="M274 166 A46 46 0 0 1 320 120"
+              stroke="#FFFFFF"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              opacity="0.72"
+            />
+            <Circle cx="304" cy="138" r="24" fill={accent} opacity="0.28" />
+            <Circle cx="304" cy="138" r="10" fill={accent} opacity="0.65" />
+            <Circle cx="304" cy="138" r="4.5" fill="#FFFFFF" opacity="0.96" />
           </>
         )}
 
         {section === "discover" && (
           <>
+            {/* Sweeping violet neon ribbon */}
             <Path
-              d="M140 176 C210 120, 265 105, 346 92"
+              d="M134 180 C208 118, 266 104, 352 90"
               stroke={accent}
-              strokeWidth="1.8"
-              opacity="0.46"
-            />
-            <Circle cx="264" cy="96" r="56" stroke={accent} strokeWidth="2.4" opacity="0.44" />
-            <Circle cx="264" cy="96" r="46" stroke="#ffffff" strokeWidth="1.2" opacity="0.18" />
-            <Circle cx="264" cy="96" r="14" stroke={accent} strokeWidth="2" opacity="0.62" />
-            <Circle cx="264" cy="60" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
-            <Circle cx="264" cy="132" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
-            <Circle cx="228" cy="96" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
-            <Circle cx="300" cy="96" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
-            <Circle cx="264" cy="96" r="4.5" fill={accent} opacity="0.88" />
-            <Path
-              d="M196 150 Q260 126 340 156"
-              stroke="#ffffff"
-              strokeWidth="6"
-              opacity="0.06"
+              strokeWidth="11"
+              opacity="0.22"
             />
             <Path
-              d="M204 150 Q260 128 336 156"
+              d="M134 180 C208 118, 266 104, 352 90"
               stroke={accent}
-              strokeWidth="1.4"
+              strokeWidth="4.2"
+              opacity="0.56"
+            />
+            <Path
+              d="M134 180 C208 118, 266 104, 352 90"
+              stroke="#F3E8FF"
+              strokeWidth="1.6"
+              opacity="0.82"
+            />
+            {/* Glowing cinema reel */}
+            <Circle cx="264" cy="96" r="62" fill={accent} opacity="0.16" />
+            <Circle cx="264" cy="96" r="54" stroke={accent} strokeWidth="2.8" opacity="0.68" />
+            <Circle cx="264" cy="96" r="45" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.34" />
+            <Circle cx="264" cy="96" r="15" stroke={accent} strokeWidth="2.4" opacity="0.82" />
+            <Circle cx="264" cy="59" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
+            <Circle cx="264" cy="133" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
+            <Circle cx="227" cy="96" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
+            <Circle cx="301" cy="96" r="9.5" stroke="#FFFFFF" strokeWidth="1.7" opacity="0.46" />
+            <Circle cx="264" cy="96" r="5" fill="#FFFFFF" opacity="0.95" />
+            <Path
+              d="M192 150 Q260 124 344 156"
+              stroke={accent}
+              strokeWidth="9"
+              opacity="0.18"
+            />
+            <Path
+              d="M200 150 Q260 128 340 156"
+              stroke="#F3E8FF"
+              strokeWidth="1.6"
               strokeDasharray="6 6"
-              opacity="0.42"
+              opacity="0.62"
             />
           </>
         )}
@@ -338,31 +444,33 @@ function CardVectorArt({
         {section === "plugins" &&
           (compact ? (
             <>
-              <Path d="M-4 82 Q70 50 206 18" stroke={accent} strokeWidth="1.2" opacity="0.28" />
-              <Rect x="140" y="14" width="22" height="22" rx="6" stroke={accent} strokeWidth="1.5" opacity="0.34" />
-              <Rect x="168" y="42" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.3" opacity="0.16" />
+              <Path d="M-4 82 Q72 48 206 16" stroke={accent} strokeWidth="5" opacity="0.18" />
+              <Path d="M-4 82 Q72 48 206 16" stroke={accent} strokeWidth="1.4" opacity="0.58" />
+              <Rect x="138" y="12" width="24" height="24" rx="7" stroke={accent} strokeWidth="1.8" opacity="0.50" />
+              <Rect x="166" y="42" width="24" height="24" rx="7" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.28" />
             </>
           ) : (
             <>
-              <Rect x="210" y="34" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.14" />
-              <Rect x="266" y="34" width="44" height="44" rx="11" stroke={accent} strokeWidth="1.8" opacity="0.42" />
-              <Rect x="210" y="90" width="44" height="44" rx="11" stroke={accent} strokeWidth="1.6" opacity="0.34" />
-              <Rect x="266" y="90" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.18" />
+              <Rect x="208" y="34" width="44" height="44" rx="12" stroke="#FFFFFF" strokeWidth="1.5" opacity="0.24" />
+              <Rect x="264" y="34" width="44" height="44" rx="12" stroke={accent} strokeWidth="2.2" opacity="0.64" />
+              <Rect x="208" y="90" width="44" height="44" rx="12" stroke={accent} strokeWidth="2" opacity="0.50" />
+              <Rect x="264" y="90" width="44" height="44" rx="12" stroke="#FFFFFF" strokeWidth="1.5" opacity="0.28" />
             </>
           ))}
 
         {section === "settings" &&
           (compact ? (
             <>
-              <Path d="M-4 80 Q95 44 206 16" stroke={accent} strokeWidth="1.2" opacity="0.30" />
-              <Circle cx="164" cy="45" r="28" stroke={accent} strokeWidth="1.4" strokeDasharray="5 5" opacity="0.28" />
-              <Circle cx="164" cy="45" r="14" stroke="#ffffff" strokeWidth="1.3" opacity="0.20" />
+              <Path d="M-4 80 Q95 44 206 16" stroke={accent} strokeWidth="5" opacity="0.18" />
+              <Path d="M-4 80 Q95 44 206 16" stroke={accent} strokeWidth="1.4" opacity="0.58" />
+              <Circle cx="164" cy="45" r="28" stroke={accent} strokeWidth="1.8" strokeDasharray="5 5" opacity="0.46" />
+              <Circle cx="164" cy="45" r="14" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.32" />
             </>
           ) : (
             <>
-              <Circle cx="268" cy="90" r="60" stroke={accent} strokeWidth="1.5" strokeDasharray="6 6" opacity="0.30" />
-              <Circle cx="268" cy="90" r="36" stroke="#ffffff" strokeWidth="1.4" opacity="0.18" />
-              <Circle cx="268" cy="90" r="12" fill={accent} opacity="0.46" />
+              <Circle cx="268" cy="90" r="60" stroke={accent} strokeWidth="2" strokeDasharray="6 6" opacity="0.48" />
+              <Circle cx="268" cy="90" r="36" stroke="#FFFFFF" strokeWidth="1.6" opacity="0.28" />
+              <Circle cx="268" cy="90" r="14" fill={accent} opacity="0.72" />
             </>
           ))}
       </Svg>
@@ -1186,15 +1294,31 @@ export function HomeHubScreen({
               ]}
             >
               <View pointerEvents="none" style={styles.fillLayer}>
-                <Svg width="100%" height="100%" viewBox="0 0 360 96" preserveAspectRatio="xMidYMid slice">
+                <Svg width="100%" height="100%" viewBox="0 0 360 96" preserveAspectRatio="none">
                   <Defs>
-                    <RadialGradient id="devicesGlow" cx="12%" cy="50%" r="72%">
-                      <Stop offset="0%" stopColor={theme.accentTertiary} stopOpacity="0.30" />
-                      <Stop offset="65%" stopColor={theme.accentTertiary} stopOpacity="0.08" />
-                      <Stop offset="100%" stopColor="#040814" stopOpacity="0" />
+                    <LinearGradient id="devicesBase" x1="0" y1="0" x2="1" y2="1">
+                      <Stop offset="0%" stopColor={theme.accentTertiary} stopOpacity="0.46" />
+                      <Stop offset="48%" stopColor="#051714" stopOpacity="0.88" />
+                      <Stop offset="100%" stopColor={theme.accentTertiary} stopOpacity="0.34" />
+                    </LinearGradient>
+                    <RadialGradient id="devicesGlow" cx="12%" cy="50%" r="68%">
+                      <Stop offset="0%" stopColor={theme.accentTertiary} stopOpacity="0.52" />
+                      <Stop offset="55%" stopColor={theme.accentTertiary} stopOpacity="0.16" />
+                      <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
                     </RadialGradient>
+                    <LinearGradient id="devicesSheen" x1="0" y1="0" x2="1" y2="0">
+                      <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
+                      <Stop offset="32%" stopColor={theme.accentTertiary} stopOpacity="0.90" />
+                      <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.90" />
+                      <Stop offset="85%" stopColor={theme.accentTertiary} stopOpacity="0.60" />
+                      <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
+                    </LinearGradient>
                   </Defs>
+                  <Rect x="0" y="0" width="360" height="96" fill="url(#devicesBase)" />
                   <Rect x="0" y="0" width="360" height="96" fill="url(#devicesGlow)" />
+                  <Line x1="16" y1="1" x2="344" y2="1" stroke="url(#devicesSheen)" strokeWidth="2.2" />
+                  <Path d="M-8 90 Q140 60 368 18" stroke={theme.accentTertiary} strokeWidth="6" opacity="0.16" />
+                  <Path d="M-8 90 Q140 60 368 18" stroke="#A7F3D0" strokeWidth="1.2" opacity="0.48" />
                 </Svg>
               </View>
 
