@@ -300,6 +300,11 @@ export default function App() {
 
   const triedUaFlipUrlsRef = React.useRef<Set<string>>(new Set());
   const activeUaModeRef = React.useRef<"chrome" | "vlc" | undefined>(undefined);
+  const lastPlaybackProgressAtRef = React.useRef<number>(0);
+  const lastPlaybackTimeRef = React.useRef<number>(-1);
+  const hasVideoFrameProgressRef = React.useRef<boolean>(false);
+  const freezeTriggeredForUrlRef = React.useRef<string | null>(null);
+  const detectedLiveStreamRef = React.useRef<boolean>(false);
 
   const visibleAvailableSources = useMemo(() => {
     if (failedSourceUrls.length === 0) return availableSources;
@@ -410,6 +415,25 @@ export default function App() {
     setDuration(dur);
 
     const src = playbackSourceRef.current;
+    if (src?.url) {
+      if (
+        lastPlaybackTimeRef.current < 0 ||
+        Math.abs(event.currentTime - lastPlaybackTimeRef.current) >= 0.08
+      ) {
+        lastPlaybackTimeRef.current = event.currentTime;
+        lastPlaybackProgressAtRef.current = Date.now();
+        if (event.currentTime > 0.2) {
+          hasVideoFrameProgressRef.current = true;
+        }
+        if (freezeTriggeredForUrlRef.current === src.url) {
+          freezeTriggeredForUrlRef.current = null;
+        }
+      }
+      if (dur <= 0 && !src.episodeData && hasVideoFrameProgressRef.current) {
+        detectedLiveStreamRef.current = true;
+      }
+    }
+
     if (src && !src.isLive && src.url && dur > 0) {
       const now = Date.now();
       if (now - lastSavedAtRef.current >= 5000) {
@@ -685,6 +709,11 @@ export default function App() {
     ) => {
       activeStreamTypeRef.current = contentType;
       activeUaModeRef.current = forceUaMode;
+      lastPlaybackProgressAtRef.current = Date.now();
+      lastPlaybackTimeRef.current = -1;
+      hasVideoFrameProgressRef.current = false;
+      freezeTriggeredForUrlRef.current = null;
+      detectedLiveStreamRef.current = Boolean(src.isLive);
       clearStartupWatchdog();
       const headers = buildStreamHeaders(src.url, src.isLive, src.headers, forceUaMode);
       player.replace({
@@ -726,7 +755,8 @@ export default function App() {
 
   const scheduleLiveFailover = React.useCallback(
     (currentSrc: PlaybackSource, reasonLabel: string, immediateOnError = false) => {
-      if (!currentSrc.isLive || !currentSrc.url) return;
+      const isLiveLike = Boolean(currentSrc.isLive || detectedLiveStreamRef.current);
+      if (!isLiveLike || !currentSrc.url) return;
       clearLiveFailoverTimer();
       clearStartupWatchdog();
 
@@ -740,7 +770,7 @@ export default function App() {
         setPlayerStatusHint("");
         if (immediateOnError) {
           setPlayerError(
-            "Yayın kesildi ve yedek kaynak bulunamadı. Başka bir kanal seçebilirsin."
+            "Yayın kesildi ve yedek kaynak bulunamadı. Başka bir kanal veya kaynak seçebilirsin."
           );
         }
         return;
@@ -757,7 +787,10 @@ export default function App() {
       liveFailoverTimerRef.current = setTimeout(() => {
         liveFailoverTimerRef.current = null;
         const activeSrc = playbackSourceRef.current;
-        if (!activeSrc || activeSrc.url !== currentSrc.url || !activeSrc.isLive) {
+        const activeLiveLike = Boolean(
+          activeSrc && (activeSrc.isLive || detectedLiveStreamRef.current)
+        );
+        if (!activeSrc || activeSrc.url !== currentSrc.url || !activeLiveLike) {
           return;
         }
         const currentList = availableSourcesRef.current;
@@ -813,7 +846,8 @@ export default function App() {
     if (event.status === "loading") {
       setIsBuffering(true);
       const activeSrc = playbackSourceRef.current;
-      if (activeSrc?.isLive && liveHadPlayedRef.current) {
+      const isLiveLike = Boolean(activeSrc && (activeSrc.isLive || detectedLiveStreamRef.current));
+      if (activeSrc && isLiveLike && liveHadPlayedRef.current) {
         scheduleLiveFailover(activeSrc, "Yayın kesildi");
       }
     } else if (event.status === "readyToPlay") {
@@ -824,7 +858,10 @@ export default function App() {
       setPlayerStatusHint("");
       setPlayerError("");
       const activeSrc = playbackSourceRef.current;
-      if (activeSrc?.isLive) {
+      if (activeSrc && !hasVideoFrameProgressRef.current) {
+        lastPlaybackProgressAtRef.current = Date.now();
+      }
+      if (activeSrc && (activeSrc.isLive || detectedLiveStreamRef.current)) {
         liveHadPlayedRef.current = true;
       }
       if (activeSrc?.url && activeStreamTypeRef.current !== "auto") {
@@ -908,7 +945,8 @@ export default function App() {
     } else if (event.status === "idle") {
       clearStartupWatchdog();
       const activeSrc = playbackSourceRef.current;
-      if (activeSrc?.isLive && liveHadPlayedRef.current) {
+      const isLiveLike = Boolean(activeSrc && (activeSrc.isLive || detectedLiveStreamRef.current));
+      if (activeSrc && isLiveLike && liveHadPlayedRef.current) {
         scheduleLiveFailover(activeSrc, "Yayın durdu");
       } else {
         setIsBuffering(false);
@@ -961,8 +999,8 @@ export default function App() {
         }
       }
 
-      // Live stream dropped/errored: wait 3 seconds then switch to next live source (or reconnect)
-      if (currentSrc?.isLive) {
+      // Live stream (Live TV or plugin live) dropped/errored: wait 3s then switch source (or reconnect)
+      if (currentSrc && (currentSrc.isLive || detectedLiveStreamRef.current)) {
         scheduleLiveFailover(currentSrc, "Yayın bağlantısı koptu", true);
         return;
       }
@@ -1310,6 +1348,9 @@ export default function App() {
   useEventListener(player, "playingChange", event => {
     const pausedNow = !event.isPlaying;
     isPlayerPausedRef.current = pausedNow;
+    if (event.isPlaying) {
+      lastPlaybackProgressAtRef.current = Date.now();
+    }
     if (!remoteSupported) return;
     lastRemotePushRef.current = Date.now();
     const src = playbackSourceRef.current;
@@ -2369,6 +2410,87 @@ export default function App() {
       }
     };
   }, [player, playbackSource, loadStreamWithType, clearStartupWatchdog, clearLiveFailoverTimer]);
+
+  // 5-second freeze / black-screen watchdog for Live TV, plugin live streams, and stalled sources
+  useEffect(() => {
+    const activeUrl = playbackSource?.url;
+    if (!activeUrl || playerError) return;
+
+    const timerId = setInterval(() => {
+      const activeSrc = playbackSourceRef.current;
+      if (!activeSrc || activeSrc.url !== activeUrl) return;
+      if (liveFailoverTimerRef.current) return;
+      if (freezeTriggeredForUrlRef.current === activeUrl) return;
+      if (lastPlaybackProgressAtRef.current <= 0) return;
+
+      const isPausedByUser =
+        isPlayerPausedRef.current && player.status === "readyToPlay";
+      if (isPausedByUser) {
+        lastPlaybackProgressAtRef.current = Date.now();
+        return;
+      }
+
+      const stalledMs = Date.now() - lastPlaybackProgressAtRef.current;
+      if (stalledMs < 5000) return;
+
+      freezeTriggeredForUrlRef.current = activeUrl;
+      clearStartupWatchdog();
+
+      const list = availableSourcesRef.current;
+      const nextIdx = list.findIndex(
+        s => s.url !== activeUrl && !triedSourceUrlsRef.current.has(s.url)
+      );
+      if (nextIdx >= 0) {
+        triedSourceUrlsRef.current.add(activeUrl);
+        setFailedSourceUrls(prev =>
+          prev.includes(activeUrl) ? prev : [...prev, activeUrl]
+        );
+        const nextSrc = list[nextIdx];
+        liveHadPlayedRef.current = false;
+        liveReconnectCountRef.current = 0;
+        setPlayerStatusHint(
+          `Yayın dondu / siyah ekran (5 sn), yeni kaynağa geçiliyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
+        );
+        setIsBuffering(true);
+        setPlayerError("");
+        setPlaybackSource({ ...nextSrc });
+        return;
+      }
+
+      const isLiveLike = Boolean(activeSrc.isLive || detectedLiveStreamRef.current);
+      if (isLiveLike && liveReconnectCountRef.current < 2) {
+        liveReconnectCountRef.current += 1;
+        liveHadPlayedRef.current = false;
+        const retryType =
+          activeSrc.contentType ||
+          getCachedStreamContentType(activeSrc.url) ||
+          inferInitialContentType(activeSrc.url, activeSrc.isM3u8);
+        setPlayerStatusHint(
+          `Görüntü dondu, yayına yeniden bağlanılıyor (${liveReconnectCountRef.current}/2)…`
+        );
+        setIsBuffering(true);
+        setPlayerError("");
+        try {
+          loadStreamWithType(activeSrc, retryType, activeUaModeRef.current);
+        } catch {
+          setIsBuffering(false);
+          setPlayerStatusHint("");
+          setPlayerError("Yayın dondu veya görüntü alınamadı. Başka bir kaynak seçebilirsin.");
+        }
+        return;
+      }
+
+      setIsBuffering(false);
+      setPlayerStatusHint("");
+      setPlayerError(
+        "Yayın dondu veya siyah ekranda kaldı (5 sn). Başka bir kaynak seçebilirsin."
+      );
+    }, 1000);
+
+    return () => {
+      clearInterval(timerId);
+    };
+  }, [player, playbackSource?.url, playerError, clearStartupWatchdog, loadStreamWithType]);
 
   const categories = useMemo(
     () => ["Tümü", ...Array.from(new Set(channels.map(channel => channel.category)))],
@@ -3457,7 +3579,14 @@ export default function App() {
                     return;
                   }
                   sourceRaceIdRef.current += 1;
+                  clearStartupWatchdog();
+                  clearLiveFailoverTimer();
+                  liveHadPlayedRef.current = false;
+                  liveReconnectCountRef.current = 0;
+                  freezeTriggeredForUrlRef.current = null;
+                  detectedLiveStreamRef.current = Boolean(source.isLive);
                   triedSourceUrlsRef.current.clear();
+                  triedUaFlipUrlsRef.current.clear();
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   lastSavedAtRef.current = 0;
