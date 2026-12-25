@@ -43,6 +43,8 @@ import { LanguageFlag } from "../components/LanguageFlag";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import {
   ArrowLeftIcon,
+  BookmarkFilledIcon,
+  BookmarkIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -55,6 +57,14 @@ import {
 } from "../components/PlayerIcons";
 import { ShimmerPlaceholder } from "../components/ShimmerPlaceholder";
 import type { PlaybackSource } from "../components/VideoPlayerBar";
+import {
+  findEpisodeProgress,
+  findMovieResumeEntry,
+  isInWatchlist,
+  resolveSmartSeriesResume,
+  type EpisodeProgressEntry,
+  type WatchlistItem
+} from "../libraryLogic";
 import {
   buildProviderQueryVariants,
   matchesSearchQuery,
@@ -74,12 +84,19 @@ import {
 } from "../streamHelper";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 import { type TvScale, useTvScale } from "../tvScale";
+import type { WatchHistoryItem } from "../watchHistoryStorage";
 
 type DiscoverScreenProps = {
   isTvLayout?: boolean;
   installedPlugins: InstalledPlugin[];
   activePluginId: string | null;
   onSelectPlugin: (pluginId: string) => void;
+  watchlist?: WatchlistItem[];
+  episodeProgress?: Record<string, EpisodeProgressEntry>;
+  watchHistory?: WatchHistoryItem[];
+  onToggleWatchlist?: (item: Omit<WatchlistItem, "id" | "addedAt">) => void;
+  pendingDetailItem?: WatchlistItem | null;
+  onConsumePendingDetail?: () => void;
   onStartResolvingStream: (meta: {
     id: string;
     title: string;
@@ -93,6 +110,7 @@ type DiscoverScreenProps = {
     episodeName?: string;
     episodeData?: string;
     episodes?: EpisodeItem[];
+    resumeAtSeconds?: number;
   }) => void;
   onResolveStreamFailed: (message: string) => void;
   onPlayStream: (
@@ -502,6 +520,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
   episode,
   index,
   active,
+  progress,
   showSeasonBadge,
   fallbackBackdropUrl,
   posterHeaders,
@@ -512,6 +531,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
   episode: EpisodeItem;
   index: number;
   active: boolean;
+  progress?: EpisodeProgressEntry | null;
   showSeasonBadge: boolean;
   fallbackBackdropUrl?: string;
   posterHeaders?: Record<string, string>;
@@ -530,6 +550,11 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
     cleanedName && !/^\d+\.?\s*b[oö]l[uü]m$/i.test(cleanedName)
       ? `${prefix} • ${cleanedName}`
       : prefix;
+  const isCompleted = Boolean(progress?.completed);
+  const progressRatio =
+    !isCompleted && progress && progress.durationSeconds > 0
+      ? Math.min(1, Math.max(0.04, progress.positionSeconds / progress.durationSeconds))
+      : 0;
 
   return (
     <FocusablePressable
@@ -547,7 +572,8 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
         style={[
           styles.episodeThumbWrap,
           tv?.isTv && { width: tv.dim(120, 168), height: tv.dim(68, 95) },
-          { backgroundColor: theme.card }
+          { backgroundColor: theme.card },
+          isCompleted && { opacity: 0.72 }
         ]}
       >
         {thumbUri ? (
@@ -572,30 +598,57 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
             style={[
               styles.episodePlayCircle,
               tv?.isTv && { width: tv.dim(30, 38), height: tv.dim(30, 38), borderRadius: 19 },
-              active && { backgroundColor: theme.accent, borderColor: theme.accent }
+              (active || isCompleted) && { backgroundColor: theme.accent, borderColor: theme.accent }
             ]}
           >
-            <View style={{ marginLeft: 1.5 }}>
-              <PlayIcon
-                size={tv?.isTv ? 13 : 11}
-                color={active ? theme.onAccent : "#FFFFFF"}
-              />
-            </View>
+            {isCompleted ? (
+              <CheckIcon size={tv?.isTv ? 15 : 12} color={theme.onAccent} />
+            ) : (
+              <View style={{ marginLeft: 1.5 }}>
+                <PlayIcon
+                  size={tv?.isTv ? 13 : 11}
+                  color={active ? theme.onAccent : "#FFFFFF"}
+                />
+              </View>
+            )}
           </View>
         </View>
+        {progressRatio > 0 && (
+          <View style={styles.episodeProgressTrack}>
+            <View
+              style={[
+                styles.episodeProgressFill,
+                {
+                  width: `${Math.round(progressRatio * 100)}%`,
+                  backgroundColor: theme.accent
+                }
+              ]}
+            />
+          </View>
+        )}
       </View>
 
       <View style={styles.episodeCopy}>
-        <Text
-          style={[
-            styles.episodeTitle,
-            tv?.isTv && { fontSize: tv.font(13, 18) },
-            active && { color: theme.accent }
-          ]}
-          numberOfLines={2}
-        >
-          {displayTitle}
-        </Text>
+        <View style={styles.episodeTitleRow}>
+          <Text
+            style={[
+              styles.episodeTitle,
+              { flex: 1 },
+              tv?.isTv && { fontSize: tv.font(13, 18) },
+              active && { color: theme.accent }
+            ]}
+            numberOfLines={2}
+          >
+            {displayTitle}
+          </Text>
+          {isCompleted && (
+            <View style={[styles.episodeWatchedBadge, { backgroundColor: theme.accentSoft }]}>
+              <Text style={[styles.episodeWatchedBadgeText, { color: theme.accent }]}>
+                İzlendi
+              </Text>
+            </View>
+          )}
+        </View>
         {!!episode.description && (
           <Text
             style={[
@@ -617,6 +670,12 @@ export function DiscoverScreen({
   installedPlugins,
   activePluginId,
   onSelectPlugin,
+  watchlist = [],
+  episodeProgress = {},
+  watchHistory = [],
+  onToggleWatchlist,
+  pendingDetailItem,
+  onConsumePendingDetail,
   onStartResolvingStream,
   onResolveStreamFailed,
   onPlayStream,
@@ -1093,7 +1152,8 @@ export function DiscoverScreen({
       loadedData: LoadResponse,
       extractedLinks: ExtractorLink[],
       ep?: EpisodeItem | string,
-      pluginName?: string
+      pluginName?: string,
+      resumeAtSeconds?: number
     ) => {
       if (extractedLinks.length === 0) return;
       const epObj = typeof ep === "object" ? ep : undefined;
@@ -1124,7 +1184,8 @@ export function DiscoverScreen({
         episode: episodeNum,
         episodeName: epName,
         episodeData: epObj?.data,
-        pluginId: detailPluginIdRef.current || undefined
+        pluginId: detailPluginIdRef.current || undefined,
+        resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
       }));
       const ranked = rankSourcesForPlayback(mapped);
       if (ranked.length === 0) return;
@@ -1140,7 +1201,8 @@ export function DiscoverScreen({
       l: ExtractorLink,
       idx: number,
       ep?: EpisodeItem | string,
-      pluginName?: string
+      pluginName?: string,
+      resumeAtSeconds?: number
     ): PlaybackSource => {
       const epObj = typeof ep === "object" ? ep : undefined;
       const epName = typeof ep === "string" ? ep : epObj?.name;
@@ -1170,7 +1232,8 @@ export function DiscoverScreen({
         episode: episodeNum,
         episodeName: epName,
         episodeData: epObj?.data,
-        pluginId: detailPluginIdRef.current || undefined
+        pluginId: detailPluginIdRef.current || undefined,
+        resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
       };
     },
     []
@@ -1184,9 +1247,10 @@ export function DiscoverScreen({
       loadedData: LoadResponse,
       ep: EpisodeItem | undefined,
       reqId: number,
-      options?: { autoPlay?: boolean }
+      options?: { autoPlay?: boolean; resumeAtSeconds?: number }
     ): Promise<ExtractorLink[]> => {
       const shouldAutoPlay = options?.autoPlay ?? true;
+      const resumeAt = options?.resumeAtSeconds;
       let startedPlayback = false;
       let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
       const streamedUrls = new Set<string>();
@@ -1242,7 +1306,8 @@ export function DiscoverScreen({
           link,
           collected.length - 1,
           ep,
-          plugin?.name || detailPluginNameRef.current
+          plugin?.name || detailPluginNameRef.current,
+          resumeAt
         );
         candidateSources.push(mapped);
 
@@ -1308,7 +1373,8 @@ export function DiscoverScreen({
                 loadedData,
                 finalLinks,
                 ep,
-                plugin?.name || detailPluginNameRef.current
+                plugin?.name || detailPluginNameRef.current,
+                resumeAt
               );
             }
           }
@@ -1340,7 +1406,8 @@ export function DiscoverScreen({
           loadedData,
           rankedExtracted,
           ep,
-          plugin?.name || detailPluginNameRef.current
+          plugin?.name || detailPluginNameRef.current,
+          resumeAt
         );
       }
       return rankedExtracted;
@@ -1578,11 +1645,22 @@ export function DiscoverScreen({
     }
   }, [activePlugin, cacheLinks, loadLinksFast, loadingLinks, runnablePlugins]);
 
-  const handleSelectEpisode = useCallback(async (episode: EpisodeItem) => {
+  const handleSelectEpisode = useCallback(async (episode: EpisodeItem, resumeAtOverride?: number) => {
     const prov = detailProviderRef.current;
     if (!prov) return;
     const reqId = ++linksReqIdRef.current;
     const linksKey = `${detailPluginIdRef.current || detailPluginNameRef.current}@@${episode.data}`;
+
+    const activeData = detailDataRef.current;
+    const epProg = activeData
+      ? findEpisodeProgress(episodeProgress, activeData.name, episode)
+      : null;
+    const resumeAtSeconds =
+      typeof resumeAtOverride === "number"
+        ? resumeAtOverride
+        : epProg && !epProg.completed && epProg.positionSeconds > 5
+          ? epProg.positionSeconds
+          : 0;
 
     setSelectedEpisodeName(episode.name);
     setDetailError("");
@@ -1591,12 +1669,13 @@ export function DiscoverScreen({
     if (cached && cached.length > 0) {
       setLinks(cached);
       setLoadingLinks(false);
-      if (detailDataRef.current) {
+      if (activeData) {
         buildAndPlayRankedLinks(
-          detailDataRef.current,
+          activeData,
           cached,
           episode,
-          detailPluginNameRef.current
+          detailPluginNameRef.current,
+          resumeAtSeconds
         );
       }
       return;
@@ -1604,7 +1683,6 @@ export function DiscoverScreen({
 
     // Open player immediately with "Kaynak aranıyor…" status!
     setDetailVisible(false);
-    const activeData = detailDataRef.current;
     const badge =
       typeof episode.season === "number" || typeof episode.episode === "number"
         ? `${typeof episode.season === "number" ? `S${episode.season} ` : ""}${typeof episode.episode === "number" ? `B${episode.episode}` : ""}`.trim()
@@ -1623,7 +1701,8 @@ export function DiscoverScreen({
       episode: episode.episode,
       episodeName: episode.name,
       episodeData: episode.data,
-      episodes: activeData?.episodes
+      episodes: activeData?.episodes,
+      resumeAtSeconds: resumeAtSeconds > 5 ? resumeAtSeconds : undefined
     });
 
     setLinks([]);
@@ -1639,7 +1718,7 @@ export function DiscoverScreen({
             activeData,
             episode,
             reqId,
-            { autoPlay: true }
+            { autoPlay: true, resumeAtSeconds }
           )
         : await prov.loadLinks(episode.data, bridge);
       if (extracted.length > 0) {
@@ -1664,6 +1743,7 @@ export function DiscoverScreen({
   }, [
     buildAndPlayRankedLinks,
     cacheLinks,
+    episodeProgress,
     loadLinksFast,
     onResolveStreamFailed,
     onStartResolvingStream,
@@ -1672,7 +1752,7 @@ export function DiscoverScreen({
 
   useEffect(() => {
     onRegisterEpisodeLoader?.((ep: EpisodeItem) => {
-      void handleSelectEpisode(ep);
+      void handleSelectEpisode(ep, 0);
     });
   }, [handleSelectEpisode, onRegisterEpisodeLoader]);
 
@@ -1682,8 +1762,19 @@ export function DiscoverScreen({
       selectedEpisodeName && detailData.episodes
         ? detailData.episodes.find(e => e.name === selectedEpisodeName)
         : undefined;
+    const movieResume = !matchedEp
+      ? findMovieResumeEntry(watchHistory, detailData.name)
+      : null;
+    const epResume = matchedEp
+      ? findEpisodeProgress(episodeProgress, detailData.name, matchedEp)
+      : null;
+    const resumeAt = movieResume
+      ? movieResume.positionSeconds
+      : epResume && !epResume.completed && epResume.positionSeconds > 5
+        ? epResume.positionSeconds
+        : 0;
     const mappedSources = links.map((l, idx) =>
-      mapLinkToSource(detailData, l, idx, matchedEp, detailPluginName)
+      mapLinkToSource(detailData, l, idx, matchedEp, detailPluginName, resumeAt)
     );
     const chosen = mappedSources.find(s => s.url === link.url) || mappedSources[0];
     if (!chosen) return;
@@ -1694,18 +1785,27 @@ export function DiscoverScreen({
     onPlayStream(chosen, [chosen, ...orderedFallbacks], detailData.episodes);
   }
 
-  function handlePlayDetailPrimary() {
+  function handlePlayDetailPrimary(smartTarget?: {
+    episode?: EpisodeItem;
+    resumeAtSeconds?: number;
+  }) {
     if (!detailData) return;
     if (detailData.episodes && detailData.episodes.length > 0) {
-      const targetEp = filteredEpisodes[0] || detailData.episodes[0];
+      const targetEp =
+        smartTarget?.episode || filteredEpisodes[0] || detailData.episodes[0];
       if (targetEp) {
-        void handleSelectEpisode(targetEp);
+        void handleSelectEpisode(targetEp, smartTarget?.resumeAtSeconds);
       }
       return;
     }
     if (links.length > 0) {
+      const movieResume = findMovieResumeEntry(watchHistory, detailData.name);
+      const resumeAt =
+        typeof smartTarget?.resumeAtSeconds === "number"
+          ? smartTarget.resumeAtSeconds
+          : movieResume?.positionSeconds ?? 0;
       const mapped = links.map((l, idx) =>
-        mapLinkToSource(detailData, l, idx, undefined, detailPluginName)
+        mapLinkToSource(detailData, l, idx, undefined, detailPluginName, resumeAt)
       );
       const ranked = rankSourcesForPlayback(mapped);
       if (ranked.length > 0) {
@@ -1719,6 +1819,23 @@ export function DiscoverScreen({
     }
   }
 
+  function handleToggleDetailWatchlist() {
+    if (!detailData || !onToggleWatchlist) return;
+    const pid = detailPluginIdRef.current || activePlugin?.id;
+    if (!pid) return;
+    onToggleWatchlist({
+      url: detailData.url,
+      name: detailData.name,
+      type: detailData.type,
+      pluginId: pid,
+      pluginName: detailPluginName || activePlugin?.name || "",
+      posterUrl: detailData.posterUrl,
+      posterHeaders: detailData.posterHeaders,
+      year: detailData.year,
+      rating: detailData.rating
+    });
+  }
+
   function closeDetailModal() {
     detailReqIdRef.current += 1;
     linksReqIdRef.current += 1;
@@ -1726,6 +1843,24 @@ export function DiscoverScreen({
     setSeriesPreviewLinks([]);
     setDetailVisible(false);
   }
+
+  useEffect(() => {
+    if (!pendingDetailItem) return;
+    const matchedPlugin = runnablePlugins.find(p => p.id === pendingDetailItem.pluginId);
+    onConsumePendingDetail?.();
+    void openItemDetail({
+      name: pendingDetailItem.name,
+      url: pendingDetailItem.url,
+      type: pendingDetailItem.type,
+      posterUrl: pendingDetailItem.posterUrl,
+      posterHeaders: pendingDetailItem.posterHeaders,
+      year: pendingDetailItem.year,
+      rating: pendingDetailItem.rating,
+      pluginId: pendingDetailItem.pluginId,
+      pluginName: matchedPlugin?.name || pendingDetailItem.pluginName,
+      repoName: matchedPlugin?.repoName || ""
+    });
+  }, [onConsumePendingDetail, openItemDetail, pendingDetailItem, runnablePlugins]);
 
   const categoryRows = useMemo<CategoryRowData[]>(() => {
     if (!activePlugin) return [];
@@ -1856,6 +1991,9 @@ export function DiscoverScreen({
   const renderEpisodeItem = useCallback(
     ({ item, index }: { item: EpisodeItem; index: number }) => {
       const hPad = isTvLayout ? tv.pad(24, 48) : screenWidth >= 680 ? 32 : 18;
+      const epProgress = detailData
+        ? findEpisodeProgress(episodeProgress, detailData.name, item)
+        : null;
       return (
         <View
           style={{
@@ -1869,6 +2007,7 @@ export function DiscoverScreen({
             episode={item}
             index={index}
             active={selectedEpisodeName === item.name}
+            progress={epProgress}
             showSeasonBadge={availableSeasons.length > 1 && selectedSeason === "all"}
             fallbackBackdropUrl={detailData?.backgroundPosterUrl || detailData?.posterUrl}
             posterHeaders={detailData?.posterHeaders}
@@ -1881,9 +2020,8 @@ export function DiscoverScreen({
     },
     [
       availableSeasons.length,
-      detailData?.backgroundPosterUrl,
-      detailData?.posterHeaders,
-      detailData?.posterUrl,
+      detailData,
+      episodeProgress,
       handleSelectEpisode,
       isTvLayout,
       screenWidth,
@@ -2553,19 +2691,41 @@ export function DiscoverScreen({
             : screenWidth >= 680
               ? 32
               : 18;
-          const firstEp = filteredEpisodes[0] || detailData?.episodes?.[0];
+          const smartSeries = isSeries && detailData?.episodes
+            ? resolveSmartSeriesResume(
+                detailData.name,
+                detailData.episodes,
+                filteredEpisodes,
+                episodeProgress,
+                watchHistory,
+                availableSeasons.length > 1
+              )
+            : null;
+          const movieResume = !isSeries && detailData
+            ? findMovieResumeEntry(watchHistory, detailData.name)
+            : null;
+          const savedInWatchlist = detailData
+            ? isInWatchlist(
+                watchlist,
+                detailPluginIdRef.current || activePlugin?.id,
+                detailData.url
+              )
+            : false;
+          const resumeRatio = smartSeries?.isResume
+            ? smartSeries.progressRatio
+            : movieResume && movieResume.durationSeconds > 0
+              ? Math.min(1, movieResume.positionSeconds / movieResume.durationSeconds)
+              : 0;
           const primaryBtnLabel = isSeries
-            ? firstEp
-              ? availableSeasons.length > 1 && typeof firstEp.season === "number"
-                ? `S${firstEp.season} B${firstEp.episode ?? 1} İzle`
-                : `${firstEp.episode ?? 1}. Bölümü İzle`
-              : "İzle"
+            ? smartSeries?.label || "İzle"
             : loadingLinks && links.length === 0
               ? "Kaynak aranıyor…"
               : links.length > 0
-                ? detailData?.type === "Live"
-                  ? "Canlı İzle"
-                  : "Oynat"
+                ? movieResume
+                  ? "Kaldığın Yerden Devam Et"
+                  : detailData?.type === "Live"
+                    ? "Canlı İzle"
+                    : "Oynat"
                 : !loadingDetail && detailData?.dataUrl
                   ? "Tekrar Dene"
                   : "Kaynak bekleniyor…";
@@ -2866,39 +3026,101 @@ export function DiscoverScreen({
                         <View
                           style={[
                             styles.detailActionBar,
-                            (isTvLayout || screenWidth >= 680) && { flexDirection: "row", alignItems: "center" }
+                            (isTvLayout || screenWidth >= 680) && { flexDirection: "row", alignItems: "center", flexWrap: "wrap" }
                           ]}
                         >
-                          <FocusablePressable
-                            disableFocusScale
-                            hasTVPreferredFocus={isTvLayout}
-                            disabled={primaryDisabled}
-                            onPress={handlePlayDetailPrimary}
-                            style={[
-                              styles.detailPrimaryPlayBtn,
-                              (isTvLayout || screenWidth >= 680)
-                                ? { minWidth: isTvLayout ? 230 : 210, paddingHorizontal: 28 }
-                                : { width: "100%" },
-                              isTvLayout && { height: tv.dim(48, 56) },
-                              { backgroundColor: theme.accent },
-                              primaryDisabled && { opacity: 0.72 }
-                            ]}
+                          <View
+                            style={
+                              isTvLayout || screenWidth >= 680
+                                ? { minWidth: isTvLayout ? 240 : 220 }
+                                : { width: "100%" }
+                            }
                           >
-                            {primaryBusy ? (
-                              <ActivityIndicator size="small" color={theme.onAccent} />
-                            ) : (
-                              <PlayIcon size={isTvLayout ? 18 : 16} color={theme.onAccent} />
-                            )}
-                            <Text
+                            <FocusablePressable
+                              disableFocusScale
+                              hasTVPreferredFocus={isTvLayout}
+                              disabled={primaryDisabled}
+                              onPress={() =>
+                                handlePlayDetailPrimary(
+                                  smartSeries
+                                    ? {
+                                        episode: smartSeries.episode,
+                                        resumeAtSeconds: smartSeries.resumeAtSeconds
+                                      }
+                                    : movieResume
+                                      ? { resumeAtSeconds: movieResume.positionSeconds }
+                                      : undefined
+                                )
+                              }
                               style={[
-                                styles.detailPrimaryPlayText,
-                                { color: theme.onAccent },
-                                isTvLayout && { fontSize: tv.font(15, 18) }
+                                styles.detailPrimaryPlayBtn,
+                                (isTvLayout || screenWidth >= 680) && { paddingHorizontal: 28 },
+                                isTvLayout && { height: tv.dim(48, 56) },
+                                { backgroundColor: theme.accent },
+                                primaryDisabled && { opacity: 0.72 }
                               ]}
                             >
-                              {primaryBtnLabel}
-                            </Text>
-                          </FocusablePressable>
+                              {primaryBusy ? (
+                                <ActivityIndicator size="small" color={theme.onAccent} />
+                              ) : (
+                                <PlayIcon size={isTvLayout ? 18 : 16} color={theme.onAccent} />
+                              )}
+                              <Text
+                                style={[
+                                  styles.detailPrimaryPlayText,
+                                  { color: theme.onAccent },
+                                  isTvLayout && { fontSize: tv.font(15, 18) }
+                                ]}
+                              >
+                                {primaryBtnLabel}
+                              </Text>
+                            </FocusablePressable>
+
+                            {resumeRatio > 0 && (
+                              <View style={[styles.detailResumeProgressTrack, { backgroundColor: theme.card }]}>
+                                <View
+                                  style={[
+                                    styles.detailResumeProgressFill,
+                                    {
+                                      width: `${Math.round(resumeRatio * 100)}%`,
+                                      backgroundColor: theme.accent
+                                    }
+                                  ]}
+                                />
+                              </View>
+                            )}
+                          </View>
+
+                          {onToggleWatchlist && (
+                            <FocusablePressable
+                              disableFocusScale
+                              onPress={handleToggleDetailWatchlist}
+                              style={[
+                                styles.detailWatchlistBtn,
+                                !(isTvLayout || screenWidth >= 680) && { width: "100%" },
+                                isTvLayout && { height: tv.dim(48, 56), paddingHorizontal: 22 },
+                                {
+                                  backgroundColor: savedInWatchlist ? theme.active : theme.surfaceElevated,
+                                  borderColor: savedInWatchlist ? theme.accentBorder : theme.borderTint
+                                }
+                              ]}
+                            >
+                              {savedInWatchlist ? (
+                                <BookmarkFilledIcon size={isTvLayout ? 18 : 16} color={theme.accent} />
+                              ) : (
+                                <BookmarkIcon size={isTvLayout ? 18 : 16} color={COLORS.text} />
+                              )}
+                              <Text
+                                style={[
+                                  styles.detailWatchlistBtnText,
+                                  isTvLayout && { fontSize: tv.font(14, 17) },
+                                  { color: savedInWatchlist ? theme.accent : COLORS.text }
+                                ]}
+                              >
+                                {savedInWatchlist ? "Listemde" : "Listeme Ekle"}
+                              </Text>
+                            </FocusablePressable>
+                          )}
 
                           {!isSeries && links.length > 0 && (
                             <View
@@ -4081,6 +4303,30 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 0.1
   },
+  detailResumeProgressTrack: {
+    height: 3.5,
+    borderRadius: 2,
+    overflow: "hidden",
+    marginTop: 5
+  },
+  detailResumeProgressFill: {
+    height: "100%",
+    borderRadius: 2
+  },
+  detailWatchlistBtn: {
+    height: 48,
+    paddingHorizontal: 18,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8
+  },
+  detailWatchlistBtnText: {
+    fontSize: 14,
+    fontWeight: "700"
+  },
   detailSourceCountPill: {
     alignSelf: "flex-start",
     paddingHorizontal: 12,
@@ -4212,6 +4458,32 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 3
+  },
+  episodeTitleRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8
+  },
+  episodeWatchedBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginTop: 1
+  },
+  episodeWatchedBadgeText: {
+    fontSize: 9.5,
+    fontWeight: "800"
+  },
+  episodeProgressTrack: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 3.5,
+    backgroundColor: "rgba(255, 255, 255, 0.24)"
+  },
+  episodeProgressFill: {
+    height: "100%"
   },
   episodeTitle: {
     color: COLORS.text,

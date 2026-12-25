@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  findEpisodeProgress,
+  findMovieResumeEntry,
+  isFavoriteChannel,
+  isInWatchlist,
+  resolveSmartSeriesResume,
+  toggleFavoriteChannel,
+  toggleWatchlistItem,
+  upsertEpisodeProgress
+} from "../src/libraryLogic.ts";
+
+test("toggles watchlist items cleanly without duplicates", () => {
+  const sample = {
+    url: "https://example.com/movie/1",
+    name: "İnterstellar",
+    type: "Movie",
+    pluginId: "p1",
+    pluginName: "Demo",
+    year: 2014
+  };
+  const added = toggleWatchlistItem([], sample);
+  assert.equal(added.added, true);
+  assert.equal(added.list.length, 1);
+  assert.equal(isInWatchlist(added.list, "p1", sample.url), true);
+
+  const removed = toggleWatchlistItem(added.list, sample);
+  assert.equal(removed.added, false);
+  assert.equal(removed.list.length, 0);
+  assert.equal(isInWatchlist(removed.list, "p1", sample.url), false);
+});
+
+test("toggles favorite Live TV channels cleanly", () => {
+  const ch = {
+    url: "https://example.com/live/trt1.m3u8",
+    name: "TRT 1",
+    category: "Ulusal"
+  };
+  const first = toggleFavoriteChannel([], ch);
+  assert.equal(first.added, true);
+  assert.equal(isFavoriteChannel(first.list, ch.url), true);
+
+  const second = toggleFavoriteChannel(first.list, ch);
+  assert.equal(second.added, false);
+  assert.equal(isFavoriteChannel(second.list, ch.url), false);
+});
+
+test("tracks episode progress and marks >= 90% completed permanently", () => {
+  let map = upsertEpisodeProgress({}, {
+    showTitle: "Karanlık",
+    episodeData: "ep-1",
+    season: 1,
+    episode: 1,
+    positionSeconds: 120,
+    durationSeconds: 1800,
+    updatedAt: "2026-12-25T10:00:00Z"
+  });
+  const p1 = findEpisodeProgress(map, "karanlık", {
+    name: "1. Bölüm",
+    data: "ep-1",
+    season: 1,
+    episode: 1
+  });
+  assert.equal(p1?.completed, false);
+  assert.equal(p1?.positionSeconds, 120);
+
+  map = upsertEpisodeProgress(map, {
+    showTitle: "Karanlık",
+    episodeData: "ep-1",
+    season: 1,
+    episode: 1,
+    positionSeconds: 1650,
+    durationSeconds: 1800,
+    updatedAt: "2026-12-25T10:25:00Z"
+  });
+  assert.equal(
+    findEpisodeProgress(map, "Karanlık", {
+      name: "1. Bölüm",
+      data: "ep-1",
+      season: 1,
+      episode: 1
+    })?.completed,
+    true
+  );
+
+  // Re-opening at position 0 should not clear completed status
+  map = upsertEpisodeProgress(map, {
+    showTitle: "Karanlık",
+    episodeData: "ep-1",
+    season: 1,
+    episode: 1,
+    positionSeconds: 10,
+    durationSeconds: 1800,
+    updatedAt: "2026-12-25T11:00:00Z"
+  });
+  assert.equal(
+    findEpisodeProgress(map, "Karanlık", {
+      name: "1. Bölüm",
+      data: "ep-1",
+      season: 1,
+      episode: 1
+    })?.completed,
+    true
+  );
+});
+
+test("resolves smart series resume for fresh, in-progress, next-episode, and finished shows", () => {
+  const episodes = [
+    { name: "Pilot", data: "ep-1", season: 1, episode: 1 },
+    { name: "Yalanlar", data: "ep-2", season: 1, episode: 2 },
+    { name: "Final", data: "ep-3", season: 1, episode: 3 }
+  ];
+
+  // Fresh show -> Episode 1
+  const fresh = resolveSmartSeriesResume("Dizi", episodes, episodes, {}, [], false);
+  assert.equal(fresh?.episode.data, "ep-1");
+  assert.equal(fresh?.label, "1. Bölümü İzle");
+
+  // Ep 1 completed -> Smart CTA points to Episode 2
+  let map = upsertEpisodeProgress({}, {
+    showTitle: "Dizi",
+    episodeData: "ep-1",
+    season: 1,
+    episode: 1,
+    positionSeconds: 1700,
+    durationSeconds: 1800,
+    updatedAt: "2026-12-25T10:00:00Z"
+  });
+  const nextEp = resolveSmartSeriesResume("Dizi", episodes, episodes, map, [], false);
+  assert.equal(nextEp?.episode.data, "ep-2");
+  assert.equal(nextEp?.isNextEpisode, true);
+  assert.equal(nextEp?.label, "Sıradaki Bölüm (2. Bölüm)");
+
+  // Ep 2 in-progress -> Smart CTA resumes Episode 2 at saved second
+  map = upsertEpisodeProgress(map, {
+    showTitle: "Dizi",
+    episodeData: "ep-2",
+    season: 1,
+    episode: 2,
+    positionSeconds: 420,
+    durationSeconds: 1800,
+    updatedAt: "2026-12-25T11:00:00Z"
+  });
+  const resuming = resolveSmartSeriesResume("Dizi", episodes, episodes, map, [], false);
+  assert.equal(resuming?.episode.data, "ep-2");
+  assert.equal(resuming?.isResume, true);
+  assert.equal(resuming?.resumeAtSeconds, 420);
+  assert.equal(resuming?.label, "Devam Et (2. Bölüm)");
+
+  // All 3 completed -> Tekrar İzle
+  map = upsertEpisodeProgress(map, {
+    showTitle: "Dizi",
+    episodeData: "ep-2",
+    season: 1,
+    episode: 2,
+    positionSeconds: 1750,
+    durationSeconds: 1800,
+    updatedAt: "2026-12-25T11:30:00Z"
+  });
+  map = upsertEpisodeProgress(map, {
+    showTitle: "Dizi",
+    episodeData: "ep-3",
+    season: 1,
+    episode: 3,
+    positionSeconds: 1750,
+    durationSeconds: 1800,
+    updatedAt: "2026-12-25T12:00:00Z"
+  });
+  const finished = resolveSmartSeriesResume("Dizi", episodes, episodes, map, [], false);
+  assert.equal(finished?.label, "Tekrar İzle");
+  assert.equal(finished?.episode.data, "ep-1");
+});
+
+test("finds movie resume progress from watchHistory and ignores series or finished movies", () => {
+  const history = [
+    {
+      id: "m1",
+      title: "Dune",
+      subtitle: "",
+      url: "https://example.com/dune.m3u8",
+      positionSeconds: 600,
+      durationSeconds: 5400,
+      updatedAt: "2026-12-25T10:00:00Z"
+    },
+    {
+      id: "m2",
+      title: "Bitmiş Film",
+      subtitle: "",
+      url: "https://example.com/done.m3u8",
+      positionSeconds: 5300,
+      durationSeconds: 5400,
+      updatedAt: "2026-12-25T10:00:00Z"
+    },
+    {
+      id: "s1",
+      title: "Show • Pilot",
+      showTitle: "Show",
+      subtitle: "",
+      url: "https://example.com/s1e1.m3u8",
+      positionSeconds: 200,
+      durationSeconds: 1800,
+      updatedAt: "2026-12-25T10:00:00Z"
+    }
+  ];
+  assert.equal(findMovieResumeEntry(history, "dune")?.positionSeconds, 600);
+  assert.equal(findMovieResumeEntry(history, "Bitmiş Film"), null);
+  assert.equal(findMovieResumeEntry(history, "Show • Pilot"), null);
+});

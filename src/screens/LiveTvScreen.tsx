@@ -19,6 +19,8 @@ import {
   PauseIcon,
   PlayIcon,
   SearchIcon,
+  StarFilledIcon,
+  StarIcon,
   TvIcon
 } from "../components/PlayerIcons";
 import type { Channel } from "../playlist";
@@ -34,11 +36,13 @@ type LiveTvScreenProps = {
   categories: string[];
   selectedCategory: string;
   selectedChannelId?: string;
+  favoriteChannelUrls?: string[];
   search: string;
   loadingSavedPlaylist: boolean;
   notice: string;
   error: string;
   onTogglePlaylist: (playlistId: string) => void;
+  onToggleFavoriteChannel?: (channel: Channel) => void;
   onSelectCategory: (category: string) => void;
   onChangeSearch: (text: string) => void;
   onSelectChannel: (channel: Channel) => void;
@@ -53,11 +57,13 @@ export function LiveTvScreen({
   categories,
   selectedCategory,
   selectedChannelId,
+  favoriteChannelUrls = [],
   search,
   loadingSavedPlaylist,
   notice,
   error,
   onTogglePlaylist,
+  onToggleFavoriteChannel,
   onSelectCategory,
   onChangeSearch,
   onSelectChannel,
@@ -65,25 +71,24 @@ export function LiveTvScreen({
 }: LiveTvScreenProps) {
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
+  const favoriteSet = new Set(favoriteChannelUrls);
+
   function renderChannel({ item }: { item: Channel }) {
     const selected = selectedChannelId === item.id;
+    const isFav = favoriteSet.has(item.url);
 
     return (
-      <FocusablePressable
-        containerStyle={isTvLayout ? styles.channelRowTvWrap : undefined}
-        disableFocusScale
-        accessibilityRole="button"
-        accessibilityState={{ selected }}
-        onPress={() => onSelectChannel(item)}
+      <View
         style={[
           styles.channelRow,
           isTvLayout && {
-            width: "100%",
+            flex: 1,
             minHeight: tv.dim(62, 102),
-            paddingHorizontal: tv.pad(11, 20),
-            paddingVertical: tv.pad(8, 13),
+            paddingHorizontal: 0,
+            paddingVertical: 0,
             marginBottom: tv.pad(8, 12)
           },
+          !isTvLayout && { paddingHorizontal: 0, paddingVertical: 0 },
           { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
           selected && {
             borderColor: theme.activeBorder,
@@ -91,69 +96,112 @@ export function LiveTvScreen({
           }
         ]}
       >
-        <ChannelLogo
-          uri={item.logo}
-          name={item.name}
-          selected={selected}
-          size={isTvLayout ? tv.dim(44, 68) : 44}
-        />
-        <View style={styles.channelText}>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.channelName,
-              isTvLayout && { fontSize: tv.font(13, 21) }
-            ]}
-          >
-            {item.name}
-          </Text>
-          <View style={styles.channelMetaRow}>
+        <FocusablePressable
+          containerStyle={{ flex: 1, minWidth: 0 }}
+          disableFocusScale
+          focusRadius={RADII.md}
+          accessibilityRole="button"
+          accessibilityState={{ selected }}
+          onPress={() => onSelectChannel(item)}
+          style={[
+            styles.channelMainTouch,
+            isTvLayout && {
+              paddingHorizontal: tv.pad(11, 18),
+              paddingVertical: tv.pad(8, 13)
+            }
+          ]}
+        >
+          <ChannelLogo
+            uri={item.logo}
+            name={item.name}
+            selected={selected}
+            size={isTvLayout ? tv.dim(44, 68) : 44}
+          />
+          <View style={styles.channelText}>
             <Text
               numberOfLines={1}
               style={[
-                styles.channelCategory,
-                isTvLayout && { fontSize: tv.font(11, 16) }
+                styles.channelName,
+                isTvLayout && { fontSize: tv.font(13, 21) }
               ]}
             >
-              {item.category}
+              {item.name}
             </Text>
-            {selected && (
-              <View style={[styles.playingPill, { backgroundColor: theme.accentSoft }]}>
-                <View style={[styles.playingDot, { backgroundColor: theme.accent }]} />
-                <Text
-                  style={[
-                    styles.playingTag,
-                    isTvLayout && { fontSize: tv.font(9, 13) },
-                    { color: theme.accent }
-                  ]}
-                >
-                  Oynatılıyor
-                </Text>
+            <View style={styles.channelMetaRow}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.channelCategory,
+                  isTvLayout && { fontSize: tv.font(11, 16) }
+                ]}
+              >
+                {item.category}
+              </Text>
+              {selected && (
+                <View style={[styles.playingPill, { backgroundColor: theme.accentSoft }]}>
+                  <View style={[styles.playingDot, { backgroundColor: theme.accent }]} />
+                  <Text
+                    style={[
+                      styles.playingTag,
+                      isTvLayout && { fontSize: tv.font(9, 13) },
+                      { color: theme.accent }
+                    ]}
+                  >
+                    Oynatılıyor
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+          <View
+            style={[
+              styles.channelPlay,
+              isTvLayout && {
+                width: tv.dim(32, 48),
+                height: tv.dim(32, 48),
+                borderRadius: tv.dim(10, 14)
+              },
+              { backgroundColor: theme.card },
+              selected && { backgroundColor: theme.accent, borderColor: theme.accent }
+            ]}
+          >
+            {selected ? (
+              <PauseIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={theme.onAccent} />
+            ) : (
+              <View style={{ marginLeft: 1.5 }}>
+                <PlayIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={COLORS.textSecondary} />
               </View>
             )}
           </View>
-        </View>
-        <View
-          style={[
-            styles.channelPlay,
-            isTvLayout && {
-              width: tv.dim(32, 48),
-              height: tv.dim(32, 48),
-              borderRadius: tv.dim(10, 14)
-            },
-            { backgroundColor: theme.card },
-            selected && { backgroundColor: theme.accent, borderColor: theme.accent }
-          ]}
-        >
-          {selected ? (
-            <PauseIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={theme.onAccent} />
-          ) : (
-            <View style={{ marginLeft: 1.5 }}>
-              <PlayIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={COLORS.textSecondary} />
-            </View>
-          )}
-        </View>
-      </FocusablePressable>
+        </FocusablePressable>
+
+        {onToggleFavoriteChannel && (
+          <FocusablePressable
+            disableFocusScale
+            focusRadius={10}
+            accessibilityLabel={isFav ? "Favorilerden çıkar" : "Favorilere ekle"}
+            onPress={() => onToggleFavoriteChannel(item)}
+            style={[
+              styles.channelFavBtn,
+              isTvLayout && {
+                width: tv.dim(38, 52),
+                height: tv.dim(38, 52),
+                marginRight: tv.pad(10, 16)
+              },
+              {
+                backgroundColor: isFav ? theme.accentSoft : "transparent",
+                borderColor: isFav ? theme.accentBorder : "transparent"
+              }
+            ]}
+          >
+            {isFav ? (
+              <StarFilledIcon size={isTvLayout ? tv.dim(17, 22) : 17} color={COLORS.amber} />
+            ) : (
+              <StarIcon size={isTvLayout ? tv.dim(17, 22) : 17} color={COLORS.muted} />
+            )}
+          </FocusablePressable>
+        )}
+      </View>
     );
   }
 
@@ -394,16 +442,32 @@ export function LiveTvScreen({
                     }
                   ]}
                 >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.categoryText,
-                      isTvLayout && { fontSize: tv.font(11, 16) },
-                      active && { color: theme.accent, fontWeight: "700" }
-                    ]}
-                  >
-                    {getCategoryIcon(category)} {category}
-                  </Text>
+                  {category === "Favoriler" ? (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <StarFilledIcon size={isTvLayout ? 15 : 13} color={active ? theme.accent : COLORS.amber} />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.categoryText,
+                          isTvLayout && { fontSize: tv.font(11, 16) },
+                          active && { color: theme.accent, fontWeight: "700" }
+                        ]}
+                      >
+                        {category}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.categoryText,
+                        isTvLayout && { fontSize: tv.font(11, 16) },
+                        active && { color: theme.accent, fontWeight: "700" }
+                      ]}
+                    >
+                      {getCategoryIcon(category)} {category}
+                    </Text>
+                  )}
                 </FocusablePressable>
               );
             })}
@@ -695,6 +759,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.card
+  },
+  channelMainTouch: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 11,
+    paddingVertical: 9
+  },
+  channelFavBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 9
   },
   channelPlaySelected: {
     backgroundColor: COLORS.accentSoft

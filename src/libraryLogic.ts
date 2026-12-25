@@ -1,0 +1,397 @@
+import type { ContentType, EpisodeItem } from "./cloudstream/types";
+import type { WatchHistoryItem } from "./watchHistoryStorage";
+
+export const WATCHED_RATIO_THRESHOLD = 0.9;
+export const IN_PROGRESS_MIN_SECONDS = 5;
+const MAX_EPISODE_PROGRESS_ENTRIES = 400;
+const MAX_WATCHLIST_ITEMS = 80;
+const MAX_FAVORITE_CHANNELS = 120;
+
+export type WatchlistItem = {
+  id: string; // `${pluginId}@@${url}`
+  url: string;
+  name: string;
+  type: ContentType;
+  pluginId: string;
+  pluginName: string;
+  posterUrl?: string;
+  posterHeaders?: Record<string, string>;
+  year?: number;
+  rating?: string;
+  addedAt: string;
+};
+
+export type FavoriteChannelItem = {
+  url: string;
+  name: string;
+  category: string;
+  logo?: string;
+};
+
+export type EpisodeProgressEntry = {
+  key: string;
+  showKey: string;
+  episodeData: string;
+  season?: number;
+  episode?: number;
+  episodeName?: string;
+  positionSeconds: number;
+  durationSeconds: number;
+  completed: boolean;
+  updatedAt: string;
+};
+
+export type LibraryState = {
+  watchlist: WatchlistItem[];
+  favoriteChannels: FavoriteChannelItem[];
+  episodeProgress: Record<string, EpisodeProgressEntry>;
+};
+
+export const EMPTY_LIBRARY_STATE: LibraryState = {
+  watchlist: [],
+  favoriteChannels: [],
+  episodeProgress: {}
+};
+
+export function normalizeLibraryTitle(value?: string): string {
+  if (!value) return "";
+  return value
+    .toLocaleLowerCase("tr-TR")
+    .replace(/\s+/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .trim();
+}
+
+export function getWatchlistItemId(pluginId: string, url: string): string {
+  return `${pluginId}@@${url}`;
+}
+
+export function isInWatchlist(
+  watchlist: WatchlistItem[],
+  pluginId?: string,
+  url?: string
+): boolean {
+  if (!url) return false;
+  if (pluginId) {
+    const id = getWatchlistItemId(pluginId, url);
+    if (watchlist.some(i => i.id === id)) return true;
+  }
+  return watchlist.some(i => i.url === url);
+}
+
+export function toggleWatchlistItem(
+  watchlist: WatchlistItem[],
+  item: Omit<WatchlistItem, "id" | "addedAt">
+): { list: WatchlistItem[]; added: boolean } {
+  const id = getWatchlistItemId(item.pluginId, item.url);
+  const exists = watchlist.some(i => i.id === id || i.url === item.url);
+  if (exists) {
+    return {
+      list: watchlist.filter(i => i.id !== id && i.url !== item.url),
+      added: false
+    };
+  }
+  const entry: WatchlistItem = {
+    ...item,
+    id,
+    addedAt: new Date().toISOString()
+  };
+  return {
+    list: [entry, ...watchlist].slice(0, MAX_WATCHLIST_ITEMS),
+    added: true
+  };
+}
+
+export function isFavoriteChannel(
+  favorites: FavoriteChannelItem[],
+  url?: string
+): boolean {
+  if (!url) return false;
+  return favorites.some(c => c.url === url);
+}
+
+export function toggleFavoriteChannel(
+  favorites: FavoriteChannelItem[],
+  channel: FavoriteChannelItem
+): { list: FavoriteChannelItem[]; added: boolean } {
+  if (!channel.url) return { list: favorites, added: false };
+  const exists = favorites.some(c => c.url === channel.url);
+  if (exists) {
+    return {
+      list: favorites.filter(c => c.url !== channel.url),
+      added: false
+    };
+  }
+  return {
+    list: [channel, ...favorites].slice(0, MAX_FAVORITE_CHANNELS),
+    added: true
+  };
+}
+
+export function getEpisodeProgressKey(
+  showTitle: string | undefined,
+  ep: { data?: string; season?: number; episode?: number; name?: string }
+): string {
+  const showKey = normalizeLibraryTitle(showTitle);
+  if (ep.data) {
+    return showKey ? `show:${showKey}@@data:${ep.data}` : `data:${ep.data}`;
+  }
+  const s = typeof ep.season === "number" ? ep.season : 0;
+  const e = typeof ep.episode === "number" ? ep.episode : 0;
+  if (s > 0 || e > 0) {
+    return `show:${showKey || "unknown"}@@s:${s}@@e:${e}`;
+  }
+  return `show:${showKey || "unknown"}@@name:${normalizeLibraryTitle(ep.name)}`;
+}
+
+export function upsertEpisodeProgress(
+  current: Record<string, EpisodeProgressEntry>,
+  input: {
+    showTitle: string;
+    episodeData?: string;
+    season?: number;
+    episode?: number;
+    episodeName?: string;
+    positionSeconds: number;
+    durationSeconds: number;
+    updatedAt?: string;
+  }
+): Record<string, EpisodeProgressEntry> {
+  if (!input.showTitle || input.durationSeconds <= 0 || input.positionSeconds < 0) {
+    return current;
+  }
+  const showKey = normalizeLibraryTitle(input.showTitle);
+  if (!showKey) return current;
+
+  const key = getEpisodeProgressKey(input.showTitle, {
+    data: input.episodeData,
+    season: input.season,
+    episode: input.episode,
+    name: input.episodeName
+  });
+  const ratio = input.positionSeconds / input.durationSeconds;
+  const prev = current[key];
+  const completed = Boolean(prev?.completed) || ratio >= WATCHED_RATIO_THRESHOLD;
+
+  const nextEntry: EpisodeProgressEntry = {
+    key,
+    showKey,
+    episodeData: input.episodeData || "",
+    season: input.season,
+    episode: input.episode,
+    episodeName: input.episodeName,
+    positionSeconds: completed ? input.durationSeconds : input.positionSeconds,
+    durationSeconds: input.durationSeconds,
+    completed,
+    updatedAt: input.updatedAt || new Date().toISOString()
+  };
+
+  const next: Record<string, EpisodeProgressEntry> = { ...current, [key]: nextEntry };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_EPISODE_PROGRESS_ENTRIES) {
+    keys.sort((a, b) => (next[b].updatedAt || "").localeCompare(next[a].updatedAt || ""));
+    const trimmed: Record<string, EpisodeProgressEntry> = {};
+    for (const k of keys.slice(0, MAX_EPISODE_PROGRESS_ENTRIES)) {
+      trimmed[k] = next[k];
+    }
+    return trimmed;
+  }
+  return next;
+}
+
+export function findEpisodeProgress(
+  progressMap: Record<string, EpisodeProgressEntry>,
+  showTitle: string | undefined,
+  ep: Pick<EpisodeItem, "data" | "season" | "episode" | "name">
+): EpisodeProgressEntry | null {
+  const showKey = normalizeLibraryTitle(showTitle);
+  const directKey = getEpisodeProgressKey(showTitle, ep);
+  if (progressMap[directKey]) return progressMap[directKey];
+
+  // Fallback match by showKey + season + episode when episode data URL changes between mirrors/sessions
+  if (showKey && typeof ep.episode === "number") {
+    for (const entry of Object.values(progressMap)) {
+      if (entry.showKey !== showKey) continue;
+      const seasonMatches =
+        typeof ep.season !== "number" ||
+        typeof entry.season !== "number" ||
+        entry.season === ep.season;
+      if (seasonMatches && entry.episode === ep.episode) {
+        return entry;
+      }
+    }
+  }
+  return null;
+}
+
+export type SmartSeriesResume = {
+  episode: EpisodeItem;
+  label: string;
+  resumeAtSeconds: number;
+  isResume: boolean;
+  isNextEpisode: boolean;
+  progressRatio: number;
+};
+
+function formatEpShort(ep: EpisodeItem, fallbackIndex: number): string {
+  const epNum = ep.episode ?? fallbackIndex + 1;
+  if (typeof ep.season === "number") return `S${ep.season} B${epNum}`;
+  return `${epNum}. Bölüm`;
+}
+
+/**
+ * Resolves the best target episode for a series detail screen's primary Play CTA:
+ * 1. Most recently updated in-progress episode (not yet >= 90% completed)
+ * 2. Next episode after the most recently completed episode
+ * 3. First episode of the active filtered list (or full series)
+ */
+export function resolveSmartSeriesResume(
+  showTitle: string | undefined,
+  allEpisodes: EpisodeItem[],
+  filteredEpisodes: EpisodeItem[],
+  progressMap: Record<string, EpisodeProgressEntry>,
+  watchHistory: WatchHistoryItem[],
+  hasMultipleSeasons: boolean
+): SmartSeriesResume | null {
+  if (!allEpisodes.length) return null;
+  const showKey = normalizeLibraryTitle(showTitle);
+
+  if (showKey) {
+    // 1. Check exact watchHistory entry first (handles resume even before episodeProgress had an entry)
+    const histEntry = watchHistory.find(
+      h => normalizeLibraryTitle(h.showTitle) === showKey
+    );
+
+    const matchedWithIndex: Array<{
+      ep: EpisodeItem;
+      idx: number;
+      entry: EpisodeProgressEntry;
+    }> = [];
+
+    for (let idx = 0; idx < allEpisodes.length; idx++) {
+      const ep = allEpisodes[idx];
+      const entry = findEpisodeProgress(progressMap, showTitle, ep);
+      if (entry) {
+        matchedWithIndex.push({ ep, idx, entry });
+      }
+    }
+
+    // Most recently updated in-progress episode
+    const inProgress = matchedWithIndex
+      .filter(
+        m =>
+          !m.entry.completed &&
+          m.entry.durationSeconds > 0 &&
+          m.entry.positionSeconds >= IN_PROGRESS_MIN_SECONDS
+      )
+      .sort((a, b) => (b.entry.updatedAt || "").localeCompare(a.entry.updatedAt || ""));
+
+    if (inProgress.length > 0) {
+      const top = inProgress[0];
+      const badge = hasMultipleSeasons
+        ? formatEpShort(top.ep, top.idx)
+        : `${top.ep.episode ?? top.idx + 1}. Bölüm`;
+      return {
+        episode: top.ep,
+        label: `Devam Et (${badge})`,
+        resumeAtSeconds: top.entry.positionSeconds,
+        isResume: true,
+        isNextEpisode: false,
+        progressRatio: Math.min(1, top.entry.positionSeconds / top.entry.durationSeconds)
+      };
+    }
+
+    if (histEntry && histEntry.durationSeconds > 0 && histEntry.positionSeconds >= IN_PROGRESS_MIN_SECONDS) {
+      const histRatio = histEntry.positionSeconds / histEntry.durationSeconds;
+      if (histRatio < WATCHED_RATIO_THRESHOLD) {
+        const idx = allEpisodes.findIndex(
+          ep =>
+            (histEntry.episodeData && ep.data === histEntry.episodeData) ||
+            (typeof histEntry.episode === "number" &&
+              ep.episode === histEntry.episode &&
+              (typeof histEntry.season !== "number" ||
+                typeof ep.season !== "number" ||
+                ep.season === histEntry.season))
+        );
+        if (idx >= 0) {
+          const ep = allEpisodes[idx];
+          const badge = hasMultipleSeasons
+            ? formatEpShort(ep, idx)
+            : `${ep.episode ?? idx + 1}. Bölüm`;
+          return {
+            episode: ep,
+            label: `Devam Et (${badge})`,
+            resumeAtSeconds: histEntry.positionSeconds,
+            isResume: true,
+            isNextEpisode: false,
+            progressRatio: Math.min(1, histRatio)
+          };
+        }
+      }
+    }
+
+    // 2. Most recently completed episode -> advance to next episode
+    const completed = matchedWithIndex
+      .filter(m => m.entry.completed)
+      .sort((a, b) => (b.entry.updatedAt || "").localeCompare(a.entry.updatedAt || ""));
+
+    if (completed.length > 0) {
+      const lastWatched = completed[0];
+      const nextIdx = lastWatched.idx + 1;
+      if (nextIdx < allEpisodes.length) {
+        const nextEp = allEpisodes[nextIdx];
+        const badge = hasMultipleSeasons
+          ? formatEpShort(nextEp, nextIdx)
+          : `${nextEp.episode ?? nextIdx + 1}. Bölüm`;
+        return {
+          episode: nextEp,
+          label: `Sıradaki Bölüm (${badge})`,
+          resumeAtSeconds: 0,
+          isResume: false,
+          isNextEpisode: true,
+          progressRatio: 0
+        };
+      }
+      // Entire series completed -> offer re-watching Episode 1 cleanly
+      const firstEp = filteredEpisodes[0] || allEpisodes[0];
+      return {
+        episode: firstEp,
+        label: "Tekrar İzle",
+        resumeAtSeconds: 0,
+        isResume: false,
+        isNextEpisode: false,
+        progressRatio: 0
+      };
+    }
+  }
+
+  // 3. Fresh series -> first episode in active season filter (or full list)
+  const fallbackEp = filteredEpisodes[0] || allEpisodes[0];
+  const fallbackBadge =
+    hasMultipleSeasons && typeof fallbackEp.season === "number"
+      ? `S${fallbackEp.season} B${fallbackEp.episode ?? 1} İzle`
+      : `${fallbackEp.episode ?? 1}. Bölümü İzle`;
+  return {
+    episode: fallbackEp,
+    label: fallbackBadge,
+    resumeAtSeconds: 0,
+    isResume: false,
+    isNextEpisode: false,
+    progressRatio: 0
+  };
+}
+
+export function findMovieResumeEntry(
+  watchHistory: WatchHistoryItem[],
+  movieTitle?: string
+): WatchHistoryItem | null {
+  const key = normalizeLibraryTitle(movieTitle);
+  if (!key) return null;
+  const hit = watchHistory.find(
+    h => !h.showTitle && normalizeLibraryTitle(h.title) === key
+  );
+  if (!hit || hit.durationSeconds <= 0) return null;
+  if (hit.positionSeconds < IN_PROGRESS_MIN_SECONDS) return null;
+  if (hit.positionSeconds / hit.durationSeconds >= 0.95) return null;
+  return hit;
+}

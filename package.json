@@ -8,7 +8,7 @@
     "android": "expo start --android",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/playlist.test.mjs tests/cloudstream.test.mjs"
+    "test": "node --experimental-strip-types --test tests/playlist.test.mjs tests/cloudstream.test.mjs tests/library.test.mjs"
   },
   "dependencies": {
     "expo": "~58.1.5",

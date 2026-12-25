@@ -137,6 +137,16 @@ import {
   type WatchHistoryItem
 } from "./src/watchHistoryStorage";
 import {
+  EMPTY_LIBRARY_STATE,
+  toggleFavoriteChannel,
+  toggleWatchlistItem,
+  upsertEpisodeProgress,
+  type FavoriteChannelItem,
+  type LibraryState,
+  type WatchlistItem
+} from "./src/libraryLogic";
+import { loadLibraryState, saveLibraryState } from "./src/libraryStorage";
+import {
   COLORS,
   RADII,
   THEME_PRESETS,
@@ -283,6 +293,10 @@ export default function App() {
   const [watchHistory, setWatchHistory] = useState<WatchHistoryItem[]>([]);
   const watchHistoryRef = React.useRef<WatchHistoryItem[]>([]);
   watchHistoryRef.current = watchHistory;
+  const [libraryState, setLibraryState] = useState<LibraryState>(EMPTY_LIBRARY_STATE);
+  const libraryStateRef = React.useRef<LibraryState>(EMPTY_LIBRARY_STATE);
+  libraryStateRef.current = libraryState;
+  const [pendingDetailItem, setPendingDetailItem] = useState<WatchlistItem | null>(null);
   const lastSavedAtRef = React.useRef<number>(0);
   const pendingResumeSeekRef = React.useRef<number | null>(null);
   const fallbackTypesRef = React.useRef<StreamContentType[]>([]);
@@ -422,6 +436,29 @@ export default function App() {
         watchHistoryRef.current = next;
         setWatchHistory(next);
         void saveWatchHistory(next);
+      }
+      if (src.showTitle) {
+        const nextEpisodeProgress = upsertEpisodeProgress(
+          libraryStateRef.current.episodeProgress,
+          {
+            showTitle: src.showTitle,
+            episodeData: src.episodeData,
+            season: src.season,
+            episode: src.episode,
+            episodeName: src.episodeName,
+            positionSeconds: pos,
+            durationSeconds: dur
+          }
+        );
+        if (nextEpisodeProgress !== libraryStateRef.current.episodeProgress) {
+          const nextLib: LibraryState = {
+            ...libraryStateRef.current,
+            episodeProgress: nextEpisodeProgress
+          };
+          libraryStateRef.current = nextLib;
+          setLibraryState(nextLib);
+          void saveLibraryState(nextLib);
+        }
       }
     },
     []
@@ -1647,17 +1684,22 @@ export default function App() {
 
     async function bootstrap() {
       try {
-        const [savedSource, storedPlaylists, csState, cachedLogos, storedHistory] =
+        const [savedSource, storedPlaylists, csState, cachedLogos, storedHistory, storedLibrary] =
           await Promise.all([
             SecureStore.getItemAsync(PLAYLIST_KEY),
             loadSavedPlaylists(),
             loadCloudStreamState(),
             loadPersistedLogoCache(),
-            loadWatchHistory()
+            loadWatchHistory(),
+            loadLibraryState()
           ]);
         if (mounted && storedHistory.length > 0) {
           watchHistoryRef.current = storedHistory;
           setWatchHistory(storedHistory);
+        }
+        if (mounted) {
+          libraryStateRef.current = storedLibrary;
+          setLibraryState(storedLibrary);
         }
 
         let initialPlaylists = storedPlaylists;
@@ -2613,19 +2655,30 @@ export default function App() {
     };
   }, [player, playbackSource?.url, playerError, clearStartupWatchdog, loadStreamWithType]);
 
-  const categories = useMemo(
-    () => ["Tümü", ...Array.from(new Set(channels.map(channel => channel.category)))],
-    [channels]
+  const favoriteChannelUrls = useMemo(
+    () => libraryState.favoriteChannels.map(c => c.url),
+    [libraryState.favoriteChannels]
   );
+
+  const categories = useMemo(() => {
+    const base = Array.from(new Set(channels.map(channel => channel.category)));
+    return favoriteChannelUrls.length > 0
+      ? ["Tümü", "Favoriler", ...base]
+      : ["Tümü", ...base];
+  }, [channels, favoriteChannelUrls.length]);
 
   const filteredChannels = useMemo(() => {
     const tokens = tokenizeSearchQuery(search);
+    const favSet = new Set(favoriteChannelUrls);
     return channels.filter(
       channel =>
-        (selectedCategory === "Tümü" || channel.category === selectedCategory) &&
+        (selectedCategory === "Tümü" ||
+          (selectedCategory === "Favoriler"
+            ? favSet.has(channel.url)
+            : channel.category === selectedCategory)) &&
         (tokens.length === 0 || matchesSearchQuery(channel.name, search, tokens))
     );
-  }, [channels, search, selectedCategory]);
+  }, [channels, favoriteChannelUrls, search, selectedCategory]);
 
   async function persistCloudStream(
     nextRepos: CloudStreamRepo[],
@@ -3344,6 +3397,48 @@ export default function App() {
     void saveWatchHistory(next);
   }
 
+  function handleToggleWatchlist(item: Omit<WatchlistItem, "id" | "addedAt">) {
+    const { list } = toggleWatchlistItem(libraryStateRef.current.watchlist, item);
+    const nextLib: LibraryState = { ...libraryStateRef.current, watchlist: list };
+    libraryStateRef.current = nextLib;
+    setLibraryState(nextLib);
+    void saveLibraryState(nextLib);
+  }
+
+  function handleToggleFavoriteChannel(channel: Channel) {
+    const { list } = toggleFavoriteChannel(libraryStateRef.current.favoriteChannels, {
+      url: channel.url,
+      name: channel.name,
+      category: channel.category,
+      logo: channel.logo
+    });
+    const nextLib: LibraryState = { ...libraryStateRef.current, favoriteChannels: list };
+    libraryStateRef.current = nextLib;
+    setLibraryState(nextLib);
+    void saveLibraryState(nextLib);
+    if (selectedCategory === "Favoriler" && list.length === 0) {
+      setSelectedCategory("Tümü");
+    }
+  }
+
+  function handleOpenWatchlistItem(item: WatchlistItem) {
+    setPendingDetailItem(item);
+    setActiveScreen("discover");
+  }
+
+  function handlePlayFavoriteChannel(fav: FavoriteChannelItem) {
+    const match = channels.find(c => c.url === fav.url);
+    const target: Channel = match || {
+      id: `fav-${fav.url}`,
+      name: fav.name,
+      category: fav.category || "Genel",
+      url: fav.url,
+      logo: fav.logo
+    };
+    setActiveScreen("live");
+    handlePlayChannel(target);
+  }
+
   function handleRetryPlayback() {
     if (!playbackSource) return;
     setPlaybackSource({ ...playbackSource });
@@ -3475,6 +3570,8 @@ export default function App() {
             pluginCount={installedPlugins.length}
             sourceLabel={sourceLabel}
             watchHistory={watchHistory}
+            watchlist={libraryState.watchlist}
+            favoriteChannels={libraryState.favoriteChannels}
             remotePeers={remotePeers}
             connectedPeer={connectedPeer}
             remoteSupported={remoteSupported}
@@ -3491,6 +3588,8 @@ export default function App() {
             }}
             onResumeHistory={handleResumeHistory}
             onRemoveHistory={handleRemoveHistory}
+            onOpenWatchlistItem={handleOpenWatchlistItem}
+            onPlayFavoriteChannel={handlePlayFavoriteChannel}
             onSelectSection={section => setActiveScreen(section)}
           />
         </AnimatedScreenTransition>
@@ -3619,11 +3718,13 @@ export default function App() {
                 categories={categories}
                 selectedCategory={selectedCategory}
                 selectedChannelId={playbackSource?.id}
+                favoriteChannelUrls={favoriteChannelUrls}
                 search={search}
                 loadingSavedPlaylist={loadingSavedPlaylist}
                 notice={liveNotice}
                 error={liveError}
                 onTogglePlaylist={handleTogglePlaylist}
+                onToggleFavoriteChannel={handleToggleFavoriteChannel}
                 onSelectCategory={setSelectedCategory}
                 onChangeSearch={setSearch}
                 onSelectChannel={handlePlayChannel}
@@ -3637,6 +3738,12 @@ export default function App() {
                 installedPlugins={installedPlugins}
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
+                watchlist={libraryState.watchlist}
+                episodeProgress={libraryState.episodeProgress}
+                watchHistory={watchHistory}
+                onToggleWatchlist={handleToggleWatchlist}
+                pendingDetailItem={pendingDetailItem}
+                onConsumePendingDetail={() => setPendingDetailItem(null)}
                 onRegisterEpisodeLoader={fn => {
                   episodeLoaderRef.current = fn;
                 }}
@@ -3668,7 +3775,8 @@ export default function App() {
                     season: meta.season,
                     episode: meta.episode,
                     episodeName: meta.episodeName,
-                    episodeData: meta.episodeData
+                    episodeData: meta.episodeData,
+                    resumeAtSeconds: meta.resumeAtSeconds
                   });
                   if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
                     setManualFullscreen(true);

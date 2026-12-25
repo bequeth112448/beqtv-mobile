@@ -29,17 +29,21 @@ import {
   MOVIES_BANNER_DATA_URI
 } from "../assets/hubBanners";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
+import { ChannelLogo } from "../components/ChannelLogo";
 import { FocusablePressable } from "../components/FocusablePressable";
 import {
+  BookmarkFilledIcon,
   ChevronRightIcon,
   PhoneDeviceIcon,
   PlayIcon,
   RefreshIcon,
+  StarFilledIcon,
   TvIcon,
   UnlinkIcon,
   WifiIcon
 } from "../components/PlayerIcons";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
+import type { FavoriteChannelItem, WatchlistItem } from "../libraryLogic";
 import type { RemotePeer } from "../remote/remoteBridge";
 import { COLORS, RADII, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
@@ -58,6 +62,8 @@ type HomeHubScreenProps = {
   pluginCount: number;
   sourceLabel: string;
   watchHistory: WatchHistoryItem[];
+  watchlist?: WatchlistItem[];
+  favoriteChannels?: FavoriteChannelItem[];
   remotePeers?: RemotePeer[];
   connectedPeer?: RemotePeer | null;
   remoteSupported?: boolean;
@@ -66,6 +72,8 @@ type HomeHubScreenProps = {
   onDisconnectPeer?: () => void;
   onResumeHistory: (item: WatchHistoryItem) => void;
   onRemoveHistory: (id: string) => void;
+  onOpenWatchlistItem?: (item: WatchlistItem) => void;
+  onPlayFavoriteChannel?: (channel: FavoriteChannelItem) => void;
   onSelectSection: (section: HubSection) => void;
 };
 
@@ -202,6 +210,8 @@ export function HomeHubScreen({
   repoCount,
   pluginCount,
   watchHistory,
+  watchlist = [],
+  favoriteChannels = [],
   remotePeers = [],
   connectedPeer = null,
   remoteSupported = false,
@@ -210,6 +220,8 @@ export function HomeHubScreen({
   onDisconnectPeer,
   onResumeHistory,
   onRemoveHistory,
+  onOpenWatchlistItem,
+  onPlayFavoriteChannel,
   onSelectSection
 }: HomeHubScreenProps) {
   const theme = useTheme();
@@ -977,6 +989,146 @@ export function HomeHubScreen({
             </View>
           )}
 
+          {/* Listem (Watchlist Shelf) */}
+          {watchlist.length > 0 && (
+            <View
+              style={[
+                styles.historySection,
+                isCompactLandscape && styles.historySectionCompact,
+                isTvMode && { gap: tv.pad(12, 16) }
+              ]}
+            >
+              <View style={styles.sectionHeaderRow}>
+                <View style={[styles.sectionAccentBar, { backgroundColor: theme.accent }]} />
+                <BookmarkFilledIcon size={isTvMode ? 18 : 15} color={theme.accent} />
+                <Text
+                  style={[
+                    styles.historyHeading,
+                    isTvMode && { fontSize: tv.font(16, 23) }
+                  ]}
+                >
+                  Listem
+                </Text>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 14 : 10 }]}
+              >
+                {watchlist.map(item => (
+                  <FocusablePressable
+                    key={item.id}
+                    disableFocusScale
+                    focusRadius={RADII.md}
+                    onPress={() => onOpenWatchlistItem?.(item)}
+                    style={[
+                      styles.watchlistCard,
+                      isTvMode && { width: tv.dim(118, 152) },
+                      {
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: theme.borderTint
+                      }
+                    ]}
+                  >
+                    {item.posterUrl ? (
+                      <Image
+                        source={{ uri: item.posterUrl, headers: item.posterHeaders }}
+                        style={[
+                          styles.watchlistPoster,
+                          isTvMode && { height: tv.dim(158, 206) }
+                        ]}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.watchlistPoster,
+                          isTvMode && { height: tv.dim(158, 206) },
+                          styles.historyPosterFallback,
+                          { backgroundColor: theme.card }
+                        ]}
+                      >
+                        <PlayIcon size={20} color={COLORS.textSecondary} />
+                      </View>
+                    )}
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.watchlistTitle,
+                        isTvMode && { fontSize: tv.font(12, 15) }
+                      ]}
+                    >
+                      {item.name}
+                    </Text>
+                  </FocusablePressable>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {/* Favori Kanallar Shelf */}
+          {favoriteChannels.length > 0 && (
+            <View
+              style={[
+                styles.historySection,
+                isCompactLandscape && styles.historySectionCompact,
+                isTvMode && { gap: tv.pad(12, 16) }
+              ]}
+            >
+              <View style={styles.sectionHeaderRow}>
+                <View style={[styles.sectionAccentBar, { backgroundColor: COLORS.amber }]} />
+                <StarFilledIcon size={isTvMode ? 18 : 15} color={COLORS.amber} />
+                <Text
+                  style={[
+                    styles.historyHeading,
+                    isTvMode && { fontSize: tv.font(16, 23) }
+                  ]}
+                >
+                  Favori Kanallar
+                </Text>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 12 : 9 }]}
+              >
+                {favoriteChannels.map(ch => (
+                  <FocusablePressable
+                    key={ch.url}
+                    disableFocusScale
+                    focusRadius={RADII.md}
+                    onPress={() => onPlayFavoriteChannel?.(ch)}
+                    style={[
+                      styles.favChannelPill,
+                      isTvMode && { paddingHorizontal: 14, paddingVertical: 10, gap: 11 },
+                      {
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: theme.borderTint
+                      }
+                    ]}
+                  >
+                    <ChannelLogo
+                      uri={ch.logo}
+                      name={ch.name}
+                      size={isTvMode ? tv.dim(34, 44) : 34}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.favChannelText,
+                        isTvMode && { fontSize: tv.font(13, 17), maxWidth: 160 }
+                      ]}
+                    >
+                      {ch.name}
+                    </Text>
+                  </FocusablePressable>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
           {/* Same-Network Devices (Phone & Tablet only — hidden on Android TV layout) */}
           {remoteSupported && !isTvMode && (
             <View
@@ -1431,6 +1583,43 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 12
+  },
+  shelfRow: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    paddingVertical: 2
+  },
+  watchlistCard: {
+    width: 104,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    overflow: "hidden"
+  },
+  watchlistPoster: {
+    width: "100%",
+    height: 142
+  },
+  watchlistTitle: {
+    color: COLORS.text,
+    fontSize: 11.5,
+    fontWeight: "700",
+    paddingHorizontal: 8,
+    paddingVertical: 7
+  },
+  favChannelPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: RADII.md,
+    borderWidth: 1
+  },
+  favChannelText: {
+    color: COLORS.text,
+    fontSize: 12.5,
+    fontWeight: "700",
+    maxWidth: 132
   },
   historyCard: {
     flexDirection: "row",
