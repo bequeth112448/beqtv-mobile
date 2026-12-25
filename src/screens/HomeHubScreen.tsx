@@ -865,8 +865,8 @@ export function HomeHubScreen({
             </View>
           )}
 
-          {/* Same-Network Devices (Zero-config auto-discovery by device name — never shows IPs) */}
-          {remoteSupported && (
+          {/* Same-Network Devices (phone only — hidden on Android TV layout) */}
+          {remoteSupported && !isTvMode && (
             <View
               style={[
                 styles.devicesSection,

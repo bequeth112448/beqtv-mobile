@@ -1451,7 +1451,7 @@ export function VideoPlayerBar({
   }, []);
 
   const hasDuration = Number.isFinite(duration) && duration > 0;
-  const showScrubPreview = (isSeeking || dpadScrubActive || scrubLocked) && hasDuration;
+  const showScrubPreview = (isSeeking || scrubLocked) && hasDuration;
   const displayedTime = isSeeking || dpadScrubActive || scrubLocked ? seekPreviewTime : currentTime;
   const progressRatio = hasDuration
     ? Math.max(0, Math.min(1, displayedTime / duration))
@@ -1718,16 +1718,6 @@ export function VideoPlayerBar({
           </View>
         )}
 
-        {/* Centered Seek Preview while dragging the scrub bar */}
-        {isSeeking && hasDuration && (
-          <View pointerEvents="none" style={styles.bigSeekOverlay}>
-            <View style={[styles.bigSeekBox, { borderColor: theme.accentBorder }]}>
-              <Text style={styles.bigSeekTime}>{formatTime(seekPreviewTime)}</Text>
-              <Text style={styles.bigSeekTotal}>/ {formatTime(duration)}</Text>
-            </View>
-          </View>
-        )}
-
         {/* Double-tap / D-Pad Seek Feedback Badge */}
         {seekBadge && !isSeeking && (
           <View
@@ -1737,13 +1727,35 @@ export function VideoPlayerBar({
               seekBadge.direction === "back" ? styles.seekRippleLeft : styles.seekRippleRight
             ]}
           >
-            <View style={styles.seekRippleBox}>
-              {seekBadge.direction === "back" ? (
-                <Replay15Icon size={34} color={COLORS.text} />
-              ) : (
-                <Forward15Icon size={34} color={COLORS.text} />
-              )}
-              <Text style={styles.seekRippleText}>{seekBadge.text}</Text>
+            <View
+              style={[
+                styles.seekRippleBox,
+                {
+                  borderColor: theme.accentBorder,
+                  backgroundColor: "rgba(12, 14, 20, 0.86)"
+                }
+              ]}
+            >
+              <View
+                style={[
+                  styles.seekRippleIconCircle,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder
+                  }
+                ]}
+              >
+                {seekBadge.direction === "back" ? (
+                  <Replay15Icon size={isTvUi ? 30 : 24} color={theme.accent} strokeWidth={2.2} />
+                ) : (
+                  <Forward15Icon size={isTvUi ? 30 : 24} color={theme.accent} strokeWidth={2.2} />
+                )}
+              </View>
+              <Text style={[styles.seekRippleText, isTvUi && { fontSize: 16 }]}>
+                {seekBadge.direction === "back" ? "« " : ""}
+                {seekBadge.text}
+                {seekBadge.direction === "forward" ? " »" : ""}
+              </Text>
             </View>
           </View>
         )}
@@ -3778,19 +3790,32 @@ const styles = StyleSheet.create({
     right: 0
   },
   seekRippleBox: {
-    paddingHorizontal: 22,
-    paddingVertical: 16,
-    borderRadius: 24,
-    backgroundColor: "rgba(8, 12, 20, 0.72)",
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.14)",
     alignItems: "center",
-    gap: 6
+    gap: 8,
+    elevation: 12,
+    shadowColor: "#000000",
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 }
+  },
+  seekRippleIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
   },
   seekRippleText: {
     color: COLORS.text,
-    fontSize: 14,
-    fontWeight: "800"
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+    fontVariant: ["tabular-nums"]
   },
   /* DRAWER */
   drawerBackdrop: {
