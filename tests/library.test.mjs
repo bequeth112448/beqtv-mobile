@@ -394,7 +394,8 @@ import {
   buildHomeFilterChips,
   buildResultFilterChips,
   classifyPluginCategories,
-  classifyUnifiedItemCategories
+  classifyUnifiedItemCategories,
+  isDirectLiveItem
 } from "../src/unifiedSearchLogic.ts";
 import { buildCuratedPayloadFromMetas, mapCinemetaMeta } from "../src/curatedCatalog.ts";
 
@@ -502,3 +503,51 @@ test("mapCinemetaMeta reads singular genre array and imdb_id rawId", () => {
   assert.deepEqual(mapped?.genres, ["Documentary", "Sport"]);
 });
 
+test("isDirectLiveItem detects Live and live-plugin Other items without flagging VOD", () => {
+  assert.equal(isDirectLiveItem({ type: "Live", name: "TRT 1" }), true);
+  assert.equal(
+    isDirectLiveItem({
+      type: "Other",
+      name: "Maç Yayını 1",
+      pluginName: "WioSpor",
+      pluginTvTypes: ["Live"]
+    }),
+    true
+  );
+  assert.equal(
+    isDirectLiveItem({
+      type: "",
+      name: "Kanal HD",
+      pluginName: "CloudStream Live Hub",
+      pluginTvTypes: ["Others"]
+    }),
+    true
+  );
+  assert.equal(
+    isDirectLiveItem({
+      type: "Movie",
+      name: "Formula 1 Movie",
+      pluginName: "WioSpor",
+      pluginTvTypes: ["Live", "Movie"]
+    }),
+    false
+  );
+  assert.equal(
+    isDirectLiveItem({
+      type: "TvSeries",
+      name: "Sports Series",
+      pluginName: "WioSpor",
+      pluginTvTypes: ["Live"]
+    }),
+    false
+  );
+  assert.equal(
+    isDirectLiveItem({
+      type: "Other",
+      name: "Genel İçerik",
+      pluginName: "GenelKaynak",
+      pluginTvTypes: ["Others"]
+    }),
+    false
+  );
+});

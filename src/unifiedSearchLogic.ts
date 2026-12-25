@@ -287,6 +287,26 @@ export function classifyUnifiedItemCategories(item: {
   return UNIFIED_CATEGORY_ORDER.filter(k => k !== "all" && cats.has(k));
 }
 
+export function isDirectLiveItem(item: {
+  name?: string;
+  type?: ContentType | string;
+  pluginName?: string;
+  pluginTvTypes?: string[];
+}): boolean {
+  const t = String(item.type || "").trim();
+  if (t === "Live") return true;
+  if (t === "Movie" || t === "TvSeries" || t === "Anime") return false;
+  if (t === "Other" || !t) {
+    const pluginCats = classifyPluginCategories({
+      name: item.pluginName || "",
+      internalName: item.pluginName || "",
+      tvTypes: item.pluginTvTypes || []
+    });
+    if (pluginCats.includes("live")) return true;
+  }
+  return false;
+}
+
 export type UnifiedFilterChip = {
   key: UnifiedCategoryKey;
   label: string;

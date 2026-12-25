@@ -78,6 +78,7 @@ import {
   classifyPluginCategories,
   classifyUnifiedItemCategories,
   collectUninstalledRepoPlugins,
+  isDirectLiveItem,
   isInstallerOrMetaPlugin,
   type UnifiedCategoryKey
 } from "../unifiedSearchLogic";
@@ -1990,6 +1991,7 @@ export function DiscoverScreen({
       const detailKey = `${targetPlugin.id}@@${item.url}`;
 
       detailPluginIdRef.current = targetPlugin.id;
+      detailPluginNameRef.current = targetPlugin.name;
       curatedTargetRef.current = null;
       setCuratedResolvingSource(false);
       setCuratedSourceMessage("");
@@ -2003,41 +2005,160 @@ export function DiscoverScreen({
       setHeroPreviewPlaying(false);
       setSeriesPreviewLinks([]);
 
-      // Always open the Netflix-style detail screen immediately and never auto-launch the player
-      const cachedDetail = detailCacheRef.current.get(detailKey);
-      setDetailVisible(true);
-      setDetailData(
-        cachedDetail || {
-          name: item.name,
-          url: item.url,
-          type: item.type,
-          posterUrl: item.posterUrl,
-          posterHeaders: item.posterHeaders,
-          year: item.year,
-          rating: item.rating
-        }
-      );
-      setLoadingDetail(!cachedDetail);
-
-      // Show cached links right away for single-stream items (movies/live)
-      if (cachedDetail && cachedDetail.dataUrl && !(cachedDetail.episodes && cachedDetail.episodes.length > 0)) {
-        const cachedLinks = linksCacheRef.current.get(
-          `${targetPlugin.id}@@${cachedDetail.dataUrl}`
-        );
-        if (cachedLinks && cachedLinks.length > 0) {
-          setLinks(cachedLinks);
-          setLoadingLinks(false);
-          try {
-            detailProviderRef.current = await getOrLoadProvider(targetPlugin);
-          } catch {
-            // ignore
+      const playLiveDirectly = async (
+        loaded: LoadResponse,
+        alreadyResolving: boolean
+      ) => {
+        const liveLoaded: LoadResponse =
+          loaded.type === "Live" ? loaded : { ...loaded, type: "Live" };
+        if (!liveLoaded.dataUrl) {
+          if (alreadyResolving) {
+            onResolveStreamFailed("Bu canlı yayın için oynatılabilir kaynak bulunamadı.");
+          } else {
+            setDetailError("Bu canlı yayın için oynatılabilir kaynak bulunamadı.");
           }
           return;
         }
-      }
+        const linksKey = `${targetPlugin.id}@@${liveLoaded.dataUrl}`;
+        const existingLinks = linksCacheRef.current.get(linksKey);
+        if (existingLinks && existingLinks.length > 0) {
+          if (linksReqIdRef.current !== lReqId) return;
+          setDetailVisible(false);
+          setLinks(existingLinks);
+          setLoadingLinks(false);
+          buildAndPlayRankedLinks(
+            liveLoaded,
+            existingLinks,
+            undefined,
+            targetPlugin.name,
+            0
+          );
+          return;
+        }
 
-      setLinks([]);
-      setLoadingLinks(false);
+        setDetailVisible(false);
+        if (!alreadyResolving) {
+          onStartResolvingStream({
+            id: `${targetPlugin.id}-${liveLoaded.url}`,
+            title: liveLoaded.name || item.name,
+            subtitle: targetPlugin.name,
+            isLive: true,
+            posterUrl: liveLoaded.posterUrl || item.posterUrl,
+            statusHint: "Canlı yayın bağlantısı alınıyor…"
+          });
+        }
+        setLinks([]);
+        setLoadingLinks(true);
+        try {
+          const prov =
+            detailProviderRef.current || (await getOrLoadProvider(targetPlugin));
+          detailProviderRef.current = prov;
+          if (detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) {
+            return;
+          }
+          const extracted = await loadLinksFast(
+            targetPlugin,
+            prov,
+            liveLoaded.dataUrl,
+            liveLoaded,
+            undefined,
+            lReqId,
+            { autoPlay: true, resumeAtSeconds: 0 }
+          );
+          if (extracted.length > 0) {
+            cacheLinks(linksKey, extracted);
+          }
+          if (linksReqIdRef.current !== lReqId) return;
+          setLinks(extracted);
+          if (extracted.length === 0) {
+            onResolveStreamFailed("Bu canlı yayın için oynatılabilir kaynak bulunamadı.");
+          }
+        } catch (err) {
+          if (linksReqIdRef.current === lReqId) {
+            const msg =
+              err instanceof Error
+                ? err.message
+                : "Canlı yayın bağlantısı alınamadı.";
+            onResolveStreamFailed(msg);
+          }
+        } finally {
+          if (linksReqIdRef.current === lReqId) {
+            setLoadingLinks(false);
+          }
+        }
+      };
+
+      const cachedDetail = detailCacheRef.current.get(detailKey);
+      const cachedHasEpisodes = Boolean(
+        cachedDetail?.episodes && cachedDetail.episodes.length > 0
+      );
+      const startAsDirectLive =
+        !cachedHasEpisodes &&
+        isDirectLiveItem({
+          name: item.name,
+          type: cachedDetail?.type || item.type,
+          pluginName: targetPlugin.name,
+          pluginTvTypes: targetPlugin.tvTypes
+        });
+
+      // Live streams bypass the detail screen and jump straight into the player
+      let resolvingStarted = false;
+      if (startAsDirectLive) {
+        if (cachedDetail) {
+          setDetailData(cachedDetail);
+          setLoadingDetail(false);
+          await playLiveDirectly(cachedDetail, false);
+          return;
+        }
+        setDetailVisible(false);
+        setLoadingDetail(true);
+        setLinks([]);
+        setLoadingLinks(false);
+        resolvingStarted = true;
+        onStartResolvingStream({
+          id: `${targetPlugin.id}-${item.url}`,
+          title: item.name,
+          subtitle: targetPlugin.name,
+          isLive: true,
+          posterUrl: item.posterUrl,
+          statusHint: "Canlı yayın bağlantısı alınıyor…"
+        });
+      } else {
+        // Always open the Netflix-style detail screen immediately for movies/series
+        setDetailVisible(true);
+        setDetailData(
+          cachedDetail || {
+            name: item.name,
+            url: item.url,
+            type: item.type,
+            posterUrl: item.posterUrl,
+            posterHeaders: item.posterHeaders,
+            year: item.year,
+            rating: item.rating
+          }
+        );
+        setLoadingDetail(!cachedDetail);
+
+        // Show cached links right away for single-stream items (movies)
+        if (cachedDetail && cachedDetail.dataUrl && !cachedHasEpisodes) {
+          const cachedLinks = linksCacheRef.current.get(
+            `${targetPlugin.id}@@${cachedDetail.dataUrl}`
+          );
+          if (cachedLinks && cachedLinks.length > 0) {
+            setLinks(cachedLinks);
+            setLoadingLinks(false);
+            try {
+              detailProviderRef.current = await getOrLoadProvider(targetPlugin);
+            } catch {
+              // ignore
+            }
+            return;
+          }
+        }
+
+        setLinks([]);
+        setLoadingLinks(false);
+      }
 
       try {
         const prov = await getOrLoadProvider(targetPlugin);
@@ -2049,12 +2170,39 @@ export function DiscoverScreen({
         if (!cachedDetail) {
           cacheDetail(detailKey, loaded);
         }
+        const loadedHasEpisodes = Boolean(
+          loaded.episodes && loaded.episodes.length > 0
+        );
+
+        // If prov.load confirmed this is a live stream (no episodes), skip detail screen and play directly
+        if (
+          !loadedHasEpisodes &&
+          (resolvingStarted ||
+            isDirectLiveItem({
+              name: loaded.name || item.name,
+              type: loaded.type,
+              pluginName: targetPlugin.name,
+              pluginTvTypes: targetPlugin.tvTypes
+            }))
+        ) {
+          setDetailData(loaded);
+          setLoadingDetail(false);
+          await playLiveDirectly(loaded, resolvingStarted);
+          return;
+        }
+
+        // Edge case: item looked live beforehand but actually contains series episodes
+        if (resolvingStarted) {
+          onResolveStreamFailed("");
+          setDetailVisible(true);
+        }
+
         setDetailData(loaded);
         setLoadingDetail(false);
 
         // Series/Anime with episodes: wait for user to tap Play or pick an episode,
         // and silently preload Episode 1 links in the background for the hero video preview.
-        if (loaded.episodes && loaded.episodes.length > 0) {
+        if (loadedHasEpisodes && loaded.episodes) {
           const previewEp = loaded.episodes[0];
           if (previewEp?.data) {
             const epLinksKey = `${targetPlugin.id}@@${previewEp.data}`;
@@ -2110,7 +2258,7 @@ export function DiscoverScreen({
           return;
         }
 
-        // Movies/Live: preload playable sources in the background inside the detail screen (NO auto-play!)
+        // Movies: preload playable sources in the background inside the detail screen (NO auto-play!)
         if (loaded.dataUrl) {
           const linksKey = `${targetPlugin.id}@@${loaded.dataUrl}`;
           const existingLinks = linksCacheRef.current.get(linksKey);
@@ -2153,12 +2301,17 @@ export function DiscoverScreen({
           setLoadingDetail(false);
           setLoadingLinks(false);
           const msg = err instanceof Error ? err.message : "İçerik detayları alınamadı.";
-          setDetailError(msg);
+          if (resolvingStarted) {
+            onResolveStreamFailed(msg);
+          } else {
+            setDetailError(msg);
+          }
         }
       }
     },
     [
       activePlugin,
+      buildAndPlayRankedLinks,
       cacheDetail,
       cacheLinks,
       closeSearchHistory,
@@ -2166,6 +2319,8 @@ export function DiscoverScreen({
       getOrLoadProvider,
       loadLinksFast,
       loadTempRepoProviders,
+      onResolveStreamFailed,
+      onStartResolvingStream,
       repos
     ]
   );
@@ -2805,7 +2960,8 @@ export function DiscoverScreen({
           ...item,
           pluginId: activePlugin.id,
           pluginName: activePlugin.name,
-          repoName: activePlugin.repoName
+          repoName: activePlugin.repoName,
+          pluginTvTypes: activePlugin.tvTypes
         }))
       }));
   }, [activePlugin, homeLists]);
