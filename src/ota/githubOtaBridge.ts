@@ -1,5 +1,5 @@
 const GITHUB_OTA_MANIFEST_URL =
-  "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/ota-updates/ota-manifest.json";
+  "https://github.com/bequeth112448/beqtv-mobile/releases/download/ota-latest/ota-manifest.json";
 
 export type GitHubOtaManifest = {
   otaId: string;

@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   publish-ota:
-    name: Export & Publish GitHub OTA Bundle
+    name: Export & Publish Instant GitHub Release OTA
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -46,12 +46,11 @@ jobs:
           NODE_ENV: production
         run: npx expo export --platform android --output-dir dist-ota
 
-      - name: Build ota-manifest.json and prepare ota-updates payload
-        id: build_manifest
+      - name: Build ota-manifest.json and bundle payload
         run: |
           set -euo pipefail
           rm -rf ota-dist
-          mkdir -p ota-dist/bundles
+          mkdir -p ota-dist
 
           APP_VERSION=$(node -p "require('./app.json').expo.version")
           COMMIT_MSG=$(git log -1 --pretty=%s)
@@ -69,8 +68,8 @@ jobs:
           SHORT_HASH="${SHA256:0:12}"
           OTA_ID="${APP_VERSION}-${SHORT_HASH}"
           TARGET_NAME="${OTA_ID}.${EXT}"
-          cp "$BUNDLE_FILE" "ota-dist/bundles/${TARGET_NAME}"
-          BUNDLE_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ota-updates/bundles/${TARGET_NAME}"
+          cp "$BUNDLE_FILE" "ota-dist/${TARGET_NAME}"
+          BUNDLE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/ota-latest/${TARGET_NAME}"
 
           OTA_ID="$OTA_ID" \
           APP_VERSION="$APP_VERSION" \
@@ -92,15 +91,21 @@ jobs:
           '
 
           cat ota-dist/ota-manifest.json
-          ls -lh "ota-dist/bundles/${TARGET_NAME}"
+          ls -lh "ota-dist/${TARGET_NAME}"
 
-      - name: Publish to ota-updates branch
+      - name: Upload to rolling ota-latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          cd ota-dist
-          git init -b ota-updates
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .
-          git commit -m "ota: publish $(node -p "require('./ota-manifest.json').otaId")"
-          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ota-updates
+          OTA_ID=$(node -p "require('./ota-dist/ota-manifest.json').otaId")
+          APP_VERSION=$(node -p "require('./ota-dist/ota-manifest.json').appVersion")
+          BUNDLE_ASSET=$(find ota-dist -maxdepth 1 \( -name "*.hbc" -o -name "*.js" \) | head -n 1)
+          NOTES="BeqTV anlık GitHub OTA paketi ($OTA_ID, APK v$APP_VERSION uyumlu). Bu sürüm yalnızca uygulama içi OTA güncellemesi içindir."
+
+          if gh release view ota-latest >/dev/null 2>&1; then
+            gh release upload ota-latest ota-dist/ota-manifest.json "$BUNDLE_ASSET" --clobber
+            gh release edit ota-latest --title "OTA Latest ($APP_VERSION)" --notes "$NOTES" --prerelease --latest=false
+          else
+            gh release create ota-latest ota-dist/ota-manifest.json "$BUNDLE_ASSET" --title "OTA Latest ($APP_VERSION)" --notes "$NOTES" --prerelease --latest=false
+          fi
