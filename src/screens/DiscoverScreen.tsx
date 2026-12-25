@@ -8,6 +8,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -36,6 +37,7 @@ import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import {
+  ArrowLeftIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -476,10 +478,28 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
   );
 });
 
+function formatContentTypeLabel(type?: string): string {
+  switch (type) {
+    case "Movie":
+      return "Film";
+    case "TvSeries":
+      return "Dizi";
+    case "Anime":
+      return "Anime";
+    case "Live":
+      return "Canlı Yayın";
+    default:
+      return type || "İçerik";
+  }
+}
+
 const EpisodeRowItem = React.memo(function EpisodeRowItem({
   episode,
   index,
   active,
+  showSeasonBadge,
+  fallbackBackdropUrl,
+  posterHeaders,
   theme,
   tv,
   onSelect
@@ -487,58 +507,102 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
   episode: EpisodeItem;
   index: number;
   active: boolean;
+  showSeasonBadge: boolean;
+  fallbackBackdropUrl?: string;
+  posterHeaders?: Record<string, string>;
   theme: ThemePreset;
   tv?: TvScale;
   onSelect: (ep: EpisodeItem) => void;
 }) {
+  const thumbUri = episode.posterUrl || fallbackBackdropUrl;
+  const epNum = episode.episode ?? index + 1;
+  const prefix =
+    showSeasonBadge && typeof episode.season === "number"
+      ? `S${episode.season} B${epNum}`
+      : `${epNum}. Bölüm`;
+  const cleanedName = (episode.name || "").trim();
+  const displayTitle =
+    cleanedName && !/^\d+\.?\s*b[oö]l[uü]m$/i.test(cleanedName)
+      ? `${prefix} • ${cleanedName}`
+      : prefix;
+
   return (
     <FocusablePressable
       onPress={() => onSelect(episode)}
       style={[
         styles.episodeCard,
-        tv?.isTv && { padding: tv.pad(10, 14), marginBottom: 9 },
-        { backgroundColor: theme.card },
-        active && {
-          borderColor: theme.accentBorder,
-          backgroundColor: theme.active
+        tv?.isTv && { padding: tv.pad(10, 14), marginBottom: 10, gap: 14 },
+        {
+          backgroundColor: active ? theme.active : theme.surfaceElevated,
+          borderColor: active ? theme.accentBorder : theme.borderTint
         }
       ]}
     >
       <View
         style={[
-          styles.episodeNum,
-          tv?.isTv && { width: tv.dim(32, 42), height: tv.dim(32, 42) },
-          { backgroundColor: theme.surface }
+          styles.episodeThumbWrap,
+          tv?.isTv && { width: tv.dim(120, 168), height: tv.dim(68, 95) },
+          { backgroundColor: theme.card }
         ]}
       >
-        <Text
-          style={[
-            styles.episodeNumText,
-            tv?.isTv && { fontSize: tv.font(12, 16) },
-            { color: theme.accent }
-          ]}
-        >
-          {episode.episode ?? index + 1}
-        </Text>
+        {thumbUri ? (
+          <Image
+            source={{ uri: thumbUri, headers: posterHeaders }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+        ) : (
+          <Text
+            style={[
+              styles.episodeThumbFallbackNum,
+              tv?.isTv && { fontSize: tv.font(16, 22) },
+              { color: theme.accent }
+            ]}
+          >
+            {epNum}
+          </Text>
+        )}
+        <View style={styles.episodeThumbScrim}>
+          <View
+            style={[
+              styles.episodePlayCircle,
+              tv?.isTv && { width: tv.dim(30, 38), height: tv.dim(30, 38), borderRadius: 19 },
+              active && { backgroundColor: theme.accent, borderColor: theme.accent }
+            ]}
+          >
+            <View style={{ marginLeft: 1.5 }}>
+              <PlayIcon
+                size={tv?.isTv ? 13 : 11}
+                color={active ? theme.onAccent : "#FFFFFF"}
+              />
+            </View>
+          </View>
+        </View>
       </View>
+
       <View style={styles.episodeCopy}>
         <Text
-          style={[styles.episodeTitle, tv?.isTv && { fontSize: tv.font(12, 17) }]}
-          numberOfLines={1}
+          style={[
+            styles.episodeTitle,
+            tv?.isTv && { fontSize: tv.font(13, 18) },
+            active && { color: theme.accent }
+          ]}
+          numberOfLines={2}
         >
-          {episode.season ? `S${episode.season} • ` : ""}
-          {episode.name}
+          {displayTitle}
         </Text>
         {!!episode.description && (
           <Text
-            style={[styles.episodeDesc, tv?.isTv && { fontSize: tv.font(11, 14) }]}
+            style={[
+              styles.episodeDesc,
+              tv?.isTv && { fontSize: tv.font(11, 15), lineHeight: 20 }
+            ]}
             numberOfLines={2}
           >
             {episode.description}
           </Text>
         )}
       </View>
-      <PlayIcon size={tv?.isTv ? 18 : 13} color={theme.accent} />
     </FocusablePressable>
   );
 });
@@ -721,6 +785,7 @@ export function DiscoverScreen({
   const [loadingLinks, setLoadingLinks] = useState(false);
   const [selectedEpisodeName, setSelectedEpisodeName] = useState<string>("");
   const [selectedSeason, setSelectedSeason] = useState<number | "all">("all");
+  const [plotExpanded, setPlotExpanded] = useState(false);
   const detailProviderRef = useRef<CloudStreamJsProvider | null>(null);
   const detailPluginIdRef = useRef<string>("");
   const detailDataRef = useRef<LoadResponse | null>(null);
@@ -1110,15 +1175,37 @@ export function DiscoverScreen({
       dataUrl: string,
       loadedData: LoadResponse,
       ep: EpisodeItem | undefined,
-      reqId: number
+      reqId: number,
+      options?: { autoPlay?: boolean }
     ): Promise<ExtractorLink[]> => {
+      const shouldAutoPlay = options?.autoPlay ?? true;
       let startedPlayback = false;
       let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
       const streamedUrls = new Set<string>();
       const collected: ExtractorLink[] = [];
       const workingLinks: ExtractorLink[] = [];
+      const deadUrls = new Set<string>();
       const candidateSources: PlaybackSource[] = [];
       const workingSources: PlaybackSource[] = [];
+
+      const rankLinks = (list: ExtractorLink[]): ExtractorLink[] =>
+        rankSourcesForPlayback(
+          list.map(l => ({
+            ...l,
+            serverName: l.name || l.source
+          }))
+        );
+
+      const syncDetailLinks = () => {
+        if (shouldAutoPlay || linksReqIdRef.current !== reqId) return;
+        const rankedWorking = rankLinks(workingLinks);
+        const workingUrlSet = new Set(rankedWorking.map(l => l.url));
+        const unverified = rankLinks(
+          collected.filter(l => !workingUrlSet.has(l.url) && !deadUrls.has(l.url))
+        );
+        const nextList = [...rankedWorking, ...unverified];
+        setLinks(nextList.length > 0 ? nextList : rankLinks(collected));
+      };
 
       const clearFallbackTimer = () => {
         if (fallbackTimer) {
@@ -1128,6 +1215,7 @@ export function DiscoverScreen({
       };
 
       const startWithList = (list: PlaybackSource[]) => {
+        if (!shouldAutoPlay) return;
         clearFallbackTimer();
         if (startedPlayback || linksReqIdRef.current !== reqId || list.length === 0) return;
         startedPlayback = true;
@@ -1150,8 +1238,12 @@ export function DiscoverScreen({
         );
         candidateSources.push(mapped);
 
-        // Start a fast safety fallback timer (1.2s) in case CDNs block HEAD/Range probes
-        if (!startedPlayback && !fallbackTimer) {
+        if (!shouldAutoPlay) {
+          syncDetailLinks();
+        }
+
+        // Start a fast safety fallback timer (1.2s) only when auto-playing
+        if (shouldAutoPlay && !startedPlayback && !fallbackTimer) {
           fallbackTimer = setTimeout(() => {
             if (workingSources.length > 0) {
               startWithList(workingSources);
@@ -1161,23 +1253,31 @@ export function DiscoverScreen({
           }, 1200);
         }
 
-        // Probe in parallel so we start on the fastest WORKING source immediately
-        // and never pollute the Source Picker with dead 404/5xx links
+        // Probe in parallel so working sources surface first without dead 404/5xx links
         void probeStreamReachable(mapped.url, mapped.headers, 1500).then(status => {
           if (linksReqIdRef.current !== reqId) return;
           if (status === "dead") {
+            deadUrls.add(link.url);
+            if (!shouldAutoPlay) {
+              syncDetailLinks();
+            }
             return;
           }
           if (status === "working") {
             workingLinks.push(link);
             workingSources.push(mapped);
-          }
-          if (!startedPlayback) {
-            if (status === "working") {
-              startWithList([mapped]);
+            if (!shouldAutoPlay) {
+              syncDetailLinks();
             }
-          } else {
-            onAppendSources?.([mapped]);
+          }
+          if (shouldAutoPlay) {
+            if (!startedPlayback) {
+              if (status === "working") {
+                startWithList([mapped]);
+              }
+            } else {
+              onAppendSources?.([mapped]);
+            }
           }
         });
       };
@@ -1189,37 +1289,53 @@ export function DiscoverScreen({
           handleSingleLink
         );
         clearFallbackTimer();
-        if (linksReqIdRef.current === reqId && !startedPlayback) {
-          if (workingSources.length > 0) {
-            startWithList(workingSources);
-          } else if (candidateSources.length > 0) {
-            startWithList(candidateSources);
-          } else if (finalLinks.length > 0) {
-            buildAndPlayRankedLinks(
-              loadedData,
-              finalLinks,
-              ep,
-              plugin?.name || detailPluginNameRef.current
-            );
+        if (shouldAutoPlay) {
+          if (linksReqIdRef.current === reqId && !startedPlayback) {
+            if (workingSources.length > 0) {
+              startWithList(workingSources);
+            } else if (candidateSources.length > 0) {
+              startWithList(candidateSources);
+            } else if (finalLinks.length > 0) {
+              buildAndPlayRankedLinks(
+                loadedData,
+                finalLinks,
+                ep,
+                plugin?.name || detailPluginNameRef.current
+              );
+            }
+          }
+          return workingLinks.length > 0
+            ? workingLinks
+            : finalLinks.length > 0
+              ? finalLinks
+              : collected;
+        }
+        for (const link of finalLinks) {
+          if (link?.url && !streamedUrls.has(link.url)) {
+            streamedUrls.add(link.url);
+            collected.push(link);
           }
         }
-        return workingLinks.length > 0
-          ? workingLinks
-          : finalLinks.length > 0
-            ? finalLinks
-            : collected;
+        const rankedWorking = rankLinks(workingLinks);
+        const workingUrlSet = new Set(rankedWorking.map(l => l.url));
+        const remaining = rankLinks(
+          collected.filter(l => !workingUrlSet.has(l.url) && !deadUrls.has(l.url))
+        );
+        const result = [...rankedWorking, ...remaining];
+        return result.length > 0 ? result : rankLinks(collected);
       }
 
       const extracted = await prov.loadLinks(dataUrl, bridge);
-      if (linksReqIdRef.current === reqId && extracted.length > 0) {
+      const rankedExtracted = rankLinks(extracted);
+      if (shouldAutoPlay && linksReqIdRef.current === reqId && rankedExtracted.length > 0) {
         buildAndPlayRankedLinks(
           loadedData,
-          extracted,
+          rankedExtracted,
           ep,
           plugin?.name || detailPluginNameRef.current
         );
       }
-      return extracted;
+      return rankedExtracted;
     },
     [buildAndPlayRankedLinks, mapLinkToSource, onAppendSources, onPlayStream]
   );
@@ -1240,8 +1356,9 @@ export function DiscoverScreen({
       setDetailError("");
       setSelectedEpisodeName("");
       setSelectedSeason("all");
+      setPlotExpanded(false);
 
-      // Always open the detail screen immediately so user sees poster, plot, rating, seasons/episodes and sources
+      // Always open the Netflix-style detail screen immediately and never auto-launch the player
       const cachedDetail = detailCacheRef.current.get(detailKey);
       setDetailVisible(true);
       setDetailData(
@@ -1290,12 +1407,12 @@ export function DiscoverScreen({
         setDetailData(loaded);
         setLoadingDetail(false);
 
-        // Series/Anime with episodes: wait for user to pick an episode
+        // Series/Anime with episodes: wait for user to tap Play or pick an episode
         if (loaded.episodes && loaded.episodes.length > 0) {
           return;
         }
 
-        // Movies/Live: fetch playable sources in the background and display them inside the detail screen
+        // Movies/Live: preload playable sources in the background inside the detail screen (NO auto-play!)
         if (loaded.dataUrl) {
           const linksKey = `${targetPlugin.id}@@${loaded.dataUrl}`;
           const existingLinks = linksCacheRef.current.get(linksKey);
@@ -1315,7 +1432,8 @@ export function DiscoverScreen({
               loaded.dataUrl,
               loaded,
               undefined,
-              lReqId
+              lReqId,
+              { autoPlay: false }
             );
             if (extracted.length > 0) {
               cacheLinks(linksKey, extracted);
@@ -1343,16 +1461,58 @@ export function DiscoverScreen({
     },
     [
       activePlugin,
-      buildAndPlayRankedLinks,
       cacheDetail,
       cacheLinks,
       closeSearchHistory,
       getOrLoadProvider,
-      onResolveStreamFailed,
-      onStartResolvingStream,
+      loadLinksFast,
       runnablePlugins
     ]
   );
+
+  const handleRetryDetailLinks = useCallback(async () => {
+    const activeData = detailDataRef.current;
+    const prov = detailProviderRef.current;
+    if (!activeData?.dataUrl || !prov || loadingLinks) return;
+
+    const lReqId = ++linksReqIdRef.current;
+    const targetPlugin =
+      runnablePlugins.find(p => p.id === detailPluginIdRef.current) || activePlugin;
+    if (!targetPlugin) return;
+
+    setDetailError("");
+    setLinks([]);
+    setLoadingLinks(true);
+    try {
+      const extracted = await loadLinksFast(
+        targetPlugin,
+        prov,
+        activeData.dataUrl,
+        activeData,
+        undefined,
+        lReqId,
+        { autoPlay: false }
+      );
+      if (extracted.length > 0) {
+        cacheLinks(`${targetPlugin.id}@@${activeData.dataUrl}`, extracted);
+      }
+      if (linksReqIdRef.current === lReqId) {
+        setLinks(extracted);
+        if (extracted.length === 0) {
+          setDetailError("Bu içerik için uygun kaynak bulunamadı.");
+        }
+      }
+    } catch (err) {
+      if (linksReqIdRef.current === lReqId) {
+        const msg = err instanceof Error ? err.message : "Akış bağlantıları alınamadı.";
+        setDetailError(msg);
+      }
+    } finally {
+      if (linksReqIdRef.current === lReqId) {
+        setLoadingLinks(false);
+      }
+    }
+  }, [activePlugin, cacheLinks, loadLinksFast, loadingLinks, runnablePlugins]);
 
   const handleSelectEpisode = useCallback(async (episode: EpisodeItem) => {
     const prov = detailProviderRef.current;
@@ -1414,7 +1574,8 @@ export function DiscoverScreen({
             episode.data,
             activeData,
             episode,
-            reqId
+            reqId,
+            { autoPlay: true }
           )
         : await prov.loadLinks(episode.data, bridge);
       if (extracted.length > 0) {
@@ -1436,7 +1597,14 @@ export function DiscoverScreen({
         setLoadingLinks(false);
       }
     }
-  }, [buildAndPlayRankedLinks, cacheLinks, onResolveStreamFailed, onStartResolvingStream]);
+  }, [
+    buildAndPlayRankedLinks,
+    cacheLinks,
+    loadLinksFast,
+    onResolveStreamFailed,
+    onStartResolvingStream,
+    runnablePlugins
+  ]);
 
   useEffect(() => {
     onRegisterEpisodeLoader?.((ep: EpisodeItem) => {
@@ -1446,26 +1614,44 @@ export function DiscoverScreen({
 
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;
-    const title = selectedEpisodeName
-      ? `${detailData.name} • ${selectedEpisodeName}`
-      : detailData.name;
-    const isLive = detailData.type === "Live";
-    const mappedSources: PlaybackSource[] = links.map((l, idx) => ({
-      id: `${detailData.url}-${idx}-${l.url}`,
-      title,
-      subtitle: `${detailPluginName ? `${detailPluginName} • ` : ""}${l.source}${l.quality ? ` (${l.quality})` : ""}`,
-      serverName: l.name || l.source || `Kaynak ${idx + 1}`,
-      quality: l.quality,
-      url: l.url,
-      isLive,
-      isM3u8: l.isM3u8,
-      headers: l.headers
-    }));
-    const selectedSource =
-      mappedSources.find(s => s.url === link.url) || mappedSources[0];
+    const matchedEp =
+      selectedEpisodeName && detailData.episodes
+        ? detailData.episodes.find(e => e.name === selectedEpisodeName)
+        : undefined;
+    const mappedSources = links.map((l, idx) =>
+      mapLinkToSource(detailData, l, idx, matchedEp, detailPluginName)
+    );
+    const chosen = mappedSources.find(s => s.url === link.url) || mappedSources[0];
+    if (!chosen) return;
+    const orderedFallbacks = rankSourcesForPlayback(
+      mappedSources.filter(s => s.url !== chosen.url)
+    );
     setDetailVisible(false);
-    if (selectedSource) {
-      onPlayStream(selectedSource, mappedSources);
+    onPlayStream(chosen, [chosen, ...orderedFallbacks], detailData.episodes);
+  }
+
+  function handlePlayDetailPrimary() {
+    if (!detailData) return;
+    if (detailData.episodes && detailData.episodes.length > 0) {
+      const targetEp = filteredEpisodes[0] || detailData.episodes[0];
+      if (targetEp) {
+        void handleSelectEpisode(targetEp);
+      }
+      return;
+    }
+    if (links.length > 0) {
+      const mapped = links.map((l, idx) =>
+        mapLinkToSource(detailData, l, idx, undefined, detailPluginName)
+      );
+      const ranked = rankSourcesForPlayback(mapped);
+      if (ranked.length > 0) {
+        setDetailVisible(false);
+        onPlayStream(ranked[0], ranked, undefined);
+      }
+      return;
+    }
+    if (!loadingLinks && !loadingDetail && detailData.dataUrl) {
+      void handleRetryDetailLinks();
     }
   }
 
@@ -1596,17 +1782,44 @@ export function DiscoverScreen({
   );
 
   const renderEpisodeItem = useCallback(
-    ({ item, index }: { item: EpisodeItem; index: number }) => (
-      <EpisodeRowItem
-        episode={item}
-        index={index}
-        active={selectedEpisodeName === item.name}
-        theme={theme}
-        tv={tv}
-        onSelect={handleSelectEpisode}
-      />
-    ),
-    [handleSelectEpisode, selectedEpisodeName, theme, tv]
+    ({ item, index }: { item: EpisodeItem; index: number }) => {
+      const hPad = isTvLayout ? tv.pad(24, 48) : screenWidth >= 680 ? 32 : 18;
+      return (
+        <View
+          style={{
+            width: "100%",
+            maxWidth: 1080,
+            alignSelf: "center",
+            paddingHorizontal: hPad
+          }}
+        >
+          <EpisodeRowItem
+            episode={item}
+            index={index}
+            active={selectedEpisodeName === item.name}
+            showSeasonBadge={availableSeasons.length > 1 && selectedSeason === "all"}
+            fallbackBackdropUrl={detailData?.backgroundPosterUrl || detailData?.posterUrl}
+            posterHeaders={detailData?.posterHeaders}
+            theme={theme}
+            tv={tv}
+            onSelect={handleSelectEpisode}
+          />
+        </View>
+      );
+    },
+    [
+      availableSeasons.length,
+      detailData?.backgroundPosterUrl,
+      detailData?.posterHeaders,
+      detailData?.posterUrl,
+      handleSelectEpisode,
+      isTvLayout,
+      screenWidth,
+      selectedEpisodeName,
+      selectedSeason,
+      theme,
+      tv
+    ]
   );
 
   if (runnablePlugins.length === 0) {
@@ -2238,290 +2451,588 @@ export function DiscoverScreen({
         />
       )}
 
-      {/* Virtualized Content Detail Modal */}
+      {/* Full-Screen Netflix-Style Content Detail Modal */}
       <Modal
-        animationType="slide"
-        transparent
+        animationType="fade"
+        transparent={false}
         visible={detailVisible}
         onRequestClose={() => setDetailVisible(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View
-            style={[
-              styles.detailSheet,
-              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
-            ]}
-          >
-            <View style={styles.modalHandle} />
-            <FocusablePressable
-              onPress={() => setDetailVisible(false)}
-              style={[styles.detailCloseBtn, { backgroundColor: theme.card }]}
-            >
-              <Text style={styles.detailCloseText}>×</Text>
-            </FocusablePressable>
+        {(() => {
+          const isSeries = Boolean(detailData?.episodes && detailData.episodes.length > 0);
+          const hasWideBackdrop = Boolean(detailData?.backgroundPosterUrl);
+          const heroBackdropUri = detailData?.backgroundPosterUrl || detailData?.posterUrl;
+          const isCompactH = isLandscape && screenHeight < 520;
+          const heroHeight = isTvLayout
+            ? tv.dim(280, 390)
+            : isCompactH
+              ? 220
+              : screenWidth >= 680
+                ? 360
+                : 300;
+          const topPad = isTvLayout
+            ? tv.pad(18, 28)
+            : Platform.OS === "android"
+              ? Math.max(StatusBar.currentHeight ?? 24, 24) + 10
+              : 18;
+          const hPad = isTvLayout
+            ? tv.pad(24, 48)
+            : screenWidth >= 680
+              ? 32
+              : 18;
+          const firstEp = filteredEpisodes[0] || detailData?.episodes?.[0];
+          const primaryBtnLabel = isSeries
+            ? firstEp
+              ? availableSeasons.length > 1 && typeof firstEp.season === "number"
+                ? `S${firstEp.season} B${firstEp.episode ?? 1} İzle`
+                : `${firstEp.episode ?? 1}. Bölümü İzle`
+              : "İzle"
+            : loadingLinks && links.length === 0
+              ? "Kaynak aranıyor…"
+              : links.length > 0
+                ? detailData?.type === "Live"
+                  ? "Canlı İzle"
+                  : "Oynat"
+                : !loadingDetail && detailData?.dataUrl
+                  ? "Tekrar Dene"
+                  : "Kaynak bekleniyor…";
+          const primaryBusy = !isSeries && (loadingDetail || (loadingLinks && links.length === 0));
+          const primaryDisabled =
+            !detailData ||
+            primaryBusy ||
+            (!isSeries && links.length === 0 && !detailData.dataUrl);
+          const plotText = (detailData?.plot || "").trim();
+          const showPlotToggle = plotText.length > 210;
+          const showSourcesBlock =
+            Boolean(detailData) &&
+            (!isSeries || Boolean(selectedEpisodeName) || loadingLinks);
+          const maxInnerW = 1080;
 
-            {!detailData ? (
-              <View style={styles.loadingBox}>
-                <ActivityIndicator color={theme.accent} size="large" />
-                <Text style={styles.loadingText}>
-                  {detailError || "Detaylar getiriliyor…"}
-                </Text>
-              </View>
-            ) : (
-              <FlatList
-                data={filteredEpisodes}
-                keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
-                renderItem={renderEpisodeItem}
-                initialNumToRender={16}
-                maxToRenderPerBatch={16}
-                windowSize={5}
-                removeClippedSubviews={Platform.OS === "android"}
-                contentContainerStyle={styles.detailScroll}
-                ListHeaderComponent={
-                  <View>
-                    <View style={styles.detailHeader}>
-                      {detailData.posterUrl ? (
-                        <Image
-                          source={{
-                            uri: detailData.posterUrl,
-                            headers: detailData.posterHeaders
-                          }}
-                          style={[
-                            styles.detailPoster,
-                            isTvLayout && {
-                              width: tv.dim(92, 114),
-                              height: tv.dim(134, 162)
-                            }
-                          ]}
-                        />
-                      ) : (
+          return (
+            <View style={[styles.detailFullScreen, { backgroundColor: theme.background }]}>
+              {/* Floating Circular Back Button */}
+              <FocusablePressable
+                disableFocusScale
+                accessibilityLabel="Geri dön"
+                onPress={() => setDetailVisible(false)}
+                style={[
+                  styles.detailBackBtn,
+                  {
+                    top: topPad,
+                    left: hPad,
+                    backgroundColor: "rgba(10, 14, 22, 0.68)",
+                    borderColor: "rgba(255, 255, 255, 0.16)"
+                  },
+                  isTvLayout && {
+                    width: tv.dim(40, 48),
+                    height: tv.dim(40, 48),
+                    borderRadius: 24
+                  }
+                ]}
+              >
+                <ArrowLeftIcon size={isTvLayout ? 22 : 19} color="#FFFFFF" />
+              </FocusablePressable>
+
+              {!detailData ? (
+                <View style={styles.loadingBox}>
+                  <ActivityIndicator color={theme.accent} size="large" />
+                  <Text style={styles.loadingText}>
+                    {detailError || "Detaylar getiriliyor…"}
+                  </Text>
+                </View>
+              ) : (
+                <FlatList
+                  data={isSeries ? filteredEpisodes : []}
+                  keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
+                  renderItem={renderEpisodeItem}
+                  initialNumToRender={16}
+                  maxToRenderPerBatch={16}
+                  windowSize={5}
+                  removeClippedSubviews={Platform.OS === "android"}
+                  contentContainerStyle={[
+                    styles.detailFullScroll,
+                    { paddingBottom: Platform.OS === "android" ? 48 : 36 }
+                  ]}
+                  ListHeaderComponent={
+                    <View>
+                      {/* Atmospheric Full-Bleed Netflix Hero Header */}
+                      <View
+                        style={[
+                          styles.detailHeroSection,
+                          { minHeight: heroHeight, paddingTop: topPad + (isTvLayout ? 48 : 42) }
+                        ]}
+                      >
+                        {heroBackdropUri ? (
+                          <Image
+                            source={{
+                              uri: heroBackdropUri,
+                              headers: detailData.posterHeaders
+                            }}
+                            style={[
+                              StyleSheet.absoluteFill,
+                              { opacity: hasWideBackdrop ? 0.85 : 0.42 }
+                            ]}
+                            resizeMode="cover"
+                          />
+                        ) : null}
+
+                        {/* Smooth Top + Left + Bottom Fade into theme.background */}
+                        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                          <Svg width="100%" height="100%" viewBox="0 0 400 320" preserveAspectRatio="none">
+                            <Defs>
+                              <LinearGradient id="nfDetailTop" x1="0" y1="0" x2="0" y2="1">
+                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0.62" />
+                                <Stop offset="28%" stopColor={theme.background} stopOpacity="0" />
+                              </LinearGradient>
+                              <LinearGradient id="nfDetailSide" x1="0" y1="0" x2="1" y2="0">
+                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0.88" />
+                                <Stop offset="58%" stopColor={theme.background} stopOpacity="0.34" />
+                                <Stop offset="100%" stopColor={theme.background} stopOpacity="0.06" />
+                              </LinearGradient>
+                              <LinearGradient id="nfDetailBottom" x1="0" y1="0" x2="0" y2="1">
+                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0" />
+                                <Stop offset="52%" stopColor={theme.background} stopOpacity="0.46" />
+                                <Stop offset="86%" stopColor={theme.background} stopOpacity="0.90" />
+                                <Stop offset="100%" stopColor={theme.background} stopOpacity="1" />
+                              </LinearGradient>
+                            </Defs>
+                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailTop)" />
+                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailSide)" />
+                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailBottom)" />
+                          </Svg>
+                        </View>
+
                         <View
                           style={[
-                            styles.detailPoster,
-                            isTvLayout && {
-                              width: tv.dim(92, 114),
-                              height: tv.dim(134, 162)
-                            },
-                            styles.posterFallback
+                            styles.detailHeroInner,
+                            {
+                              maxWidth: maxInnerW,
+                              paddingHorizontal: hPad
+                            }
                           ]}
                         >
-                          <Text style={styles.posterFallbackText}>CS</Text>
-                        </View>
-                      )}
-                      <View style={styles.detailMeta}>
-                        <Text
-                          style={[
-                            styles.detailTitle,
-                            isTvLayout && { fontSize: tv.font(17, 26) }
-                          ]}
-                        >
-                          {detailData.name}
-                        </Text>
-                        <View style={styles.badgesRow}>
-                          {!!detailPluginName && (
-                            <View
+                          {detailData.posterUrl && (!hasWideBackdrop || isTvLayout || screenWidth >= 680) ? (
+                            <Image
+                              source={{
+                                uri: detailData.posterUrl,
+                                headers: detailData.posterHeaders
+                              }}
                               style={[
-                                styles.typeBadge,
-                                { backgroundColor: theme.accentSoft }
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.typeBadgeText,
-                                  isTvLayout && { fontSize: tv.font(10, 13) },
-                                  { color: theme.accent }
-                                ]}
-                              >
-                                {detailPluginName}
-                              </Text>
-                            </View>
-                          )}
-                          <View style={[styles.typeBadge, { backgroundColor: theme.card }]}>
-                            <Text
-                              style={[
-                                styles.typeBadgeText,
-                                isTvLayout && { fontSize: tv.font(10, 13) }
-                              ]}
-                            >
-                              {detailData.type}
-                            </Text>
-                          </View>
-                          {!!detailData.year && (
-                            <Text style={[styles.metaText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
-                              {detailData.year}
-                            </Text>
-                          )}
-                          {!!detailData.rating && (
-                            <Text style={[styles.ratingText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
-                              ★ {detailData.rating}
-                            </Text>
-                          )}
-                        </View>
-                        {!!detailData.tags?.length && (
-                          <Text
-                            style={[styles.tagsText, isTvLayout && { fontSize: tv.font(11, 14) }]}
-                            numberOfLines={2}
-                          >
-                            {detailData.tags.join(" • ")}
-                          </Text>
-                        )}
-                      </View>
-                    </View>
-
-                    {detailData.plot ? (
-                      <Text
-                        style={[
-                          styles.plotText,
-                          isTvLayout && { fontSize: tv.font(12, 17), lineHeight: 24 }
-                        ]}
-                      >
-                        {detailData.plot}
-                      </Text>
-                    ) : loadingDetail ? (
-                      <View style={styles.shimmerPlotWrap}>
-                        <ShimmerPlaceholder height={12} width="96%" borderRadius={6} />
-                        <ShimmerPlaceholder height={12} width="84%" borderRadius={6} />
-                        <ShimmerPlaceholder height={12} width="62%" borderRadius={6} />
-                      </View>
-                    ) : null}
-
-                    {/* Stream Links placed ABOVE episodes so user never has to scroll past 100 episodes */}
-                    <View style={styles.subSection}>
-                      <Text
-                        style={[
-                          styles.subSectionTitle,
-                          isTvLayout && { fontSize: tv.font(14, 20) }
-                        ]}
-                      >
-                        {selectedEpisodeName
-                          ? `${selectedEpisodeName} • Oynatma Kaynakları`
-                          : "Oynatma Kaynakları"}
-                      </Text>
-                      {loadingLinks || loadingDetail ? (
-                        <View style={styles.shimmerLinksWrap}>
-                          <ShimmerPlaceholder height={54} borderRadius={12} />
-                          <ShimmerPlaceholder height={54} borderRadius={12} />
-                        </View>
-                      ) : links.length > 0 ? (
-                        links.map((link, idx) => (
-                          <FocusablePressable
-                            key={`${link.url}-${idx}`}
-                            onPress={() => playExtractorLink(link)}
-                            style={[
-                              styles.linkCard,
-                              isTvLayout && { padding: tv.pad(11, 16) },
-                              { backgroundColor: theme.card }
-                            ]}
-                          >
-                            <View style={styles.linkInfo}>
-                              <Text style={[styles.linkName, isTvLayout && { fontSize: tv.font(13, 18) }]}>
-                                {link.name}
-                              </Text>
-                              <Text style={[styles.linkMeta, isTvLayout && { fontSize: tv.font(11, 15) }]}>
-                                {link.source}
-                                {link.quality ? ` • ${link.quality}` : ""}
-                                {link.isM3u8 ? " • HLS" : ""}
-                              </Text>
-                            </View>
-                            <View
-                              style={[
-                                styles.playPill,
-                                isTvLayout && { paddingHorizontal: tv.pad(13, 20), paddingVertical: tv.pad(7, 10) },
-                                { backgroundColor: theme.accent }
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.playPillText,
-                                  { color: theme.onAccent },
-                                  isTvLayout && { fontSize: tv.font(11, 15) }
-                                ]}
-                              >
-                                İzle ▶
-                              </Text>
-                            </View>
-                          </FocusablePressable>
-                        ))
-                      ) : detailData.episodes?.length && !selectedEpisodeName ? (
-                        <Text style={styles.hintText}>
-                          Kaynakları yüklemek için aşağıdan bir bölüm seç.
-                        </Text>
-                      ) : (
-                        <Text style={styles.hintText}>
-                          {detailError || "Henüz oynatılabilir kaynak bulunamadı."}
-                        </Text>
-                      )}
-                    </View>
-
-                    {/* Season Filter & Episodes Header */}
-                    {!!detailData.episodes?.length && (
-                      <View style={styles.subSection}>
-                        <Text style={styles.subSectionTitle}>
-                          Bölümler ({filteredEpisodes.length})
-                        </Text>
-                        {availableSeasons.length > 1 && (
-                          <View style={styles.seasonWrapGrid}>
-                            <FocusablePressable
-                              disableFocusScale
-                              onPress={() => setSelectedSeason("all")}
-                              style={[
-                                styles.seasonChip,
-                                { backgroundColor: theme.card },
-                                selectedSeason === "all" && {
-                                  borderColor: theme.accentBorder,
-                                  backgroundColor: theme.active
+                                styles.detailHeroPoster,
+                                isTvLayout && {
+                                  width: tv.dim(104, 142),
+                                  height: tv.dim(154, 210)
+                                },
+                                {
+                                  backgroundColor: theme.card,
+                                  borderColor: "rgba(255, 255, 255, 0.14)"
                                 }
                               ]}
-                            >
-                              <Text
+                              resizeMode="cover"
+                            />
+                          ) : null}
+
+                          <View style={styles.detailHeroCopy}>
+                            <View style={styles.badgesRow}>
+                              {!!detailPluginName && (
+                                <View
+                                  style={[
+                                    styles.typeBadge,
+                                    {
+                                      backgroundColor: theme.accentSoft,
+                                      borderWidth: 1,
+                                      borderColor: theme.accentBorder
+                                    }
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.typeBadgeText,
+                                      isTvLayout && { fontSize: tv.font(10, 13) },
+                                      { color: theme.accent }
+                                    ]}
+                                  >
+                                    {detailPluginName}
+                                  </Text>
+                                </View>
+                              )}
+                              <View
                                 style={[
-                                  styles.seasonChipText,
-                                  selectedSeason === "all" && {
-                                    color: theme.accent,
-                                    fontWeight: "800"
-                                  }
-                                ]}
-                              >
-                                Tümü
-                              </Text>
-                            </FocusablePressable>
-                            {availableSeasons.map(s => (
-                              <FocusablePressable
-                                key={`season-${s}`}
-                                disableFocusScale
-                                onPress={() => setSelectedSeason(s)}
-                                style={[
-                                  styles.seasonChip,
-                                  { backgroundColor: theme.card },
-                                  selectedSeason === s && {
-                                    borderColor: theme.accentBorder,
-                                    backgroundColor: theme.active
+                                  styles.typeBadge,
+                                  {
+                                    backgroundColor: "rgba(16, 23, 34, 0.72)",
+                                    borderWidth: 1,
+                                    borderColor: "rgba(255, 255, 255, 0.14)"
                                   }
                                 ]}
                               >
                                 <Text
                                   style={[
-                                    styles.seasonChipText,
-                                    selectedSeason === s && {
-                                      color: theme.accent,
-                                      fontWeight: "800"
+                                    styles.typeBadgeText,
+                                    isTvLayout && { fontSize: tv.font(10, 13) }
+                                  ]}
+                                >
+                                  {formatContentTypeLabel(detailData.type)}
+                                </Text>
+                              </View>
+                            </View>
+
+                            <Text
+                              numberOfLines={3}
+                              style={[
+                                styles.detailHeroTitle,
+                                isTvLayout && { fontSize: tv.font(24, 36), lineHeight: 42 }
+                              ]}
+                            >
+                              {detailData.name}
+                            </Text>
+
+                            <View style={styles.detailHeroMetaRow}>
+                              {!!detailData.year && (
+                                <Text
+                                  style={[
+                                    styles.detailHeroMetaText,
+                                    isTvLayout && { fontSize: tv.font(13, 17) }
+                                  ]}
+                                >
+                                  {detailData.year}
+                                </Text>
+                              )}
+                              {!!detailData.rating && (
+                                <Text
+                                  style={[
+                                    styles.ratingText,
+                                    isTvLayout && { fontSize: tv.font(13, 17) }
+                                  ]}
+                                >
+                                  ★ {detailData.rating}
+                                </Text>
+                              )}
+                              {isSeries && detailData.episodes ? (
+                                <Text
+                                  style={[
+                                    styles.detailHeroMetaText,
+                                    isTvLayout && { fontSize: tv.font(13, 17) }
+                                  ]}
+                                >
+                                  {availableSeasons.length > 1
+                                    ? `${availableSeasons.length} Sezon • ${detailData.episodes.length} Bölüm`
+                                    : `${detailData.episodes.length} Bölüm`}
+                                </Text>
+                              ) : null}
+                            </View>
+
+                            {!!detailData.tags?.length && (
+                              <Text
+                                style={[
+                                  styles.tagsText,
+                                  isTvLayout && { fontSize: tv.font(12, 15) }
+                                ]}
+                                numberOfLines={2}
+                              >
+                                {detailData.tags.join("  •  ")}
+                              </Text>
+                            )}
+                          </View>
+                        </View>
+                      </View>
+
+                      {/* Main Content Body */}
+                      <View
+                        style={[
+                          styles.detailBody,
+                          { maxWidth: maxInnerW, paddingHorizontal: hPad }
+                        ]}
+                      >
+                        {/* Netflix-Style Primary Action Bar */}
+                        <View
+                          style={[
+                            styles.detailActionBar,
+                            (isTvLayout || screenWidth >= 680) && { flexDirection: "row", alignItems: "center" }
+                          ]}
+                        >
+                          <FocusablePressable
+                            disableFocusScale
+                            hasTVPreferredFocus={isTvLayout}
+                            disabled={primaryDisabled}
+                            onPress={handlePlayDetailPrimary}
+                            style={[
+                              styles.detailPrimaryPlayBtn,
+                              (isTvLayout || screenWidth >= 680)
+                                ? { minWidth: isTvLayout ? 230 : 210, paddingHorizontal: 28 }
+                                : { width: "100%" },
+                              isTvLayout && { height: tv.dim(48, 56) },
+                              { backgroundColor: theme.accent },
+                              primaryDisabled && { opacity: 0.72 }
+                            ]}
+                          >
+                            {primaryBusy ? (
+                              <ActivityIndicator size="small" color={theme.onAccent} />
+                            ) : (
+                              <PlayIcon size={isTvLayout ? 18 : 16} color={theme.onAccent} />
+                            )}
+                            <Text
+                              style={[
+                                styles.detailPrimaryPlayText,
+                                { color: theme.onAccent },
+                                isTvLayout && { fontSize: tv.font(15, 18) }
+                              ]}
+                            >
+                              {primaryBtnLabel}
+                            </Text>
+                          </FocusablePressable>
+
+                          {!isSeries && links.length > 0 && (
+                            <View
+                              style={[
+                                styles.detailSourceCountPill,
+                                {
+                                  backgroundColor: theme.surfaceElevated,
+                                  borderColor: theme.borderTint
+                                }
+                              ]}
+                            >
+                              <Text style={styles.detailSourceCountText}>
+                                {links.length} kaynak hazır
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+
+                        {/* Synopsis */}
+                        {plotText ? (
+                          <Pressable
+                            onPress={
+                              showPlotToggle ? () => setPlotExpanded(prev => !prev) : undefined
+                            }
+                            style={styles.detailPlotWrap}
+                          >
+                            <Text
+                              numberOfLines={plotExpanded || !showPlotToggle ? undefined : 4}
+                              style={[
+                                styles.plotText,
+                                isTvLayout && { fontSize: tv.font(14, 18), lineHeight: 26 }
+                              ]}
+                            >
+                              {plotText}
+                            </Text>
+                            {showPlotToggle && (
+                              <Text
+                                style={[
+                                  styles.plotToggleText,
+                                  { color: theme.accent }
+                                ]}
+                              >
+                                {plotExpanded ? "Daha az göster" : "Devamını oku"}
+                              </Text>
+                            )}
+                          </Pressable>
+                        ) : loadingDetail ? (
+                          <View style={styles.shimmerPlotWrap}>
+                            <ShimmerPlaceholder height={13} width="96%" borderRadius={6} />
+                            <ShimmerPlaceholder height={13} width="84%" borderRadius={6} />
+                            <ShimmerPlaceholder height={13} width="60%" borderRadius={6} />
+                          </View>
+                        ) : null}
+
+                        {/* Sources (shown for Movies/Live, or after selecting an episode) */}
+                        {showSourcesBlock && (
+                          <View style={styles.subSection}>
+                            <View style={styles.subSectionHeaderRow}>
+                              <Text
+                                style={[
+                                  styles.subSectionTitle,
+                                  isTvLayout && { fontSize: tv.font(16, 22) }
+                                ]}
+                              >
+                                {selectedEpisodeName
+                                  ? `${selectedEpisodeName} • Kaynaklar`
+                                  : "Oynatma Kaynakları"}
+                              </Text>
+                              {loadingLinks && links.length > 0 && (
+                                <ActivityIndicator size="small" color={theme.accent} />
+                              )}
+                            </View>
+
+                            {(loadingLinks || loadingDetail) && links.length === 0 ? (
+                              <View style={styles.shimmerLinksWrap}>
+                                <ShimmerPlaceholder height={58} borderRadius={12} />
+                                <ShimmerPlaceholder height={58} borderRadius={12} />
+                              </View>
+                            ) : links.length > 0 ? (
+                              links.map((link, idx) => (
+                                <FocusablePressable
+                                  key={`${link.url}-${idx}`}
+                                  onPress={() => playExtractorLink(link)}
+                                  style={[
+                                    styles.linkCard,
+                                    isTvLayout && { padding: tv.pad(12, 16) },
+                                    {
+                                      backgroundColor: theme.surfaceElevated,
+                                      borderColor: theme.borderTint
                                     }
                                   ]}
                                 >
-                                  Sezon {s}
-                                </Text>
-                              </FocusablePressable>
-                            ))}
+                                  <View style={styles.linkInfo}>
+                                    <Text
+                                      numberOfLines={1}
+                                      style={[
+                                        styles.linkName,
+                                        isTvLayout && { fontSize: tv.font(14, 18) }
+                                      ]}
+                                    >
+                                      {link.name || link.source}
+                                    </Text>
+                                    <View style={styles.linkMetaRow}>
+                                      <Text
+                                        numberOfLines={1}
+                                        style={[
+                                          styles.linkMeta,
+                                          isTvLayout && { fontSize: tv.font(11, 15) }
+                                        ]}
+                                      >
+                                        {link.source}
+                                      </Text>
+                                      {!!link.quality && (
+                                        <View
+                                          style={[
+                                            styles.linkTagChip,
+                                            { backgroundColor: theme.card }
+                                          ]}
+                                        >
+                                          <Text style={styles.linkTagChipText}>
+                                            {link.quality}
+                                          </Text>
+                                        </View>
+                                      )}
+                                      {link.isM3u8 && (
+                                        <View
+                                          style={[
+                                            styles.linkTagChip,
+                                            { backgroundColor: theme.accentSoft }
+                                          ]}
+                                        >
+                                          <Text
+                                            style={[
+                                              styles.linkTagChipText,
+                                              { color: theme.accent }
+                                            ]}
+                                          >
+                                            HLS
+                                          </Text>
+                                        </View>
+                                      )}
+                                    </View>
+                                  </View>
+                                  <View
+                                    style={[
+                                      styles.linkPlayCircle,
+                                      isTvLayout && { width: 42, height: 42, borderRadius: 21 },
+                                      { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                                    ]}
+                                  >
+                                    <View style={{ marginLeft: 1.5 }}>
+                                      <PlayIcon size={isTvLayout ? 15 : 13} color={theme.accent} />
+                                    </View>
+                                  </View>
+                                </FocusablePressable>
+                              ))
+                            ) : (
+                              <Text style={styles.hintText}>
+                                {detailError || "Henüz oynatılabilir kaynak bulunamadı."}
+                              </Text>
+                            )}
+                          </View>
+                        )}
+
+                        {/* Season Filter & Episodes Header */}
+                        {isSeries && (
+                          <View style={styles.subSection}>
+                            <Text
+                              style={[
+                                styles.subSectionTitle,
+                                isTvLayout && { fontSize: tv.font(16, 22) }
+                              ]}
+                            >
+                              Bölümler ({filteredEpisodes.length})
+                            </Text>
+                            {availableSeasons.length > 1 && (
+                              <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.seasonRow}
+                              >
+                                <FocusablePressable
+                                  disableFocusScale
+                                  onPress={() => setSelectedSeason("all")}
+                                  style={[
+                                    styles.seasonChip,
+                                    {
+                                      backgroundColor: theme.surfaceElevated,
+                                      borderColor: theme.borderTint
+                                    },
+                                    selectedSeason === "all" && {
+                                      borderColor: theme.accentBorder,
+                                      backgroundColor: theme.active
+                                    }
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.seasonChipText,
+                                      isTvLayout && { fontSize: tv.font(12, 15) },
+                                      selectedSeason === "all" && {
+                                        color: theme.accent,
+                                        fontWeight: "800"
+                                      }
+                                    ]}
+                                  >
+                                    Tümü
+                                  </Text>
+                                </FocusablePressable>
+                                {availableSeasons.map(s => (
+                                  <FocusablePressable
+                                    key={`season-${s}`}
+                                    disableFocusScale
+                                    onPress={() => setSelectedSeason(s)}
+                                    style={[
+                                      styles.seasonChip,
+                                      {
+                                        backgroundColor: theme.surfaceElevated,
+                                        borderColor: theme.borderTint
+                                      },
+                                      selectedSeason === s && {
+                                        borderColor: theme.accentBorder,
+                                        backgroundColor: theme.active
+                                      }
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.seasonChipText,
+                                        isTvLayout && { fontSize: tv.font(12, 15) },
+                                        selectedSeason === s && {
+                                          color: theme.accent,
+                                          fontWeight: "800"
+                                        }
+                                      ]}
+                                    >
+                                      Sezon {s}
+                                    </Text>
+                                  </FocusablePressable>
+                                ))}
+                              </ScrollView>
+                            )}
                           </View>
                         )}
                       </View>
-                    )}
-                  </View>
-                }
-              />
-            )}
-          </View>
-        </View>
+                    </View>
+                  }
+                />
+              )}
+            </View>
+          );
+        })()}
       </Modal>
       {/* Search Filter Popup Modal (Checkboxes for Repos & Plugins) */}
       <Modal
@@ -3334,211 +3845,287 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800"
   },
-  modalBackdrop: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.78)"
+  detailFullScreen: {
+    flex: 1
   },
-  detailSheet: {
-    maxHeight: "90%",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingTop: 10
-  },
-  modalHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.muted,
-    alignSelf: "center",
-    marginBottom: 8
-  },
-  detailCloseBtn: {
+  detailBackBtn: {
     position: "absolute",
-    top: 14,
-    right: 16,
-    zIndex: 10,
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    zIndex: 30,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
-  detailCloseText: {
-    color: COLORS.text,
-    fontSize: 22,
-    lineHeight: 24
+  detailFullScroll: {
+    paddingBottom: 40
   },
-  detailScroll: {
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    paddingBottom: 32
+  detailHeroSection: {
+    width: "100%",
+    justifyContent: "flex-end",
+    paddingBottom: 18,
+    overflow: "hidden"
   },
-  detailHeader: {
+  detailHeroInner: {
+    width: "100%",
+    alignSelf: "center",
     flexDirection: "row",
-    gap: 14,
-    paddingRight: 36
+    alignItems: "flex-end",
+    gap: 16
   },
-  detailPoster: {
-    width: 92,
-    height: 134,
+  detailHeroPoster: {
+    width: 96,
+    height: 142,
     borderRadius: RADII.md,
-    backgroundColor: COLORS.card
+    borderWidth: 1
   },
-  detailMeta: {
+  detailHeroCopy: {
     flex: 1,
-    justifyContent: "center"
+    minWidth: 0,
+    gap: 8
   },
-  detailTitle: {
-    color: COLORS.text,
-    fontSize: 17,
-    fontWeight: "800"
+  detailHeroTitle: {
+    color: "#FFFFFF",
+    fontSize: 25,
+    fontWeight: "900",
+    letterSpacing: -0.45,
+    lineHeight: 30
+  },
+  detailHeroMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10
+  },
+  detailHeroMetaText: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  detailBody: {
+    width: "100%",
+    alignSelf: "center",
+    paddingTop: 4
+  },
+  detailActionBar: {
+    gap: 10,
+    marginTop: 6,
+    marginBottom: 14
+  },
+  detailPrimaryPlayBtn: {
+    height: 48,
+    borderRadius: RADII.md,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 9
+  },
+  detailPrimaryPlayText: {
+    fontSize: 15,
+    fontWeight: "800",
+    letterSpacing: 0.1
+  },
+  detailSourceCountPill: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  detailSourceCountText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "700"
   },
   badgesRow: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: 6,
-    marginTop: 7
+    gap: 7
   },
   typeBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
     borderRadius: 6
   },
   typeBadgeText: {
     color: COLORS.text,
     fontSize: 10,
-    fontWeight: "800"
-  },
-  metaText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: "600"
+    fontWeight: "800",
+    letterSpacing: 0.3
   },
   ratingText: {
     color: COLORS.amber,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "800"
   },
   tagsText: {
     color: COLORS.muted,
-    fontSize: 11,
-    marginTop: 7
+    fontSize: 11.5,
+    fontWeight: "600"
+  },
+  detailPlotWrap: {
+    marginTop: 2,
+    marginBottom: 6
   },
   plotText: {
     color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 12
+    fontSize: 13.5,
+    lineHeight: 21
+  },
+  plotToggleText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    marginTop: 6
   },
   subSection: {
-    marginTop: 18,
-    marginBottom: 6
+    marginTop: 20,
+    marginBottom: 8
+  },
+  subSectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10
   },
   subSectionTitle: {
     color: COLORS.text,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: "800",
-    marginBottom: 9
+    letterSpacing: -0.2,
+    marginBottom: 8
   },
   seasonRow: {
     gap: 8,
-    paddingBottom: 8
+    paddingBottom: 6
   },
   seasonChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: RADII.pill,
     borderWidth: 1,
     borderColor: COLORS.border
   },
   seasonChipText: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700"
   },
   episodeCard: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 10,
-    marginBottom: 7,
+    padding: 9,
+    marginBottom: 8,
     borderRadius: RADII.md,
     borderWidth: 1,
-    borderColor: COLORS.border
+    gap: 12
   },
-  episodeNum: {
-    width: 32,
-    height: 32,
+  episodeThumbWrap: {
+    width: 112,
+    height: 63,
     borderRadius: 9,
+    overflow: "hidden",
     alignItems: "center",
-    justifyContent: "center",
-    marginRight: 10
+    justifyContent: "center"
   },
-  episodeNumText: {
-    fontSize: 12,
-    fontWeight: "800"
+  episodeThumbFallbackNum: {
+    fontSize: 18,
+    fontWeight: "900"
+  },
+  episodeThumbScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(10, 14, 22, 0.28)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  episodePlayCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(10, 14, 22, 0.68)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.65)",
+    alignItems: "center",
+    justifyContent: "center"
   },
   episodeCopy: {
-    flex: 1
+    flex: 1,
+    minWidth: 0,
+    gap: 3
   },
   episodeTitle: {
     color: COLORS.text,
-    fontSize: 12,
-    fontWeight: "700"
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18
   },
   episodeDesc: {
     color: COLORS.muted,
-    fontSize: 11,
-    marginTop: 2
-  },
-  playChevron: {
-    fontSize: 12,
-    marginLeft: 8
+    fontSize: 11.5,
+    lineHeight: 16
   },
   linkCard: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: 11,
+    padding: 13,
     marginBottom: 8,
     borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong
+    borderWidth: 1
   },
   linkInfo: {
     flex: 1,
-    paddingRight: 10
+    minWidth: 0,
+    paddingRight: 12,
+    gap: 4
   },
   linkName: {
     color: COLORS.text,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "700"
+  },
+  linkMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6
   },
   linkMeta: {
     color: COLORS.textSecondary,
-    fontSize: 11,
-    marginTop: 2
+    fontSize: 11.5,
+    fontWeight: "600"
   },
-  playPill: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: RADII.sm
+  linkTagChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5
   },
-  playPillText: {
-    color: COLORS.background,
-    fontSize: 11,
+  linkTagChipText: {
+    color: COLORS.text,
+    fontSize: 9.5,
     fontWeight: "800"
+  },
+  linkPlayCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
   },
   hintText: {
     color: COLORS.muted,
-    fontSize: 12,
+    fontSize: 12.5,
     marginTop: 2
   },
   shimmerPlotWrap: {
-    marginTop: 14,
+    marginTop: 8,
+    marginBottom: 8,
     gap: 8
   },
   shimmerLinksWrap: {
