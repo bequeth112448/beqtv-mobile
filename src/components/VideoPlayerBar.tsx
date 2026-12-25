@@ -14,7 +14,8 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
+  useWindowDimensions
 } from "react-native";
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView, type VideoPlayer, type VideoTrack } from "expo-video";
@@ -623,6 +624,15 @@ function EpisodePickerModal({
   onClose: () => void;
 }) {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
+  const drawerWidth = isTvUi
+    ? Math.min(440, Math.round(width * 0.44))
+    : isLandscape
+      ? Math.min(370, Math.round(width * 0.56))
+      : Math.min(390, Math.round(width * 0.88));
+  const vPad = isLandscape ? 8 : 16;
+
   return (
     <Modal
       transparent
@@ -630,54 +640,51 @@ function EpisodePickerModal({
       visible={visible}
       onRequestClose={onClose}
     >
-      <View style={styles.pickerBackdrop}>
+      <View style={styles.nfEpBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View
           style={[
-            styles.pickerCard,
-            styles.nfEpModalCard,
-            isTvUi && { maxWidth: 560 },
+            styles.nfEpDrawer,
             {
+              width: drawerWidth,
+              top: vPad,
+              bottom: vPad,
+              right: isLandscape ? 10 : 12,
               backgroundColor: theme.surfaceElevated,
               borderColor: theme.borderTint
             }
           ]}
         >
-          <View style={styles.pickerHeader}>
-            <View style={[styles.pickerTitleWrap, { flex: 1, minWidth: 0 }]}>
-              <View style={[styles.pickerTitleIcon, { backgroundColor: theme.accentSoft }]}>
-                <EpisodesIcon size={16} color={theme.accent} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={styles.pickerTitle}>
-                  Bölümler
-                </Text>
-                <Text numberOfLines={1} style={styles.pickerSubtitle}>
-                  {episodes.length} bölüm
-                </Text>
-              </View>
+          {/* Compact header */}
+          <View style={styles.nfEpHeader}>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <EpisodesIcon size={16} color={theme.accent} />
+              <Text numberOfLines={1} style={styles.nfEpHeaderTitle}>
+                Bölümler ({episodes.length})
+              </Text>
             </View>
             <FocusablePressable
               accessibilityLabel="Kapat"
               onPress={onClose}
-              style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
+              style={[styles.nfEpCloseBtn, { backgroundColor: theme.card }]}
             >
-              <CloseIcon size={16} color={COLORS.text} />
+              <CloseIcon size={15} color={COLORS.text} />
             </FocusablePressable>
           </View>
 
+          {/* Compact season pills */}
           {seasons.length > 1 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              style={{ flexGrow: 0, marginBottom: 10 }}
+              style={{ flexGrow: 0, flexShrink: 0, marginBottom: 8 }}
               contentContainerStyle={styles.nfEpSeasonRow}
             >
               <FocusablePressable
                 disableFocusScale
                 onPress={() => onChangeSeason("all")}
                 style={[
-                  styles.seasonChip,
+                  styles.nfEpSeasonChip,
                   {
                     backgroundColor: seasonFilter === "all" ? theme.active : theme.card,
                     borderColor: seasonFilter === "all" ? theme.accentBorder : theme.borderTint
@@ -686,7 +693,7 @@ function EpisodePickerModal({
               >
                 <Text
                   style={[
-                    styles.seasonChipText,
+                    styles.nfEpSeasonText,
                     seasonFilter === "all" && { color: theme.accent, fontWeight: "800" }
                   ]}
                 >
@@ -701,7 +708,7 @@ function EpisodePickerModal({
                     disableFocusScale
                     onPress={() => onChangeSeason(s)}
                     style={[
-                      styles.seasonChip,
+                      styles.nfEpSeasonChip,
                       {
                         backgroundColor: active ? theme.active : theme.card,
                         borderColor: active ? theme.accentBorder : theme.borderTint
@@ -710,11 +717,11 @@ function EpisodePickerModal({
                   >
                     <Text
                       style={[
-                        styles.seasonChipText,
+                        styles.nfEpSeasonText,
                         active && { color: theme.accent, fontWeight: "800" }
                       ]}
                     >
-                      Sezon {s}
+                      S{s}
                     </Text>
                   </FocusablePressable>
                 );
@@ -722,8 +729,14 @@ function EpisodePickerModal({
             </ScrollView>
           )}
 
-          <ScrollView contentContainerStyle={styles.nfEpList} showsVerticalScrollIndicator={false}>
-            {episodes.map((ep, idx) => {
+          {/* Scrollable bounded episode list */}
+          <FlatList
+            data={episodes}
+            keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.nfEpList}
+            showsVerticalScrollIndicator={false}
+            renderItem={({ item: ep, index: idx }) => {
               const active = activeEpisodeData === ep.data;
               const prog = showTitle ? findEpisodeProgress(episodeProgress, showTitle, ep) : null;
               const isWatched = Boolean(prog?.completed);
@@ -742,7 +755,6 @@ function EpisodePickerModal({
 
               return (
                 <View
-                  key={`${ep.data}-${idx}`}
                   style={[
                     styles.nfEpRow,
                     {
@@ -754,28 +766,29 @@ function EpisodePickerModal({
                   <FocusablePressable
                     containerStyle={{ flex: 1, minWidth: 0 }}
                     disableFocusScale
-                    focusRadius={10}
+                    focusRadius={9}
                     hasTVPreferredFocus={isTvUi && active}
                     onPress={() => {
                       onClose();
                       onSelect(ep);
                     }}
-                    style={[
-                      styles.nfEpMainTouch,
-                      isTvUi && { paddingHorizontal: 12, paddingVertical: 11 }
-                    ]}
+                    style={styles.nfEpMainTouch}
                   >
                     <View
                       style={[
-                        styles.episodeNumberBox,
+                        styles.nfEpNumBox,
                         {
-                          backgroundColor: active ? theme.accent : "rgba(255,255,255,0.08)"
+                          backgroundColor: active
+                            ? theme.accent
+                            : isWatched
+                              ? theme.accentSoft
+                              : "rgba(255,255,255,0.08)"
                         }
                       ]}
                     >
                       <Text
                         style={[
-                          styles.episodeNumberText,
+                          styles.nfEpNumText,
                           {
                             color: active
                               ? theme.onAccent
@@ -789,12 +802,11 @@ function EpisodePickerModal({
                       </Text>
                     </View>
 
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <Text
                         numberOfLines={1}
                         style={[
                           styles.nfEpTitle,
-                          isTvUi && { fontSize: 14 },
                           active && { color: theme.accent, fontWeight: "800" },
                           !active && isWatched && { color: COLORS.textSecondary }
                         ]}
@@ -813,14 +825,12 @@ function EpisodePickerModal({
                         </Text>
                       )}
                     </View>
-
-                    {active && <PlayIcon size={13} color={theme.accent} />}
                   </FocusablePressable>
 
                   {onToggleWatched && showTitle && (
                     <FocusablePressable
                       disableFocusScale
-                      focusRadius={9}
+                      focusRadius={8}
                       accessibilityLabel={
                         isWatched ? "İzlenmedi olarak işaretle" : "İzlendi olarak işaretle"
                       }
@@ -834,7 +844,7 @@ function EpisodePickerModal({
                       ]}
                     >
                       <CheckIcon
-                        size={14}
+                        size={13}
                         color={isWatched ? theme.accent : COLORS.muted}
                       />
                     </FocusablePressable>
@@ -855,8 +865,8 @@ function EpisodePickerModal({
                   )}
                 </View>
               );
-            })}
-          </ScrollView>
+            }}
+          />
         </View>
       </View>
     </Modal>
@@ -4692,26 +4702,64 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginTop: 10
   },
-  nfEpModalCard: {
-    width: "92%",
-    maxWidth: 460,
-    maxHeight: "82%",
-    paddingBottom: 14
+  nfEpBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.58)"
+  },
+  nfEpDrawer: {
+    position: "absolute",
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 10,
+    overflow: "hidden"
+  },
+  nfEpHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8,
+    flexShrink: 0,
+    gap: 8
+  },
+  nfEpHeaderTitle: {
+    color: COLORS.text,
+    fontSize: 14.5,
+    fontWeight: "800"
+  },
+  nfEpCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center"
   },
   nfEpSeasonRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 2
+    gap: 6,
+    paddingHorizontal: 1
+  },
+  nfEpSeasonChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1
+  },
+  nfEpSeasonText: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "700"
   },
   nfEpList: {
-    gap: 7,
-    paddingBottom: 8
+    gap: 6,
+    paddingBottom: 6
   },
   nfEpRow: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 11,
+    borderRadius: 10,
     borderWidth: 1,
     overflow: "hidden"
   },
@@ -4719,28 +4767,41 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    gap: 10
+    paddingHorizontal: 9,
+    paddingVertical: 8,
+    gap: 9
+  },
+  nfEpNumBox: {
+    minWidth: 28,
+    height: 28,
+    paddingHorizontal: 5,
+    borderRadius: 7,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  nfEpNumText: {
+    fontSize: 11.5,
+    fontWeight: "800"
   },
   nfEpTitle: {
     color: COLORS.text,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: "600"
   },
   nfEpMetaText: {
     color: COLORS.muted,
-    fontSize: 10.5,
-    fontWeight: "600"
+    fontSize: 10,
+    fontWeight: "600",
+    marginTop: 1
   },
   nfEpWatchedBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 9,
+    width: 30,
+    height: 30,
+    borderRadius: 8,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 9
+    marginRight: 8
   },
   nfEpProgressTrack: {
     position: "absolute",

@@ -56,7 +56,7 @@ import {
   SlidersIcon
 } from "../components/PlayerIcons";
 import { ShimmerPlaceholder } from "../components/ShimmerPlaceholder";
-import { SmartPosterImage } from "../components/SmartPosterImage";
+import { isKnownFailedPosterUrl, SmartPosterImage } from "../components/SmartPosterImage";
 import type { PlaybackSource } from "../components/VideoPlayerBar";
 import {
   findEpisodeProgress,
@@ -197,6 +197,7 @@ const PosterCard = React.memo(function PosterCard({
         ]}
       >
         <SmartPosterImage
+          key={`${item.pluginId}-${item.url}-${item.posterUrl || ""}`}
           uri={item.posterUrl}
           pageUrl={item.url}
           headers={item.posterHeaders}
@@ -1956,7 +1957,7 @@ export function DiscoverScreen({
       const key = normalizeSearchText(rawName);
       if (!key || posterByTitle.has(key)) return;
       const valid = normalizePosterUrl(rawPoster, rawPageUrl);
-      if (valid) {
+      if (valid && !isKnownFailedPosterUrl(valid)) {
         posterByTitle.set(key, { posterUrl: valid, posterHeaders: rawHeaders });
       }
     };
@@ -1975,7 +1976,8 @@ export function DiscoverScreen({
 
     for (const rawItem of searchResults) {
       const ownPoster = normalizePosterUrl(rawItem.posterUrl, rawItem.url);
-      const borrowed = ownPoster ? null : posterByTitle.get(normalizeSearchText(rawItem.name));
+      const validOwn = ownPoster && !isKnownFailedPosterUrl(ownPoster);
+      const borrowed = validOwn ? null : posterByTitle.get(normalizeSearchText(rawItem.name));
       const item: DiscoverCardItem = borrowed
         ? {
             ...rawItem,

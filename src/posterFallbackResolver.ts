@@ -7,6 +7,21 @@ function normalizeLibraryTitle(value?: string): string {
     .trim();
 }
 
+/**
+ * Strict title matcher so fallback APIs never stamp an unrelated movie/show poster
+ * onto search results that lack a matching title.
+ */
+export function isStrictTitleMatch(query: string, candidate?: string): boolean {
+  const q = normalizeLibraryTitle(query);
+  const c = normalizeLibraryTitle(candidate);
+  if (!q || !c) return false;
+  if (q === c) return true;
+  // Allow exact title with short year/article suffix (e.g. "the arrow" vs "arrow")
+  const stripThe = (s: string) => s.replace(/^(the|a|an)\s+/, "").trim();
+  if (stripThe(q) === stripThe(c)) return true;
+  return false;
+}
+
 const MAX_CACHE = 400;
 const MAX_CONCURRENT = 3;
 
@@ -78,36 +93,50 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4500): Promise<any 
 
 async function fetchTvMazePoster(cleanTitle: string): Promise<string | null> {
   const data = await fetchJsonWithTimeout(
-    `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(cleanTitle)}`
+    `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(cleanTitle)}`
   );
-  const img = data?.image?.original || data?.image?.medium;
-  if (typeof img === "string" && /^https?:\/\//i.test(img)) {
-    return img.replace(/^http:\/\//i, "https://");
+  const results = Array.isArray(data) ? data : [];
+  for (const item of results.slice(0, 6)) {
+    const show = item?.show;
+    if (!show?.name) continue;
+    if (!isStrictTitleMatch(cleanTitle, show.name)) continue;
+    const img = show.image?.original || show.image?.medium;
+    if (typeof img === "string" && /^https?:\/\//i.test(img)) {
+      return img.replace(/^http:\/\//i, "https://");
+    }
   }
   return null;
 }
 
-async function fetchItunesPoster(cleanTitle: string, entity: "movie" | "tvSeason"): Promise<string | null> {
+async function fetchItunesPoster(
+  cleanTitle: string,
+  entity: "movie" | "tvSeason"
+): Promise<string | null> {
   const data = await fetchJsonWithTimeout(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(cleanTitle)}&entity=${entity}&limit=3`
+    `https://itunes.apple.com/search?term=${encodeURIComponent(cleanTitle)}&entity=${entity}&limit=6`
   );
   const results = Array.isArray(data?.results) ? data.results : [];
-  const normQuery = normalizeLibraryTitle(cleanTitle);
-  const match =
-    results.find((r: any) => {
-      const name = normalizeLibraryTitle(r?.trackName || r?.collectionName || "");
-      return name && (name === normQuery || name.includes(normQuery) || normQuery.includes(name));
-    }) || results[0];
-  const art = match?.artworkUrl100 || match?.artworkUrl60;
-  if (typeof art === "string" && /^https?:\/\//i.test(art)) {
-    return art
-      .replace(/^http:\/\//i, "https://")
-      .replace(/\/\d+x\d+bb\./i, "/600x600bb.");
+  for (const r of results) {
+    const rawName = r?.trackName || r?.collectionName || "";
+    const name =
+      entity === "tvSeason"
+        ? rawName.replace(/[,\s–—-]+(?:season|sezon)\s*\d+$/i, "").trim()
+        : rawName;
+    if (!isStrictTitleMatch(cleanTitle, name)) continue;
+    const art = r?.artworkUrl100 || r?.artworkUrl60;
+    if (typeof art === "string" && /^https?:\/\//i.test(art)) {
+      return art
+        .replace(/^http:\/\//i, "https://")
+        .replace(/\/\d+x\d+bb\./i, "/600x600bb.");
+    }
   }
   return null;
 }
 
-export function getCachedFallbackPoster(title?: string, contentType?: string): string | null | undefined {
+export function getCachedFallbackPoster(
+  title?: string,
+  contentType?: string
+): string | null | undefined {
   const cleaned = cleanTitleForPosterLookup(title || "");
   if (!cleaned) return null;
   const key = `${contentType || "any"}::${normalizeLibraryTitle(cleaned)}`;
@@ -134,13 +163,11 @@ export function resolveFallbackPoster(
       if (isSeriesLike) {
         found =
           (await fetchTvMazePoster(cleaned)) ||
-          (await fetchItunesPoster(cleaned, "tvSeason")) ||
-          (await fetchItunesPoster(cleaned, "movie"));
+          (await fetchItunesPoster(cleaned, "tvSeason"));
       } else {
         found =
           (await fetchItunesPoster(cleaned, "movie")) ||
-          (await fetchTvMazePoster(cleaned)) ||
-          (await fetchItunesPoster(cleaned, "tvSeason"));
+          (await fetchTvMazePoster(cleaned));
       }
       setCached(key, found);
       return found;

@@ -254,9 +254,19 @@ test("normalizes protocol-relative, relative, HTML-escaped, and spaced poster UR
   assert.equal(normalizePosterUrl("https://site.example.com/img/placeholder.jpg"), "");
 });
 
-import { cleanTitleForPosterLookup } from "../src/posterFallbackResolver.ts";
+import { cleanTitleForPosterLookup, isStrictTitleMatch } from "../src/posterFallbackResolver.ts";
 
 test("strips noisy Turkish streaming suffixes for poster lookup", () => {
   assert.equal(cleanTitleForPosterLookup("Arrow izle (2012) Türkçe Dublaj 1080p Full HD"), "Arrow");
   assert.equal(cleanTitleForPosterLookup("Dune: Çöl Gezegeni [4K]"), "Dune Çöl Gezegeni");
+});
+
+test("matches poster fallback titles strictly to prevent duplicate wrong posters", () => {
+  assert.equal(isStrictTitleMatch("Arrow", "Arrow"), true);
+  assert.equal(isStrictTitleMatch("Arrow", "The Arrow"), true);
+  assert.equal(isStrictTitleMatch("arrow", "ARROW"), true);
+  assert.equal(isStrictTitleMatch("Arrow", "Arrowhead"), false);
+  assert.equal(isStrictTitleMatch("Arrow", "Broken Arrow"), false);
+  assert.equal(isStrictTitleMatch("Arrow", "Green Lantern"), false);
+  assert.equal(isStrictTitleMatch("Arrow", ""), false);
 });

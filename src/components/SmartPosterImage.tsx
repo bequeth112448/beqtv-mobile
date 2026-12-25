@@ -6,6 +6,14 @@ import { getCachedFallbackPoster, resolveFallbackPoster } from "../posterFallbac
 const BROWSER_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 
+// Track URLs that failed all attempts in this session so cross-plugin borrowing skips dead links
+const failedPosterUrls = new Set<string>();
+
+export function isKnownFailedPosterUrl(rawUrl?: string): boolean {
+  if (!rawUrl) return false;
+  return failedPosterUrls.has(rawUrl);
+}
+
 type SmartPosterImageProps = {
   uri?: string;
   pageUrl?: string;
@@ -22,10 +30,10 @@ type SmartPosterImageProps = {
 /**
  * Resilient poster image loader for CloudStream plugins:
  * 1. Normalizes //, relative URLs, &amp;, spaces, and drops lazy-load placeholders
- * 2. Retries with plugin headers, browser Referer/UA, no-header, and http->https
+ * 2. Tries plugin headers (if sent) or bare NO-header FIRST, then Referer retries, then http<->https flip
  * 3. Rejects 1x1 / tiny dummy hotlink-block images via onLoad dimensions
- * 4. Automatically falls back to public metadata poster (TVMaze / iTunes) if enabled via title
- * 5. Finally falls back to a styled title card instead of a blank black box
+ * 4. Strictly title-verified metadata fallback (TVMaze / iTunes) only if primary URL is missing or exhausted
+ * 5. Falls back cleanly to a matte title card instead of a blank box or wrong image
  */
 export function SmartPosterImage({
   uri,
@@ -40,13 +48,11 @@ export function SmartPosterImage({
   children
 }: SmartPosterImageProps) {
   const normalized = useMemo(() => normalizePosterUrl(uri, pageUrl), [pageUrl, uri]);
-  const [resolvedFallbackUri, setResolvedFallbackUri] = useState<string | null>(() => {
-    const cached = getCachedFallbackPoster(title, contentType);
-    return typeof cached === "string" ? cached : null;
-  });
 
   const attempts = useMemo(() => {
-    if (!normalized) return [] as Array<{ uri: string; headers?: Record<string, string> }>;
+    if (!normalized || failedPosterUrls.has(normalized)) {
+      return [] as Array<{ uri: string; headers?: Record<string, string> }>;
+    }
     const list: Array<{ uri: string; headers?: Record<string, string> }> = [];
     const seen = new Set<string>();
     const push = (nextUri: string, nextHeaders?: Record<string, string>) => {
@@ -57,78 +63,138 @@ export function SmartPosterImage({
       list.push({ uri: nextUri, headers: nextHeaders });
     };
 
-    const refOrigin = extractUrlOrigin(pageUrl) || extractUrlOrigin(normalized);
+    const pageOrigin = extractUrlOrigin(pageUrl);
+    const imgOrigin = extractUrlOrigin(normalized);
     const hasCustomHeaders = Boolean(headers && Object.keys(headers).length > 0);
 
-    // Attempt 1: plugin-supplied headers (ensuring User-Agent exists)
+    // 1. If plugin provided explicit headers, try those first
     if (hasCustomHeaders) {
       push(normalized, {
         "User-Agent": BROWSER_UA,
         ...headers
       });
-    } else if (refOrigin) {
-      push(normalized, {
-        "User-Agent": BROWSER_UA,
-        Referer: `${refOrigin}/`
-      });
-    } else {
-      push(normalized);
     }
 
-    // Attempt 2: clean request with NO custom headers (fixes Cloudflare/TMDB header rejects)
+    // 2. Clean bare request (fastest & best for TMDB, Cloudflare CDNs, Amazon/IMDb, WP.com)
     push(normalized);
 
-    // Attempt 3: explicit Referer from pageUrl/posterUrl origin
-    if (refOrigin) {
+    // 3. Hotlink-protected CDN retry with page origin Referer + browser UA
+    if (pageOrigin) {
       push(normalized, {
         "User-Agent": BROWSER_UA,
-        Referer: `${refOrigin}/`
+        Referer: `${pageOrigin}/`
       });
     }
 
-    // Attempt 4: upgrade http -> https (handles cleartext-blocked hosts)
+    // 4. Retry with image host's own origin as Referer (some CDNs check same-host referer)
+    if (imgOrigin && imgOrigin !== pageOrigin) {
+      push(normalized, {
+        "User-Agent": BROWSER_UA,
+        Referer: `${imgOrigin}/`
+      });
+    }
+
+    // 5. Flip http <-> https
     if (/^http:\/\//i.test(normalized)) {
       const upgraded = normalized.replace(/^http:\/\//i, "https://");
       push(upgraded);
-      push(upgraded, refOrigin ? { "User-Agent": BROWSER_UA, Referer: `${refOrigin}/` } : undefined);
+      if (pageOrigin) {
+        push(upgraded, { "User-Agent": BROWSER_UA, Referer: `${pageOrigin}/` });
+      }
+    } else if (/^https:\/\//i.test(normalized)) {
+      const downgraded = normalized.replace(/^https:\/\//i, "http://");
+      push(downgraded);
     }
 
     return list;
   }, [headers, normalized, pageUrl]);
 
-  const [attemptIdx, setAttemptIdx] = useState(0);
-  const [fallbackFailed, setFallbackFailed] = useState(false);
+  const itemKey = `${normalized}||${pageUrl || ""}||${title || ""}||${contentType || ""}`;
 
-  useEffect(() => {
-    setAttemptIdx(0);
-    setFallbackFailed(false);
+  const [loadState, setLoadState] = useState<{
+    itemKey: string;
+    attemptIdx: number;
+    fallbackUri: string | null;
+    fallbackFailed: boolean;
+  }>(() => {
     const cached = getCachedFallbackPoster(title, contentType);
-    setResolvedFallbackUri(typeof cached === "string" ? cached : null);
-  }, [contentType, normalized, title]);
+    return {
+      itemKey,
+      attemptIdx: 0,
+      fallbackUri: typeof cached === "string" ? cached : null,
+      fallbackFailed: false
+    };
+  });
 
-  const primaryExhausted = attemptIdx >= attempts.length;
+  const cachedFallback = getCachedFallbackPoster(title, contentType);
+  const activeState =
+    loadState.itemKey === itemKey
+      ? loadState
+      : {
+          itemKey,
+          attemptIdx: 0,
+          fallbackUri: typeof cachedFallback === "string" ? cachedFallback : null,
+          fallbackFailed: false
+        };
+
+  const primaryExhausted = activeState.attemptIdx >= attempts.length;
+  const didExhaustLiveAttempts =
+    attempts.length > 0 && loadState.itemKey === itemKey && loadState.attemptIdx >= attempts.length;
 
   useEffect(() => {
-    if (!primaryExhausted || !title || contentType === "Live") return;
-    if (resolvedFallbackUri) return;
+    if (!primaryExhausted) return;
+    if (didExhaustLiveAttempts && normalized) {
+      failedPosterUrls.add(normalized);
+    }
+    if (!title || contentType === "Live") return;
+    if (activeState.fallbackUri) return;
     const cached = getCachedFallbackPoster(title, contentType);
     if (cached === null) return;
     let cancelled = false;
     void resolveFallbackPoster(title, contentType).then(found => {
       if (!cancelled && found) {
-        setResolvedFallbackUri(found);
+        setLoadState(prev =>
+          prev.itemKey === itemKey
+            ? { ...prev, fallbackUri: found, fallbackFailed: false }
+            : { itemKey, attemptIdx: attempts.length, fallbackUri: found, fallbackFailed: false }
+        );
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [contentType, primaryExhausted, resolvedFallbackUri, title]);
+  }, [
+    activeState.fallbackUri,
+    attempts.length,
+    contentType,
+    didExhaustLiveAttempts,
+    itemKey,
+    normalized,
+    primaryExhausted,
+    title
+  ]);
 
-  const current = attempts[attemptIdx];
+  const advanceAttempt = () => {
+    setLoadState(prev => {
+      const base =
+        prev.itemKey === itemKey
+          ? prev
+          : {
+              itemKey,
+              attemptIdx: 0,
+              fallbackUri: typeof cachedFallback === "string" ? cachedFallback : null,
+              fallbackFailed: false
+            };
+      if (base.attemptIdx >= attempts.length) return base;
+      return { ...base, attemptIdx: base.attemptIdx + 1 };
+    });
+  };
+
+  const current = attempts[activeState.attemptIdx];
   if (current) {
     return (
       <Image
-        key={`${current.uri}-${attemptIdx}`}
+        key={`${itemKey}::${current.uri}::${activeState.attemptIdx}`}
         source={current.headers ? { uri: current.uri, headers: current.headers } : { uri: current.uri }}
         resizeMode={resizeMode}
         style={style}
@@ -136,24 +202,33 @@ export function SmartPosterImage({
           const w = e?.nativeEvent?.source?.width ?? 0;
           const h = e?.nativeEvent?.source?.height ?? 0;
           if ((w > 0 && w <= 16) || (h > 0 && h <= 16)) {
-            setAttemptIdx(prev => (prev < attempts.length ? prev + 1 : prev));
+            advanceAttempt();
           }
         }}
-        onError={() => {
-          setAttemptIdx(prev => (prev < attempts.length ? prev + 1 : prev));
-        }}
+        onError={advanceAttempt}
       />
     );
   }
 
-  if (resolvedFallbackUri && !fallbackFailed) {
+  if (activeState.fallbackUri && !activeState.fallbackFailed) {
     return (
       <Image
-        key={`fb-${resolvedFallbackUri}`}
-        source={{ uri: resolvedFallbackUri }}
+        key={`fb::${itemKey}::${activeState.fallbackUri}`}
+        source={{ uri: activeState.fallbackUri }}
         resizeMode={resizeMode}
         style={style}
-        onError={() => setFallbackFailed(true)}
+        onError={() =>
+          setLoadState(prev =>
+            prev.itemKey === itemKey
+              ? { ...prev, fallbackFailed: true }
+              : {
+                  itemKey,
+                  attemptIdx: attempts.length,
+                  fallbackUri: activeState.fallbackUri,
+                  fallbackFailed: true
+                }
+          )
+        }
       />
     );
   }
