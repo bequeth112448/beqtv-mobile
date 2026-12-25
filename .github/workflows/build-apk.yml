@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-and-release:
-    name: Build Preview APK via EAS & Upload to GitHub Releases
+    name: Build Android APK on GitHub Actions & Release
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -29,11 +29,17 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Install dependencies
         run: npm ci
-
-      - name: Install EAS CLI
-        run: npm install -g eas-cli
 
       - name: Determine release tag
         id: meta
@@ -50,66 +56,99 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Building BeqTV APK for version $APP_VERSION (release tag: $TAG)"
 
-      - name: Build Android APK on EAS
+      - name: Prebuild Android project
         env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: |
-          set -euo pipefail
-          if ! eas build --platform android --profile preview --non-interactive --wait --json > eas-build.json; then
-            echo "::error::EAS build failed. Raw output:"
-            cat eas-build.json || true
-            exit 1
-          fi
-          APK_URL=$(node -e '
-            const fs = require("fs");
-            const raw = fs.readFileSync("eas-build.json", "utf8").trim();
-            let parsed;
-            try {
-              parsed = JSON.parse(raw);
-            } catch {
-              const lines = raw.split(/\r?\n/);
-              for (let i = 0; i < lines.length; i++) {
-                const candidate = lines.slice(i).join("\n").trim();
-                if (candidate.startsWith("[") || candidate.startsWith("{")) {
-                  try {
-                    parsed = JSON.parse(candidate);
-                    break;
-                  } catch {}
-                }
-              }
-            }
-            if (!parsed) {
-              console.error("Unparseable EAS output:", raw.slice(0, 4000));
-              throw new Error("Could not parse JSON output from eas build");
-            }
-            const build = Array.isArray(parsed) ? parsed[0] : parsed;
-            const url = build?.artifacts?.buildUrl || build?.artifacts?.applicationArchiveUrl || "";
-            if (!url) {
-              console.error("EAS build payload:", JSON.stringify(build, null, 2));
-              throw new Error("Missing APK artifact URL in EAS build output");
-            }
-            process.stdout.write(url);
-          ')
-          echo "APK_URL=$APK_URL" >> "$GITHUB_ENV"
-          echo "Built APK URL retrieved successfully."
+          CI: "true"
+        run: npx expo prebuild --platform android --no-install
 
-      - name: Download built APK
+      - name: Configure optional release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          curl -fSL "$APK_URL" -o BeqTV.apk
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Applying custom release signing keystore from GitHub Secrets..."
+            echo "$KEYSTORE_B64" | base64 -d > android/app/release.keystore
+            {
+              echo "MYAPP_UPLOAD_STORE_FILE=release.keystore"
+              echo "MYAPP_UPLOAD_KEY_ALIAS=$KEY_ALIAS"
+              echo "MYAPP_UPLOAD_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "MYAPP_UPLOAD_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> android/gradle.properties
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let content = fs.readFileSync(p, "utf8");
+              if (!content.includes("MYAPP_UPLOAD_STORE_FILE")) {
+                const block = `
+                  release {
+                    if (project.hasProperty("MYAPP_UPLOAD_STORE_FILE")) {
+                      storeFile file(MYAPP_UPLOAD_STORE_FILE)
+                      storePassword MYAPP_UPLOAD_STORE_PASSWORD
+                      keyAlias MYAPP_UPLOAD_KEY_ALIAS
+                      keyPassword MYAPP_UPLOAD_KEY_PASSWORD
+                    }
+                  }
+                `;
+                content = content.replace(/signingConfigs\s*\{/, "signingConfigs {" + block);
+                content = content.replace(
+                  /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+                  "$1signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(p, content);
+              }
+            '
+          else
+            echo "No custom keystore secrets set; using Expo default debug signingConfig for release APK."
+          fi
+
+      - name: Configure expo-updates preview channel
+        run: |
+          set -euo pipefail
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ] && ! grep -q "expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY" "$MANIFEST"; then
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/src/main/AndroidManifest.xml";
+              let xml = fs.readFileSync(p, "utf8");
+              const meta = `    <meta-data android:name="expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY" android:value="{&quot;expo-channel-name&quot;:&quot;preview&quot;}"/>\n`;
+              xml = xml.replace("</application>", meta + "  </application>");
+              fs.writeFileSync(p, xml);
+            '
+          fi
+
+      - name: Build release APK with Gradle
+        working-directory: android
+        env:
+          NODE_ENV: production
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a,armeabi-v7a
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Collect and verify BeqTV.apk
+        run: |
+          set -euo pipefail
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK_PATH"
+          cp "$APK_PATH" BeqTV.apk
           ls -lh BeqTV.apk
           node -e '
             const fs = require("fs");
             const stat = fs.statSync("BeqTV.apk");
             if (stat.size < 1024 * 1024) {
-              throw new Error("Downloaded APK is unexpectedly small: " + stat.size + " bytes");
+              throw new Error("Built APK is unexpectedly small: " + stat.size + " bytes");
             }
             const fd = fs.openSync("BeqTV.apk", "r");
             const magic = Buffer.alloc(4);
             fs.readSync(fd, magic, 0, 4, 0);
             fs.closeSync(fd);
             if (magic[0] !== 0x50 || magic[1] !== 0x4b) {
-              throw new Error("Downloaded file is not a valid APK/ZIP archive");
+              throw new Error("Built file is not a valid APK/ZIP archive");
             }
             console.log("Verified APK archive (" + (stat.size / (1024 * 1024)).toFixed(1) + " MB)");
           '
@@ -125,16 +164,13 @@ jobs:
           BeqTV Android APK ($TAG) — telefon ve Android TV uyumlu güncel sürüm.
 
           ### Öne çıkan yenilikler
+          - Hafif native 32×18 sabit kare & siyah ekran algılayıcı (BeqTvFrameMonitor): süre ilerliyormuş gibi donan canlı yayınları 5 saniyede otomatik algılayıp yeni kaynağa geçer
+          - onFirstFrameRender gerçek siyah ekran koruması ve tüm yayınlarda 5 sn donma/takılma kontrolü
+          - Canlı TV ve eklenti canlı yayınlarında kaynak kesilince 3 saniye sonra yedek kaynağa geçiş / yeniden bağlanma
+          - Hızlı Range GET format tespiti, bellek içi format önbelleği, tam kapsayıcı geri dönüş zinciri (HLS/MP4/TS/DASH/Smooth) ve 403/401 için otomatik User-Agent değişimi
           - Android TV Ana Ekran / Uygulamalar desteği (LEANBACK_LAUNCHER + 16:9 BeqTV TV afişi)
-          - Yeni BeqTV uygulama ve APK ikonu (tüm cihazlarda ortak B+play simgesi)
-          - Akıcı Android TV oynatıcı: duraklatınca/odağı taşırken kaybolmayan kontroller ve takılmayan -15/+15 hızlı sarma çubuğu (seri basışta +30/+60 sn)
-          - Yerleşik Android paket yükleyici ve otomatik 'Bilinmeyen uygulamaları yükle' izin yönlendirmesi (REQUEST_INSTALL_PACKAGES)
           - Aynı ağdaki cihazları IP girmeden otomatik bulma (UDP + Android NSD/mDNS) ve telefondan TV kontrolü
-          - GitHub API hız sınırına takılmayan ve yalnızca açılışta/öne gelince çalışan güncelleme kontrolü
-          - Gerçek çözünürlük/kalite seçimi (VideoTrack), 4K/1080p sıralama, Son Aramalar ve Repo/Eklenti etiketli seçiciler
-          - Paralel hızlı kaynak arama ve Kaldığın Yerden Devam Et'te Sonraki Bölüm / Bölümler desteği
-
-          Bu sürüm kurulduktan sonra tüm gelecek APK güncellemeleri doğrudan uygulama içindeki paket yükleyiciyle kurulur.
+          - Sonraki bölüm 15 sn otomatik geçiş sayacı, yalnızca canlı yayınlara özel önbellek ayarı ve film/dizide 90 sn ileri önbellek
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
