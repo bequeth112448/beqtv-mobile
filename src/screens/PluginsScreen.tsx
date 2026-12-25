@@ -25,6 +25,7 @@ import type {
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
+import { CinemaAmbientBackdrop } from "../components/LiquidGlass";
 import { CloseIcon, RefreshIcon, SearchIcon } from "../components/PlayerIcons";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";

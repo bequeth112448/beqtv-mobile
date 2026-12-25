@@ -25,8 +25,8 @@ export function UpdateBanner({
       style={[
         styles.banner,
         {
-          backgroundColor: theme.active,
-          borderColor: theme.accentBorder
+          backgroundColor: theme.surfaceGlass,
+          borderColor: theme.glassEdge
         }
       ]}
     >
@@ -48,14 +48,14 @@ export function UpdateBanner({
         onPress={onPressUpdate}
         style={[
           styles.updateBtn,
-          { backgroundColor: theme.accent },
+          { backgroundColor: "#FFFFFF" },
           updating && styles.disabled
         ]}
       >
         {updating ? (
-          <ActivityIndicator size="small" color={COLORS.background} />
+          <ActivityIndicator size="small" color="#090A0E" />
         ) : (
-          <Text style={styles.updateBtnText}>Güncelle</Text>
+          <Text style={[styles.updateBtnText, { color: "#090A0E" }]}>Güncelle</Text>
         )}
       </FocusablePressable>
 
@@ -79,10 +79,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginHorizontal: 14,
     marginTop: 8,
-    marginBottom: 2,
-    paddingHorizontal: 12,
+    marginBottom: 4,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: RADII.md,
+    borderRadius: RADII.lg,
     borderWidth: 1,
     gap: 10
   },

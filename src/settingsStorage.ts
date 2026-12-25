@@ -24,23 +24,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
-  themeColor: "neon-night"
+  themeColor: "netflix-crimson"
 };
 
 function migrateThemeKey(raw: unknown): ThemePresetKey {
   switch (raw) {
+    case "netflix-crimson":
     case "neon-night":
     case "cyber-violet":
     case "emerald-pulse":
-    case "crimson-flare":
     case "sapphire-ice":
       return raw;
+    case "crimson-flare":
+    case "crimson":
+      return "netflix-crimson";
     case "violet":
       return "cyber-violet";
     case "emerald":
       return "emerald-pulse";
-    case "crimson":
-      return "crimson-flare";
     case "cobalt":
       return "sapphire-ice";
     default:

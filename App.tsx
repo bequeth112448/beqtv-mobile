@@ -3349,7 +3349,7 @@ export default function App() {
     setPlaybackSource({ ...playbackSource });
   }
 
-  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["neon-night"];
+  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["netflix-crimson"];
 
   if (!settingsReady) {
     return (
@@ -3501,9 +3501,9 @@ export default function App() {
             style={[
               styles.header,
               {
-                backgroundColor: activeTheme.background,
+                backgroundColor: activeTheme.surfaceGlass,
                 borderBottomWidth: 1,
-                borderBottomColor: activeTheme.borderTint
+                borderBottomColor: activeTheme.glassEdge
               },
               isTvLayout && { paddingHorizontal: tv.pad(14, 36), height: tv.dim(52, 68) },
               width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
@@ -3521,8 +3521,8 @@ export default function App() {
                   gap: 8
                 },
                 {
-                  backgroundColor: activeTheme.surfaceElevated,
-                  borderColor: activeTheme.borderTint
+                  backgroundColor: activeTheme.glassFill,
+                  borderColor: activeTheme.glassEdge
                 }
               ]}
             >
@@ -3549,8 +3549,8 @@ export default function App() {
                     gap: 8
                   },
                   {
-                    backgroundColor: activeTheme.surfaceElevated,
-                    borderColor: activeTheme.borderTint
+                    backgroundColor: activeTheme.glassFill,
+                    borderColor: activeTheme.glassEdge
                   }
                 ]}
               >

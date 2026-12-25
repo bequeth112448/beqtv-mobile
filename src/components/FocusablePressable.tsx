@@ -26,14 +26,13 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
 };
 
 /**
- * TV & mobile focus wrapper with a zero-layout-shift inner focus ring.
- * Because the focus ring is rendered as an absolute overlay matching the
- * element's exact borderRadius, focused items never expand or clip past
- * parent borders on Android TV.
+ * TV, Tablet & Mobile focus wrapper with a zero-layout-shift Liquid Glass inner focus ring.
+ * Because the focus ring is rendered as an absolute overlay matching the element's exact
+ * borderRadius, focused items never expand or clip past parent borders on Android TV.
  *
- * When placed on a solid accent-colored button (e.g. red Play or Next Episode),
- * the focus ring automatically switches to a high-contrast white outline so
- * focus remains unmistakable.
+ * When placed on a solid accent-colored button (e.g. Netflix red Play or Next Episode),
+ * the focus ring automatically switches to a high-contrast white liquid rim so D-pad
+ * focus remains unmistakable on every television.
  */
 export function FocusablePressable({
   style,
@@ -67,7 +66,8 @@ export function FocusablePressable({
   const isSolidAccent = useMemo(() => {
     const bg = flatStyle?.backgroundColor;
     if (typeof bg !== "string") return false;
-    return bg.trim().toLowerCase() === theme.accent.trim().toLowerCase();
+    const lower = bg.trim().toLowerCase();
+    return lower === theme.accent.trim().toLowerCase() || lower === "#ffffff";
   }, [flatStyle?.backgroundColor, theme.accent]);
 
   useEffect(() => {
@@ -79,16 +79,17 @@ export function FocusablePressable({
   useEffect(() => {
     if (disableFocusScale) return;
     Animated.spring(scaleAnim, {
-      toValue: focused && canFocus ? (Platform.isTV ? 1.03 : 1.015) : 1,
+      toValue: focused && canFocus ? (Platform.isTV ? 1.032 : 1.016) : 1,
       friction: 8,
-      tension: 150,
+      tension: 160,
       useNativeDriver: true
     }).start();
   }, [canFocus, disableFocusScale, focused, scaleAnim]);
 
   const showFocused = focused && canFocus;
-  const ringBorderColor = focusBorderColor ?? (isSolidAccent ? "#ffffff" : theme.accent);
-  const ringWashColor = isSolidAccent ? "rgba(255, 255, 255, 0.18)" : theme.focusWash;
+  const ringBorderColor = focusBorderColor ?? (isSolidAccent ? "#FFFFFF" : "#FFFFFF");
+  const ringAccentRim = isSolidAccent ? "rgba(255, 255, 255, 0.92)" : theme.accent;
+  const ringWashColor = isSolidAccent ? "rgba(255, 255, 255, 0.16)" : theme.focusWash;
 
   return (
     <Animated.View
@@ -116,7 +117,7 @@ export function FocusablePressable({
         style={({ pressed }) => [
           style,
           showFocused && focusedStyle,
-          pressed && [{ opacity: 0.84 }, pressedStyle]
+          pressed && [{ opacity: 0.86 }, pressedStyle]
         ]}
       >
         {state => (
@@ -132,11 +133,20 @@ export function FocusablePressable({
                   isSolidAccent && styles.focusRingSolidAccent,
                   {
                     borderRadius: resolvedRadius,
-                    borderColor: ringBorderColor,
+                    borderColor: isSolidAccent ? ringBorderColor : ringAccentRim,
                     backgroundColor: ringWashColor
                   }
                 ]}
-              />
+              >
+                <View
+                  style={[
+                    styles.innerSpecularRim,
+                    {
+                      borderRadius: Math.max(0, resolvedRadius - 2)
+                    }
+                  ]}
+                />
+              </View>
             )}
           </>
         )}
@@ -157,5 +167,14 @@ const styles = StyleSheet.create({
   },
   focusRingSolidAccent: {
     borderWidth: 2.5
+  },
+  innerSpecularRim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.45)"
   }
 });

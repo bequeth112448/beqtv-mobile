@@ -160,8 +160,8 @@ export function RemoteControlBar({
         style={[
           styles.bar,
           {
-            backgroundColor: theme.surfaceElevated,
-            borderTopColor: theme.borderTint,
+            backgroundColor: theme.surfaceGlass,
+            borderTopColor: theme.glassEdge,
             paddingBottom: 9 + bottomInset
           }
         ]}
@@ -248,8 +248,8 @@ export function RemoteControlBar({
             style={[
               styles.modalCard,
               {
-                backgroundColor: theme.surfaceElevated,
-                borderColor: theme.borderTint
+                backgroundColor: theme.surfaceGlass,
+                borderColor: theme.glassEdge
               }
             ]}
           >
