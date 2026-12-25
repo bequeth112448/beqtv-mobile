@@ -71,17 +71,14 @@ export function RemoteControlBar({
     Platform.OS === "android" && isPortrait
       ? Math.max(0, screenHeight - height - statusBarHeight)
       : 0;
-  // On Android 15+ (API 35+) with edgeToEdgeEnabled, window.height equals screen.height
-  // so RN reports 0 inset even when a 3-button navigation bar overlaps the bottom ~48dp.
-  const isEdgeToEdgeAndroid =
-    Platform.OS === "android" && Number(Platform.Version) >= 35;
+  // app.json enables edgeToEdgeEnabled on all Android versions, so window.height
+  // can equal screen.height (0 reported inset) even when a 3-button nav bar (~48dp)
+  // overlaps the bottom in portrait mode. Always clear it in portrait mode on Android.
   const bottomInset =
     Platform.OS === "android" && isPortrait
-      ? rawBottomInset >= 12
+      ? rawBottomInset >= 16
         ? Math.min(rawBottomInset, 72)
-        : isEdgeToEdgeAndroid
-          ? 48
-          : 0
+        : 48
       : 0;
   const [expanded, setExpanded] = useState(false);
   const [showSources, setShowSources] = useState(false);
