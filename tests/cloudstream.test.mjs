@@ -23,6 +23,9 @@ import {
 } from "../src/searchUtils.ts";
 import {
   buildStreamHeaders,
+  cacheStreamContentType,
+  detectStreamContentTypeFromResponse,
+  getCachedStreamContentType,
   getFallbackContentTypes,
   inferInitialContentType,
   isExtractorFormatError,
@@ -275,8 +278,69 @@ test("detects stream content types, fallback order, headers, and extractor error
   assert.equal(inferInitialContentType("https://cdn.example/stream/998877"), "auto");
 
   assert.deepEqual(getFallbackContentTypes("auto"), ["hls", "progressive"]);
-  assert.deepEqual(getFallbackContentTypes("hls"), []);
-  assert.deepEqual(getFallbackContentTypes("progressive"), []);
+  assert.deepEqual(getFallbackContentTypes("hls"), ["progressive"]);
+  assert.deepEqual(getFallbackContentTypes("progressive"), ["hls"]);
+  assert.deepEqual(getFallbackContentTypes("dash"), ["hls"]);
+  assert.deepEqual(getFallbackContentTypes("smoothStreaming"), []);
+
+  assert.equal(
+    detectStreamContentTypeFromResponse("application/vnd.apple.mpegurl", null),
+    "hls"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse("application/dash+xml", null),
+    "dash"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse("video/mp2t", null),
+    "progressive"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "text/plain",
+      new TextEncoder().encode("#EXTM3U\n#EXT-X-VERSION:3\n")
+    ),
+    "hls"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "application/octet-stream",
+      new TextEncoder().encode("<?xml version=\"1.0\"?><MPD></MPD>")
+    ),
+    "dash"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "application/octet-stream",
+      new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+    ),
+    "progressive"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "application/octet-stream",
+      new Uint8Array([0x47, 0x40, 0x00, 0x10])
+    ),
+    "progressive"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "application/octet-stream",
+      new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01])
+    ),
+    "progressive"
+  );
+
+  cacheStreamContentType("https://cdn.example/disguised/123", "hls");
+  assert.equal(
+    getCachedStreamContentType("https://cdn.example/disguised/123"),
+    "hls"
+  );
+  cacheStreamContentType("https://cdn.example/disguised/auto", "auto");
+  assert.equal(
+    getCachedStreamContentType("https://cdn.example/disguised/auto"),
+    null
+  );
 
   assert.ok(
     isExtractorFormatError(

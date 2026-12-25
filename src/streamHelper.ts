@@ -48,17 +48,100 @@ export function inferInitialContentType(
   return "auto";
 }
 
+const MAX_CONTENT_TYPE_CACHE = 300;
+const contentTypeCache = new Map<string, StreamContentType>();
+
+export function getCachedStreamContentType(url: string): StreamContentType | null {
+  if (!url) return null;
+  return contentTypeCache.get(url) ?? null;
+}
+
+export function cacheStreamContentType(url: string, type: StreamContentType): void {
+  if (!url || type === "auto") return;
+  if (contentTypeCache.has(url)) {
+    contentTypeCache.delete(url);
+  }
+  contentTypeCache.set(url, type);
+  if (contentTypeCache.size > MAX_CONTENT_TYPE_CACHE) {
+    const oldestKey = contentTypeCache.keys().next().value;
+    if (oldestKey) contentTypeCache.delete(oldestKey);
+  }
+}
+
+export function detectStreamContentTypeFromResponse(
+  contentTypeHeader?: string | null,
+  firstBytes?: Uint8Array | string | null
+): StreamContentType | null {
+  const ct = (contentTypeHeader || "").toLowerCase();
+  if (/mpegurl|x-mpegurl|vnd\.apple\.mpegurl/.test(ct)) {
+    return "hls";
+  }
+  if (/dash\+xml/.test(ct)) {
+    return "dash";
+  }
+  if (/vnd\.ms-sstr/.test(ct)) {
+    return "smoothStreaming";
+  }
+
+  if (typeof firstBytes === "string") {
+    const trimmed = firstBytes.replace(/^\uFEFF/, "").trimStart();
+    if (/^#EXTM3U\b/i.test(trimmed)) return "hls";
+    if (/^<\?xml[\s\S]{0,120}<MPD\b|^<MPD\b/i.test(trimmed)) return "dash";
+    if (/^.{4}ftyp/s.test(firstBytes)) return "progressive";
+  } else if (firstBytes && firstBytes.length > 0) {
+    const sliceLen = Math.min(firstBytes.length, 256);
+    let ascii = "";
+    for (let i = 0; i < sliceLen; i += 1) {
+      ascii += String.fromCharCode(firstBytes[i]);
+    }
+    const trimmed = ascii.replace(/^\uFEFF/, "").trimStart();
+    if (/^#EXTM3U\b/i.test(trimmed)) return "hls";
+    if (/^<\?xml[\s\S]{0,120}<MPD\b|^<MPD\b/i.test(trimmed)) return "dash";
+    // MP4/MOV/M4V "ftyp" box signature at byte offset 4..7
+    if (
+      firstBytes.length >= 8 &&
+      firstBytes[4] === 0x66 &&
+      firstBytes[5] === 0x74 &&
+      firstBytes[6] === 0x79 &&
+      firstBytes[7] === 0x70
+    ) {
+      return "progressive";
+    }
+    // MKV/WebM EBML header: 0x1A 0x45 0xDF 0xA3
+    if (
+      firstBytes.length >= 4 &&
+      firstBytes[0] === 0x1a &&
+      firstBytes[1] === 0x45 &&
+      firstBytes[2] === 0xdf &&
+      firstBytes[3] === 0xa3
+    ) {
+      return "progressive";
+    }
+    // MPEG-TS sync byte: 0x47
+    if (firstBytes[0] === 0x47) {
+      return "progressive";
+    }
+  }
+
+  if (/\b(?:video\/|mp4|matroska|webm|mp2t|x-flv)\b/.test(ct)) {
+    return "progressive";
+  }
+
+  return null;
+}
+
 /**
- * Avoids slow trial-and-error probing when the URL already specifies a clear format.
- * Only genuinely ambiguous URLs ("auto", e.g. /stream/123 or disguised proxy paths)
- * get a single fast fallback probe between HLS and progressive.
+ * Provides a single fast fallback container type so mis-tagged streams
+ * (e.g. a progressive stream labelled as m3u8 or vice versa) recover immediately
+ * without falling back to slow exhaustive extractor probing.
  */
 export function getFallbackContentTypes(
   initial: StreamContentType
 ): StreamContentType[] {
-  if (initial === "auto") {
-    return ["hls", "progressive"];
-  }
+  if (initial === "auto") return ["hls", "progressive"];
+  if (initial === "hls") return ["progressive"];
+  if (initial === "progressive") return ["hls"];
+  if (initial === "dash") return ["hls"];
   return [];
 }
 
@@ -190,44 +273,115 @@ export function rankSourcesForPlayback<
 
 export type StreamProbeResult = "working" | "dead" | "unknown";
 
+async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Array | null> {
+  try {
+    if (resp.body && typeof resp.body.getReader === "function") {
+      const reader = resp.body.getReader();
+      try {
+        const result = await reader.read();
+        void reader.cancel().catch(() => {});
+        if (result.value && result.value.length > 0) {
+          return result.value.slice(0, maxBytes);
+        }
+        return null;
+      } catch {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+    }
+    const contentLength = Number(resp.headers.get("content-length") || "0");
+    if (contentLength > 0 && contentLength <= 65536) {
+      const buf = await resp.arrayBuffer();
+      return new Uint8Array(buf.slice(0, maxBytes));
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Fast non-blocking reachability check (HEAD, falling back to tiny Range GET on 405).
- * Returns:
- * - "working": server returned 2xx/3xx promptly
- * - "dead": server returned 404/410/5xx (skip from Source Picker immediately)
- * - "unknown": CDN blocked probe or timed out (keep as fallback without hiding valid streams)
+ * Single-step fast reachability check and format sniffer using Range GET.
+ * Skips HEAD requests (many CDNs hang on or reject HEAD) and caches the
+ * detected StreamContentType so playback starts immediately without probing.
  */
 export async function probeStreamReachable(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 1800
+  timeoutMs = 1500
 ): Promise<StreamProbeResult> {
   if (!url || !/^https?:\/\//i.test(url)) return "dead";
   const mergedHeaders = buildStreamHeaders(url, false, headers);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Try HEAD first only as a fast positive confirmation — many CDNs return 404/405/500 to HEAD
-    const headResp = await fetch(url, {
-      method: "HEAD",
-      headers: mergedHeaders,
-      signal: controller.signal
-    }).catch(() => null);
-    if (headResp && headResp.status >= 200 && headResp.status < 400) {
-      return "working";
-    }
-
-    // Confirm with tiny Range GET using full normalized stream headers
     const getResp = await fetch(url, {
       method: "GET",
-      headers: { ...mergedHeaders, Range: "bytes=0-255" },
+      headers: { ...mergedHeaders, Range: "bytes=0-511" },
       signal: controller.signal
     });
-    if (getResp.status >= 200 && getResp.status < 400) return "working";
+    if (getResp.status >= 200 && getResp.status < 400) {
+      const ct = getResp.headers.get("content-type");
+      let detected = detectStreamContentTypeFromResponse(ct, null);
+      if (!detected) {
+        const bytes = await readFirstBytes(getResp);
+        detected = detectStreamContentTypeFromResponse(ct, bytes);
+      } else if (getResp.body && typeof getResp.body.cancel === "function") {
+        void getResp.body.cancel().catch(() => {});
+      }
+      if (detected) {
+        cacheStreamContentType(url, detected);
+      }
+      return "working";
+    }
     if (getResp.status === 404 || getResp.status === 410) return "dead";
     return "unknown";
   } catch {
     return "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Quickly identifies an ambiguous ("auto") stream URL's exact container format
+ * via in-memory cache or a single Range GET before handing it to ExoPlayer.
+ */
+export async function sniffStreamContentType(
+  url: string,
+  headers?: Record<string, string>,
+  timeoutMs = 1200
+): Promise<StreamContentType> {
+  const cached = getCachedStreamContentType(url);
+  if (cached) return cached;
+  if (!url || !/^https?:\/\//i.test(url)) return "auto";
+
+  const mergedHeaders = buildStreamHeaders(url, false, headers);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      method: "GET",
+      headers: { ...mergedHeaders, Range: "bytes=0-511" },
+      signal: controller.signal
+    });
+    if (resp.status >= 200 && resp.status < 400) {
+      const ct = resp.headers.get("content-type");
+      let detected = detectStreamContentTypeFromResponse(ct, null);
+      if (!detected) {
+        const bytes = await readFirstBytes(resp);
+        detected = detectStreamContentTypeFromResponse(ct, bytes);
+      } else if (resp.body && typeof resp.body.cancel === "function") {
+        void resp.body.cancel().catch(() => {});
+      }
+      if (detected) {
+        cacheStreamContentType(url, detected);
+        return detected;
+      }
+    }
+    return "auto";
+  } catch {
+    return "auto";
   } finally {
     clearTimeout(timer);
   }
