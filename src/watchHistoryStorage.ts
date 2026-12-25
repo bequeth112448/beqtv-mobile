@@ -132,7 +132,7 @@ export async function saveWatchHistory(items: WatchHistoryItem[]): Promise<void>
 
 /**
  * Pure helper to upsert a non-live playback progress entry.
- * Removes entry when >= 95% finished; ignores < 5s watched.
+ * Removes entry when >= 95% finished; keeps entries started at the beginning (positionSeconds >= 0).
  * Deduplicates by normalized showTitle or movie title so the same movie/series never appears twice.
  */
 export function upsertWatchHistoryItem(
@@ -140,7 +140,7 @@ export function upsertWatchHistoryItem(
   entry: WatchHistoryItem
 ): WatchHistoryItem[] {
   if (!entry.url || !entry.title) return current;
-  if (entry.durationSeconds <= 0) return current;
+  if (entry.durationSeconds <= 0 || entry.positionSeconds < 0) return current;
 
   const entryKey = getWatchHistoryKey(entry);
   const ratio = entry.positionSeconds / entry.durationSeconds;
@@ -151,9 +151,6 @@ export function upsertWatchHistoryItem(
         i.url !== entry.url &&
         getWatchHistoryKey(i) !== entryKey
     );
-  }
-  if (entry.positionSeconds < 5) {
-    return current;
   }
 
   const filtered = current.filter(

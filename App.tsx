@@ -85,13 +85,16 @@ import { DEFAULT_EMBEDDED_M3U } from "./src/defaultPlaylist";
 import { matchesSearchQuery, tokenizeSearchQuery } from "./src/searchUtils";
 import {
   buildStreamHeaders,
+  cacheStreamContentType,
   formatContentTypeLabel,
+  getCachedStreamContentType,
   getFallbackContentTypes,
   getSourceQualityScore,
   inferInitialContentType,
   isExtractorFormatError,
   probeStreamReachable,
   rankSourcesForPlayback,
+  sniffStreamContentType,
   type StreamContentType
 } from "./src/streamHelper";
 import {
@@ -271,6 +274,15 @@ export default function App() {
   const triedSourceUrlsRef = React.useRef<Set<string>>(new Set());
   const sourceRaceIdRef = React.useRef<number>(0);
   const episodeLinksCacheRef = React.useRef<Map<string, PlaybackSource[]>>(new Map());
+  const startupWatchdogRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeStreamTypeRef = React.useRef<StreamContentType>("auto");
+
+  const clearStartupWatchdog = React.useCallback(() => {
+    if (startupWatchdogRef.current) {
+      clearTimeout(startupWatchdogRef.current);
+      startupWatchdogRef.current = null;
+    }
+  }, []);
 
   const visibleAvailableSources = useMemo(() => {
     if (failedSourceUrls.length === 0) return availableSources;
@@ -497,6 +509,19 @@ export default function App() {
         };
         collected.push(mapped);
 
+        const inferredType =
+          getCachedStreamContentType(mapped.url) ||
+          inferInitialContentType(mapped.url, mapped.isM3u8);
+        if (!started && inferredType !== "auto") {
+          workingCollected.push(mapped);
+          episodeLinksCacheRef.current.set(
+            cacheKey,
+            rankSourcesForPlayback(workingCollected)
+          );
+          startEpisodeWithList([mapped]);
+          return;
+        }
+
         if (!started && !fallbackTimer) {
           fallbackTimer = setTimeout(() => {
             if (workingCollected.length > 0) {
@@ -637,6 +662,8 @@ export default function App() {
 
   const loadStreamWithType = React.useCallback(
     (src: PlaybackSource, contentType: StreamContentType) => {
+      activeStreamTypeRef.current = contentType;
+      clearStartupWatchdog();
       const headers = buildStreamHeaders(src.url, src.isLive, src.headers);
       player.replace({
         uri: src.url,
@@ -644,17 +671,49 @@ export default function App() {
         headers
       });
       player.play();
+
+      startupWatchdogRef.current = setTimeout(() => {
+        const currentSrc = playbackSourceRef.current;
+        if (!currentSrc || currentSrc.url !== src.url) return;
+        triedSourceUrlsRef.current.add(currentSrc.url);
+        setFailedSourceUrls(prev =>
+          prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
+        );
+        const list = availableSourcesRef.current;
+        if (list.length > 1) {
+          const nextIdx = list.findIndex(
+            s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
+          );
+          if (nextIdx >= 0) {
+            setPlayerStatusHint(
+              `Kaynak yanıt vermedi, sonraki kaynak deneniyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
+            );
+            setIsBuffering(true);
+            setPlayerError("");
+            setPlaybackSource({ ...list[nextIdx] });
+            return;
+          }
+        }
+        setIsBuffering(false);
+        setPlayerStatusHint("");
+        setPlayerError("Kaynak yanıt vermedi. Başka bir kaynak deneyebilirsin.");
+      }, 8000);
     },
-    [player]
+    [player, clearStartupWatchdog]
   );
 
   useEventListener(player, "statusChange", event => {
     if (event.status === "loading") {
       setIsBuffering(true);
     } else if (event.status === "readyToPlay") {
+      clearStartupWatchdog();
       setIsBuffering(false);
       setPlayerStatusHint("");
       setPlayerError("");
+      const activeSrc = playbackSourceRef.current;
+      if (activeSrc?.url && activeStreamTypeRef.current !== "auto") {
+        cacheStreamContentType(activeSrc.url, activeStreamTypeRef.current);
+      }
       if (pendingResumeSeekRef.current !== null && pendingResumeSeekRef.current > 0) {
         const target = pendingResumeSeekRef.current;
         pendingResumeSeekRef.current = null;
@@ -665,8 +724,15 @@ export default function App() {
         }
       }
 
+      if (activeSrc && !activeSrc.isLive && activeSrc.url) {
+        const dur = player.duration || 0;
+        if (dur > 0) {
+          lastSavedAtRef.current = Date.now();
+          persistProgressForSource(activeSrc, player.currentTime || 0, dur);
+        }
+      }
+
       // Silently prefetch the next episode's links while current episode plays
-      const activeSrc = playbackSourceRef.current;
       const epList = activeEpisodesRef.current;
       if (activeSrc && !activeSrc.isLive && activeSrc.episodeData && epList.length > 1) {
         const curIdx = epList.findIndex(e => e.data === activeSrc.episodeData);
@@ -724,8 +790,10 @@ export default function App() {
         }
       }
     } else if (event.status === "idle") {
+      clearStartupWatchdog();
       setIsBuffering(false);
     } else if (event.status === "error") {
+      clearStartupWatchdog();
       const errMsg = event.error?.message || "";
       const currentSrc = playbackSourceRef.current;
 
@@ -2040,6 +2108,7 @@ export default function App() {
 
   useEffect(() => {
     if (!playbackSource) {
+      clearStartupWatchdog();
       fallbackTypesRef.current = [];
       triedSourceUrlsRef.current.clear();
       pendingResumeSeekRef.current = null;
@@ -2059,6 +2128,7 @@ export default function App() {
 
     // Resolving placeholder: clear previous video frame immediately and show blurred backdrop
     if (!playbackSource.url) {
+      clearStartupWatchdog();
       fallbackTypesRef.current = [];
       try {
         player.pause();
@@ -2078,31 +2148,53 @@ export default function App() {
         ? playbackSource.resumeAtSeconds
         : null;
 
+    let cancelled = false;
+    const cachedType = getCachedStreamContentType(playbackSource.url);
     const initialType =
       playbackSource.contentType ||
+      cachedType ||
       inferInitialContentType(playbackSource.url, playbackSource.isM3u8);
-    fallbackTypesRef.current = getFallbackContentTypes(initialType);
 
     setPlayerError("");
     setPlayerStatusHint("");
     setCurrentTime(0);
     setDuration(0);
     setIsBuffering(true);
-    try {
-      loadStreamWithType(playbackSource, initialType);
-    } catch (err) {
-      setIsBuffering(false);
-      setPlayerError(err instanceof Error ? err.message : "Yayın başlatılamadı.");
+
+    const startWithType = (resolvedType: StreamContentType) => {
+      if (cancelled) return;
+      fallbackTypesRef.current = getFallbackContentTypes(resolvedType);
+      try {
+        loadStreamWithType(playbackSource, resolvedType);
+      } catch (err) {
+        clearStartupWatchdog();
+        setIsBuffering(false);
+        setPlayerError(err instanceof Error ? err.message : "Yayın başlatılamadı.");
+      }
+    };
+
+    if (initialType === "auto") {
+      void sniffStreamContentType(
+        playbackSource.url,
+        playbackSource.headers,
+        1200
+      ).then(sniffedType => {
+        startWithType(sniffedType);
+      });
+    } else {
+      startWithType(initialType);
     }
 
     return () => {
+      cancelled = true;
+      clearStartupWatchdog();
       try {
         player.pause();
       } catch {
         // Ignore on unmount
       }
     };
-  }, [player, playbackSource, loadStreamWithType]);
+  }, [player, playbackSource, loadStreamWithType, clearStartupWatchdog]);
 
   const categories = useMemo(
     () => ["Tümü", ...Array.from(new Set(channels.map(channel => channel.category)))],
