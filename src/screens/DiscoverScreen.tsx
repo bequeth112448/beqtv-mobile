@@ -109,6 +109,21 @@ type CategoryRowData = {
   items: DiscoverCardItem[];
 };
 
+type SearchPluginGroup = {
+  pluginId: string;
+  pluginName: string;
+  items: DiscoverCardItem[];
+  bestScore: number;
+};
+
+type SearchRepoSectionData = {
+  id: string;
+  repoName: string;
+  totalCount: number;
+  bestScore: number;
+  plugins: SearchPluginGroup[];
+};
+
 const bridge = createCloudStreamBridge();
 const CARD_WIDTH = 120;
 const TV_CARD_WIDTH = 104;
@@ -290,6 +305,162 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         windowSize={3}
         contentContainerStyle={[styles.carousel, isTvLayout && { paddingVertical: 2 }]}
       />
+    </View>
+  );
+});
+
+const SearchPluginRow = React.memo(function SearchPluginRow({
+  group,
+  sideBySide,
+  isTvLayout,
+  tv,
+  theme,
+  onPressItem
+}: {
+  group: SearchPluginGroup;
+  sideBySide: boolean;
+  isTvLayout: boolean;
+  tv?: TvScale;
+  theme: ReturnType<typeof useTheme>;
+  onPressItem: (item: DiscoverCardItem) => void;
+}) {
+  const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
+  const slotSize = isTvLayout ? cardW + 6 + CARD_GAP : CARD_SLOT;
+
+  const renderPoster = useCallback(
+    ({ item }: { item: DiscoverCardItem }) => (
+      <PosterCard item={item} isTvLayout={isTvLayout} tv={tv} onPress={onPressItem} />
+    ),
+    [isTvLayout, tv, onPressItem]
+  );
+
+  const keyExtractor = useCallback(
+    (item: DiscoverCardItem, idx: number) => `${item.pluginId}-${item.url}-${idx}`,
+    []
+  );
+
+  const getItemLayout = useCallback(
+    (_: ArrayLike<DiscoverCardItem> | null | undefined, index: number) => ({
+      length: slotSize,
+      offset: slotSize * index,
+      index
+    }),
+    [slotSize]
+  );
+
+  return (
+    <View style={sideBySide ? styles.searchPluginSideRow : styles.searchPluginStackRow}>
+      <View
+        style={[
+          sideBySide ? styles.searchPluginLabelCol : styles.searchPluginLabelTop,
+          sideBySide && {
+            width: isTvLayout ? (tv ? tv.dim(126, 152) : 152) : 108,
+            borderRightColor: theme.borderTint
+          }
+        ]}
+      >
+        <Text
+          numberOfLines={sideBySide ? 2 : 1}
+          style={[
+            styles.searchPluginName,
+            isTvLayout && { fontSize: tv ? tv.font(12, 14) : 14 }
+          ]}
+        >
+          {group.pluginName}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.searchPluginCount,
+            isTvLayout && { fontSize: tv ? tv.font(10, 12) : 12 }
+          ]}
+        >
+          {group.items.length} sonuç
+        </Text>
+      </View>
+
+      <FlatList
+        horizontal
+        data={group.items}
+        keyExtractor={keyExtractor}
+        renderItem={renderPoster}
+        getItemLayout={getItemLayout}
+        showsHorizontalScrollIndicator={false}
+        initialNumToRender={5}
+        maxToRenderPerBatch={5}
+        windowSize={3}
+        style={sideBySide ? styles.searchPluginListFlex : undefined}
+        contentContainerStyle={[
+          sideBySide ? styles.searchPluginCarouselSide : styles.carousel,
+          isTvLayout && { paddingVertical: 2 }
+        ]}
+      />
+    </View>
+  );
+});
+
+const SearchRepoSection = React.memo(function SearchRepoSection({
+  section,
+  sideBySide,
+  isTvLayout,
+  tv,
+  theme,
+  onPressItem
+}: {
+  section: SearchRepoSectionData;
+  sideBySide: boolean;
+  isTvLayout: boolean;
+  tv?: TvScale;
+  theme: ReturnType<typeof useTheme>;
+  onPressItem: (item: DiscoverCardItem) => void;
+}) {
+  return (
+    <View
+      style={[
+        styles.searchRepoCard,
+        {
+          backgroundColor: theme.surfaceElevated,
+          borderColor: theme.borderTint
+        },
+        isTvLayout && { marginHorizontal: 24, marginTop: 8, paddingVertical: 8 }
+      ]}
+    >
+      <View style={styles.searchRepoHeader}>
+        <View style={[styles.searchRepoDot, { backgroundColor: theme.accent }]} />
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.searchRepoTitle,
+            isTvLayout && { fontSize: tv ? tv.font(14, 18) : 18 }
+          ]}
+        >
+          {section.repoName}
+        </Text>
+        <Text
+          style={[
+            styles.searchRepoCount,
+            isTvLayout && { fontSize: tv ? tv.font(11, 13) : 13 }
+          ]}
+        >
+          {section.plugins.length} eklenti • {section.totalCount} sonuç
+        </Text>
+      </View>
+
+      {section.plugins.map((group, idx) => (
+        <View
+          key={`${section.id}-${group.pluginId}`}
+          style={idx > 0 ? [styles.searchPluginDivider, { borderTopColor: theme.borderTint }] : undefined}
+        >
+          <SearchPluginRow
+            group={group}
+            sideBySide={sideBySide}
+            isTvLayout={isTvLayout}
+            tv={tv}
+            theme={theme}
+            onPressItem={onPressItem}
+          />
+        </View>
+      ))}
     </View>
   );
 });
@@ -2792,6 +2963,83 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     paddingHorizontal: 16,
     marginBottom: 7
+  },
+  searchRepoCard: {
+    marginHorizontal: 14,
+    marginTop: 10,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    paddingTop: 10,
+    paddingBottom: 8,
+    overflow: "hidden"
+  },
+  searchRepoHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 8
+  },
+  searchRepoDot: {
+    width: 6,
+    height: 16,
+    borderRadius: 3
+  },
+  searchRepoTitle: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  searchRepoCount: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "700"
+  },
+  searchPluginDivider: {
+    borderTopWidth: 1,
+    marginTop: 6,
+    paddingTop: 6
+  },
+  searchPluginSideRow: {
+    flexDirection: "row",
+    alignItems: "center"
+  },
+  searchPluginStackRow: {
+    gap: 4
+  },
+  searchPluginLabelCol: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    justifyContent: "center",
+    borderRightWidth: 1,
+    gap: 2
+  },
+  searchPluginLabelTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingTop: 2
+  },
+  searchPluginName: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  searchPluginCount: {
+    color: COLORS.muted,
+    fontSize: 10,
+    fontWeight: "600"
+  },
+  searchPluginListFlex: {
+    flex: 1,
+    minWidth: 0
+  },
+  searchPluginCarouselSide: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    gap: CARD_GAP
   },
   linkText: {
     color: COLORS.accent,
