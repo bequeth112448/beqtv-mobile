@@ -70,24 +70,53 @@ export function formatRemainingTime(
   return `${remaining} sn kaldı`;
 }
 
+function normalizeHistoryTitle(value?: string): string {
+  if (!value) return "";
+  return value
+    .toLocaleLowerCase("tr-TR")
+    .replace(/\s+/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .trim();
+}
+
+function getWatchHistoryKey(item: Pick<WatchHistoryItem, "showTitle" | "title" | "url" | "id">): string {
+  const showKey = normalizeHistoryTitle(item.showTitle);
+  if (showKey) return `show:${showKey}`;
+  const titleKey = normalizeHistoryTitle(item.title);
+  if (titleKey) return `title:${titleKey}`;
+  return `url:${item.url || item.id}`;
+}
+
+export function dedupeWatchHistory(items: WatchHistoryItem[]): WatchHistoryItem[] {
+  const seen = new Set<string>();
+  const out: WatchHistoryItem[] = [];
+  for (const item of items) {
+    const key = getWatchHistoryKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length >= MAX_HISTORY_ITEMS) break;
+  }
+  return out;
+}
+
 export async function loadWatchHistory(): Promise<WatchHistoryItem[]> {
   try {
     if (!HISTORY_FILE.exists) return [];
     const raw = await HISTORY_FILE.text();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is WatchHistoryItem =>
-          Boolean(item) &&
-          typeof item.id === "string" &&
-          typeof item.title === "string" &&
-          typeof item.url === "string" &&
-          item.url.length > 0 &&
-          typeof item.positionSeconds === "number" &&
-          typeof item.durationSeconds === "number"
-      )
-      .slice(0, MAX_HISTORY_ITEMS);
+    const valid = parsed.filter(
+      (item): item is WatchHistoryItem =>
+        Boolean(item) &&
+        typeof item.id === "string" &&
+        typeof item.title === "string" &&
+        typeof item.url === "string" &&
+        item.url.length > 0 &&
+        typeof item.positionSeconds === "number" &&
+        typeof item.durationSeconds === "number"
+    );
+    return dedupeWatchHistory(valid);
   } catch {
     return [];
   }
@@ -95,7 +124,7 @@ export async function loadWatchHistory(): Promise<WatchHistoryItem[]> {
 
 export async function saveWatchHistory(items: WatchHistoryItem[]): Promise<void> {
   try {
-    await HISTORY_FILE.write(JSON.stringify(items.slice(0, MAX_HISTORY_ITEMS)));
+    await HISTORY_FILE.write(JSON.stringify(dedupeWatchHistory(items)));
   } catch {
     // Ignore persistence error
   }
@@ -104,6 +133,7 @@ export async function saveWatchHistory(items: WatchHistoryItem[]): Promise<void>
 /**
  * Pure helper to upsert a non-live playback progress entry.
  * Removes entry when >= 95% finished; ignores < 5s watched.
+ * Deduplicates by normalized showTitle or movie title so the same movie/series never appears twice.
  */
 export function upsertWatchHistoryItem(
   current: WatchHistoryItem[],
@@ -112,13 +142,14 @@ export function upsertWatchHistoryItem(
   if (!entry.url || !entry.title) return current;
   if (entry.durationSeconds <= 0) return current;
 
+  const entryKey = getWatchHistoryKey(entry);
   const ratio = entry.positionSeconds / entry.durationSeconds;
   if (ratio >= 0.95) {
     return current.filter(
       i =>
         i.id !== entry.id &&
-        i.title !== entry.title &&
-        !(entry.showTitle && i.showTitle === entry.showTitle)
+        i.url !== entry.url &&
+        getWatchHistoryKey(i) !== entryKey
     );
   }
   if (entry.positionSeconds < 5) {
@@ -129,7 +160,7 @@ export function upsertWatchHistoryItem(
     i =>
       i.id !== entry.id &&
       i.url !== entry.url &&
-      !(entry.showTitle && i.showTitle === entry.showTitle)
+      getWatchHistoryKey(i) !== entryKey
   );
-  return [entry, ...filtered].slice(0, MAX_HISTORY_ITEMS);
+  return dedupeWatchHistory([entry, ...filtered]);
 }
