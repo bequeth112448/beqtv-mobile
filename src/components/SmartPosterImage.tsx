@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Image, type ImageStyle, type StyleProp, Text, View, type ViewStyle } from "react-native";
+import { Image, type ImageStyle, Platform, type StyleProp, Text, View, type ViewStyle } from "react-native";
 import { extractUrlOrigin, normalizePosterUrl } from "../libraryLogic";
 import { getCachedFallbackPoster, resolveFallbackPoster } from "../posterFallbackResolver";
 
@@ -265,6 +265,7 @@ export function SmartPosterImage({
         key={`${itemKey}::${current.uri}::${activeState.attemptIdx}`}
         source={current.headers ? { uri: current.uri, headers: current.headers } : { uri: current.uri }}
         resizeMode={resizeMode}
+        fadeDuration={Platform.isTV ? 0 : 120}
         style={style}
         onLoad={e => {
           const w = e?.nativeEvent?.source?.width ?? 0;
@@ -284,6 +285,7 @@ export function SmartPosterImage({
         key={`fb::${itemKey}::${activeState.fallbackUri}`}
         source={{ uri: activeState.fallbackUri }}
         resizeMode={resizeMode}
+        fadeDuration={Platform.isTV ? 0 : 120}
         style={style}
         onError={() =>
           setLoadState(prev =>

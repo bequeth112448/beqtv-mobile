@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -316,7 +316,12 @@ function QualityPickerModal({
   return (
     <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
       <View style={styles.pickerBackdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable
+          focusable={false}
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+        />
         <View
           style={[
             styles.pickerCard,
@@ -484,7 +489,12 @@ function SourcePickerModal({
       onRequestClose={onClose}
     >
       <View style={styles.pickerBackdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable
+          focusable={false}
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+        />
         <View
           style={[
             styles.pickerCard,
@@ -598,10 +608,12 @@ function SourcePickerModal({
   );
 }
 
-function EpisodeModalRow({
+const EpisodeModalRow = React.memo(function EpisodeModalRow({
   ep,
   epNum,
+  rowHeight,
   active,
+  preferFocus,
   isWatched,
   progressRatio,
   titleText,
@@ -616,7 +628,9 @@ function EpisodeModalRow({
 }: {
   ep: EpisodeItem;
   epNum: number;
+  rowHeight: number;
   active: boolean;
+  preferFocus: boolean;
   isWatched: boolean;
   progressRatio: number;
   titleText: string;
@@ -630,23 +644,26 @@ function EpisodeModalRow({
   onClose: () => void;
 }) {
   const [mainFocused, setMainFocused] = useState(false);
+  const [watchedFocused, setWatchedFocused] = useState(false);
+  const rowFocused = mainFocused || watchedFocused;
 
   return (
     <View
       style={[
         styles.nfEpRow,
         {
-          backgroundColor: mainFocused
+          height: rowHeight,
+          backgroundColor: rowFocused
             ? "rgba(255, 255, 255, 0.14)"
             : active
               ? "rgba(255, 255, 255, 0.09)"
               : "rgba(255, 255, 255, 0.04)",
-          borderColor: mainFocused
-            ? "rgba(255, 255, 255, 0.72)"
+          borderColor: rowFocused
+            ? "rgba(255, 255, 255, 0.78)"
             : active
-              ? "rgba(255, 255, 255, 0.14)"
+              ? "rgba(255, 255, 255, 0.16)"
               : "rgba(255, 255, 255, 0.06)",
-          borderWidth: mainFocused ? 1.5 : 1
+          borderWidth: rowFocused ? 1.5 : 1
         }
       ]}
     >
@@ -661,7 +678,7 @@ function EpisodeModalRow({
       )}
       <Pressable
         focusable
-        hasTVPreferredFocus={isTvUi && active}
+        hasTVPreferredFocus={isTvUi && preferFocus}
         onFocus={() => setMainFocused(true)}
         onBlur={() => setMainFocused(false)}
         onPress={() => {
@@ -676,7 +693,7 @@ function EpisodeModalRow({
         <View
           style={[
             styles.nfEpThumbWrap,
-            isTvUi && { width: 84, height: 48 }
+            isTvUi && { width: 86, height: 48 }
           ]}
         >
           <SmartPosterImage
@@ -718,6 +735,7 @@ function EpisodeModalRow({
             numberOfLines={2}
             style={[
               styles.nfEpTitle,
+              isTvUi && { fontSize: 13.5, lineHeight: 17.5 },
               active && { color: "#FFFFFF", fontWeight: "700" },
               !active && isWatched && { color: COLORS.textSecondary }
             ]}
@@ -729,6 +747,7 @@ function EpisodeModalRow({
               numberOfLines={1}
               style={[
                 styles.nfEpMetaText,
+                isTvUi && { fontSize: 10.5 },
                 active && { color: theme.accent, fontWeight: "700" },
                 !active && isWatched && { color: COLORS.textSecondary }
               ]}
@@ -743,32 +762,37 @@ function EpisodeModalRow({
         <FocusablePressable
           disableFocusScale
           focusRadius={8}
-          focusBorderColor="rgba(255, 255, 255, 0.72)"
+          focusBorderColor="#FFFFFF"
+          onFocus={() => setWatchedFocused(true)}
+          onBlur={() => setWatchedFocused(false)}
           accessibilityLabel={
             isWatched ? "İzlenmedi olarak işaretle" : "İzlendi olarak işaretle"
           }
           onPress={() => onToggleWatched(showTitle, ep)}
           style={[
             styles.nfEpWatchedBtn,
+            isTvUi && { width: 36, height: 36 },
             {
               backgroundColor: isWatched
-                ? "rgba(255, 255, 255, 0.12)"
+                ? "rgba(255, 255, 255, 0.14)"
                 : "transparent",
-              borderColor: isWatched
-                ? "rgba(255, 255, 255, 0.22)"
-                : "rgba(255, 255, 255, 0.12)"
+              borderColor: watchedFocused
+                ? "#FFFFFF"
+                : isWatched
+                  ? "rgba(255, 255, 255, 0.24)"
+                  : "rgba(255, 255, 255, 0.12)"
             }
           ]}
         >
           <CheckIcon
-            size={13}
+            size={isTvUi ? 15 : 13}
             color={isWatched ? theme.accent : COLORS.muted}
           />
         </FocusablePressable>
       )}
     </View>
   );
-}
+});
 
 function EpisodePickerModal({
   visible,
@@ -801,13 +825,55 @@ function EpisodePickerModal({
 }) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
+  const listRef = useRef<FlatList<EpisodeItem>>(null);
+  const seasonInteractedRef = useRef(false);
   const isLandscape = width > height;
   const drawerWidth = isTvUi
-    ? Math.min(460, Math.round(width * 0.45))
+    ? Math.min(480, Math.round(width * 0.46))
     : isLandscape
       ? Math.min(390, Math.round(width * 0.56))
       : Math.min(400, Math.round(width * 0.9));
   const vPad = isLandscape ? 8 : 16;
+  const rowHeight = isTvUi ? 68 : 60;
+  const rowGap = 6;
+  const slotHeight = rowHeight + rowGap;
+
+  const activeIdx = useMemo(
+    () => (activeEpisodeData ? episodes.findIndex(ep => ep.data === activeEpisodeData) : -1),
+    [activeEpisodeData, episodes]
+  );
+
+  useEffect(() => {
+    if (!visible) {
+      seasonInteractedRef.current = false;
+      return;
+    }
+    if (activeIdx >= 0 && listRef.current) {
+      const timer = setTimeout(() => {
+        try {
+          listRef.current?.scrollToIndex({
+            index: activeIdx,
+            animated: false,
+            viewPosition: 0.35
+          });
+        } catch {
+          // ignore if list not yet laid out
+        }
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [activeIdx, visible]);
+
+  const getItemLayout = useCallback(
+    (_: ArrayLike<EpisodeItem> | null | undefined, index: number) => ({
+      length: slotHeight,
+      offset: slotHeight * index,
+      index
+    }),
+    [slotHeight]
+  );
+
+  const initialFocusIdx = seasonInteractedRef.current ? -1 : activeIdx >= 0 ? activeIdx : 0;
 
   return (
     <Modal
@@ -817,7 +883,12 @@ function EpisodePickerModal({
       onRequestClose={onClose}
     >
       <View style={styles.nfEpBackdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable
+          focusable={false}
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+        />
         <View
           style={[
             styles.nfEpDrawer,
@@ -841,11 +912,15 @@ function EpisodePickerModal({
             </View>
             <FocusablePressable
               accessibilityLabel="Kapat"
-              focusBorderColor="rgba(255, 255, 255, 0.6)"
+              focusBorderColor="#FFFFFF"
               onPress={onClose}
-              style={[styles.nfEpCloseBtn, { backgroundColor: "rgba(255, 255, 255, 0.08)" }]}
+              style={[
+                styles.nfEpCloseBtn,
+                isTvUi && { width: 34, height: 34 },
+                { backgroundColor: "rgba(255, 255, 255, 0.08)" }
+              ]}
             >
-              <CloseIcon size={15} color={COLORS.text} />
+              <CloseIcon size={isTvUi ? 17 : 15} color={COLORS.text} />
             </FocusablePressable>
           </View>
 
@@ -859,10 +934,14 @@ function EpisodePickerModal({
             >
               <FocusablePressable
                 disableFocusScale
-                focusBorderColor="rgba(255, 255, 255, 0.6)"
-                onPress={() => onChangeSeason("all")}
+                focusBorderColor="#FFFFFF"
+                onPress={() => {
+                  seasonInteractedRef.current = true;
+                  onChangeSeason("all");
+                }}
                 style={[
                   styles.nfEpSeasonChip,
+                  isTvUi && { paddingHorizontal: 14, paddingVertical: 6 },
                   {
                     backgroundColor:
                       seasonFilter === "all" ? theme.accent : "rgba(255, 255, 255, 0.06)",
@@ -874,6 +953,7 @@ function EpisodePickerModal({
                 <Text
                   style={[
                     styles.nfEpSeasonText,
+                    isTvUi && { fontSize: 12 },
                     seasonFilter === "all" && { color: theme.onAccent, fontWeight: "800" }
                   ]}
                 >
@@ -886,10 +966,14 @@ function EpisodePickerModal({
                   <FocusablePressable
                     key={`ep-season-${s}`}
                     disableFocusScale
-                    focusBorderColor="rgba(255, 255, 255, 0.6)"
-                    onPress={() => onChangeSeason(s)}
+                    focusBorderColor="#FFFFFF"
+                    onPress={() => {
+                      seasonInteractedRef.current = true;
+                      onChangeSeason(s);
+                    }}
                     style={[
                       styles.nfEpSeasonChip,
+                      isTvUi && { paddingHorizontal: 14, paddingVertical: 6 },
                       {
                         backgroundColor: active ? theme.accent : "rgba(255, 255, 255, 0.06)",
                         borderColor: active ? theme.accent : "rgba(255, 255, 255, 0.1)"
@@ -899,6 +983,7 @@ function EpisodePickerModal({
                     <Text
                       style={[
                         styles.nfEpSeasonText,
+                        isTvUi && { fontSize: 12 },
                         active && { color: theme.onAccent, fontWeight: "800" }
                       ]}
                     >
@@ -910,10 +995,28 @@ function EpisodePickerModal({
             </ScrollView>
           )}
 
-          {/* Scrollable bounded episode list */}
+          {/* Scrollable bounded episode list with deterministic TV focus & auto-scroll */}
           <FlatList
+            ref={listRef}
             data={episodes}
             keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
+            getItemLayout={getItemLayout}
+            removeClippedSubviews={false}
+            initialNumToRender={isTvUi ? 14 : 12}
+            maxToRenderPerBatch={10}
+            windowSize={5}
+            onScrollToIndexFailed={({ index }) => {
+              setTimeout(() => {
+                try {
+                  listRef.current?.scrollToOffset({
+                    offset: Math.max(0, index * slotHeight - slotHeight * 2),
+                    animated: false
+                  });
+                } catch {
+                  // ignore
+                }
+              }, 80);
+            }}
             style={{ flex: 1 }}
             contentContainerStyle={styles.nfEpList}
             showsVerticalScrollIndicator={false}
@@ -946,7 +1049,9 @@ function EpisodePickerModal({
                 <EpisodeModalRow
                   ep={ep}
                   epNum={epNum}
+                  rowHeight={rowHeight}
                   active={active}
+                  preferFocus={idx === initialFocusIdx}
                   isWatched={isWatched}
                   progressRatio={progressRatio}
                   titleText={titleText}

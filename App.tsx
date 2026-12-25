@@ -369,7 +369,7 @@ export default function App() {
 
   const player = useVideoPlayer(null, videoPlayer => {
     videoPlayer.loop = false;
-    videoPlayer.timeUpdateEventInterval = 0.5;
+    videoPlayer.timeUpdateEventInterval = Platform.isTV ? 1.0 : 0.5;
   });
 
   useEffect(() => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, Easing, Image, StyleSheet, View } from "react-native";
+import { Animated, AppState, Easing, Image, Platform, StyleSheet, View } from "react-native";
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import Svg, { Path } from "react-native-svg";
@@ -116,11 +116,11 @@ function HeroVideoSurface({
       p.muted = muted;
       p.volume = muted ? 0 : 1;
       p.loop = !isLive;
-      p.maxResolution = { width: 854, height: 480 };
+      p.maxResolution = Platform.isTV ? { width: 640, height: 360 } : { width: 854, height: 480 };
       p.bufferOptions = {
-        preferredForwardBufferDuration: 6,
+        preferredForwardBufferDuration: Platform.isTV ? 4 : 6,
         minBufferForPlayback: 0.5,
-        maxBufferBytes: 8 * 1024 * 1024
+        maxBufferBytes: (Platform.isTV ? 4 : 8) * 1024 * 1024
       };
       p.play();
     } catch {
@@ -351,7 +351,11 @@ export function HeroPreviewPlayer({
   }, [activeCandidate, onVideoActiveChange, videoReady]);
 
   useEffect(() => {
-    if (!backdropUri || !active) return;
+    if (Platform.isTV || !backdropUri || !active || videoReady) {
+      kbScale.setValue(1);
+      kbShift.setValue(0);
+      return;
+    }
     const anim = Animated.loop(
       Animated.sequence([
         Animated.parallel([
@@ -386,7 +390,7 @@ export function HeroPreviewPlayer({
     );
     anim.start();
     return () => anim.stop();
-  }, [active, backdropUri, kbScale, kbShift]);
+  }, [active, backdropUri, kbScale, kbShift, videoReady]);
 
   const handleCandidateFail = () => {
     setVideoReady(false);

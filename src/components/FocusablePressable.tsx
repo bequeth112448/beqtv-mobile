@@ -74,8 +74,16 @@ export function FocusablePressable({
 
   useEffect(() => {
     if (disableFocusScale) return;
+    if (Platform.isTV) {
+      Animated.timing(scaleAnim, {
+        toValue: focused && canFocus ? 1.03 : 1,
+        duration: 95,
+        useNativeDriver: true
+      }).start();
+      return;
+    }
     Animated.spring(scaleAnim, {
-      toValue: focused && canFocus ? (Platform.isTV ? 1.03 : 1.015) : 1,
+      toValue: focused && canFocus ? 1.015 : 1,
       friction: 8,
       tension: 160,
       useNativeDriver: true
@@ -86,57 +94,67 @@ export function FocusablePressable({
   const ringBorderColor = focusBorderColor ?? (isSolidAccent ? "#FFFFFF" : theme.accent);
   const ringWashColor = isSolidAccent ? "rgba(255, 255, 255, 0.14)" : theme.focusWash;
 
+  const pressableNode = (
+    <Pressable
+      {...rest}
+      disabled={disabled}
+      focusable={canFocus}
+      accessible={accessible ?? canFocus}
+      onFocus={event => {
+        if (!canFocus) return;
+        setFocused(true);
+        onFocus?.(event);
+      }}
+      onBlur={event => {
+        setFocused(false);
+        onBlur?.(event);
+      }}
+      style={({ pressed }) => [
+        style,
+        showFocused && focusedStyle,
+        pressed && [{ opacity: 0.85 }, pressedStyle]
+      ]}
+    >
+      {state => (
+        <>
+          {typeof children === "function"
+            ? children({ ...state, focused: showFocused })
+            : children}
+          {showFocused && (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.focusRing,
+                isSolidAccent && styles.focusRingSolidAccent,
+                {
+                  borderRadius: resolvedRadius,
+                  borderColor: ringBorderColor,
+                  backgroundColor: ringWashColor
+                }
+              ]}
+            />
+          )}
+        </>
+      )}
+    </Pressable>
+  );
+
+  if (disableFocusScale) {
+    return (
+      <View style={[containerStyle, { zIndex: showFocused ? 20 : 0 }]}>
+        {pressableNode}
+      </View>
+    );
+  }
+
   return (
     <Animated.View
       style={[
         containerStyle,
-        disableFocusScale
-          ? { zIndex: showFocused ? 20 : 0 }
-          : { transform: [{ scale: scaleAnim }], zIndex: showFocused ? 20 : 0 }
+        { transform: [{ scale: scaleAnim }], zIndex: showFocused ? 20 : 0 }
       ]}
     >
-      <Pressable
-        {...rest}
-        disabled={disabled}
-        focusable={canFocus}
-        accessible={accessible ?? canFocus}
-        onFocus={event => {
-          if (!canFocus) return;
-          setFocused(true);
-          onFocus?.(event);
-        }}
-        onBlur={event => {
-          setFocused(false);
-          onBlur?.(event);
-        }}
-        style={({ pressed }) => [
-          style,
-          showFocused && focusedStyle,
-          pressed && [{ opacity: 0.85 }, pressedStyle]
-        ]}
-      >
-        {state => (
-          <>
-            {typeof children === "function"
-              ? children({ ...state, focused: showFocused })
-              : children}
-            {showFocused && (
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.focusRing,
-                  isSolidAccent && styles.focusRingSolidAccent,
-                  {
-                    borderRadius: resolvedRadius,
-                    borderColor: ringBorderColor,
-                    backgroundColor: ringWashColor
-                  }
-                ]}
-              />
-            )}
-          </>
-        )}
-      </Pressable>
+      {pressableNode}
     </Animated.View>
   );
 }
