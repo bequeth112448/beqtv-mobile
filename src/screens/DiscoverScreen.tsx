@@ -109,21 +109,6 @@ import {
   type PersistedTempBundleMap
 } from "../tempBundleStorage";
 import {
-  buildPluginMetaFromEntry,
-  createEmptyRepoCatalogCache,
-  getAllCachedCatalogItemsMatching,
-  getCachedPluginQueryItems,
-  recordPluginQueryResult,
-  syncRepoCatalogWithSources,
-  upsertPluginCatalogItems,
-  type RepoCatalogCacheFile,
-  type RepoPluginMeta
-} from "../repoCatalogLogic";
-import {
-  loadRepoCatalogCache,
-  saveRepoCatalogCache
-} from "../repoCatalogStorage";
-import {
   getSourceQualityScore,
   probeStreamReachable,
   rankSourcesForPlayback
@@ -137,7 +122,6 @@ type DiscoverScreenProps = {
   repos?: CloudStreamRepo[];
   unifiedSearchEnabled?: boolean;
   detailPreviewEnabled?: boolean;
-  repoCacheResetNonce?: number;
   installedPlugins: InstalledPlugin[];
   activePluginId: string | null;
   onSelectPlugin: (pluginId: string) => void;
@@ -218,16 +202,10 @@ const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 12;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
-const GLOBAL_SEARCH_CONCURRENCY = 6;
-const FAST_SEARCH_CONCURRENCY_TV = 4;
-const UNIFIED_EXT_CONCURRENCY = 2;
-const SEARCH_PLUGIN_TIMEOUT_MS = 2800;
+const SEARCH_PLUGIN_TIMEOUT_MS = 3500;
 const INSTALL_TEMP_TIMEOUT_MS = 7000;
 const UNIFIED_SEARCH_MAX_MS = 90000;
 const CURATED_MATCH_MAX_MS = 20000;
-const MAX_SEARCH_CACHE = 20;
-const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
-const MAX_KNOWN_TITLES = 1500;
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -823,7 +801,6 @@ export function DiscoverScreen({
   repos = [],
   unifiedSearchEnabled = false,
   detailPreviewEnabled = false,
-  repoCacheResetNonce = 0,
   installedPlugins,
   activePluginId,
   onSelectPlugin,
@@ -854,7 +831,6 @@ export function DiscoverScreen({
   const inflightTempBundlesRef = useRef<Map<string, Promise<InstalledPlugin[]>>>(new Map());
   const inflightProviderLoadsRef = useRef<Map<string, Promise<CloudStreamJsProvider>>>(new Map());
   const cs3InstallChainRef = useRef<Promise<void>>(Promise.resolve());
-  const searchCacheRef = useRef<Map<string, { ts: number; results: DiscoverCardItem[] }>>(new Map());
   const skippedTempBaseIdsRef = useRef<Set<string>>(new Set());
   const tempInstallFailCountRef = useRef<Map<string, number>>(new Map());
   const pluginFailCountRef = useRef<Map<string, number>>(new Map());
@@ -955,23 +931,6 @@ export function DiscoverScreen({
   const isSearchingRef = useRef(false);
   isSearchingRef.current = searching;
   const pluginLatencyRef = useRef<Map<string, number>>(new Map());
-  const knownTitleItemsRef = useRef<Map<string, DiscoverCardItem>>(new Map());
-
-  const indexKnownItems = useCallback((items: DiscoverCardItem[]) => {
-    if (!items.length) return;
-    const map = knownTitleItemsRef.current;
-    for (const item of items) {
-      if (!item?.name || !item?.url || !item?.pluginId) continue;
-      const key = `${item.pluginId}@@${item.url}`;
-      if (map.has(key)) {
-        map.delete(key);
-      } else if (map.size >= MAX_KNOWN_TITLES) {
-        const oldest = map.keys().next().value;
-        if (oldest) map.delete(oldest);
-      }
-      map.set(key, item);
-    }
-  }, []);
 
   const stopPosterReveal = useCallback(() => {
     if (posterRevealTimerRef.current) {
@@ -1049,38 +1008,10 @@ export function DiscoverScreen({
     setSearchHistoryOpen(false);
   }, [cancelSearchClose]);
 
-  const repoCatalogCacheRef = useRef<RepoCatalogCacheFile>(createEmptyRepoCatalogCache());
-  const repoCatalogSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [repoCatalogReady, setRepoCatalogReady] = useState(false);
-
-  const scheduleSaveRepoCatalog = useCallback(() => {
-    if (repoCatalogSaveTimerRef.current) return;
-    repoCatalogSaveTimerRef.current = setTimeout(() => {
-      repoCatalogSaveTimerRef.current = null;
-      void saveRepoCatalogCache(repoCatalogCacheRef.current);
-    }, 1200);
-  }, []);
-
-  const buildMetaForPlugin = useCallback(
-    (plugin: InstalledPlugin): RepoPluginMeta =>
-      buildPluginMetaFromEntry(
-        plugin,
-        plugin.repoId || plugin.repoName || "default",
-        plugin.repoName || "Diğer",
-        plugin.id
-      ),
-    []
-  );
-
   useEffect(() => {
     return () => {
       if (searchCloseTimerRef.current) {
         clearTimeout(searchCloseTimerRef.current);
-      }
-      if (repoCatalogSaveTimerRef.current) {
-        clearTimeout(repoCatalogSaveTimerRef.current);
-        repoCatalogSaveTimerRef.current = null;
-        void saveRepoCatalogCache(repoCatalogCacheRef.current);
       }
       stopPosterReveal();
     };
@@ -1109,15 +1040,6 @@ export function DiscoverScreen({
         }
       })
       .catch(() => {});
-    loadRepoCatalogCache()
-      .then(cache => {
-        if (!mounted) return;
-        repoCatalogCacheRef.current = cache;
-        setRepoCatalogReady(true);
-      })
-      .catch(() => {
-        if (mounted) setRepoCatalogReady(true);
-      });
     return () => {
       mounted = false;
     };
@@ -1391,93 +1313,16 @@ export function DiscoverScreen({
     [evictTempBundle, getOrLoadProvider]
   );
 
-  const cacheHomePages = useCallback(
-    (pluginId: string, pages: HomePageList[]) => {
-      const cache = homeCacheRef.current;
-      if (cache.has(pluginId)) {
-        cache.delete(pluginId);
-      } else if (cache.size >= MAX_HOME_CACHE) {
-        const oldestKey = cache.keys().next().value;
-        if (oldestKey) cache.delete(oldestKey);
-      }
-      cache.set(pluginId, pages);
-
-      const metaPlugin = findPluginById(pluginId);
-      if (metaPlugin && pages.length > 0) {
-        const flat = pages.flatMap(cat => cat.list || []);
-        if (flat.length > 0) {
-          upsertPluginCatalogItems(
-            repoCatalogCacheRef.current,
-            buildMetaForPlugin(metaPlugin),
-            flat,
-            { markHomeCached: true }
-          );
-          scheduleSaveRepoCatalog();
-        }
-      }
-    },
-    [buildMetaForPlugin, findPluginById, scheduleSaveRepoCatalog]
-  );
-
-  // Diff-sync persistent repo catalog cache whenever repos or installed plugins change:
-  // unchanged plugins keep all cached items & query results; changed/removed plugins are pruned.
-  useEffect(() => {
-    if (!repoCatalogReady) return;
-    const sources: RepoPluginMeta[] = [];
-    for (const p of runnablePlugins) {
-      sources.push(buildMetaForPlugin(p));
+  const cacheHomePages = useCallback((pluginId: string, pages: HomePageList[]) => {
+    const cache = homeCacheRef.current;
+    if (cache.has(pluginId)) {
+      cache.delete(pluginId);
+    } else if (cache.size >= MAX_HOME_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey) cache.delete(oldestKey);
     }
-    for (const repo of repos) {
-      for (const p of repo.plugins || []) {
-        sources.push(buildPluginMetaFromEntry(p, repo.id, repo.name));
-      }
-    }
-    if (sources.length === 0 && Object.keys(repoCatalogCacheRef.current.plugins).length === 0) {
-      return;
-    }
-    const { nextCache, changedBaseIds, prunedPluginIds, didChange } =
-      syncRepoCatalogWithSources(repoCatalogCacheRef.current, sources);
-    if (!didChange) return;
-
-    repoCatalogCacheRef.current = nextCache;
-    for (const baseId of changedBaseIds) {
-      evictTempBundle(baseId);
-      skippedTempBaseIdsRef.current.delete(baseId);
-      tempInstallFailCountRef.current.delete(baseId);
-    }
-    for (const pid of prunedPluginIds) {
-      homeCacheRef.current.delete(pid);
-    }
-    if (changedBaseIds.length > 0 || prunedPluginIds.length > 0) {
-      searchCacheRef.current.clear();
-      sourceCatCacheRef.current.clear();
-    }
-    scheduleSaveRepoCatalog();
-  }, [
-    buildMetaForPlugin,
-    evictTempBundle,
-    repoCatalogReady,
-    repos,
-    runnablePlugins,
-    scheduleSaveRepoCatalog
-  ]);
-
-  useEffect(() => {
-    if (!repoCacheResetNonce) return;
-    if (repoCatalogSaveTimerRef.current) {
-      clearTimeout(repoCatalogSaveTimerRef.current);
-      repoCatalogSaveTimerRef.current = null;
-    }
-    repoCatalogCacheRef.current = createEmptyRepoCatalogCache();
-    searchCacheRef.current.clear();
-    knownTitleItemsRef.current.clear();
-    homeCacheRef.current.clear();
-    sourceCatCacheRef.current.clear();
-    pluginLatencyRef.current.clear();
-    pluginFailCountRef.current.clear();
-    tempInstallFailCountRef.current.clear();
-    skippedTempBaseIdsRef.current.clear();
-  }, [repoCacheResetNonce]);
+    cache.set(pluginId, pages);
+  }, []);
 
   const [curatedCatalog, setCuratedCatalog] = useState<CuratedCatalogPayload | null>(
     () => getCachedCuratedCatalog()
@@ -1578,17 +1423,23 @@ export function DiscoverScreen({
             }
             for (const cat of pages || []) {
               if (!cat?.list?.length) continue;
-              rows.push({
-                id: `src-cat-${unifiedCategoryFilter}-${p.id}-${rows.length}`,
-                name: cat.name || p.name,
-                subtitle: p.name,
-                items: cat.list.map(item => ({
+              const filteredItems = cat.list
+                .map(item => ({
                   ...item,
                   pluginId: p.id,
                   pluginName: p.name,
                   repoName: p.repoName,
                   pluginTvTypes: p.tvTypes
                 }))
+                .filter(it =>
+                  classifyUnifiedItemCategories(it).includes(unifiedCategoryFilter)
+                );
+              if (filteredItems.length === 0) continue;
+              rows.push({
+                id: `src-cat-${unifiedCategoryFilter}-${p.id}-${rows.length}`,
+                name: cat.name || p.name,
+                subtitle: p.name,
+                items: filteredItems
               });
             }
             if (rows.length > 0) flush();
@@ -1737,16 +1588,13 @@ export function DiscoverScreen({
       entry: Pick<CloudStreamPluginEntry, "id" | "url" | "language" | "runtimeType" | "tvTypes">
     ) => {
       let score = 0;
-      const baseId = entry.id.split("::")[0];
       const lang = (entry.language || "").toLowerCase();
       if (lang === "tr" || lang.startsWith("tr")) score += 40;
       const types = (entry.tvTypes || []).map(t => t.toLowerCase());
       if (types.includes("movie") || types.includes("tvseries") || types.includes("anime")) {
         score += 25;
       }
-      if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) score += 25;
-      if (loadedTempBundlesRef.current.has(baseId)) score += 20;
-      if (homeCacheRef.current.has(entry.id)) score += 15;
+      if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) score += 20;
       if (entry.runtimeType === "js-provider") score += 10;
       const lat = pluginLatencyRef.current.get(entry.id);
       if (lat !== undefined) {
@@ -1757,9 +1605,7 @@ export function DiscoverScreen({
     };
 
     const installedTargets = isUnified
-      ? runnablePlugins.filter(
-          p => !isInstallerOrMetaPlugin(p) && (pluginFailCountRef.current.get(p.id) || 0) < 3
-        )
+      ? runnablePlugins.filter(p => !isInstallerOrMetaPlugin(p))
       : isGlobal
         ? checkedPlugins.length > 0
           ? checkedPlugins
@@ -1768,8 +1614,8 @@ export function DiscoverScreen({
           ? [activePlugin]
           : [];
 
-    // Split repo plugins into WARM (already extracted on disk / persisted — 0ms lookup!)
-    // vs COLD (never downloaded .cs3 — must download & extract in background).
+    // Split into ready plugins (installed + already-extracted .cs3) vs cold un-downloaded .cs3 plugins.
+    // Every ready plugin is searched simultaneously at once!
     const fastTargetsMap = new Map<string, InstalledPlugin>();
     for (const p of installedTargets) {
       fastTargetsMap.set(p.id, p);
@@ -1796,25 +1642,18 @@ export function DiscoverScreen({
             }
           }
           for (const entry of persisted.entries) {
-            if ((pluginFailCountRef.current.get(entry.id) || 0) < 3) {
-              fastTargetsMap.set(entry.id, entry);
-            }
+            fastTargetsMap.set(entry.id, entry);
           }
           continue;
         }
         const warmEntries = loadedTempBundlesRef.current.get(baseId);
         if (warmEntries && warmEntries.length > 0) {
           for (const entry of warmEntries) {
-            if ((pluginFailCountRef.current.get(entry.id) || 0) < 3) {
-              fastTargetsMap.set(entry.id, entry);
-            }
+            fastTargetsMap.set(entry.id, entry);
           }
           continue;
         }
-        if (
-          !skippedTempBaseIdsRef.current.has(baseId) &&
-          (pluginFailCountRef.current.get(t.plugin.id) || 0) < 3
-        ) {
+        if (!skippedTempBaseIdsRef.current.has(baseId)) {
           coldTargets.push(t);
         }
       }
@@ -1843,21 +1682,6 @@ export function DiscoverScreen({
     userInteractedWithResultsRef.current = false;
     stopPosterReveal();
     const normQuery = normalizeSearchText(q);
-    const normKey = `${isUnified ? "u" : isGlobal ? "g" : "s"}:${fastTargets.length}:${sortedColdTargets.length}:${normQuery}`;
-    const cachedSearch = searchCacheRef.current.get(normKey);
-    if (cachedSearch && Date.now() - cachedSearch.ts < SEARCH_CACHE_TTL_MS) {
-      latestSearchResultCountRef.current = cachedSearch.results.length;
-      setPosterRevealCount(Number.MAX_SAFE_INTEGER);
-      setSubmittedSearchQuery(q);
-      setSearching(false);
-      setHomeError("");
-      setSearchResults(cachedSearch.results);
-      setSearchProgress(
-        cachedSearch.results.length > 0 ? "Önbellekten yüklendi" : "Sonuç bulunamadı"
-      );
-      return;
-    }
-
     const searchStartedAt = Date.now();
     const isPastUnifiedDeadline = () =>
       isUnified && Date.now() - searchStartedAt >= UNIFIED_SEARCH_MAX_MS;
@@ -1866,16 +1690,15 @@ export function DiscoverScreen({
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = fastTargets.length + sortedColdTargets.length;
-    // Ultra-fast text-first flushes (zero images load during Phase 1!)
     const firstFlushDelayMs = isTvLayout ? 180 : 120;
-    const updateFlushIntervalMs = isTvLayout ? 650 : 450;
+    const updateFlushIntervalMs = isTvLayout ? 600 : 400;
     const scoreItem = (name: string) => scoreSearchRelevance(name, q, normQuery, tokens);
     const hasValidItemPoster = (item: DiscoverCardItem) => {
       const valid = normalizePosterUrl(item.posterUrl, item.url);
       return Boolean(valid && !isKnownFailedPosterUrl(valid));
     };
 
-    // Phase 1: Keep all posters deferred (0 image network/decode traffic) until fast name scan completes!
+    // Keep images deferred during Phase 1 so 100% of network/CPU goes to simultaneous live searches!
     latestSearchResultCountRef.current = 0;
     setPosterRevealCount(0);
     setSubmittedSearchQuery(q);
@@ -1884,12 +1707,12 @@ export function DiscoverScreen({
     setSearchResults([]);
     setSearchProgress(
       totalCount > 1
-        ? `İsimler hızla taranıyor (${totalCount})…`
+        ? `Tüm kaynaklarda aynı anda aranıyor (${totalCount})…`
         : "Aranıyor…"
     );
 
     // Yield a frame so keyboard dismissal and loading spinner paint smoothly before bridge calls
-    await new Promise<void>(resolve => setTimeout(resolve, 40));
+    await new Promise<void>(resolve => setTimeout(resolve, 32));
     if (searchReqIdRef.current !== reqId) return;
 
     const seenKeys = new Set<string>();
@@ -1899,7 +1722,7 @@ export function DiscoverScreen({
     let flushedFirst = false;
     let lastFlushedAccumCount = 0;
 
-    // Automatically deliver ALL matching names first:
+    // Automatically deliver ALL matching names:
     // - While user hasn't scrolled or moved focus, sort merged hits so exact matches sit on top.
     // - Once user scrolls or focuses a result card, strictly append new unique hits to the end so focus NEVER jumps.
     const commitFlush = () => {
@@ -1963,147 +1786,34 @@ export function DiscoverScreen({
 
     const pushMatches = (plugin: InstalledPlugin, items: SearchResponseItem[]) => {
       let added = false;
-      const indexedBatch: DiscoverCardItem[] = [];
       for (const item of items) {
         if (!item?.url || !item?.name) continue;
         const dedupKey = `${plugin.id}@@${item.url}`;
         if (seenKeys.has(dedupKey)) continue;
         seenKeys.add(dedupKey);
-        const cardItem: DiscoverCardItem = {
+        accumulated.push({
           ...item,
           pluginId: plugin.id,
           pluginName: plugin.name,
           repoName: plugin.repoName,
           pluginTvTypes: plugin.tvTypes
-        };
-        accumulated.push(cardItem);
-        indexedBatch.push(cardItem);
+        });
         added = true;
-      }
-      if (indexedBatch.length > 0) {
-        indexKnownItems(indexedBatch);
       }
       if (added) {
         scheduleFlush(false);
       }
     };
 
-    // 1. Instant 0ms local match across persistent repo catalog, session title index & cached home pages
-    const localMatchSet = new Map<string, DiscoverCardItem>();
-    const persistedCatalogHits = getAllCachedCatalogItemsMatching(
-      repoCatalogCacheRef.current,
-      name => matchesSearchQuery(name, q, tokens)
-    );
-    for (const item of persistedCatalogHits) {
-      localMatchSet.set(`${item.pluginId}@@${item.url}`, item);
-    }
-    for (const item of knownTitleItemsRef.current.values()) {
-      if (matchesSearchQuery(item.name, q, tokens)) {
-        localMatchSet.set(`${item.pluginId}@@${item.url}`, item);
-      }
-    }
-    for (const plugin of fastTargets) {
-      const cachedPages = homeCacheRef.current.get(plugin.id);
-      if (!cachedPages) continue;
-      for (const cat of cachedPages) {
-        for (const item of cat.list) {
-          if (matchesSearchQuery(item.name, q, tokens)) {
-            const k = `${plugin.id}@@${item.url}`;
-            if (!localMatchSet.has(k)) {
-              localMatchSet.set(k, {
-                ...item,
-                pluginId: plugin.id,
-                pluginName: plugin.name,
-                repoName: plugin.repoName,
-                pluginTvTypes: plugin.tvTypes
-              });
-            }
-          }
-        }
-      }
-    }
-
-    // Check which plugins have NOT changed and already answered this exact normalized query
-    const uncachedFastTargets: InstalledPlugin[] = [];
-    let cachedSkippedCount = 0;
-    for (const plugin of fastTargets) {
-      const cachedQueryHits = getCachedPluginQueryItems(
-        repoCatalogCacheRef.current,
-        buildMetaForPlugin(plugin),
-        normQuery
-      );
-      if (cachedQueryHits !== null) {
-        cachedSkippedCount += 1;
-        for (const item of cachedQueryHits) {
-          if (matchesSearchQuery(item.name, q, tokens)) {
-            localMatchSet.set(`${item.pluginId}@@${item.url}`, item);
-          }
-        }
-      } else {
-        uncachedFastTargets.push(plugin);
-      }
-    }
-
-    if (localMatchSet.size > 0) {
-      for (const card of localMatchSet.values()) {
-        const dedupKey = `${card.pluginId}@@${card.url}`;
-        if (seenKeys.has(dedupKey)) continue;
-        seenKeys.add(dedupKey);
-        accumulated.push(card);
-      }
-    }
-
-    // If every plugin is unchanged and already cached for this query, return instantly with zero network calls!
-    if (uncachedFastTargets.length === 0 && sortedColdTargets.length === 0) {
-      if (flushTimer) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
-      scheduleFlush(true);
-      setSearching(false);
-      setPosterRevealCount(Number.MAX_SAFE_INTEGER);
-      setSearchProgress(
-        cachedSkippedCount > 0
-          ? `Önbellekten getirildi (${cachedSkippedCount} kaynakta değişiklik yok)`
-          : "Sonuç bulunamadı"
-      );
-      return;
-    }
-
-    if (accumulated.length > 0) {
-      scheduleFlush(false);
-    }
-
-    // 2. Scan ONLY new/changed/uncached plugins in parallel FIRST (100% network for names!),
-    // while cold un-downloaded .cs3 plugins run in their own lane without ever blocking fast hits.
     let completedFast = 0;
     let completedCold = 0;
-    let fastCursor = 0;
-    let coldCursor = 0;
 
     async function searchOnePlugin(plugin: InstalledPlugin, skipHomeFallback = false) {
       if (isPastUnifiedDeadline()) return;
-      const meta = buildMetaForPlugin(plugin);
-      const cachedQueryHits = getCachedPluginQueryItems(
-        repoCatalogCacheRef.current,
-        meta,
-        normQuery
-      );
-      if (cachedQueryHits !== null) {
-        cachedSkippedCount += 1;
-        const filtered = cachedQueryHits.filter(it => matchesSearchQuery(it.name, q, tokens));
-        if (filtered.length > 0) {
-          pushMatches(plugin, filtered);
-        }
-        return;
-      }
-
       const started = Date.now();
       try {
         const prov = await withTimeout(getOrLoadProvider(plugin), INSTALL_TEMP_TIMEOUT_MS);
         let remoteResults: SearchResponseItem[] = [];
-        let hadError = false;
-        let searchSucceeded = false;
 
         for (const variant of queryVariants) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
@@ -2112,28 +1822,18 @@ export function DiscoverScreen({
               prov.search(variant, bridge),
               SEARCH_PLUGIN_TIMEOUT_MS
             );
-            searchSucceeded = true;
             pluginLatencyRef.current.set(plugin.id, Date.now() - started);
-            pluginFailCountRef.current.delete(plugin.id);
             if (res && res.length > 0) {
               remoteResults = res;
               break;
             }
           } catch (err) {
-            hadError = true;
             pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
             const msg = err instanceof Error ? err.message : "";
             if (/dosyası bulunamadı|not found|yeniden yükle/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
             }
           }
-        }
-
-        if (hadError && remoteResults.length === 0 && isUnified) {
-          pluginFailCountRef.current.set(
-            plugin.id,
-            (pluginFailCountRef.current.get(plugin.id) || 0) + 1
-          );
         }
 
         if (remoteResults.length > 0) {
@@ -2143,87 +1843,35 @@ export function DiscoverScreen({
           if (strictMatches.length > 0) {
             pushMatches(plugin, strictMatches);
           }
-          if (searchSucceeded) {
-            recordPluginQueryResult(
-              repoCatalogCacheRef.current,
-              meta,
-              normQuery,
-              strictMatches
-            );
-            scheduleSaveRepoCatalog();
-          }
-        } else {
-          if (searchSucceeded) {
-            recordPluginQueryResult(repoCatalogCacheRef.current, meta, normQuery, []);
-            scheduleSaveRepoCatalog();
-          }
-          if (!skipHomeFallback && !homeCacheRef.current.has(plugin.id)) {
-            const pages = await withTimeout(prov.getMainPage(bridge), SEARCH_PLUGIN_TIMEOUT_MS);
-            cacheHomePages(plugin.id, pages);
-            const pageHits: SearchResponseItem[] = [];
-            for (const cat of pages) {
-              for (const item of cat.list) {
-                if (matchesSearchQuery(item.name, q, tokens)) {
-                  pageHits.push(item);
-                }
+        } else if (!skipHomeFallback) {
+          const pages = await withTimeout(prov.getMainPage(bridge), SEARCH_PLUGIN_TIMEOUT_MS);
+          const pageHits: SearchResponseItem[] = [];
+          for (const cat of pages) {
+            for (const item of cat.list) {
+              if (matchesSearchQuery(item.name, q, tokens)) {
+                pageHits.push(item);
               }
             }
-            if (pageHits.length > 0) {
-              pushMatches(plugin, pageHits);
-            }
+          }
+          if (pageHits.length > 0) {
+            pushMatches(plugin, pageHits);
           }
         }
       } catch {
         pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
-        if (isUnified) {
-          pluginFailCountRef.current.set(
-            plugin.id,
-            (pluginFailCountRef.current.get(plugin.id) || 0) + 1
-          );
-        }
       }
     }
 
-    const fastConcurrency = isTvLayout ? FAST_SEARCH_CONCURRENCY_TV : GLOBAL_SEARCH_CONCURRENCY;
-    const fastWorkers = Array.from(
-      { length: Math.min(fastConcurrency, uncachedFastTargets.length) },
-      async () => {
-        while (fastCursor < uncachedFastTargets.length) {
-          if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-          const nextIdx = fastCursor++;
-          await searchOnePlugin(uncachedFastTargets[nextIdx], isUnified);
+    // Fire ALL ready plugins simultaneously with zero throttling or cache skipping!
+    const fastDone = Promise.all(
+      fastTargets.map(async plugin => {
+        try {
+          await searchOnePlugin(plugin, isUnified);
+        } finally {
           completedFast += 1;
         }
-      }
-    );
-
-    const coldWorkers =
-      isUnified && sortedColdTargets.length > 0
-        ? Array.from(
-            { length: Math.min(isTvLayout ? 1 : UNIFIED_EXT_CONCURRENCY, sortedColdTargets.length) },
-            async () => {
-              while (coldCursor < sortedColdTargets.length) {
-                if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-                const entry = sortedColdTargets[coldCursor++];
-                try {
-                  const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
-                  if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-                  for (const sub of loadedSubs) {
-                    if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-                    if ((pluginFailCountRef.current.get(sub.id) || 0) >= 3) continue;
-                    await searchOnePlugin(sub, true);
-                  }
-                } catch {
-                  // Ignore broken uninstalled plugin
-                } finally {
-                  completedCold += 1;
-                }
-              }
-            }
-          )
-        : [];
-
-    const fastDone = Promise.all(fastWorkers).then(() => {
+      })
+    ).then(() => {
       if (searchReqIdRef.current !== reqId) return;
       scheduleFlush(true);
       if (accumulated.length > 0) {
@@ -2231,12 +1879,31 @@ export function DiscoverScreen({
       }
       if (sortedColdTargets.length > 0) {
         setSearchProgress(
-          `${completedFast} tarandı · ${sortedColdTargets.length} kaynak arka planda…`
+          `${completedFast} tarandı · ${sortedColdTargets.length} yeni kaynak arka planda…`
         );
       }
     });
 
-    await Promise.all([fastDone, ...coldWorkers]);
+    // Cold un-downloaded .cs3 plugins run concurrently; installNativeCs3 remains serialized inside loadTempRepoProviders
+    // so Kotlin loadMutex / directory writes never race each other.
+    const coldDone =
+      isUnified && sortedColdTargets.length > 0
+        ? Promise.all(
+            sortedColdTargets.map(async entry => {
+              try {
+                const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
+                if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+                await Promise.all(loadedSubs.map(sub => searchOnePlugin(sub, true)));
+              } catch {
+                // Ignore broken uninstalled plugin
+              } finally {
+                completedCold += 1;
+              }
+            })
+          )
+        : Promise.resolve();
+
+    await Promise.all([fastDone, coldDone]);
 
     if (flushTimer) {
       clearTimeout(flushTimer);
@@ -2244,20 +1911,6 @@ export function DiscoverScreen({
     }
 
     if (searchReqIdRef.current === reqId) {
-      if (accumulated.length > 0) {
-        const cachePayload = isUnified
-          ? buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
-              includeLive: true
-            })
-          : [...accumulated];
-        const cache = searchCacheRef.current;
-        if (cache.has(normKey)) cache.delete(normKey);
-        else if (cache.size >= MAX_SEARCH_CACHE) {
-          const oldest = cache.keys().next().value;
-          if (oldest) cache.delete(oldest);
-        }
-        cache.set(normKey, { ts: Date.now(), results: cachePayload });
-      }
       setSearching(false);
       scheduleFlush(true);
       if (accumulated.length > 0) {
@@ -2269,11 +1922,9 @@ export function DiscoverScreen({
       const scanned = completedFast + completedCold;
       setSearchProgress(
         totalCount > 1
-          ? cachedSkippedCount > 0
-            ? `${scanned} tarandı · ${cachedSkippedCount} önbellekten`
-            : scanned < totalCount
-              ? `${scanned} / ${totalCount} kaynak tarandı`
-              : `${scanned} kaynak tarandı`
+          ? scanned < totalCount
+            ? `${scanned} / ${totalCount} kaynak tarandı`
+            : `${scanned} kaynak tarandı`
           : ""
       );
     }
@@ -3821,7 +3472,7 @@ export function DiscoverScreen({
     ) {
       return curatedCategoryRows;
     }
-    return [...sourceCategoryRows, ...curatedCategoryRows];
+    return sourceCategoryRows;
   }, [curatedCategoryRows, sourceCategoryRows, unifiedCategoryFilter]);
 
   const handlePressCuratedItem = useCallback(

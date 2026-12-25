@@ -87,9 +87,11 @@ export const UNIFIED_CATEGORY_LABELS: Record<UnifiedCategoryKey, string> = {
   other: "Diğer"
 };
 
-const SPORTS_RE =
+const SPORTS_PLUGIN_RE =
   /(?:(?<![a-z])sport|spor|futbol|bein|taraftarium|selcukspor|trgoals|inattv|ssport|exxenspor|macizle|maçizle|canlimac|canlı\s*maç|süper\s*lig|super\s*lig|uefa|champions\s*league|nba|formula\s*1|\bf1\b)/i;
-const ANIME_RE = /(?:anime|ova|fansub|turkanime|anizm|crunchyroll)/i;
+const SPORTS_ITEM_RE =
+  /(?:(?<![a-zçğıöşü])(?:sport|sports|spor|sporlar|futbol|basketball|basketbol|voleybol|tenis|bein|taraftarium|selcukspor|trgoals|inattv|ssport|exxenspor|macizle|maç\s*izle|canlı\s*maç|canlimac|süper\s*lig|super\s*lig|uefa|champions\s*league|şampiyonlar\s*ligi|europa\s*league|premier\s*league|la\s*liga|serie\s*a|bundesliga|nba|euroleague|formula\s*1|f1)(?![a-zçğıöşü]))/i;
+const ANIME_RE = /(?:(?<![a-zçğıöşü])(?:anime|ova|fansub|turkanime|anizm|crunchyroll)(?![a-zçğıöşü]))/i;
 const CARTOON_RE = /(?:kids|cocuk|çocuk|cartoon|cizgi|çizgi|animasyon|animation)/i;
 const ASIAN_RE = /(?:asya|asian|kore|korea|k-?drama|kdrama|j-?drama|cdrama|donghua)/i;
 const DOC_RE = /(?:belgesel|documentary|natgeo|national\s*geographic|discovery)/i;
@@ -122,7 +124,7 @@ export function classifyPluginCategories(
   if (types.includes("documentary")) cats.add("documentary");
   if (types.includes("live")) cats.add("live");
 
-  if (SPORTS_RE.test(rawText)) cats.add("sports");
+  if (SPORTS_PLUGIN_RE.test(rawText)) cats.add("sports");
   if (ANIME_RE.test(rawText)) cats.add("anime");
   if (CARTOON_RE.test(rawText)) cats.add("cartoon");
   if (ASIAN_RE.test(rawText)) cats.add("asian");
@@ -241,11 +243,12 @@ export function classifyUnifiedItemCategories(item: {
 }): UnifiedCategoryKey[] {
   const cats = new Set<UnifiedCategoryKey>();
   const t = String(item.type || "");
+  const isVod = t === "Movie" || t === "TvSeries" || t === "Anime";
+
   if (t === "Movie") cats.add("movie");
   else if (t === "TvSeries") cats.add("series");
   else if (t === "Anime") cats.add("anime");
   else if (t === "Live") cats.add("live");
-  else if (t === "Other") cats.add("other");
 
   const pluginCats = classifyPluginCategories({
     name: item.pluginName || "",
@@ -253,9 +256,20 @@ export function classifyUnifiedItemCategories(item: {
     tvTypes: item.pluginTvTypes || []
   });
 
-  if (pluginCats.includes("sports") || SPORTS_RE.test(item.name || "")) {
+  const pluginIsDedicatedSports =
+    pluginCats.includes("sports") &&
+    !pluginCats.includes("movie") &&
+    !pluginCats.includes("series");
+
+  // Keep Sports strictly for live/other broadcasts or dedicated sports plugins;
+  // NEVER classify regular Hollywood movies/series into Spor via genre="Sport" or title substrings.
+  if (
+    (!isVod && (pluginCats.includes("sports") || SPORTS_ITEM_RE.test(item.name || ""))) ||
+    pluginIsDedicatedSports
+  ) {
     cats.add("sports");
   }
+
   const hasOnlyCartoon = pluginCats.length === 1 && pluginCats[0] === "cartoon";
   const hasOnlyAsian = pluginCats.length === 1 && pluginCats[0] === "asian";
   const hasOnlyDoc = pluginCats.length === 1 && pluginCats[0] === "documentary";
@@ -272,14 +286,13 @@ export function classifyUnifiedItemCategories(item: {
   if (pluginCats.includes("anime") && (hasOnlyAnime || ANIME_RE.test(item.name || ""))) {
     cats.add("anime");
   }
-  if (pluginCats.includes("live") && t === "Other") {
+  if (!isVod && pluginCats.includes("live") && t === "Other") {
     cats.add("live");
   }
 
   for (const g of item.genres || []) {
     const gl = g.toLowerCase();
-    if (gl.includes("sport")) cats.add("sports");
-    else if (gl.includes("documentary")) cats.add("documentary");
+    if (gl.includes("documentary")) cats.add("documentary");
     else if (gl.includes("animation")) cats.add("cartoon");
   }
 

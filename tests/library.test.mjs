@@ -398,16 +398,6 @@ import {
   classifyUnifiedItemCategories,
   isDirectLiveItem
 } from "../src/unifiedSearchLogic.ts";
-import {
-  buildPluginMetaFromEntry,
-  createEmptyRepoCatalogCache,
-  getAllCachedCatalogItemsMatching,
-  getCachedPluginQueryItems,
-  getRepoCatalogStats,
-  recordPluginQueryResult,
-  syncRepoCatalogWithSources,
-  upsertPluginCatalogItems
-} from "../src/repoCatalogLogic.ts";
 import { buildCuratedPayloadFromMetas, mapCinemetaMeta } from "../src/curatedCatalog.ts";
 
 test("builds curated high-IMDb recent movie and series sections cleanly", () => {
@@ -598,45 +588,60 @@ test("appendNewUnifiedItems preserves existing indices and appends only new uniq
   assert.equal(unchanged, merged);
 });
 
-test("repoCatalogLogic caches unchanged plugins, records empty queries, and diffs changed/removed repos", () => {
-  const cache = createEmptyRepoCatalogCache();
-  const metaA = buildPluginMetaFromEntry(
-    { id: "pA", name: "SinemaA", url: "https://r/a.cs3", version: 1, tvTypes: ["Movie"] },
-    "r1",
-    "Repo1"
+test("keeps Hollywood movies and mixed-plugin VOD out of Spor and Canlı categories", () => {
+  assert.equal(
+    classifyUnifiedItemCategories({ name: "The Transporter", type: "Movie" }).includes("sports"),
+    false
   );
-  const metaB = buildPluginMetaFromEntry(
-    { id: "pB", name: "DiziB", url: "https://r/b.cs3", version: 2, tvTypes: ["TvSeries"] },
-    "r1",
-    "Repo1"
+  assert.equal(
+    classifyUnifiedItemCategories({ name: "Passport to Paris", type: "Movie" }).includes("sports"),
+    false
   );
-
-  upsertPluginCatalogItems(cache, metaA, [
-    { name: "Dune", url: "https://a/dune", type: "Movie", year: 2021 }
-  ]);
-  recordPluginQueryResult(cache, metaA, "arrow", [
-    { name: "Arrow", url: "https://a/arrow", type: "TvSeries" }
-  ]);
-  recordPluginQueryResult(cache, metaB, "arrow", []);
-
-  assert.equal(getCachedPluginQueryItems(cache, metaA, "arrow")?.length, 1);
-  assert.deepEqual(getCachedPluginQueryItems(cache, metaB, "arrow"), []);
-  assert.equal(getCachedPluginQueryItems(cache, metaA, "matrix"), null);
-  assert.equal(getAllCachedCatalogItemsMatching(cache, n => n.toLowerCase().includes("dun")).length, 1);
-  assert.deepEqual(getRepoCatalogStats(cache), { pluginCount: 2, itemCount: 2, queryCount: 2 });
-
-  // No changes -> keeps everything intact
-  const same = syncRepoCatalogWithSources(cache, [metaA, metaB]);
-  assert.equal(same.didChange, false);
-
-  // Version bump on pA, removal of pB -> prunes pB, invalidates ONLY pA, leaves pC if unchanged
-  const metaAV2 = { ...metaA, version: 2 };
-  const diff = syncRepoCatalogWithSources(cache, [metaAV2]);
-  assert.equal(diff.didChange, true);
-  assert.deepEqual(diff.changedBaseIds, ["pA"]);
-  assert.deepEqual(diff.prunedPluginIds, ["pB"]);
-  assert.equal(getCachedPluginQueryItems(diff.nextCache, metaAV2, "arrow"), null);
-  assert.deepEqual(getRepoCatalogStats(diff.nextCache), { pluginCount: 0, itemCount: 0, queryCount: 0 });
+  assert.equal(
+    classifyUnifiedItemCategories({ name: "Rocky", type: "Movie", genres: ["Drama", "Sport"] }).includes("sports"),
+    false
+  );
+  assert.equal(
+    classifyUnifiedItemCategories({ name: "F1: The Movie", type: "Movie" }).includes("sports"),
+    false
+  );
+  assert.equal(
+    classifyUnifiedItemCategories({
+      name: "Random Movie",
+      type: "Movie",
+      pluginName: "MegaSportMovie",
+      pluginTvTypes: ["Movie", "Live"]
+    }).includes("sports"),
+    false
+  );
+  assert.equal(
+    classifyUnifiedItemCategories({
+      name: "Random Movie",
+      type: "Movie",
+      pluginName: "MegaSportMovie",
+      pluginTvTypes: ["Movie", "Live"]
+    }).includes("live"),
+    false
+  );
+  assert.equal(
+    classifyUnifiedItemCategories({
+      name: "Galatasaray - Fenerbahçe",
+      type: "Live",
+      pluginName: "WioSpor",
+      pluginTvTypes: ["Live"]
+    }).includes("sports"),
+    true
+  );
+  assert.equal(
+    classifyUnifiedItemCategories({
+      name: "beIN Sports 1 HD",
+      type: "Other",
+      pluginName: "Canlı Yayınlar",
+      pluginTvTypes: ["Live"]
+    }).includes("sports"),
+    true
+  );
 });
+
 
 

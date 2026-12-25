@@ -49,7 +49,6 @@ import {
   loadProviderFromPlugin
 } from "./src/cloudstream/runtime";
 import { loadCloudStreamState, saveCloudStreamState } from "./src/cloudstream/storage";
-import { clearRepoCatalogCacheFile } from "./src/repoCatalogStorage";
 import type {
   CloudStreamPluginEntry,
   CloudStreamRepo,
@@ -302,7 +301,6 @@ export default function App() {
   const libraryStateRef = React.useRef<LibraryState>(EMPTY_LIBRARY_STATE);
   libraryStateRef.current = libraryState;
   const [pendingDetailItem, setPendingDetailItem] = useState<WatchlistItem | null>(null);
-  const [repoCacheResetNonce, setRepoCacheResetNonce] = useState(0);
   const lastSavedAtRef = React.useRef<number>(0);
   const pendingResumeSeekRef = React.useRef<number | null>(null);
   const fallbackTypesRef = React.useRef<StreamContentType[]>([]);
@@ -3488,14 +3486,7 @@ export default function App() {
     }
     setActivePluginId(null);
     setPreferredRepoId(null);
-    void clearRepoCatalogCacheFile();
-    setRepoCacheResetNonce(n => n + 1);
     void persistCloudStream([], []);
-  }
-
-  function handleClearSearchCatalogCache() {
-    void clearRepoCatalogCacheFile();
-    setRepoCacheResetNonce(n => n + 1);
   }
 
   function handleResumeHistory(item: WatchHistoryItem) {
@@ -3934,7 +3925,6 @@ export default function App() {
                 repos={repos}
                 unifiedSearchEnabled={settings.unifiedSearchEnabled}
                 detailPreviewEnabled={settings.detailPreviewEnabled}
-                repoCacheResetNonce={repoCacheResetNonce}
                 installedPlugins={installedPlugins}
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}
@@ -4097,7 +4087,6 @@ export default function App() {
                 pluginCount={installedPlugins.length}
                 onUpdateSettings={handleUpdateSettings}
                 onClearCloudStreamCache={handleClearCloudStreamCache}
-                onClearSearchCatalogCache={handleClearSearchCatalogCache}
                 onTogglePlaylist={handleTogglePlaylist}
                 onEditPlaylist={pl => {
                   setEditError("");
