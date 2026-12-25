@@ -29,6 +29,9 @@ import {
   getFallbackContentTypes,
   inferInitialContentType,
   isExtractorFormatError,
+  isHardNotFoundError,
+  isUnsupportedProtocolUrl,
+  isUserAgentBlockedError,
   rankSourcesForPlayback
 } from "../src/streamHelper.ts";
 import {
@@ -277,11 +280,17 @@ test("detects stream content types, fallback order, headers, and extractor error
   assert.equal(inferInitialContentType("https://cdn.example/live/stream?output=mpegts"), "progressive");
   assert.equal(inferInitialContentType("https://cdn.example/stream/998877"), "auto");
 
-  assert.deepEqual(getFallbackContentTypes("auto"), ["hls", "progressive"]);
-  assert.deepEqual(getFallbackContentTypes("hls"), ["progressive"]);
-  assert.deepEqual(getFallbackContentTypes("progressive"), ["hls"]);
-  assert.deepEqual(getFallbackContentTypes("dash"), ["hls"]);
-  assert.deepEqual(getFallbackContentTypes("smoothStreaming"), []);
+  assert.deepEqual(getFallbackContentTypes("auto"), ["hls", "progressive", "dash"]);
+  assert.deepEqual(getFallbackContentTypes("hls"), ["progressive", "dash", "auto"]);
+  assert.deepEqual(getFallbackContentTypes("progressive"), ["hls", "dash", "auto"]);
+  assert.deepEqual(getFallbackContentTypes("dash"), ["hls", "progressive", "auto"]);
+  assert.deepEqual(getFallbackContentTypes("smoothStreaming"), ["dash", "hls", "progressive", "auto"]);
+
+  assert.equal(isUnsupportedProtocolUrl("rtmp://live.example/app/key"), "RTMP");
+  assert.equal(isUnsupportedProtocolUrl("rtmps://live.example/app/key"), "RTMP");
+  assert.equal(isUnsupportedProtocolUrl("mms://live.example/stream"), "MMS");
+  assert.equal(isUnsupportedProtocolUrl("magnet:?xt=urn:btih:123"), "Torrent/Magnet");
+  assert.equal(isUnsupportedProtocolUrl("https://cdn.example/video.m3u8"), null);
 
   assert.equal(
     detectStreamContentTypeFromResponse("application/vnd.apple.mpegurl", null),
@@ -304,10 +313,24 @@ test("detects stream content types, fallback order, headers, and extractor error
   );
   assert.equal(
     detectStreamContentTypeFromResponse(
+      "text/plain",
+      new TextEncoder().encode("#EXT-X-TARGETDURATION:6\n")
+    ),
+    "hls"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
       "application/octet-stream",
       new TextEncoder().encode("<?xml version=\"1.0\"?><MPD></MPD>")
     ),
     "dash"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "text/xml",
+      new TextEncoder().encode("<SmoothStreamingMedia MajorVersion=\"2\"></SmoothStreamingMedia>")
+    ),
+    "smoothStreaming"
   );
   assert.equal(
     detectStreamContentTypeFromResponse(
@@ -323,10 +346,31 @@ test("detects stream content types, fallback order, headers, and extractor error
     ),
     "progressive"
   );
+  // Text starting with 'G' (0x47) longer than 188 bytes without sync byte at +188 must NOT match MPEG-TS
+  const gatewayText = new Uint8Array(200).fill(0x20);
+  gatewayText[0] = 0x47;
+  assert.equal(
+    detectStreamContentTypeFromResponse("text/plain", gatewayText),
+    null
+  );
   assert.equal(
     detectStreamContentTypeFromResponse(
       "application/octet-stream",
       new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01])
+    ),
+    "progressive"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "application/octet-stream",
+      new Uint8Array([0x46, 0x4c, 0x56, 0x01])
+    ),
+    "progressive"
+  );
+  assert.equal(
+    detectStreamContentTypeFromResponse(
+      "application/octet-stream",
+      new Uint8Array([0x4f, 0x67, 0x67, 0x53])
     ),
     "progressive"
   );
@@ -347,6 +391,10 @@ test("detects stream content types, fallback order, headers, and extractor error
       "A playback exception has occurred: Source error None of the available extractors (FlvExtractor, FlacExtractor, WavExtractor, FragmentedMp4Extractor) could read the stream."
     )
   );
+  assert.ok(isHardNotFoundError("Invalid response code: 404 Not Found"));
+  assert.equal(isHardNotFoundError("UnrecognizedInputFormatException"), false);
+  assert.ok(isUserAgentBlockedError("Invalid response code: 403 Forbidden"));
+  assert.equal(isUserAgentBlockedError("Invalid response code: 404"), false);
 
   const vodHeaders = buildStreamHeaders("https://cdn.example/v", false, {
     Referer: "https://player.example.com/embed/123"
@@ -354,8 +402,14 @@ test("detects stream content types, fallback order, headers, and extractor error
   assert.equal(vodHeaders.Origin, "https://player.example.com");
   assert.ok(vodHeaders["User-Agent"].includes("Chrome"));
 
+  const liveHlsHeaders = buildStreamHeaders("https://cdn.example/live/index.m3u8", true);
+  assert.ok(liveHlsHeaders["User-Agent"].includes("Chrome"));
+
   const liveHeaders = buildStreamHeaders("http://iptv.example/1.ts", true);
   assert.ok(liveHeaders["User-Agent"].includes("VLC"));
+
+  const flippedHeaders = buildStreamHeaders("http://iptv.example/1.ts", true, undefined, "chrome");
+  assert.ok(flippedHeaders["User-Agent"].includes("Chrome"));
 });
 
 test("ranks playback sources prioritizing true higher resolution, HLS, and HTTPS", () => {

@@ -92,6 +92,9 @@ import {
   getSourceQualityScore,
   inferInitialContentType,
   isExtractorFormatError,
+  isHardNotFoundError,
+  isUnsupportedProtocolUrl,
+  isUserAgentBlockedError,
   probeStreamReachable,
   rankSourcesForPlayback,
   sniffStreamContentType,
@@ -294,6 +297,9 @@ export default function App() {
       liveFailoverTimerRef.current = null;
     }
   }, []);
+
+  const triedUaFlipUrlsRef = React.useRef<Set<string>>(new Set());
+  const activeUaModeRef = React.useRef<"chrome" | "vlc" | undefined>(undefined);
 
   const visibleAvailableSources = useMemo(() => {
     if (failedSourceUrls.length === 0) return availableSources;
@@ -672,10 +678,15 @@ export default function App() {
   });
 
   const loadStreamWithType = React.useCallback(
-    (src: PlaybackSource, contentType: StreamContentType) => {
+    (
+      src: PlaybackSource,
+      contentType: StreamContentType,
+      forceUaMode?: "chrome" | "vlc"
+    ) => {
       activeStreamTypeRef.current = contentType;
+      activeUaModeRef.current = forceUaMode;
       clearStartupWatchdog();
-      const headers = buildStreamHeaders(src.url, src.isLive, src.headers);
+      const headers = buildStreamHeaders(src.url, src.isLive, src.headers, forceUaMode);
       player.replace({
         uri: src.url,
         contentType,
@@ -907,11 +918,35 @@ export default function App() {
       const errMsg = event.error?.message || "";
       const currentSrc = playbackSourceRef.current;
 
-      // Auto-probe alternative container formats (HLS/DASH/MP4/Auto) on extractor/format errors
+      // Retry once with alternate User-Agent (Chrome <-> VLC) if server blocks the current UA (403/401/406)
+      if (
+        currentSrc &&
+        currentSrc.url &&
+        isUserAgentBlockedError(errMsg) &&
+        !triedUaFlipUrlsRef.current.has(currentSrc.url)
+      ) {
+        triedUaFlipUrlsRef.current.add(currentSrc.url);
+        const inferredForUa = inferInitialContentType(currentSrc.url, currentSrc.isM3u8);
+        const wasChrome =
+          activeUaModeRef.current === "chrome" ||
+          (!activeUaModeRef.current &&
+            (!currentSrc.isLive || inferredForUa === "hls" || inferredForUa === "dash"));
+        const altUa: "chrome" | "vlc" = wasChrome ? "vlc" : "chrome";
+        setPlayerStatusHint("Alternatif bağlantı kimliği deneniyor…");
+        setIsBuffering(true);
+        try {
+          loadStreamWithType(currentSrc, activeStreamTypeRef.current, altUa);
+          return;
+        } catch {
+          // Fall through to format fallback
+        }
+      }
+
+      // Auto-probe alternative container formats (HLS/DASH/MP4/Auto) unless it is a hard 404/network error
       if (
         currentSrc &&
         fallbackTypesRef.current.length > 0 &&
-        (isExtractorFormatError(errMsg) || errMsg.length === 0)
+        (isExtractorFormatError(errMsg) || errMsg.length === 0 || !isHardNotFoundError(errMsg))
       ) {
         const nextType = fallbackTypesRef.current.shift()!;
         setPlayerStatusHint(
@@ -919,7 +954,7 @@ export default function App() {
         );
         setIsBuffering(true);
         try {
-          loadStreamWithType(currentSrc, nextType);
+          loadStreamWithType(currentSrc, nextType, activeUaModeRef.current);
           return;
         } catch {
           // Fall through to source failover / error
@@ -2234,6 +2269,7 @@ export default function App() {
       liveReconnectCountRef.current = 0;
       fallbackTypesRef.current = [];
       triedSourceUrlsRef.current.clear();
+      triedUaFlipUrlsRef.current.clear();
       pendingResumeSeekRef.current = null;
       try {
         player.pause();
@@ -2264,6 +2300,18 @@ export default function App() {
       setIsBuffering(true);
       setCurrentTime(0);
       setDuration(0);
+      return;
+    }
+
+    const unsupportedProto = isUnsupportedProtocolUrl(playbackSource.url);
+    if (unsupportedProto) {
+      clearStartupWatchdog();
+      clearLiveFailoverTimer();
+      setIsBuffering(false);
+      setPlayerStatusHint("");
+      setPlayerError(
+        `${unsupportedProto} protokolü dahili oynatıcıda desteklenmiyor. Başka bir kaynak seçebilirsin.`
+      );
       return;
     }
 
@@ -2301,7 +2349,8 @@ export default function App() {
       void sniffStreamContentType(
         playbackSource.url,
         playbackSource.headers,
-        1200
+        1200,
+        playbackSource.isLive
       ).then(sniffedType => {
         startWithType(sniffedType);
       });

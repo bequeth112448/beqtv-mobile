@@ -10,6 +10,14 @@ const DEFAULT_CHROME_UA =
 
 const DEFAULT_VLC_UA = "VLC/3.0.18 LibVLC/3.0.18";
 
+export function isUnsupportedProtocolUrl(url: string): string | null {
+  const lower = (url || "").trim().toLowerCase();
+  if (/^rtmps?:\/\//.test(lower)) return "RTMP";
+  if (/^mmsh?:\/\//.test(lower)) return "MMS";
+  if (/^magnet:/.test(lower)) return "Torrent/Magnet";
+  return null;
+}
+
 /**
  * Infers the exact ExoPlayer/expo-video ContentType directly from URL extensions
  * and query/path hints so streams open immediately without slow format probing.
@@ -22,26 +30,26 @@ export function inferInitialContentType(
   const lower = (url || "").toLowerCase();
 
   if (
-    /\.(?:m3u8|m3u|hls)(?:$|[?#&])/.test(lower) ||
-    /\/hls\b|\/m3u8\b|master\.txt|chunklist|playlist\.m3u|mono\.m3u|index\.m3u/.test(lower) ||
-    /[?&](?:type|format|output|ext)=(?:m3u8|hls)\b/.test(lower)
+    /\.(?:m3u8|m3u|hls)(?:$|[?#&/_])/.test(lower) ||
+    /\/hls\b|\/m3u8\b|master\.txt|chunklist|playlist\.m3u|mono\.m3u|index\.m3u|manifest\.m3u8|master\.m3u8/.test(lower) ||
+    /[?&](?:type|format|output|ext|fmt|mode)=(?:m3u8|hls)\b/.test(lower)
   ) {
     return "hls";
   }
   if (
-    /\.mpd(?:$|[?#&])|\/dash\b|manifest\.mpd/.test(lower) ||
-    /[?&](?:type|format|output|ext)=dash\b/.test(lower)
+    /\.mpd(?:$|[?#&/_])|\/dash\b|manifest\.mpd/.test(lower) ||
+    /[?&](?:type|format|output|ext|fmt|mode)=dash\b/.test(lower)
   ) {
     return "dash";
   }
-  if (/\.ism(?:l)?\/manifest/.test(lower)) {
+  if (/\.ism(?:l)?\/manifest|\.ismc(?:$|[?#&])|smoothstreaming/.test(lower)) {
     return "smoothStreaming";
   }
   if (
-    /\.(?:mp4|mkv|webm|mov|avi|flv|m4v|3gp|ts|m2ts|mts|mpg|mpeg|wmv|ogv|f4v)(?:$|[?#&])/.test(
+    /\.(?:mp4|mkv|webm|mov|avi|flv|m4v|3gp|ts|m2ts|mts|mpg|mpeg|wmv|ogv|ogg|f4v|mp3|aac|m4a)(?:$|[?#&])/.test(
       lower
     ) ||
-    /[?&](?:type|format|output|ext)=(?:mp4|mkv|ts|mpegts)\b/.test(lower)
+    /[?&](?:type|format|output|ext|fmt|mode)=(?:mp4|mkv|ts|mpegts|webm|flv|avi|mov)\b/.test(lower)
   ) {
     return "progressive";
   }
@@ -85,18 +93,27 @@ export function detectStreamContentTypeFromResponse(
 
   if (typeof firstBytes === "string") {
     const trimmed = firstBytes.replace(/^\uFEFF/, "").trimStart();
-    if (/^#EXTM3U\b/i.test(trimmed)) return "hls";
-    if (/^<\?xml[\s\S]{0,120}<MPD\b|^<MPD\b/i.test(trimmed)) return "dash";
+    if (/^#EXTM3U\b|^#EXT-X-/i.test(trimmed)) return "hls";
+    if (/^(?:<\?xml[\s\S]{0,240})?<MPD\b|<MPD\b/i.test(trimmed)) return "dash";
+    if (/^(?:<\?xml[\s\S]{0,240})?<SmoothStreamingMedia\b/i.test(trimmed)) {
+      return "smoothStreaming";
+    }
     if (/^.{4}ftyp/s.test(firstBytes)) return "progressive";
+    if (/^FLV/.test(firstBytes)) return "progressive";
+    if (/^RIFF.{4}AVI /s.test(firstBytes)) return "progressive";
+    if (/^OggS/.test(firstBytes)) return "progressive";
   } else if (firstBytes && firstBytes.length > 0) {
-    const sliceLen = Math.min(firstBytes.length, 256);
+    const sliceLen = Math.min(firstBytes.length, 384);
     let ascii = "";
     for (let i = 0; i < sliceLen; i += 1) {
       ascii += String.fromCharCode(firstBytes[i]);
     }
     const trimmed = ascii.replace(/^\uFEFF/, "").trimStart();
-    if (/^#EXTM3U\b/i.test(trimmed)) return "hls";
-    if (/^<\?xml[\s\S]{0,120}<MPD\b|^<MPD\b/i.test(trimmed)) return "dash";
+    if (/^#EXTM3U\b|^#EXT-X-/i.test(trimmed)) return "hls";
+    if (/^(?:<\?xml[\s\S]{0,240})?<MPD\b|<MPD\b/i.test(trimmed)) return "dash";
+    if (/^(?:<\?xml[\s\S]{0,240})?<SmoothStreamingMedia\b/i.test(trimmed)) {
+      return "smoothStreaming";
+    }
     // MP4/MOV/M4V "ftyp" box signature at byte offset 4..7
     if (
       firstBytes.length >= 8 &&
@@ -117,13 +134,48 @@ export function detectStreamContentTypeFromResponse(
     ) {
       return "progressive";
     }
-    // MPEG-TS sync byte: 0x47
-    if (firstBytes[0] === 0x47) {
+    // FLV signature: "FLV" (0x46 0x4C 0x56)
+    if (
+      firstBytes.length >= 3 &&
+      firstBytes[0] === 0x46 &&
+      firstBytes[1] === 0x4c &&
+      firstBytes[2] === 0x56
+    ) {
+      return "progressive";
+    }
+    // AVI / RIFF signature: "RIFF....AVI "
+    if (
+      firstBytes.length >= 12 &&
+      firstBytes[0] === 0x52 &&
+      firstBytes[1] === 0x49 &&
+      firstBytes[2] === 0x46 &&
+      firstBytes[3] === 0x46 &&
+      firstBytes[8] === 0x41 &&
+      firstBytes[9] === 0x56 &&
+      firstBytes[10] === 0x49
+    ) {
+      return "progressive";
+    }
+    // OGG signature: "OggS"
+    if (
+      firstBytes.length >= 4 &&
+      firstBytes[0] === 0x4f &&
+      firstBytes[1] === 0x67 &&
+      firstBytes[2] === 0x67 &&
+      firstBytes[3] === 0x53
+    ) {
+      return "progressive";
+    }
+    // MPEG-TS sync byte: 0x47 (confirm at +188 when buffer is long enough to avoid text false positives)
+    if (
+      firstBytes[0] === 0x47 &&
+      (firstBytes.length < 189 || firstBytes[188] === 0x47)
+    ) {
       return "progressive";
     }
   }
 
-  if (/\b(?:video\/|mp4|matroska|webm|mp2t|x-flv)\b/.test(ct)) {
+  if (/\b(?:video\/|mp4|matroska|webm|mp2t|x-flv|quicktime|x-msvideo|3gpp|ogg)\b/.test(ct)) {
     return "progressive";
   }
 
@@ -131,18 +183,27 @@ export function detectStreamContentTypeFromResponse(
 }
 
 /**
- * Provides a single fast fallback container type so mis-tagged streams
- * (e.g. a progressive stream labelled as m3u8 or vice versa) recover immediately
- * without falling back to slow exhaustive extractor probing.
+ * Provides an ordered fallback chain across all ExoPlayer container types so
+ * disguised or mis-tagged streams (HLS, MP4/TS/MKV, DASH, SmoothStreaming)
+ * recover automatically instead of failing immediately.
  */
 export function getFallbackContentTypes(
   initial: StreamContentType
 ): StreamContentType[] {
-  if (initial === "auto") return ["hls", "progressive"];
-  if (initial === "hls") return ["progressive"];
-  if (initial === "progressive") return ["hls"];
-  if (initial === "dash") return ["hls"];
-  return [];
+  switch (initial) {
+    case "auto":
+      return ["hls", "progressive", "dash"];
+    case "hls":
+      return ["progressive", "dash", "auto"];
+    case "progressive":
+      return ["hls", "dash", "auto"];
+    case "dash":
+      return ["hls", "progressive", "auto"];
+    case "smoothStreaming":
+      return ["dash", "hls", "progressive", "auto"];
+    default:
+      return ["hls", "progressive", "dash"];
+  }
 }
 
 export function formatContentTypeLabel(type: StreamContentType): string {
@@ -162,7 +223,21 @@ export function formatContentTypeLabel(type: StreamContentType): string {
 
 export function isExtractorFormatError(message: string): boolean {
   if (!message) return false;
-  return /none of the available extractors|unrecognizedinputformat|source error|could read the stream|parsingexception|invalid content|playliststuck/i.test(
+  return /none of the available extractors|unrecognizedinputformat|source error|could read the stream|parsingexception|invalid content|playliststuck|malformed|unexpected|format|container|extractor|playlist|mpd|manifest|mediacodec|decoder|playback exception/i.test(
+    message
+  );
+}
+
+export function isHardNotFoundError(message: string): boolean {
+  if (!message) return false;
+  return /\b(?:404|410)\b|not found|unknownhost|failed to connect|econnrefused|network is unreachable|no address associated/i.test(
+    message
+  );
+}
+
+export function isUserAgentBlockedError(message: string): boolean {
+  if (!message) return false;
+  return /\b(?:401|403|406|451)\b|forbidden|unauthorized|access denied|response code:\s*40[136]/i.test(
     message
   );
 }
@@ -183,14 +258,16 @@ function getHeaderValueInsensitive(
 /**
  * Normalizes HTTP request headers for stream playback:
  * - Preserves plugin-provided headers.
- * - Chooses Chrome UA for VOD/CloudStream embeds (CDNs often block VLC UA)
- *   and VLC UA for raw Live IPTV streams.
+ * - Uses Chrome UA for VOD, HTTPS HLS, and embeds with Referer (CDNs often block VLC UA);
+ *   uses VLC UA only for raw non-HLS Live IPTV streams.
+ * - Supports optional forceUserAgentMode ("chrome" | "vlc") for 403/401 retry fallback.
  * - Automatically attaches Origin derived from Referer when Origin is absent.
  */
 export function buildStreamHeaders(
-  _url: string,
+  url: string,
   isLive: boolean,
-  rawHeaders?: Record<string, string>
+  rawHeaders?: Record<string, string>,
+  forceUserAgentMode?: "chrome" | "vlc"
 ): Record<string, string> {
   const merged: Record<string, string> = {};
   if (rawHeaders) {
@@ -202,8 +279,16 @@ export function buildStreamHeaders(
   }
 
   const referer = getHeaderValueInsensitive(merged, "referer");
-  if (!getHeaderValueInsensitive(merged, "user-agent")) {
-    merged["User-Agent"] = !isLive || referer ? DEFAULT_CHROME_UA : DEFAULT_VLC_UA;
+  if (forceUserAgentMode) {
+    for (const key of Object.keys(merged)) {
+      if (key.toLowerCase() === "user-agent") delete merged[key];
+    }
+    merged["User-Agent"] =
+      forceUserAgentMode === "chrome" ? DEFAULT_CHROME_UA : DEFAULT_VLC_UA;
+  } else if (!getHeaderValueInsensitive(merged, "user-agent")) {
+    const inferred = inferInitialContentType(url);
+    const preferChrome = !isLive || Boolean(referer) || inferred === "hls" || inferred === "dash";
+    merged["User-Agent"] = preferChrome ? DEFAULT_CHROME_UA : DEFAULT_VLC_UA;
   }
 
   if (referer && !getHeaderValueInsensitive(merged, "origin")) {
@@ -350,13 +435,14 @@ export async function probeStreamReachable(
 export async function sniffStreamContentType(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 1200
+  timeoutMs = 1200,
+  isLive = false
 ): Promise<StreamContentType> {
   const cached = getCachedStreamContentType(url);
   if (cached) return cached;
   if (!url || !/^https?:\/\//i.test(url)) return "auto";
 
-  const mergedHeaders = buildStreamHeaders(url, false, headers);
+  const mergedHeaders = buildStreamHeaders(url, isLive, headers);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
