@@ -217,7 +217,7 @@ function LiquidCinemaCardArt({
       <View pointerEvents="none" style={styles.fillLayer}>
         <Image
           source={bannerSource}
-          style={[styles.fillLayer, { width: "100%", height: "100%", opacity: 0.62 }]}
+          style={[styles.fillLayer, { width: "100%", height: "100%", opacity: 0.95 }]}
           resizeMode="cover"
         />
         <Svg
@@ -229,35 +229,28 @@ function LiquidCinemaCardArt({
           style={styles.fillLayer}
         >
           <Defs>
-            {/* Unified neutral cinema color-grading scrim (harmonizes artwork with any theme) */}
+            {/* Light, airy left readability fade so vibrant artwork shines through */}
             <LinearGradient id={`nf-scrim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#0A0C11" stopOpacity="0.98" />
-              <Stop offset="42%" stopColor="#0A0C11" stopOpacity="0.86" />
-              <Stop offset="72%" stopColor="#0A0C11" stopOpacity="0.44" />
-              <Stop offset="100%" stopColor="#0A0C11" stopOpacity="0.28" />
+              <Stop offset="0%" stopColor="#161C29" stopOpacity="0.88" />
+              <Stop offset="34%" stopColor="#161C29" stopOpacity="0.60" />
+              <Stop offset="62%" stopColor="#161C29" stopOpacity="0.14" />
+              <Stop offset="100%" stopColor="#161C29" stopOpacity="0" />
             </LinearGradient>
-            {/* Subtle bottom vignette */}
             <LinearGradient id={`nf-bot-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor="#08090C" stopOpacity="0.16" />
-              <Stop offset="55%" stopColor="#08090C" stopOpacity="0.26" />
-              <Stop offset="100%" stopColor="#08090C" stopOpacity="0.92" />
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
+              <Stop offset="55%" stopColor="#000000" stopOpacity="0" />
+              <Stop offset="100%" stopColor="#141925" stopOpacity="0.52" />
             </LinearGradient>
-            {/* Very subtle single-accent corner kiss */}
-            <RadialGradient id={`nf-tint-${uid}`} cx="8%" cy="10%" r="52%">
-              <Stop offset="0%" stopColor={accent} stopOpacity="0.12" />
-              <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-            </RadialGradient>
             <LinearGradient id={`nf-rim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.02" />
-              <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.22" />
-              <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.22" />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.02" />
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.10" />
+              <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.44" />
+              <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.44" />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.10" />
             </LinearGradient>
           </Defs>
           <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-scrim-${uid})`} />
           <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-bot-${uid})`} />
-          <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-tint-${uid})`} />
-          <Line x1="16" y1="0.8" x2={W - 16} y2="0.8" stroke={`url(#nf-rim-${uid})`} strokeWidth="1.15" />
+          <Line x1="16" y1="0.9" x2={W - 16} y2="0.9" stroke={`url(#nf-rim-${uid})`} strokeWidth="1.25" />
         </Svg>
       </View>
     );
@@ -274,19 +267,19 @@ function LiquidCinemaCardArt({
       >
         <Defs>
           <LinearGradient id={`util-base-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
-            <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.015" />
-            <Stop offset="100%" stopColor="#000000" stopOpacity="0.20" />
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.14" />
+            <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.04" />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.01" />
           </LinearGradient>
           <LinearGradient id={`util-rim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.02" />
-            <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.20" />
-            <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.20" />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.02" />
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
+            <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.34" />
+            <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.34" />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.06" />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width={W} height={H} fill={`url(#util-base-${uid})`} />
-        <Line x1="12" y1="0.8" x2={W - 12} y2="0.8" stroke={`url(#util-rim-${uid})`} strokeWidth="1.1" />
+        <Line x1="12" y1="0.8" x2={W - 12} y2="0.8" stroke={`url(#util-rim-${uid})`} strokeWidth="1.15" />
       </Svg>
     </View>
   );

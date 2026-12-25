@@ -21,10 +21,10 @@ type LiquidGlassCardProps = {
 };
 
 /**
- * Clean smoked-graphite Liquid Glass surface (Apple TV+ / Netflix luxury feel):
- * - Neutral smoked glass fill (no muddy colored wash)
- * - Soft top-to-bottom specular depth
- * - Razor-thin top caustic edge highlight
+ * Airy frosted Liquid Glass card:
+ * - Translucent light-catching slate body
+ * - Clean top-to-bottom specular sheen
+ * - Crisp top rim highlight
  */
 export function LiquidGlassCard({
   style,
@@ -38,9 +38,9 @@ export function LiquidGlassCard({
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, "");
 
   const topAlpha =
-    intensity === "elevated" ? "0.10" : intensity === "regular" ? "0.065" : "0.04";
+    intensity === "elevated" ? "0.18" : intensity === "regular" ? "0.13" : "0.08";
   const rimPeak =
-    intensity === "elevated" ? "0.34" : intensity === "regular" ? "0.22" : "0.14";
+    intensity === "elevated" ? "0.52" : intensity === "regular" ? "0.36" : "0.24";
 
   return (
     <View
@@ -60,25 +60,25 @@ export function LiquidGlassCard({
           <Defs>
             <LinearGradient id={`lg-body-${rawId}`} x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={topAlpha} />
-              <Stop offset="40%" stopColor="#FFFFFF" stopOpacity="0.015" />
-              <Stop offset="100%" stopColor="#000000" stopOpacity="0.16" />
+              <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.03" />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.01" />
             </LinearGradient>
             <LinearGradient id={`lg-toprim-${rawId}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.02" />
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
               <Stop offset="35%" stopColor="#FFFFFF" stopOpacity={rimPeak} />
               <Stop offset="65%" stopColor="#FFFFFF" stopOpacity={rimPeak} />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.02" />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.06" />
             </LinearGradient>
           </Defs>
 
           <Rect x="0" y="0" width="320" height="160" fill={`url(#lg-body-${rawId})`} />
           <Line
             x1="14"
-            y1="0.8"
+            y1="0.9"
             x2="306"
-            y2="0.8"
+            y2="0.9"
             stroke={`url(#lg-toprim-${rawId})`}
-            strokeWidth="1.2"
+            strokeWidth="1.25"
           />
         </Svg>
       </View>
@@ -88,9 +88,8 @@ export function LiquidGlassCard({
 }
 
 /**
- * Restrained cinema ambient backdrop:
- * Neutral deep obsidian canvas with a whisper of top-center overhead light so
- * content posters and the single theme accent always stay crisp and harmonious.
+ * Bright, airy ambient lighting backdrop giving screens warmth and depth
+ * without any heavy dark vignette.
  */
 export function CinemaAmbientBackdrop({
   accentOverride
@@ -110,18 +109,24 @@ export function CinemaAmbientBackdrop({
         preserveAspectRatio="xMidYMid slice"
       >
         <Defs>
-          <RadialGradient id={`amb-top-${rawId}`} cx="50%" cy="-8%" r="62%">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.11" />
-            <Stop offset="55%" stopColor={primary} stopOpacity="0.025" />
+          <RadialGradient id={`amb-top-${rawId}`} cx="50%" cy="-4%" r="72%">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.22" />
+            <Stop offset="50%" stopColor={primary} stopOpacity="0.08" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
-          <RadialGradient id={`amb-neutral-${rawId}`} cx="50%" cy="22%" r="72%">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.03" />
+          <RadialGradient id={`amb-right-${rawId}`} cx="95%" cy="38%" r="60%">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.10" />
+            <Stop offset="60%" stopColor="#FFFFFF" stopOpacity="0.03" />
+            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
+          </RadialGradient>
+          <RadialGradient id={`amb-bot-${rawId}`} cx="18%" cy="88%" r="65%">
+            <Stop offset="0%" stopColor={theme.glowSecondary} stopOpacity="1" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
         </Defs>
         <Rect x="0" y="0" width="420" height="900" fill={`url(#amb-top-${rawId})`} />
-        <Rect x="0" y="0" width="420" height="900" fill={`url(#amb-neutral-${rawId})`} />
+        <Rect x="0" y="0" width="420" height="900" fill={`url(#amb-right-${rawId})`} />
+        <Rect x="0" y="0" width="420" height="900" fill={`url(#amb-bot-${rawId})`} />
       </Svg>
     </View>
   );
