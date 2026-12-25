@@ -66,6 +66,12 @@ jobs:
           SHA256=$(sha256sum "ota-dist/bundles/${TARGET_NAME}" | awk '{print $1}')
           BUNDLE_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ota-updates/bundles/${TARGET_NAME}"
 
+          OTA_ID="$OTA_ID" \
+          APP_VERSION="$APP_VERSION" \
+          BUNDLE_URL="$BUNDLE_URL" \
+          SHA256="$SHA256" \
+          COMMIT_MSG="$COMMIT_MSG" \
+          CREATED_AT="$CREATED_AT" \
           node -e '
             const fs = require("fs");
             const manifest = {
@@ -77,13 +83,7 @@ jobs:
               createdAt: process.env.CREATED_AT
             };
             fs.writeFileSync("ota-dist/ota-manifest.json", JSON.stringify(manifest, null, 2) + "\n");
-          ' \
-            OTA_ID="$OTA_ID" \
-            APP_VERSION="$APP_VERSION" \
-            BUNDLE_URL="$BUNDLE_URL" \
-            SHA256="$SHA256" \
-            COMMIT_MSG="$COMMIT_MSG" \
-            CREATED_AT="$CREATED_AT"
+          '
 
           cat ota-dist/ota-manifest.json
           ls -lh "ota-dist/bundles/${TARGET_NAME}"
