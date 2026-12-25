@@ -103,6 +103,7 @@ type DiscoverCardItem = SearchResponseItem & {
 type CategoryRowData = {
   id: string;
   name: string;
+  subtitle?: string;
   items: DiscoverCardItem[];
 };
 
@@ -255,11 +256,26 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         numberOfLines={1}
         style={[
           styles.sectionTitle,
-          isTvLayout && { fontSize: tv ? tv.font(15, 18) : 18, marginBottom: 2 }
+          category.subtitle && { marginBottom: 2 },
+          isTvLayout && {
+            fontSize: tv ? tv.font(15, 18) : 18,
+            marginBottom: category.subtitle ? 1 : 2
+          }
         ]}
       >
         {category.name} ({category.items.length})
       </Text>
+      {!!category.subtitle && (
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.sectionSubtitle,
+            isTvLayout && { fontSize: tv ? tv.font(11, 13) : 13, marginBottom: 4 }
+          ]}
+        >
+          {category.subtitle}
+        </Text>
+      )}
       <FlatList
         horizontal
         data={category.items}
@@ -1365,11 +1381,17 @@ export function DiscoverScreen({
       if (list) list.push(item);
       else map.set(repoKey, [item]);
     }
-    return Array.from(map.entries()).map(([name, items]) => ({
-      id: `search-repo-${name}`,
-      name,
-      items
-    }));
+    return Array.from(map.entries()).map(([name, items]) => {
+      const pluginNames = Array.from(
+        new Set(items.map(i => i.pluginName).filter(Boolean))
+      );
+      return {
+        id: `search-repo-${name}`,
+        name,
+        subtitle: pluginNames.length > 0 ? pluginNames.join(" • ") : undefined,
+        items
+      };
+    });
   }, [searchResults]);
 
   const renderCategoryRow = useCallback(
@@ -2742,6 +2764,13 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     paddingHorizontal: 16,
     marginBottom: 9
+  },
+  sectionSubtitle: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "600",
+    paddingHorizontal: 16,
+    marginBottom: 7
   },
   linkText: {
     color: COLORS.accent,
