@@ -14,11 +14,15 @@ import {
 } from "react-native";
 import Svg, {
   Circle,
+  Defs,
   Line,
+  LinearGradient,
   Path,
   Polygon,
   Polyline,
-  Rect
+  RadialGradient,
+  Rect,
+  Stop
 } from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
@@ -127,127 +131,238 @@ function HubVectorIcon({
   }
 }
 
-/** Refined minimalist architectural vector background tucked softly at bottom-right. */
+function AmbientNeonBackground({
+  primary,
+  secondary
+}: {
+  primary: string;
+  secondary: string;
+}) {
+  return (
+    <View pointerEvents="none" style={styles.fillLayer}>
+      <Svg width="100%" height="100%" viewBox="0 0 420 900" preserveAspectRatio="xMidYMid slice" fill="none">
+        <Defs>
+          <RadialGradient id="bgGlowTop" cx="72%" cy="6%" r="55%">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.22" />
+            <Stop offset="55%" stopColor={primary} stopOpacity="0.05" />
+            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
+          </RadialGradient>
+          <RadialGradient id="bgGlowMid" cx="15%" cy="46%" r="48%">
+            <Stop offset="0%" stopColor={secondary} stopOpacity="0.16" />
+            <Stop offset="60%" stopColor={secondary} stopOpacity="0.03" />
+            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
+          </RadialGradient>
+          <RadialGradient id="bgGlowBot" cx="25%" cy="94%" r="52%">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.20" />
+            <Stop offset="60%" stopColor={secondary} stopOpacity="0.06" />
+            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
+          </RadialGradient>
+          <LinearGradient id="waveLineGrad" x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.65" />
+            <Stop offset="50%" stopColor={secondary} stopOpacity="0.48" />
+            <Stop offset="100%" stopColor={primary} stopOpacity="0" />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowTop)" />
+        <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowMid)" />
+        <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowBot)" />
+        <Path
+          d="M-30 130 C110 105, 220 40, 350 -10"
+          stroke={primary}
+          strokeWidth="1.6"
+          opacity="0.34"
+        />
+        <Path
+          d="M-40 815 C70 760, 150 725, 260 765 C330 790, 390 770, 450 735"
+          stroke="url(#waveLineGrad)"
+          strokeWidth="2.2"
+        />
+        <Path
+          d="M-40 845 C90 790, 175 765, 290 805 C355 828, 405 815, 450 795"
+          stroke={secondary}
+          strokeWidth="1.4"
+          opacity="0.36"
+        />
+        <Polygon
+          points="298 760 368 800 298 840"
+          fill={primary}
+          opacity="0.09"
+        />
+      </Svg>
+    </View>
+  );
+}
+
+function VerifiedBadgeIcon({ color, size = 13 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="10" fill={color} opacity="0.22" />
+      <Circle cx="12" cy="12" r="8" fill={color} />
+      <Polyline
+        points="8.5 12.2 10.8 14.5 15.6 9.6"
+        stroke="#04101B"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function ClapperVectorIcon({ color, size = 22 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="3" y="9" width="18" height="12" rx="2.5" stroke={color} strokeWidth="1.9" />
+      <Path
+        d="M3.5 9L20.5 5.2L19.6 2.8C19.3 2 18.4 1.6 17.6 1.8L4.2 4.8C3.4 5 2.9 5.8 3.1 6.6L3.5 9Z"
+        stroke={color}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <Line x1="8" y1="4.1" x2="10.2" y2="7.5" stroke={color} strokeWidth="1.7" />
+      <Line x1="13" y1="3" x2="15.2" y2="6.4" stroke={color} strokeWidth="1.7" />
+    </Svg>
+  );
+}
+
+/** Rich luminous neon-glass card backdrop with gradient wash and glowing vector art. */
 function CardVectorArt({
   section,
   accent,
+  secondary,
   compact = false
 }: {
   section: HubSection;
   accent: string;
+  secondary?: string;
   compact?: boolean;
 }) {
+  const gradId = `card-grad-${section}-${compact ? "c" : "f"}`;
+  const streakColor = secondary || accent;
   return (
     <View pointerEvents="none" style={styles.fillLayer}>
       <Svg
         width="100%"
         height="100%"
-        viewBox={compact ? "0 0 180 80" : "0 0 260 170"}
-        preserveAspectRatio="xMaxYMax slice"
+        viewBox={compact ? "0 0 200 90" : "0 0 340 175"}
+        preserveAspectRatio="xMidYMid slice"
         fill="none"
       >
+        <Defs>
+          <RadialGradient id={gradId} cx="78%" cy="48%" r="72%">
+            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.26" : "0.30"} />
+            <Stop offset="52%" stopColor={streakColor} stopOpacity={compact ? "0.10" : "0.12"} />
+            <Stop offset="100%" stopColor="#040814" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect
+          x="0"
+          y="0"
+          width={compact ? "200" : "340"}
+          height={compact ? "90" : "175"}
+          fill={`url(#${gradId})`}
+        />
+
         {section === "live" && (
           <>
             <Path
-              d="M118 164 A126 126 0 0 1 244 38"
-              stroke="#ffffff"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              opacity="0.09"
-            />
-            <Path
-              d="M148 164 A96 96 0 0 1 244 68"
-              stroke="#ffffff"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              opacity="0.14"
-            />
-            <Path
-              d="M178 164 A66 66 0 0 1 244 98"
+              d="M170 178 C210 135, 255 110, 345 78"
               stroke={accent}
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              opacity="0.34"
+              strokeWidth="2.4"
+              opacity="0.72"
             />
             <Path
-              d="M208 164 A36 36 0 0 1 244 128"
+              d="M148 180 C205 110, 238 46, 310 -8"
+              stroke={streakColor}
+              strokeWidth="1.5"
+              opacity="0.38"
+            />
+            <Path
+              d="M210 164 A110 110 0 0 1 320 54"
               stroke={accent}
-              strokeWidth="2.2"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              opacity="0.22"
+            />
+            <Path
+              d="M240 164 A80 80 0 0 1 320 84"
+              stroke={accent}
+              strokeWidth="2"
+              strokeLinecap="round"
+              opacity="0.44"
+            />
+            <Path
+              d="M270 164 A50 50 0 0 1 320 114"
+              stroke="#ffffff"
+              strokeWidth="2"
               strokeLinecap="round"
               opacity="0.52"
             />
-            <Circle cx="244" cy="164" r="6" fill={accent} opacity="0.58" />
+            <Circle cx="305" cy="138" r="18" fill={accent} opacity="0.20" />
+            <Circle cx="305" cy="138" r="6" fill="#ffffff" opacity="0.88" />
           </>
         )}
 
         {section === "discover" && (
           <>
-            <Circle cx="212" cy="116" r="76" stroke="#ffffff" strokeWidth="1.4" opacity="0.09" />
-            <Circle
-              cx="212"
-              cy="116"
-              r="54"
+            <Path
+              d="M140 176 C210 120, 265 105, 346 92"
+              stroke={accent}
+              strokeWidth="1.8"
+              opacity="0.46"
+            />
+            <Circle cx="264" cy="96" r="56" stroke={accent} strokeWidth="2.4" opacity="0.44" />
+            <Circle cx="264" cy="96" r="46" stroke="#ffffff" strokeWidth="1.2" opacity="0.18" />
+            <Circle cx="264" cy="96" r="14" stroke={accent} strokeWidth="2" opacity="0.62" />
+            <Circle cx="264" cy="60" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
+            <Circle cx="264" cy="132" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
+            <Circle cx="228" cy="96" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
+            <Circle cx="300" cy="96" r="9.5" stroke="#ffffff" strokeWidth="1.5" opacity="0.28" />
+            <Circle cx="264" cy="96" r="4.5" fill={accent} opacity="0.88" />
+            <Path
+              d="M196 150 Q260 126 340 156"
               stroke="#ffffff"
+              strokeWidth="6"
+              opacity="0.06"
+            />
+            <Path
+              d="M204 150 Q260 128 336 156"
+              stroke={accent}
               strokeWidth="1.4"
               strokeDasharray="6 6"
-              opacity="0.15"
+              opacity="0.42"
             />
-            <Circle cx="212" cy="116" r="32" stroke={accent} strokeWidth="1.8" opacity="0.36" />
-            <Polygon points="205 103 226 116 205 129" fill={accent} opacity="0.46" />
-            <Line x1="126" y1="30" x2="256" y2="30" stroke="#ffffff" strokeWidth="1.2" opacity="0.07" />
-            <Rect x="148" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
-            <Rect x="174" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
-            <Rect x="200" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
-            <Rect x="226" y="18" width="12" height="8" rx="1.5" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
           </>
         )}
 
         {section === "plugins" &&
           (compact ? (
             <>
-              <Rect x="122" y="12" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.4" opacity="0.11" />
-              <Rect x="150" y="12" width="22" height="22" rx="6" stroke={accent} strokeWidth="1.6" opacity="0.38" />
-              <Rect x="122" y="40" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.4" opacity="0.08" />
-              <Rect x="150" y="40" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.4" opacity="0.14" />
+              <Path d="M-4 82 Q70 50 206 18" stroke={accent} strokeWidth="1.2" opacity="0.28" />
+              <Rect x="140" y="14" width="22" height="22" rx="6" stroke={accent} strokeWidth="1.5" opacity="0.34" />
+              <Rect x="168" y="42" width="22" height="22" rx="6" stroke="#ffffff" strokeWidth="1.3" opacity="0.16" />
             </>
           ) : (
             <>
-              <Rect x="146" y="46" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.12" />
-              <Rect x="202" y="46" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.08" />
-              <Rect x="146" y="102" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.09" />
-              <Rect x="202" y="102" width="44" height="44" rx="11" stroke={accent} strokeWidth="2" opacity="0.44" />
-              <Circle cx="224" cy="124" r="5" fill={accent} opacity="0.52" />
-              <Line x1="190" y1="68" x2="202" y2="68" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
-              <Line x1="168" y1="90" x2="168" y2="102" stroke="#ffffff" strokeWidth="1.2" opacity="0.10" />
-              <Line x1="224" y1="90" x2="224" y2="102" stroke={accent} strokeWidth="1.4" opacity="0.30" />
-              <Line x1="190" y1="124" x2="202" y2="124" stroke={accent} strokeWidth="1.4" opacity="0.30" />
+              <Rect x="210" y="34" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.14" />
+              <Rect x="266" y="34" width="44" height="44" rx="11" stroke={accent} strokeWidth="1.8" opacity="0.42" />
+              <Rect x="210" y="90" width="44" height="44" rx="11" stroke={accent} strokeWidth="1.6" opacity="0.34" />
+              <Rect x="266" y="90" width="44" height="44" rx="11" stroke="#ffffff" strokeWidth="1.4" opacity="0.18" />
             </>
           ))}
 
         {section === "settings" &&
           (compact ? (
             <>
-              <Circle cx="152" cy="40" r="28" stroke="#ffffff" strokeWidth="1.4" strokeDasharray="4 4" opacity="0.12" />
-              <Circle cx="152" cy="40" r="16" stroke="#ffffff" strokeWidth="1.4" opacity="0.14" />
-              <Circle cx="152" cy="40" r="5" fill={accent} opacity="0.48" />
+              <Path d="M-4 80 Q95 44 206 16" stroke={accent} strokeWidth="1.2" opacity="0.30" />
+              <Circle cx="164" cy="45" r="28" stroke={accent} strokeWidth="1.4" strokeDasharray="5 5" opacity="0.28" />
+              <Circle cx="164" cy="45" r="14" stroke="#ffffff" strokeWidth="1.3" opacity="0.20" />
             </>
           ) : (
             <>
-              <Circle
-                cx="210"
-                cy="108"
-                r="64"
-                stroke="#ffffff"
-                strokeWidth="1.4"
-                strokeDasharray="6 6"
-                opacity="0.12"
-              />
-              <Circle cx="210" cy="108" r="42" stroke="#ffffff" strokeWidth="1.4" opacity="0.16" />
-              <Circle cx="210" cy="108" r="18" stroke={accent} strokeWidth="1.8" opacity="0.42" />
-              <Circle cx="210" cy="108" r="5" fill={accent} opacity="0.58" />
-              <Line x1="146" y1="108" x2="168" y2="108" stroke="#ffffff" strokeWidth="1.4" opacity="0.12" />
-              <Line x1="252" y1="108" x2="260" y2="108" stroke="#ffffff" strokeWidth="1.4" opacity="0.12" />
-              <Line x1="210" y1="44" x2="210" y2="66" stroke={accent} strokeWidth="1.6" opacity="0.36" />
+              <Circle cx="268" cy="90" r="60" stroke={accent} strokeWidth="1.5" strokeDasharray="6 6" opacity="0.30" />
+              <Circle cx="268" cy="90" r="36" stroke="#ffffff" strokeWidth="1.4" opacity="0.18" />
+              <Circle cx="268" cy="90" r="12" fill={accent} opacity="0.46" />
             </>
           ))}
       </Svg>
@@ -495,6 +610,11 @@ export function HomeHubScreen({
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
+      <AmbientNeonBackground
+        primary={theme.accent}
+        secondary={theme.accentSecondary}
+      />
+
       <ScrollView
         style={styles.container}
         contentContainerStyle={[
@@ -505,7 +625,7 @@ export function HomeHubScreen({
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Minimal Luxury Header */}
+        {/* Luminous Glass Header */}
         <View
           style={[
             styles.header,
@@ -517,11 +637,16 @@ export function HomeHubScreen({
             <View
               style={[
                 styles.brandIconFrame,
+                {
+                  borderColor: theme.accentBorder,
+                  backgroundColor: theme.surfaceElevated,
+                  shadowColor: theme.accent
+                },
                 isCompactLandscape && styles.brandIconFrameCompact,
                 isTvMode && {
-                  width: tv.dim(44, 58),
-                  height: tv.dim(44, 58),
-                  borderRadius: tv.dim(12, 16)
+                  width: tv.dim(46, 62),
+                  height: tv.dim(46, 62),
+                  borderRadius: tv.dim(13, 18)
                 }
               ]}
             >
@@ -532,53 +657,76 @@ export function HomeHubScreen({
                 style={[
                   styles.brandTitle,
                   isCompactLandscape && styles.brandTitleCompact,
-                  isTvMode && { fontSize: tv.font(21, 29) }
+                  isTvMode && { fontSize: tv.font(22, 31) }
                 ]}
               >
-                BeqTV
+                Beq<Text style={{ color: theme.accent }}>TV</Text>
               </Text>
-              <Text
-                style={[
-                  styles.brandSubtitle,
-                  isCompactLandscape && styles.brandSubtitleCompact,
-                  isTvMode && { fontSize: tv.font(11, 16) },
-                  { color: theme.textMuted }
-                ]}
-              >
-                {summaryLine}
-              </Text>
+              <View style={styles.taglineRow}>
+                <Text
+                  style={[
+                    styles.brandSubtitle,
+                    isCompactLandscape && styles.brandSubtitleCompact,
+                    isTvMode && { fontSize: tv.font(11, 16) },
+                    { color: theme.textMuted }
+                  ]}
+                >
+                  {isLandscape ? summaryLine : "Her zaman, her yerde eğlence"}
+                </Text>
+                {!isLandscape && (
+                  <VerifiedBadgeIcon color={theme.accent} size={13} />
+                )}
+              </View>
             </View>
           </View>
 
-          {connectedPeer && (
-            <View
-              style={[
-                styles.connectedPill,
-                isTvMode && { paddingHorizontal: 16, paddingVertical: 8, gap: 9 },
-                {
-                  backgroundColor: theme.surfaceElevated,
-                  borderColor: theme.accentBorder
-                }
-              ]}
-            >
+          <View style={styles.headerActionsRow}>
+            {connectedPeer && (
               <View
                 style={[
-                  styles.connectedDot,
-                  isTvMode && { width: 9, height: 9, borderRadius: 5 },
-                  { backgroundColor: theme.accent }
-                ]}
-              />
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.connectedText,
-                  isTvMode && { fontSize: tv.font(11, 16) }
+                  styles.connectedPill,
+                  isTvMode && { paddingHorizontal: 16, paddingVertical: 8, gap: 9 },
+                  {
+                    backgroundColor: theme.surfaceGlass,
+                    borderColor: theme.accentBorder
+                  }
                 ]}
               >
-                {connectedPeer.name}
-              </Text>
-            </View>
-          )}
+                <View
+                  style={[
+                    styles.connectedDot,
+                    isTvMode && { width: 9, height: 9, borderRadius: 5 },
+                    { backgroundColor: theme.accentTertiary }
+                  ]}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.connectedText,
+                    isTvMode && { fontSize: tv.font(11, 16) }
+                  ]}
+                >
+                  {connectedPeer.name}
+                </Text>
+              </View>
+            )}
+            {!isLandscape && (
+              <FocusablePressable
+                disableFocusScale
+                accessibilityLabel="Ayarlar"
+                onPress={() => onSelectSection("settings")}
+                style={[
+                  styles.headerCircleBtn,
+                  {
+                    backgroundColor: theme.surfaceGlass,
+                    borderColor: theme.borderTint
+                  }
+                ]}
+              >
+                <HubVectorIcon section="settings" color={COLORS.text} size={18} />
+              </FocusablePressable>
+            )}
+          </View>
         </View>
 
         <Animated.View
@@ -590,142 +738,300 @@ export function HomeHubScreen({
           ]}
         >
           {isLandscape ? (
-            /* Clean Single Horizontal Row (Landscape Mobile & Android TV) */
-            <View style={[styles.singleLandscapeRow, isTvMode && { gap: tv.pad(10, 16) }]}>
-              {allCards.map((card, index) => (
-                <FocusablePressable
-                  key={card.key}
-                  hasTVPreferredFocus={isTvMode && index === 0}
-                  accessibilityRole="button"
-                  containerStyle={{ flex: 1 }}
-                  onPress={() => onSelectSection(card.key)}
-                  focusedStyle={{
-                    borderColor: theme.accent
-                  }}
-                  style={[
-                    styles.landscapeRowCard,
-                    {
-                      height: isCompactLandscape ? 116 : tv.dim(150, 200),
-                      backgroundColor: theme.surfaceElevated,
-                      borderColor: theme.borderTint
-                    }
-                  ]}
-                >
-                  <CardVectorArt section={card.key} accent={theme.accent} />
-
-                  <View
+            /* Luminous Horizontal Row (Landscape Mobile & Android TV) */
+            <View style={[styles.singleLandscapeRow, isTvMode && { gap: tv.pad(12, 18) }]}>
+              {allCards.map((card, index) => {
+                const cardAccent =
+                  card.key === "discover" || card.key === "settings"
+                    ? theme.accentSecondary
+                    : theme.accent;
+                const cardBorder =
+                  card.key === "discover" || card.key === "settings"
+                    ? theme.secondaryBorder
+                    : theme.accentBorder;
+                const cardSoft =
+                  card.key === "discover" || card.key === "settings"
+                    ? theme.secondarySoft
+                    : theme.accentSoft;
+                return (
+                  <FocusablePressable
+                    key={card.key}
+                    hasTVPreferredFocus={isTvMode && index === 0}
+                    accessibilityRole="button"
+                    containerStyle={{ flex: 1 }}
+                    onPress={() => onSelectSection(card.key)}
+                    focusedStyle={{
+                      borderColor: cardAccent
+                    }}
                     style={[
-                      styles.landscapeRowInner,
-                      isTvMode && { padding: tv.pad(14, 22) }
+                      styles.landscapeRowCard,
+                      {
+                        height: isCompactLandscape ? 120 : tv.dim(158, 210),
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: cardBorder
+                      }
                     ]}
                   >
-                    <HubVectorIcon
+                    <CardVectorArt
                       section={card.key}
-                      color={theme.accent}
-                      size={isCompactLandscape ? 22 : tv.dim(24, 34)}
+                      accent={cardAccent}
+                      secondary={
+                        card.key === "live" ? theme.accentSecondary : theme.accent
+                      }
                     />
-                    <View style={styles.cardCopy}>
-                      <Text
-                        numberOfLines={1}
+
+                    <View
+                      style={[
+                        styles.landscapeRowInner,
+                        isTvMode && { padding: tv.pad(15, 22) }
+                      ]}
+                    >
+                      <View
                         style={[
-                          styles.landscapeRowTitle,
-                          isTvMode && { fontSize: tv.font(15, 24) }
+                          styles.glowIconTile,
+                          isTvMode && {
+                            width: tv.dim(40, 54),
+                            height: tv.dim(40, 54),
+                            borderRadius: tv.dim(12, 16)
+                          },
+                          { backgroundColor: cardSoft, borderColor: cardBorder }
                         ]}
                       >
-                        {card.shortTitle || card.title}
-                      </Text>
-                      {!isCompactLandscape && (
+                        {card.key === "discover" ? (
+                          <ClapperVectorIcon
+                            color={cardAccent}
+                            size={isCompactLandscape ? 20 : tv.dim(21, 29)}
+                          />
+                        ) : (
+                          <HubVectorIcon
+                            section={card.key}
+                            color={cardAccent}
+                            size={isCompactLandscape ? 20 : tv.dim(21, 29)}
+                          />
+                        )}
+                      </View>
+                      <View style={styles.cardCopy}>
                         <Text
                           numberOfLines={1}
                           style={[
-                            styles.cardSubtitle,
-                            isTvMode && { fontSize: tv.font(11, 16) },
+                            styles.landscapeRowTitle,
+                            isTvMode && { fontSize: tv.font(16, 25) }
+                          ]}
+                        >
+                          {card.shortTitle || card.title}
+                        </Text>
+                        {!isCompactLandscape && (
+                          <View style={styles.dotMetaRow}>
+                            <View
+                              style={[
+                                styles.metaDot,
+                                { backgroundColor: cardAccent }
+                              ]}
+                            />
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.cardSubtitle,
+                                isTvMode && { fontSize: tv.font(11, 16) },
+                                { color: theme.textMuted }
+                              ]}
+                            >
+                              {card.subtitle}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    </View>
+                  </FocusablePressable>
+                );
+              })}
+            </View>
+          ) : (
+            /* Luminous Portrait Mobile Layout matching reference mockup */
+            <>
+              <View style={styles.heroColumnMobile}>
+                {primaryCards.map((card, index) => {
+                  const isLive = card.key === "live";
+                  const cardAccent = isLive ? theme.accent : theme.accentSecondary;
+                  const cardBorder = isLive
+                    ? theme.accentBorder
+                    : theme.secondaryBorder;
+                  const cardSoft = isLive ? theme.accentSoft : theme.secondarySoft;
+                  return (
+                    <FocusablePressable
+                      key={card.key}
+                      hasTVPreferredFocus={isTvMode && index === 0}
+                      accessibilityRole="button"
+                      onPress={() => onSelectSection(card.key)}
+                      focusedStyle={{ borderColor: cardAccent }}
+                      style={[
+                        styles.heroCard,
+                        styles.heroCardPortrait,
+                        {
+                          height: 176,
+                          backgroundColor: theme.surfaceElevated,
+                          borderColor: cardBorder
+                        }
+                      ]}
+                    >
+                      <CardVectorArt
+                        section={card.key}
+                        accent={cardAccent}
+                        secondary={
+                          isLive ? theme.accentSecondary : theme.accent
+                        }
+                      />
+
+                      <View style={styles.heroCardInner}>
+                        <View
+                          style={[
+                            styles.glowIconTile,
+                            {
+                              backgroundColor: cardSoft,
+                              borderColor: cardBorder
+                            }
+                          ]}
+                        >
+                          {isLive ? (
+                            <HubVectorIcon
+                              section="live"
+                              color={cardAccent}
+                              size={24}
+                            />
+                          ) : (
+                            <ClapperVectorIcon color={cardAccent} size={24} />
+                          )}
+                        </View>
+
+                        <View style={styles.heroContentBlock}>
+                          <Text numberOfLines={1} style={styles.heroTitle}>
+                            {card.title}
+                          </Text>
+                          <View style={styles.dotMetaRow}>
+                            <View
+                              style={[
+                                styles.metaDot,
+                                { backgroundColor: cardAccent }
+                              ]}
+                            />
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.heroSubtitle,
+                                { color: COLORS.textSecondary }
+                              ]}
+                            >
+                              {card.subtitle}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.heroCtaPill,
+                              isLive
+                                ? {
+                                    borderColor: theme.accentBorder,
+                                    overflow: "hidden"
+                                  }
+                                : {
+                                    backgroundColor: "rgba(10, 14, 28, 0.72)",
+                                    borderColor: theme.secondaryBorder
+                                  }
+                            ]}
+                          >
+                            {isLive && (
+                              <View pointerEvents="none" style={styles.fillLayer}>
+                                <Svg width="100%" height="100%" viewBox="0 0 160 40" preserveAspectRatio="none">
+                                  <Defs>
+                                    <LinearGradient id="ctaGrad" x1="0" y1="0" x2="1" y2="0">
+                                      <Stop offset="0%" stopColor={theme.accent} />
+                                      <Stop offset="100%" stopColor={theme.accentSecondary} />
+                                    </LinearGradient>
+                                  </Defs>
+                                  <Rect x="0" y="0" width="160" height="40" fill="url(#ctaGrad)" />
+                                </Svg>
+                              </View>
+                            )}
+                            {isLive && (
+                              <PlayIcon size={12} color="#FFFFFF" />
+                            )}
+                            <Text style={styles.heroCtaText}>
+                              {isLive ? "Şimdi İzle" : "Keşfet"}
+                            </Text>
+                            <ChevronRightIcon size={13} color="#FFFFFF" />
+                          </View>
+                        </View>
+                      </View>
+                    </FocusablePressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.secondaryRowMobile}>
+                {secondaryCards.map(card => {
+                  const isSettings = card.key === "settings";
+                  const cardAccent = isSettings
+                    ? theme.accentSecondary
+                    : theme.accent;
+                  const cardBorder = isSettings
+                    ? theme.secondaryBorder
+                    : theme.accentBorder;
+                  const cardSoft = isSettings
+                    ? theme.secondarySoft
+                    : theme.accentSoft;
+                  return (
+                    <FocusablePressable
+                      key={card.key}
+                      accessibilityRole="button"
+                      containerStyle={{ flex: 1 }}
+                      onPress={() => onSelectSection(card.key)}
+                      focusedStyle={{ borderColor: cardAccent }}
+                      style={[
+                        styles.secondaryCard,
+                        {
+                          backgroundColor: theme.surfaceElevated,
+                          borderColor: cardBorder
+                        }
+                      ]}
+                    >
+                      <CardVectorArt
+                        section={card.key}
+                        accent={cardAccent}
+                        compact
+                      />
+                      <View
+                        style={[
+                          styles.glowIconTileCompact,
+                          {
+                            backgroundColor: cardSoft,
+                            borderColor: cardBorder
+                          }
+                        ]}
+                      >
+                        <HubVectorIcon
+                          section={card.key}
+                          color={cardAccent}
+                          size={19}
+                        />
+                      </View>
+                      <View style={styles.secondaryCopy}>
+                        <Text numberOfLines={1} style={styles.secondaryTitle}>
+                          {card.shortTitle || card.title}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.secondarySub,
                             { color: theme.textMuted }
                           ]}
                         >
                           {card.subtitle}
                         </Text>
-                      )}
-                    </View>
-                  </View>
-                </FocusablePressable>
-              ))}
-            </View>
-          ) : (
-            /* Clean Portrait Mobile Layout */
-            <>
-              <View style={styles.heroColumnMobile}>
-                {primaryCards.map((card, index) => (
-                  <FocusablePressable
-                    key={card.key}
-                    hasTVPreferredFocus={isTvMode && index === 0}
-                    accessibilityRole="button"
-                    onPress={() => onSelectSection(card.key)}
-                    focusedStyle={{ borderColor: theme.accent }}
-                    style={[
-                      styles.heroCard,
-                      styles.heroCardPortrait,
-                      {
-                        height: 132,
-                        backgroundColor: theme.surfaceElevated,
-                        borderColor: theme.borderTint
-                      }
-                    ]}
-                  >
-                    <CardVectorArt section={card.key} accent={theme.accent} />
-
-                    <View style={styles.heroCardInner}>
-                      <HubVectorIcon section={card.key} color={theme.accent} size={24} />
-                      <View style={styles.heroBottomRow}>
-                        <View style={styles.cardCopy}>
-                          <Text numberOfLines={1} style={styles.heroTitle}>
-                            {card.title}
-                          </Text>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.heroSubtitle, { color: theme.textMuted }]}
-                          >
-                            {card.subtitle}
-                          </Text>
-                        </View>
-                        <ChevronRightIcon size={18} color={theme.accent} />
                       </View>
-                    </View>
-                  </FocusablePressable>
-                ))}
-              </View>
-
-              <View style={styles.secondaryRowMobile}>
-                {secondaryCards.map(card => (
-                  <FocusablePressable
-                    key={card.key}
-                    accessibilityRole="button"
-                    containerStyle={{ flex: 1 }}
-                    onPress={() => onSelectSection(card.key)}
-                    focusedStyle={{ borderColor: theme.accent }}
-                    style={[
-                      styles.secondaryCard,
-                      {
-                        backgroundColor: theme.surfaceElevated,
-                        borderColor: theme.borderTint
-                      }
-                    ]}
-                  >
-                    <CardVectorArt section={card.key} accent={theme.accent} compact />
-                    <HubVectorIcon section={card.key} color={theme.accent} size={20} />
-                    <View style={styles.secondaryCopy}>
-                      <Text numberOfLines={1} style={styles.secondaryTitle}>
-                        {card.shortTitle || card.title}
-                      </Text>
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.secondarySub, { color: theme.textMuted }]}
-                      >
-                        {card.subtitle}
-                      </Text>
-                    </View>
-                  </FocusablePressable>
-                ))}
+                      <ChevronRightIcon size={14} color={COLORS.textSecondary} />
+                    </FocusablePressable>
+                  );
+                })}
               </View>
             </>
           )}
@@ -872,49 +1178,50 @@ export function HomeHubScreen({
             <View
               style={[
                 styles.devicesSection,
-                isTvMode && {
-                  padding: tv.pad(13, 20),
-                  gap: tv.pad(9, 13)
-                },
                 {
-                  backgroundColor: theme.surface,
-                  borderColor: theme.borderTint
+                  overflow: "hidden",
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.tertiaryBorder
                 }
               ]}
             >
+              <View pointerEvents="none" style={styles.fillLayer}>
+                <Svg width="100%" height="100%" viewBox="0 0 360 96" preserveAspectRatio="xMidYMid slice">
+                  <Defs>
+                    <RadialGradient id="devicesGlow" cx="12%" cy="50%" r="72%">
+                      <Stop offset="0%" stopColor={theme.accentTertiary} stopOpacity="0.30" />
+                      <Stop offset="65%" stopColor={theme.accentTertiary} stopOpacity="0.08" />
+                      <Stop offset="100%" stopColor="#040814" stopOpacity="0" />
+                    </RadialGradient>
+                  </Defs>
+                  <Rect x="0" y="0" width="360" height="96" fill="url(#devicesGlow)" />
+                </Svg>
+              </View>
+
               <View style={styles.devicesHeader}>
-                <View style={[styles.devicesTitleRow, isTvMode && { gap: tv.pad(10, 14) }]}>
+                <View style={styles.devicesTitleRow}>
                   <View
                     style={[
-                      styles.devicesIconBadge,
-                      isTvMode && {
-                        width: tv.dim(34, 48),
-                        height: tv.dim(34, 48),
-                        borderRadius: tv.dim(10, 14)
-                      },
-                      { backgroundColor: theme.card }
+                      styles.glowIconTileCompact,
+                      {
+                        width: 42,
+                        height: 42,
+                        borderRadius: 12,
+                        backgroundColor: theme.tertiarySoft,
+                        borderColor: theme.tertiaryBorder
+                      }
                     ]}
                   >
-                    <WifiIcon
-                      size={isTvMode ? tv.dim(15, 22) : 15}
-                      color={theme.accent}
-                    />
+                    <WifiIcon size={19} color={theme.accentTertiary} />
                   </View>
                   <View style={{ minWidth: 0, flex: 1 }}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.devicesTitle,
-                        isTvMode && { fontSize: tv.font(13, 20) }
-                      ]}
-                    >
+                    <Text numberOfLines={1} style={styles.devicesTitle}>
                       Yakındaki Cihazlar
                     </Text>
                     <Text
                       numberOfLines={1}
                       style={[
                         styles.devicesSubtitle,
-                        isTvMode && { fontSize: tv.font(10, 15), marginTop: 2 },
                         { color: theme.textMuted }
                       ]}
                     >
@@ -926,33 +1233,32 @@ export function HomeHubScreen({
                 </View>
 
                 {onRefreshPeers && (
-                  <FocusablePressable
-                    disableFocusScale
-                    accessibilityLabel="Ağdaki cihazları yenile"
-                    onPress={onRefreshPeers}
-                    style={[
-                      styles.devicesMiniBtn,
-                      isTvMode && {
-                        height: tv.dim(32, 44),
-                        paddingHorizontal: tv.pad(11, 18),
-                        gap: 8
-                      },
-                      {
-                        backgroundColor: theme.surfaceElevated,
-                        borderColor: theme.borderTint
-                      }
-                    ]}
-                  >
-                    <RefreshIcon size={isTvMode ? tv.dim(13, 18) : 13} color={theme.accent} />
-                    <Text
+                  <View style={styles.devicesScanWrap}>
+                    <View style={styles.devicesDivider} />
+                    <FocusablePressable
+                      disableFocusScale
+                      accessibilityLabel="Ağdaki cihazları yenile"
+                      onPress={onRefreshPeers}
                       style={[
-                        styles.devicesMiniBtnText,
-                        isTvMode && { fontSize: tv.font(11, 16) }
+                        styles.devicesMiniBtn,
+                        {
+                          backgroundColor: "rgba(4, 24, 20, 0.72)",
+                          borderColor: theme.tertiaryBorder,
+                          borderRadius: RADII.pill
+                        }
                       ]}
                     >
-                      Tara
-                    </Text>
-                  </FocusablePressable>
+                      <RefreshIcon size={13} color={theme.accentTertiary} />
+                      <Text
+                        style={[
+                          styles.devicesMiniBtnText,
+                          { color: "#F5F9FF" }
+                        ]}
+                      >
+                        Tara
+                      </Text>
+                    </FocusablePressable>
+                  </View>
                 )}
               </View>
 
@@ -1140,18 +1446,18 @@ const styles = StyleSheet.create({
     gap: 12
   },
   brandIconFrame: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
+    width: 48,
+    height: 48,
+    borderRadius: 14,
     overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.12)",
-    backgroundColor: "#0a0c10"
+    borderWidth: 1.5,
+    borderColor: "rgba(56, 189, 248, 0.45)",
+    backgroundColor: "#060B18"
   },
   brandIconFrameCompact: {
-    width: 34,
-    height: 34,
-    borderRadius: 9
+    width: 36,
+    height: 36,
+    borderRadius: 10
   },
   brandLogoImg: {
     width: "100%",
@@ -1159,17 +1465,35 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     color: COLORS.text,
-    fontSize: 21,
+    fontSize: 22,
     fontWeight: "800",
     letterSpacing: -0.4
   },
   brandTitleCompact: {
     fontSize: 18
   },
-  brandSubtitle: {
-    fontSize: 11,
-    fontWeight: "500",
+  taglineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
     marginTop: 1
+  },
+  headerActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  headerCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  brandSubtitle: {
+    fontSize: 11.5,
+    fontWeight: "500"
   },
   brandSubtitleCompact: {
     fontSize: 10,
@@ -1202,8 +1526,8 @@ const styles = StyleSheet.create({
   },
   landscapeRowCard: {
     width: "100%",
-    borderRadius: RADII.lg,
-    borderWidth: 1,
+    borderRadius: 20,
+    borderWidth: 1.2,
     overflow: "hidden"
   },
   landscapeRowInner: {
@@ -1212,8 +1536,34 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "flex-start"
   },
+  glowIconTile: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  glowIconTileCompact: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1.2,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  dotMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
+  },
+  metaDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.5
+  },
   cardCopy: {
-    gap: 2,
+    gap: 3,
     flexShrink: 1
   },
   landscapeRowTitle: {
@@ -1228,12 +1578,12 @@ const styles = StyleSheet.create({
   },
   heroColumnMobile: {
     flexDirection: "column",
-    gap: 10
+    gap: 14
   },
   heroCard: {
     flex: 1,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
+    borderRadius: 20,
+    borderWidth: 1.2,
     overflow: "hidden"
   },
   heroCardPortrait: {
@@ -1242,8 +1592,27 @@ const styles = StyleSheet.create({
   },
   heroCardInner: {
     flex: 1,
-    padding: 16,
+    padding: 18,
     justifyContent: "space-between"
+  },
+  heroContentBlock: {
+    gap: 6
+  },
+  heroCtaPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginTop: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  heroCtaText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700"
   },
   heroBottomRow: {
     flexDirection: "row",
@@ -1253,24 +1622,24 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     color: COLORS.text,
-    fontSize: 19,
+    fontSize: 22,
     fontWeight: "800",
-    letterSpacing: -0.3
+    letterSpacing: -0.4
   },
   heroSubtitle: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: "500"
   },
   secondaryRowMobile: {
     flexDirection: "row",
-    gap: 10
+    gap: 12
   },
   secondaryCard: {
     width: "100%",
-    height: 68,
-    paddingHorizontal: 14,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
+    height: 76,
+    paddingHorizontal: 13,
+    borderRadius: 18,
+    borderWidth: 1.2,
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
@@ -1457,18 +1826,28 @@ const styles = StyleSheet.create({
     fontSize: 10,
     marginTop: 1
   },
-  devicesMiniBtn: {
-    height: 32,
-    paddingHorizontal: 11,
-    borderRadius: RADII.sm,
+  devicesScanWrap: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    borderWidth: 1
+    gap: 10
+  },
+  devicesDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: "rgba(255, 255, 255, 0.14)"
+  },
+  devicesMiniBtn: {
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: RADII.pill,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1.2
   },
   devicesMiniBtnText: {
     color: COLORS.text,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700"
   },
   peerRow: {

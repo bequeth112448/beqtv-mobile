@@ -3334,11 +3334,11 @@ export default function App() {
     setPlaybackSource({ ...playbackSource });
   }
 
-  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS.cyan;
+  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["neon-night"];
 
   if (!settingsReady) {
     return (
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#050506" }]}>
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#03060E" }]}>
         <StatusBar barStyle="light-content" />
       </SafeAreaView>
     );

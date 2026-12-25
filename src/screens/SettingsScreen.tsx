@@ -143,13 +143,27 @@ export function SettingsScreen({
                   }
                 ]}
               >
-                <View
-                  style={[
-                    styles.themeDot,
-                    isTvLayout && { width: 13, height: 13, borderRadius: 7 },
-                    { backgroundColor: preset.accent }
-                  ]}
-                />
+                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  <View
+                    style={[
+                      styles.themeDot,
+                      isTvLayout && { width: 13, height: 13, borderRadius: 7 },
+                      { backgroundColor: preset.accent }
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.themeDot,
+                      isTvLayout && { width: 11, height: 11, borderRadius: 6 },
+                      {
+                        backgroundColor: preset.accentSecondary,
+                        marginLeft: -4,
+                        borderWidth: 1,
+                        borderColor: active ? preset.active : theme.card
+                      }
+                    ]}
+                  />
+                </View>
                 <Text
                   style={[
                     styles.choicePillText,

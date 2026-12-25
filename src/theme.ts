@@ -1,6 +1,11 @@
 import React, { createContext, useContext } from "react";
 
-export type ThemePresetKey = "cyan" | "crimson" | "cobalt" | "emerald" | "violet" | "amber";
+export type ThemePresetKey =
+  | "neon-night"
+  | "cyber-violet"
+  | "emerald-pulse"
+  | "crimson-flare"
+  | "sapphire-ice";
 
 export type ThemePreset = {
   key: ThemePresetKey;
@@ -12,8 +17,14 @@ export type ThemePreset = {
   card: string;
   cardHighlight: string;
   accent: string;
+  accentSecondary: string;
+  accentTertiary: string;
   accentSoft: string;
   accentBorder: string;
+  secondarySoft: string;
+  secondaryBorder: string;
+  tertiarySoft: string;
+  tertiaryBorder: string;
   active: string;
   activeBorder: string;
   borderTint: string;
@@ -25,163 +36,172 @@ export type ThemePreset = {
 };
 
 export const THEME_PRESETS: Record<ThemePresetKey, ThemePreset> = {
-  cyan: {
-    key: "cyan",
-    label: "Buz Mavisi",
-    background: "#090a0d",
-    surface: "#101216",
-    surfaceElevated: "#15181e",
-    surfaceGlass: "rgba(21, 24, 30, 0.90)",
-    card: "#1b1f26",
-    cardHighlight: "#232831",
-    accent: "#38bdf8",
-    accentSoft: "rgba(56, 189, 248, 0.12)",
-    accentBorder: "rgba(56, 189, 248, 0.36)",
-    active: "#16222c",
-    activeBorder: "#38bdf8",
-    borderTint: "rgba(56, 189, 248, 0.18)",
-    focusWash: "rgba(56, 189, 248, 0.16)",
-    glowPrimary: "rgba(56, 189, 248, 0.06)",
-    glowSecondary: "rgba(255, 255, 255, 0.03)",
-    textMuted: "#868e9c",
-    onAccent: "#071118"
+  "neon-night": {
+    key: "neon-night",
+    label: "Neon Gece",
+    background: "#03060E",
+    surface: "#060B18",
+    surfaceElevated: "#091124",
+    surfaceGlass: "rgba(9, 17, 36, 0.88)",
+    card: "#0D1730",
+    cardHighlight: "#132142",
+    accent: "#22D3EE",
+    accentSecondary: "#8B5CF6",
+    accentTertiary: "#10B981",
+    accentSoft: "rgba(14, 165, 233, 0.16)",
+    accentBorder: "rgba(56, 189, 248, 0.55)",
+    secondarySoft: "rgba(139, 92, 246, 0.16)",
+    secondaryBorder: "rgba(167, 139, 250, 0.52)",
+    tertiarySoft: "rgba(16, 185, 129, 0.15)",
+    tertiaryBorder: "rgba(52, 211, 153, 0.50)",
+    active: "#0C213B",
+    activeBorder: "#22D3EE",
+    borderTint: "rgba(56, 189, 248, 0.24)",
+    focusWash: "rgba(34, 211, 238, 0.18)",
+    glowPrimary: "rgba(14, 165, 233, 0.14)",
+    glowSecondary: "rgba(139, 92, 246, 0.12)",
+    textMuted: "#8AA0BF",
+    onAccent: "#04101B"
   },
-  crimson: {
-    key: "crimson",
-    label: "Kırmızı & Siyah",
-    background: "#0a090a",
-    surface: "#121011",
-    surfaceElevated: "#181517",
-    surfaceGlass: "rgba(24, 21, 23, 0.90)",
-    card: "#201c1f",
-    cardHighlight: "#292327",
-    accent: "#e5485d",
-    accentSoft: "rgba(229, 72, 93, 0.12)",
-    accentBorder: "rgba(229, 72, 93, 0.36)",
-    active: "#26181c",
-    activeBorder: "#e5485d",
-    borderTint: "rgba(229, 72, 93, 0.20)",
-    focusWash: "rgba(255, 118, 136, 0.22)",
-    glowPrimary: "rgba(229, 72, 93, 0.06)",
-    glowSecondary: "rgba(255, 255, 255, 0.03)",
-    textMuted: "#938a8e",
-    onAccent: "#18060a"
+  "cyber-violet": {
+    key: "cyber-violet",
+    label: "Siber Mor",
+    background: "#060312",
+    surface: "#0C0720",
+    surfaceElevated: "#120B2E",
+    surfaceGlass: "rgba(18, 11, 46, 0.88)",
+    card: "#19103D",
+    cardHighlight: "#231752",
+    accent: "#A855F7",
+    accentSecondary: "#EC4899",
+    accentTertiary: "#38BDF8",
+    accentSoft: "rgba(168, 85, 247, 0.16)",
+    accentBorder: "rgba(192, 132, 252, 0.55)",
+    secondarySoft: "rgba(236, 72, 153, 0.16)",
+    secondaryBorder: "rgba(244, 114, 182, 0.52)",
+    tertiarySoft: "rgba(56, 189, 248, 0.15)",
+    tertiaryBorder: "rgba(125, 211, 252, 0.50)",
+    active: "#22124A",
+    activeBorder: "#C084FC",
+    borderTint: "rgba(192, 132, 252, 0.24)",
+    focusWash: "rgba(168, 85, 247, 0.20)",
+    glowPrimary: "rgba(168, 85, 247, 0.15)",
+    glowSecondary: "rgba(236, 72, 153, 0.12)",
+    textMuted: "#9F93C0",
+    onAccent: "#12041E"
   },
-  cobalt: {
-    key: "cobalt",
-    label: "Kobalt Mavi",
-    background: "#090a0e",
-    surface: "#101218",
-    surfaceElevated: "#161922",
-    surfaceGlass: "rgba(22, 25, 34, 0.90)",
-    card: "#1d212c",
-    cardHighlight: "#252b39",
-    accent: "#60a5fa",
-    accentSoft: "rgba(96, 165, 250, 0.12)",
-    accentBorder: "rgba(96, 165, 250, 0.36)",
-    active: "#172030",
-    activeBorder: "#60a5fa",
-    borderTint: "rgba(96, 165, 250, 0.18)",
-    focusWash: "rgba(96, 165, 250, 0.17)",
-    glowPrimary: "rgba(96, 165, 250, 0.06)",
-    glowSecondary: "rgba(255, 255, 255, 0.03)",
-    textMuted: "#878fa0",
-    onAccent: "#070e1c"
+  "emerald-pulse": {
+    key: "emerald-pulse",
+    label: "Zümrüt Neon",
+    background: "#020C0A",
+    surface: "#061613",
+    surfaceElevated: "#09211C",
+    surfaceGlass: "rgba(9, 33, 28, 0.88)",
+    card: "#0E2D26",
+    cardHighlight: "#143D34",
+    accent: "#10B981",
+    accentSecondary: "#06B6D4",
+    accentTertiary: "#8B5CF6",
+    accentSoft: "rgba(16, 185, 129, 0.16)",
+    accentBorder: "rgba(52, 211, 153, 0.54)",
+    secondarySoft: "rgba(6, 182, 212, 0.16)",
+    secondaryBorder: "rgba(34, 211, 238, 0.50)",
+    tertiarySoft: "rgba(139, 92, 246, 0.15)",
+    tertiaryBorder: "rgba(167, 139, 250, 0.48)",
+    active: "#0B3028",
+    activeBorder: "#34D399",
+    borderTint: "rgba(52, 211, 153, 0.24)",
+    focusWash: "rgba(16, 185, 129, 0.19)",
+    glowPrimary: "rgba(16, 185, 129, 0.14)",
+    glowSecondary: "rgba(6, 182, 212, 0.12)",
+    textMuted: "#84ACA2",
+    onAccent: "#031610"
   },
-  emerald: {
-    key: "emerald",
-    label: "Zümrüt",
-    background: "#090b0a",
-    surface: "#101412",
-    surfaceElevated: "#151a18",
-    surfaceGlass: "rgba(21, 26, 24, 0.90)",
-    card: "#1c221f",
-    cardHighlight: "#242c28",
-    accent: "#34d399",
-    accentSoft: "rgba(52, 211, 153, 0.12)",
-    accentBorder: "rgba(52, 211, 153, 0.36)",
-    active: "#15251f",
-    activeBorder: "#34d399",
-    borderTint: "rgba(52, 211, 153, 0.17)",
-    focusWash: "rgba(52, 211, 153, 0.16)",
-    glowPrimary: "rgba(52, 211, 153, 0.06)",
-    glowSecondary: "rgba(255, 255, 255, 0.03)",
-    textMuted: "#84928c",
-    onAccent: "#061510"
+  "crimson-flare": {
+    key: "crimson-flare",
+    label: "Alev Kırmızı",
+    background: "#0C0408",
+    surface: "#15070E",
+    surfaceElevated: "#1E0B14",
+    surfaceGlass: "rgba(30, 11, 20, 0.88)",
+    card: "#2A101C",
+    cardHighlight: "#381625",
+    accent: "#F43F5E",
+    accentSecondary: "#F97316",
+    accentTertiary: "#A855F7",
+    accentSoft: "rgba(244, 63, 94, 0.16)",
+    accentBorder: "rgba(251, 113, 133, 0.54)",
+    secondarySoft: "rgba(249, 115, 22, 0.16)",
+    secondaryBorder: "rgba(251, 146, 60, 0.50)",
+    tertiarySoft: "rgba(168, 85, 247, 0.15)",
+    tertiaryBorder: "rgba(192, 132, 252, 0.48)",
+    active: "#331220",
+    activeBorder: "#FB7185",
+    borderTint: "rgba(251, 113, 133, 0.24)",
+    focusWash: "rgba(251, 113, 133, 0.22)",
+    glowPrimary: "rgba(244, 63, 94, 0.15)",
+    glowSecondary: "rgba(249, 115, 22, 0.12)",
+    textMuted: "#AD8D99",
+    onAccent: "#1B050A"
   },
-  violet: {
-    key: "violet",
-    label: "Mor",
-    background: "#0a090d",
-    surface: "#111016",
-    surfaceElevated: "#17151d",
-    surfaceGlass: "rgba(23, 21, 29, 0.90)",
-    card: "#1f1c27",
-    cardHighlight: "#282433",
-    accent: "#a78bfa",
-    accentSoft: "rgba(167, 139, 250, 0.12)",
-    accentBorder: "rgba(167, 139, 250, 0.36)",
-    active: "#201b2e",
-    activeBorder: "#a78bfa",
-    borderTint: "rgba(167, 139, 250, 0.18)",
-    focusWash: "rgba(167, 139, 250, 0.17)",
-    glowPrimary: "rgba(167, 139, 250, 0.06)",
-    glowSecondary: "rgba(255, 255, 255, 0.03)",
-    textMuted: "#8e899c",
-    onAccent: "#100920"
-  },
-  amber: {
-    key: "amber",
-    label: "Altın",
-    background: "#0b0a08",
-    surface: "#13110e",
-    surfaceElevated: "#191713",
-    surfaceGlass: "rgba(25, 23, 19, 0.90)",
-    card: "#211e18",
-    cardHighlight: "#2b271f",
-    accent: "#e8b44c",
-    accentSoft: "rgba(232, 180, 76, 0.12)",
-    accentBorder: "rgba(232, 180, 76, 0.36)",
-    active: "#272116",
-    activeBorder: "#e8b44c",
-    borderTint: "rgba(232, 180, 76, 0.18)",
-    focusWash: "rgba(232, 180, 76, 0.16)",
-    glowPrimary: "rgba(232, 180, 76, 0.06)",
-    glowSecondary: "rgba(255, 255, 255, 0.03)",
-    textMuted: "#948d80",
-    onAccent: "#181104"
+  "sapphire-ice": {
+    key: "sapphire-ice",
+    label: "Safir Buz",
+    background: "#030914",
+    surface: "#061124",
+    surfaceElevated: "#0A1934",
+    surfaceGlass: "rgba(10, 25, 52, 0.88)",
+    card: "#0F2447",
+    cardHighlight: "#16315D",
+    accent: "#38BDF8",
+    accentSecondary: "#6366F1",
+    accentTertiary: "#2DD4BF",
+    accentSoft: "rgba(56, 189, 248, 0.16)",
+    accentBorder: "rgba(125, 211, 252, 0.54)",
+    secondarySoft: "rgba(99, 102, 241, 0.16)",
+    secondaryBorder: "rgba(129, 140, 248, 0.52)",
+    tertiarySoft: "rgba(45, 212, 191, 0.15)",
+    tertiaryBorder: "rgba(94, 234, 212, 0.50)",
+    active: "#0E2850",
+    activeBorder: "#38BDF8",
+    borderTint: "rgba(125, 211, 252, 0.24)",
+    focusWash: "rgba(56, 189, 248, 0.19)",
+    glowPrimary: "rgba(56, 189, 248, 0.14)",
+    glowSecondary: "rgba(99, 102, 241, 0.12)",
+    textMuted: "#8AA3C9",
+    onAccent: "#041122"
   }
 };
 
-export const ThemeContext = createContext<ThemePreset>(THEME_PRESETS.cyan);
+export const ThemeContext = createContext<ThemePreset>(THEME_PRESETS["neon-night"]);
 
 export function useTheme(): ThemePreset {
   return useContext(ThemeContext);
 }
 
 export const COLORS = {
-  background: "#07090e",
-  surface: "#0d1118",
-  surfaceElevated: "#121823",
-  card: "#151c28",
-  cardPressed: "#1b2434",
-  active: "#112933",
-  activeBorder: "#1f6a78",
-  accent: "#00d2ff",
-  accentSoft: "rgba(0, 210, 255, 0.14)",
-  accentBorder: "rgba(0, 210, 255, 0.34)",
-  text: "#f4f7fb",
-  textSecondary: "#a7b4c8",
-  muted: "#707e94",
-  error: "#ff6b84",
-  errorSoft: "rgba(255, 107, 132, 0.14)",
-  green: "#4be3b5",
-  greenSoft: "rgba(75, 227, 181, 0.14)",
-  amber: "#f5b841",
-  amberSoft: "rgba(245, 184, 65, 0.14)",
-  border: "rgba(255, 255, 255, 0.08)",
-  borderStrong: "rgba(255, 255, 255, 0.15)",
-  overlay: "rgba(5, 8, 13, 0.82)"
+  background: "#03060E",
+  surface: "#060B18",
+  surfaceElevated: "#091124",
+  card: "#0D1730",
+  cardPressed: "#132142",
+  active: "#0C213B",
+  activeBorder: "#22D3EE",
+  accent: "#22D3EE",
+  accentSoft: "rgba(14, 165, 233, 0.16)",
+  accentBorder: "rgba(56, 189, 248, 0.42)",
+  text: "#F5F9FF",
+  textSecondary: "#B3C3DC",
+  muted: "#7D93B4",
+  error: "#FF6B84",
+  errorSoft: "rgba(255, 107, 132, 0.16)",
+  green: "#34D399",
+  greenSoft: "rgba(16, 185, 129, 0.16)",
+  amber: "#F5B841",
+  amberSoft: "rgba(245, 184, 65, 0.16)",
+  border: "rgba(255, 255, 255, 0.10)",
+  borderStrong: "rgba(255, 255, 255, 0.18)",
+  overlay: "rgba(3, 6, 14, 0.86)"
 } as const;
 
 export const RADII = {

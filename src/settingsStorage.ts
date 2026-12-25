@@ -18,8 +18,29 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoResolveLogos: true,
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
-  themeColor: "cyan"
+  themeColor: "neon-night"
 };
+
+function migrateThemeKey(raw: unknown): ThemePresetKey {
+  switch (raw) {
+    case "neon-night":
+    case "cyber-violet":
+    case "emerald-pulse":
+    case "crimson-flare":
+    case "sapphire-ice":
+      return raw;
+    case "violet":
+      return "cyber-violet";
+    case "emerald":
+      return "emerald-pulse";
+    case "crimson":
+      return "crimson-flare";
+    case "cobalt":
+      return "sapphire-ice";
+    default:
+      return DEFAULT_APP_SETTINGS.themeColor;
+  }
+}
 
 export async function loadAppSettings(): Promise<AppSettings> {
   try {
@@ -58,15 +79,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
         parsed.bufferDurationSeconds === 60
           ? parsed.bufferDurationSeconds
           : DEFAULT_APP_SETTINGS.bufferDurationSeconds,
-      themeColor:
-        parsed.themeColor === "cyan" ||
-        parsed.themeColor === "crimson" ||
-        parsed.themeColor === "cobalt" ||
-        parsed.themeColor === "emerald" ||
-        parsed.themeColor === "violet" ||
-        parsed.themeColor === "amber"
-          ? parsed.themeColor
-          : DEFAULT_APP_SETTINGS.themeColor
+      themeColor: migrateThemeKey(parsed.themeColor)
     };
   } catch {
     return DEFAULT_APP_SETTINGS;
