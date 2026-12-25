@@ -59,7 +59,18 @@ export type RemoteCommand =
   | { action: "step_channel"; direction: -1 | 1 }
   | { action: "home" }
   | { action: "close_player" }
-  | { action: "navigate"; screen: "home" | "live" | "discover" | "plugins" | "settings" };
+  | { action: "navigate"; screen: "home" | "live" | "discover" | "plugins" | "settings" }
+  | {
+      action: "peer_heartbeat";
+      peer: {
+        id: string;
+        name: string;
+        deviceType: RemoteDeviceType;
+        ip?: string;
+        port?: number;
+      };
+    }
+  | { action: "peer_disconnect"; peerId: string };
 
 type NativeBeqTvRemoteModule = {
   isAvailable(): boolean;

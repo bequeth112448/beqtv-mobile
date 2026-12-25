@@ -66,10 +66,12 @@ type HomeHubScreenProps = {
   favoriteChannels?: FavoriteChannelItem[];
   remotePeers?: RemotePeer[];
   connectedPeer?: RemotePeer | null;
+  incomingPeers?: RemotePeer[];
   remoteSupported?: boolean;
   onRefreshPeers?: () => void;
   onConnectPeer?: (peer: RemotePeer) => void;
   onDisconnectPeer?: () => void;
+  onDismissIncomingPeer?: (peerId: string) => void;
   onResumeHistory: (item: WatchHistoryItem) => void;
   onRemoveHistory: (id: string) => void;
   onOpenWatchlistItem?: (item: WatchlistItem) => void;
@@ -214,10 +216,12 @@ export function HomeHubScreen({
   favoriteChannels = [],
   remotePeers = [],
   connectedPeer = null,
+  incomingPeers = [],
   remoteSupported = false,
   onRefreshPeers,
   onConnectPeer,
   onDisconnectPeer,
+  onDismissIncomingPeer,
   onResumeHistory,
   onRemoveHistory,
   onOpenWatchlistItem,
@@ -1442,6 +1446,83 @@ export function HomeHubScreen({
               {hasDevices && renderDevicesCard(false)}
             </>
           )}
+
+          {/* Incoming Connected Device(s) Bar — always at the very bottom when another device connects */}
+          {incomingPeers.length > 0 && (
+            <View
+              style={[
+                styles.incomingBar,
+                {
+                  height: isTvMode ? tv.dim(44, 52) : isCompactLandscape ? 36 : 42,
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.accentBorder
+                }
+              ]}
+            >
+              <View style={styles.incomingLabelRow}>
+                <View style={[styles.connectedDot, { backgroundColor: COLORS.green }]} />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.incomingLabelText,
+                    isCompactLandscape && { fontSize: 11.5 },
+                    isTvMode && { fontSize: tv.font(12, 15) }
+                  ]}
+                >
+                  {incomingPeers.length > 1 ? "Bağlı Cihazlar:" : "Bağlı Cihaz:"}
+                </Text>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ flex: 1, minWidth: 0 }}
+                contentContainerStyle={[styles.shelfRow, { gap: 8 }]}
+              >
+                {incomingPeers.map(peer => (
+                  <View
+                    key={`incoming-${peer.id}`}
+                    style={[
+                      styles.peerPill,
+                      {
+                        height: isTvMode ? tv.dim(30, 36) : isCompactLandscape ? 26 : 28,
+                        paddingVertical: 0,
+                        paddingHorizontal: 10,
+                        backgroundColor: theme.active,
+                        borderColor: theme.accentBorder
+                      }
+                    ]}
+                  >
+                    {peer.deviceType === "tv" ? (
+                      <TvIcon size={isTvMode ? 15 : 13} color={theme.accent} />
+                    ) : (
+                      <PhoneDeviceIcon size={isTvMode ? 15 : 13} color={theme.accent} />
+                    )}
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.peerPillName,
+                        isCompactLandscape && { fontSize: 11.5 },
+                        isTvMode && { fontSize: tv.font(12, 15), maxWidth: 220 }
+                      ]}
+                    >
+                      {peer.name}
+                    </Text>
+                    {onDismissIncomingPeer && (
+                      <FocusablePressable
+                        disableFocusScale
+                        accessibilityLabel={`${peer.name} bildirimini kapat`}
+                        onPress={() => onDismissIncomingPeer(peer.id)}
+                        style={styles.peerPillDisconnect}
+                      >
+                        <UnlinkIcon size={11} color={COLORS.error} />
+                      </FocusablePressable>
+                    )}
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
         </Animated.View>
 
         {historyActionModal}
@@ -2061,5 +2142,25 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: COLORS.errorSoft
+  },
+  incomingBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    flexShrink: 0
+  },
+  incomingLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    flexShrink: 0
+  },
+  incomingLabelText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "700"
   }
 });

@@ -83,6 +83,7 @@ import {
   subscribeRemoteCommands,
   subscribeRemotePeers,
   updateLocalRemoteStatus,
+  type LocalDeviceInfo,
   type RemoteCommand,
   type RemotePeer,
   type RemotePlaybackStatus
@@ -255,9 +256,11 @@ export default function App() {
   const [duration, setDuration] = useState(0);
   const [remotePeers, setRemotePeers] = useState<RemotePeer[]>([]);
   const [connectedPeer, setConnectedPeer] = useState<RemotePeer | null>(null);
+  const [incomingPeers, setIncomingPeers] = useState<RemotePeer[]>([]);
   const [remoteStatus, setRemoteStatus] = useState<RemotePlaybackStatus | null>(null);
   const [castToRemote, setCastToRemote] = useState(true);
   const remoteSupported = useMemo(() => isNativeRemoteSupported(), []);
+  const localDeviceInfoRef = React.useRef<LocalDeviceInfo | null>(null);
   const connectedPeerRef = React.useRef<RemotePeer | null>(null);
   connectedPeerRef.current = connectedPeer;
   const castToRemoteRef = React.useRef(true);
@@ -1462,11 +1465,44 @@ export default function App() {
           setActiveScreen(cmd.screen);
           pushStatusNow({ activeScreen: cmd.screen });
           break;
+        case "peer_heartbeat": {
+          const incoming = cmd.peer;
+          if (!incoming?.id) break;
+          if (localDeviceInfoRef.current?.id && incoming.id === localDeviceInfoRef.current.id) {
+            break;
+          }
+          const now = Date.now();
+          setIncomingPeers(prev => {
+            const entry: RemotePeer = {
+              id: incoming.id,
+              name: incoming.name || (incoming.deviceType === "tv" ? "BeqTV" : "Bağlı Cihaz"),
+              deviceType: incoming.deviceType === "tv" ? "tv" : "phone",
+              ip: incoming.ip || "",
+              port: incoming.port || 47588,
+              lastSeen: now
+            };
+            const idx = prev.findIndex(p => p.id === entry.id);
+            if (idx < 0) return [...prev, entry];
+            const next = [...prev];
+            next[idx] = entry;
+            return next;
+          });
+          break;
+        }
+        case "peer_disconnect": {
+          if (!cmd.peerId) break;
+          setIncomingPeers(prev => prev.filter(p => p.id !== cmd.peerId));
+          break;
+        }
       }
     });
 
     if (isNativeRemoteSupported()) {
-      void startRemoteService();
+      void startRemoteService().then(info => {
+        if (active && info) {
+          localDeviceInfoRef.current = info;
+        }
+      });
     }
 
     return () => {
@@ -1561,27 +1597,76 @@ export default function App() {
     });
   }, [activeEpisodes, activeScreen, availableSources, currentTime, duration, playbackSource, player, remoteSupported]);
 
-  // Poll connected peer's live playback status every 1 second (sequence-guarded against stale responses)
+  // Poll connected peer's live playback status and announce presence via heartbeat
   useEffect(() => {
     if (!connectedPeer) {
       setRemoteStatus(null);
       return;
     }
     let cancelled = false;
+    const targetPeer = connectedPeer;
+
+    const getLocalIdentity = () => {
+      const info = localDeviceInfoRef.current;
+      if (info?.id) {
+        return {
+          id: info.id,
+          name: info.name || (info.deviceType === "tv" ? "BeqTV" : "Telefon"),
+          deviceType: info.deviceType,
+          ip: info.ip,
+          port: info.port
+        };
+      }
+      return {
+        id: `client-${isTvLayout ? "tv" : "phone"}`,
+        name: isTvLayout ? "BeqTV" : "Telefon",
+        deviceType: isTvLayout ? ("tv" as const) : ("phone" as const)
+      };
+    };
+
+    const sendHeartbeat = () => {
+      if (cancelled) return;
+      void sendRemoteCommand(targetPeer, {
+        action: "peer_heartbeat",
+        peer: getLocalIdentity()
+      });
+    };
+
     const poll = async () => {
       const seq = ++remotePollSeqRef.current;
-      const st = await fetchRemotePeerStatus(connectedPeer);
+      const st = await fetchRemotePeerStatus(targetPeer);
       if (!cancelled && st && seq === remotePollSeqRef.current) {
         setRemoteStatus(st);
       }
     };
+
+    sendHeartbeat();
+    const retryHbTimer = !localDeviceInfoRef.current ? setTimeout(sendHeartbeat, 1200) : null;
+    const hbInterval = setInterval(sendHeartbeat, 4000);
     void poll();
     const id = setInterval(() => void poll(), 1000);
     return () => {
       cancelled = true;
+      if (retryHbTimer) clearTimeout(retryHbTimer);
+      clearInterval(hbInterval);
       clearInterval(id);
+      const localId = localDeviceInfoRef.current?.id || `client-${isTvLayout ? "tv" : "phone"}`;
+      void sendRemoteCommand(targetPeer, { action: "peer_disconnect", peerId: localId }, 1500);
     };
-  }, [connectedPeer]);
+  }, [connectedPeer, isTvLayout]);
+
+  // Auto-expire incoming remote connections if heartbeat stops (e.g. app closed or Wi-Fi lost)
+  useEffect(() => {
+    if (incomingPeers.length === 0) return;
+    const timer = setInterval(() => {
+      const cutoff = Date.now() - 14000;
+      setIncomingPeers(prev => {
+        const next = prev.filter(p => (p.lastSeen ?? 0) >= cutoff);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [incomingPeers.length]);
 
   function handleSendPeerCommand(cmd: RemoteCommand) {
     const peer = connectedPeerRef.current;
@@ -3663,7 +3748,11 @@ export default function App() {
             favoriteChannels={libraryState.favoriteChannels}
             remotePeers={remotePeers}
             connectedPeer={connectedPeer}
+            incomingPeers={incomingPeers}
             remoteSupported={remoteSupported}
+            onDismissIncomingPeer={peerId =>
+              setIncomingPeers(prev => prev.filter(p => p.id !== peerId))
+            }
             onRefreshPeers={() => {
               void discoverRemotePeers().then(list => setRemotePeers(list));
             }}
