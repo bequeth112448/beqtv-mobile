@@ -74,3 +74,43 @@ export function parseM3U(playlist: string): Channel[] {
 
   return channels;
 }
+
+function normalizeChannelMatchKey(name: string): string {
+  const cleaned = (name || "")
+    .toLocaleLowerCase("tr-TR")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\b(fhd|uhd|4k|hd|sd|hevc|h265|raw|yedek|backup|vip|tr)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, "");
+  return cleaned;
+}
+
+/**
+ * Finds alternative live channel entries with the same normalized channel name
+ * (ignoring quality/backup suffixes like HD/FHD/Yedek) and distinct URLs so
+ * live playback can automatically fail over when a source drops.
+ */
+export function findMatchingChannelBackups(
+  target: Channel,
+  allChannels: Channel[]
+): Channel[] {
+  const key = normalizeChannelMatchKey(target.name);
+  const exactKey = (target.name || "").toLocaleLowerCase("tr-TR").trim();
+  const seenUrls = new Set<string>([target.url]);
+  const out: Channel[] = [target];
+
+  for (const ch of allChannels) {
+    if (!ch.url || seenUrls.has(ch.url)) continue;
+    const matches =
+      key.length >= 2
+        ? normalizeChannelMatchKey(ch.name) === key
+        : (ch.name || "").toLocaleLowerCase("tr-TR").trim() === exactKey;
+    if (matches) {
+      seenUrls.add(ch.url);
+      out.push(ch);
+    }
+  }
+  return out;
+}
