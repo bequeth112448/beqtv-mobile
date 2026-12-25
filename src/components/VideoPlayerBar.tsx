@@ -93,6 +93,7 @@ type VideoPlayerBarProps = {
   onSelectChannel: (channel: Channel) => void;
   onSelectSource?: (source: PlaybackSource) => void;
   onSelectEpisode?: (episode: EpisodeItem) => void;
+  onCancelAutoNextEpisode?: (episodeData: string) => void;
   onEnterPip?: () => void;
   onToggleFullscreen: () => void;
   onGoHome: () => void;
@@ -771,6 +772,7 @@ export function VideoPlayerBar({
   onSelectChannel,
   onSelectSource,
   onSelectEpisode,
+  onCancelAutoNextEpisode,
   onToggleFullscreen,
   onGoHome,
   onRetry,
@@ -914,6 +916,67 @@ export function VideoPlayerBar({
     if (idx >= 0 && idx + 1 < episodes.length) return episodes[idx + 1];
     return null;
   }, [episodes, source?.episodeData]);
+
+  const NEXT_EP_COUNTDOWN_SEC = 15;
+  const [nextEpCancelled, setNextEpCancelled] = useState(false);
+  const nextEpAutoTriggeredRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setNextEpCancelled(false);
+    nextEpAutoTriggeredRef.current = null;
+  }, [source?.episodeData, source?.id]);
+
+  const nextEpRemainingSec = useMemo(() => {
+    if (
+      !nextEpisode ||
+      !onSelectEpisode ||
+      !source ||
+      source.isLive ||
+      !Number.isFinite(duration) ||
+      duration < 60 ||
+      currentTime <= 0
+    ) {
+      return null;
+    }
+    const rem = duration - currentTime;
+    if (rem <= 0 || rem > NEXT_EP_COUNTDOWN_SEC) return null;
+    return rem;
+  }, [currentTime, duration, nextEpisode, onSelectEpisode, source]);
+
+  const showNextEpisodeCard =
+    nextEpRemainingSec !== null &&
+    !nextEpCancelled &&
+    !drawerOpen &&
+    !isSeeking &&
+    !scrubLocked;
+
+  useEffect(() => {
+    if (
+      !nextEpisode ||
+      !onSelectEpisode ||
+      !source?.episodeData ||
+      nextEpCancelled ||
+      nextEpRemainingSec === null ||
+      isPaused ||
+      isSeeking ||
+      scrubLocked
+    ) {
+      return;
+    }
+    if (nextEpRemainingSec <= 0.8 && nextEpAutoTriggeredRef.current !== source.episodeData) {
+      nextEpAutoTriggeredRef.current = source.episodeData;
+      onSelectEpisode(nextEpisode);
+    }
+  }, [
+    isPaused,
+    isSeeking,
+    nextEpCancelled,
+    nextEpRemainingSec,
+    nextEpisode,
+    onSelectEpisode,
+    scrubLocked,
+    source?.episodeData
+  ]);
 
   useEffect(() => {
     if (!source?.isLive) {
@@ -1756,6 +1819,105 @@ export function VideoPlayerBar({
                 {seekBadge.text}
                 {seekBadge.direction === "forward" ? " »" : ""}
               </Text>
+            </View>
+          </View>
+        )}
+
+        {/* Next Episode Auto-Play Countdown Card */}
+        {showNextEpisodeCard && nextEpisode && nextEpRemainingSec !== null && (
+          <View
+            style={[
+              styles.nextEpCard,
+              isTvUi && {
+                right: 36,
+                bottom: hudVisible ? 116 : 36,
+                width: tv.dim(280, 340)
+              },
+              !isTvUi && { bottom: hudVisible ? 96 : 24 },
+              {
+                backgroundColor: "rgba(12, 14, 20, 0.94)",
+                borderColor: theme.borderTint
+              }
+            ]}
+          >
+            <View style={styles.nextEpHeaderRow}>
+              <Text style={[styles.nextEpKicker, isTvUi && { fontSize: tv.font(10, 12) }, { color: theme.accent }]}>
+                SONRAKİ BÖLÜM
+              </Text>
+              <Text style={[styles.nextEpCountdown, isTvUi && { fontSize: tv.font(11, 13) }]}>
+                {Math.max(1, Math.ceil(nextEpRemainingSec))} sn
+              </Text>
+            </View>
+            <Text
+              numberOfLines={1}
+              style={[styles.nextEpTitle, isTvUi && { fontSize: tv.font(13, 17) }]}
+            >
+              {typeof nextEpisode.season === "number" && typeof nextEpisode.episode === "number"
+                ? `S${nextEpisode.season} • B${nextEpisode.episode} — ${nextEpisode.name}`
+                : nextEpisode.name}
+            </Text>
+            <View style={styles.nextEpBarTrack}>
+              <View
+                style={[
+                  styles.nextEpBarFill,
+                  {
+                    backgroundColor: theme.accent,
+                    width: `${Math.max(0, Math.min(100, (nextEpRemainingSec / NEXT_EP_COUNTDOWN_SEC) * 100))}%`
+                  }
+                ]}
+              />
+            </View>
+            <View style={styles.nextEpActions}>
+              <FocusablePressable
+                hasTVPreferredFocus={isTvUi && !hudVisible}
+                focusBorderColor="#ffffff"
+                onPress={() => {
+                  nextEpAutoTriggeredRef.current = source.episodeData || null;
+                  onSelectEpisode?.(nextEpisode);
+                }}
+                style={[
+                  styles.nextEpPrimaryBtn,
+                  isTvUi && { height: tv.dim(34, 42), paddingHorizontal: 16 },
+                  { backgroundColor: theme.accent }
+                ]}
+              >
+                <SkipForwardIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
+                <Text
+                  style={[
+                    styles.nextEpPrimaryText,
+                    isTvUi && { fontSize: tv.font(12, 15) },
+                    { color: theme.onAccent }
+                  ]}
+                >
+                  Şimdi Geç
+                </Text>
+              </FocusablePressable>
+
+              <FocusablePressable
+                onPress={() => {
+                  setNextEpCancelled(true);
+                  if (source.episodeData) {
+                    onCancelAutoNextEpisode?.(source.episodeData);
+                  }
+                }}
+                style={[
+                  styles.nextEpCancelBtn,
+                  isTvUi && { height: tv.dim(34, 42), paddingHorizontal: 14 },
+                  { backgroundColor: theme.card, borderColor: theme.borderTint }
+                ]}
+              >
+                {({ focused }) => (
+                  <Text
+                    style={[
+                      styles.nextEpCancelText,
+                      isTvUi && { fontSize: tv.font(12, 15) },
+                      focused && { color: theme.accent }
+                    ]}
+                  >
+                    İptal
+                  </Text>
+                )}
+              </FocusablePressable>
             </View>
           </View>
         )}
@@ -3816,6 +3978,86 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 0.3,
     fontVariant: ["tabular-nums"]
+  },
+  nextEpCard: {
+    position: "absolute",
+    right: 20,
+    bottom: 24,
+    width: 268,
+    zIndex: 25,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: 13,
+    gap: 8,
+    elevation: 16,
+    shadowColor: "#000000",
+    shadowOpacity: 0.55,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 }
+  },
+  nextEpHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  nextEpKicker: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.8
+  },
+  nextEpCountdown: {
+    color: COLORS.text,
+    fontSize: 11,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"]
+  },
+  nextEpTitle: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  nextEpBarTrack: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    overflow: "hidden"
+  },
+  nextEpBarFill: {
+    height: "100%",
+    borderRadius: 2
+  },
+  nextEpActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 2
+  },
+  nextEpPrimaryBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: RADII.pill,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 12
+  },
+  nextEpPrimaryText: {
+    fontSize: 12,
+    fontWeight: "800"
+  },
+  nextEpCancelBtn: {
+    height: 34,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 14
+  },
+  nextEpCancelText: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700"
   },
   /* DRAWER */
   drawerBackdrop: {

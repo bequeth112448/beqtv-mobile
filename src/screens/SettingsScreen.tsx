@@ -260,9 +260,9 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.timeoutBlock}>
-          <Text style={[styles.settingLabel, labelTvStyle]}>Video Önbellek (Önden Yükleme) Süresi</Text>
+          <Text style={[styles.settingLabel, labelTvStyle]}>Canlı Yayın Önbellek Süresi</Text>
           <Text style={[styles.settingSub, subTvStyle]}>
-            Yayının donmaması için ileriye dönük önbelleğe alınacak süre
+            Sadece canlı TV yayınlarında uygulanır. Film ve diziler otomatik olarak ileriyi önbelleğe alır.
           </Text>
           <View style={styles.pillRow}>
             {([10, 20, 30, 60] as const).map(sec => {

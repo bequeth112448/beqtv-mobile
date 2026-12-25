@@ -304,16 +304,23 @@ export default function App() {
 
   useEffect(() => {
     try {
-      player.bufferOptions = {
-        preferredForwardBufferDuration: Math.max(settings.bufferDurationSeconds || 25, 25),
-        minBufferForPlayback: 4,
-        prioritizeTimeOverSizeThreshold: true
-      };
+      const isLiveStream = Boolean(playbackSource?.isLive);
+      player.bufferOptions = isLiveStream
+        ? {
+            preferredForwardBufferDuration: settings.bufferDurationSeconds || 20,
+            minBufferForPlayback: 2.5,
+            prioritizeTimeOverSizeThreshold: true
+          }
+        : {
+            preferredForwardBufferDuration: 90,
+            minBufferForPlayback: 2,
+            prioritizeTimeOverSizeThreshold: true
+          };
       player.maxResolution = null;
     } catch {
       // Ignore on unsupported platforms
     }
-  }, [player, settings.bufferDurationSeconds]);
+  }, [player, playbackSource?.isLive, settings.bufferDurationSeconds]);
 
   const persistProgressForSource = React.useCallback(
     (src: PlaybackSource | null, pos: number, dur: number) => {
@@ -610,10 +617,15 @@ export default function App() {
     }
   }, [activePluginId]);
 
+  const cancelledAutoNextEpisodeRef = React.useRef<string | null>(null);
+
   useEventListener(player, "playToEnd", () => {
     const currentSrc = playbackSourceRef.current;
     const list = activeEpisodesRef.current;
     if (!currentSrc || currentSrc.isLive || !currentSrc.episodeData || list.length === 0) {
+      return;
+    }
+    if (cancelledAutoNextEpisodeRef.current === currentSrc.episodeData) {
       return;
     }
     const idx = list.findIndex(ep => ep.data === currentSrc.episodeData);
@@ -2892,7 +2904,11 @@ export default function App() {
                 setPlaybackSource({ ...nextSrc });
               }}
               onSelectEpisode={ep => {
+                cancelledAutoNextEpisodeRef.current = null;
                 void loadEpisodeDirectly(ep);
+              }}
+              onCancelAutoNextEpisode={epData => {
+                cancelledAutoNextEpisodeRef.current = epData;
               }}
               onEnterPip={enterPip}
               onToggleFullscreen={() => setManualFullscreen(false)}
