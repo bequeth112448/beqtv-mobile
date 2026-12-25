@@ -97,3 +97,64 @@ export function buildProviderQueryVariants(rawQuery: string): string[] {
   }
   return variants;
 }
+
+/**
+ * Scores how closely a result title matches the search query.
+ * Higher is better:
+ *  - Exact match ("Arrow" for "arrow") > starts with whole word > contains whole word
+ *  - Prefix match > substring match ("Sparrow") > multi-token match
+ *  - Shorter titles win ties inside the same tier.
+ */
+export function scoreSearchRelevance(
+  title: string | null | undefined,
+  rawQuery: string,
+  precomputedNormQuery?: string,
+  precomputedTokens?: string[]
+): number {
+  const normQuery = precomputedNormQuery ?? normalizeSearchText(rawQuery);
+  if (!normQuery) return 0;
+  const normTitle = normalizeSearchText(title);
+  if (!normTitle) return 0;
+
+  let base = 0;
+  const paddedTitle = ` ${normTitle} `;
+  const paddedQuery = ` ${normQuery} `;
+
+  if (normTitle === normQuery) {
+    base = 1000;
+  } else if (normTitle.startsWith(`${normQuery} `)) {
+    base = 820;
+  } else if (paddedTitle.includes(paddedQuery)) {
+    base = 660;
+  } else if (normTitle.startsWith(normQuery)) {
+    base = 540;
+  } else if (normTitle.includes(normQuery)) {
+    base = 400;
+  } else {
+    const tokens = precomputedTokens ?? tokenizeSearchQuery(normQuery);
+    if (tokens.length > 0) {
+      let wordHits = 0;
+      let partialHits = 0;
+      const titleWords = normTitle.split(/\s+/);
+      for (const tok of tokens) {
+        if (titleWords.includes(tok)) {
+          wordHits += 1;
+        } else if (normTitle.includes(tok)) {
+          partialHits += 1;
+        }
+      }
+      if (wordHits === tokens.length) {
+        base = 300;
+      } else if (wordHits + partialHits > 0) {
+        base = wordHits * 80 + partialHits * 40;
+      }
+    }
+  }
+
+  if (base === 0) return 0;
+
+  // Prefer shorter, cleaner titles within the same relevance tier.
+  const lengthDelta = Math.max(0, normTitle.length - normQuery.length);
+  const lengthBonus = Math.max(0, 40 - lengthDelta);
+  return base + lengthBonus;
+}
