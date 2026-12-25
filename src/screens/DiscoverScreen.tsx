@@ -209,11 +209,13 @@ const PosterCard = React.memo(function PosterCard({
 
 const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   category,
+  showPluginBadge = false,
   isTvLayout = false,
   tv,
   onPressItem
 }: {
   category: CategoryRowData;
+  showPluginBadge?: boolean;
   isTvLayout?: boolean;
   tv?: TvScale;
   onPressItem: (item: DiscoverCardItem) => void;
@@ -222,9 +224,15 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   const slotSize = isTvLayout ? cardW + 6 + CARD_GAP : CARD_SLOT;
   const renderPoster = useCallback(
     ({ item }: { item: DiscoverCardItem }) => (
-      <PosterCard item={item} isTvLayout={isTvLayout} tv={tv} onPress={onPressItem} />
+      <PosterCard
+        item={item}
+        showPluginBadge={showPluginBadge}
+        isTvLayout={isTvLayout}
+        tv={tv}
+        onPress={onPressItem}
+      />
     ),
-    [isTvLayout, tv, onPressItem]
+    [showPluginBadge, isTvLayout, tv, onPressItem]
   );
 
   const keyExtractor = useCallback(
@@ -1348,6 +1356,22 @@ export function DiscoverScreen({
     );
   }, [isTvLayout, screenWidth, tv]);
 
+  const searchRepoRows = useMemo<CategoryRowData[]>(() => {
+    if (!searchResults || searchResults.length === 0) return [];
+    const map = new Map<string, DiscoverCardItem[]>();
+    for (const item of searchResults) {
+      const repoKey = item.repoName || "Diğer";
+      const list = map.get(repoKey);
+      if (list) list.push(item);
+      else map.set(repoKey, [item]);
+    }
+    return Array.from(map.entries()).map(([name, items]) => ({
+      id: `search-repo-${name}`,
+      name,
+      items
+    }));
+  }, [searchResults]);
+
   const renderCategoryRow = useCallback(
     ({ item }: { item: CategoryRowData }) => (
       <CategoryCarouselRow
@@ -1360,14 +1384,14 @@ export function DiscoverScreen({
     [isTvLayout, tv, openItemDetail]
   );
 
-  const renderSearchCard = useCallback(
-    ({ item }: { item: DiscoverCardItem }) => (
-      <PosterCard
-        item={item}
+  const renderSearchRepoRow = useCallback(
+    ({ item }: { item: CategoryRowData }) => (
+      <CategoryCarouselRow
+        category={item}
+        showPluginBadge={searchGlobal}
         isTvLayout={isTvLayout}
         tv={tv}
-        showPluginBadge={searchGlobal}
-        onPress={openItemDetail}
+        onPressItem={openItemDetail}
       />
     ),
     [isTvLayout, tv, openItemDetail, searchGlobal]
@@ -1791,12 +1815,10 @@ export function DiscoverScreen({
 
       {searchResults !== null ? (
         <FlatList
-          key={`search-grid-${gridColumns}`}
-          data={searchResults}
-          numColumns={gridColumns}
-          columnWrapperStyle={gridColumns > 1 ? styles.searchGridRow : undefined}
-          keyExtractor={(item, idx) => `${item.pluginId}-${item.url}-${idx}`}
-          renderItem={renderSearchCard}
+          key={`search-repos-${searchGlobal ? "all" : "one"}`}
+          data={searchRepoRows}
+          keyExtractor={item => item.id}
+          renderItem={renderSearchRepoRow}
           onScrollBeginDrag={() => {
             Keyboard.dismiss();
             closeSearchHistory();
@@ -1815,11 +1837,14 @@ export function DiscoverScreen({
               </Text>
             )
           }
-          initialNumToRender={12}
-          maxToRenderPerBatch={12}
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
           windowSize={5}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            isTvLayout && { paddingTop: 2, paddingBottom: 16 }
+          ]}
         />
       ) : (
         <FlatList
