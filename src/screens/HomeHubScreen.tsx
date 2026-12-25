@@ -20,7 +20,6 @@ import Svg, {
   Path,
   Polygon,
   Polyline,
-  RadialGradient,
   Rect,
   Stop
 } from "react-native-svg";
@@ -31,7 +30,6 @@ import {
 } from "../assets/hubBanners";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
-import { CinemaAmbientBackdrop, LiquidGlassCard } from "../components/LiquidGlass";
 import {
   ChevronRightIcon,
   PhoneDeviceIcon,
@@ -41,6 +39,7 @@ import {
   UnlinkIcon,
   WifiIcon
 } from "../components/PlayerIcons";
+import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import type { RemotePeer } from "../remote/remoteBridge";
 import { COLORS, RADII, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
@@ -85,7 +84,7 @@ const MOVIES_BANNER: ImageSourcePropType = { uri: MOVIES_BANNER_DATA_URI };
 function HubVectorIcon({
   section,
   color,
-  size = 22
+  size = 21
 }: {
   section: HubSection;
   color: string;
@@ -143,143 +142,55 @@ function HubVectorIcon({
   }
 }
 
-function LiquidIconOrb({
-  id,
-  accent,
-  size = 44,
-  radius = 14,
-  children
-}: {
-  id: string;
-  accent: string;
-  size?: number;
-  radius?: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: radius,
-        overflow: "hidden",
-        borderWidth: 1.5,
-        borderColor: "rgba(255, 255, 255, 0.20)",
-        backgroundColor: "rgba(255, 255, 255, 0.08)",
-        alignItems: "center",
-        justifyContent: "center"
-      }}
-    >
-      <View pointerEvents="none" style={styles.fillLayer}>
-        <Svg width="100%" height="100%" viewBox="0 0 48 48" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id={`orb-grad-${id}`} x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.22" />
-              <Stop offset="48%" stopColor={accent} stopOpacity="0.16" />
-              <Stop offset="100%" stopColor="#05060A" stopOpacity="0.68" />
-            </LinearGradient>
-            <LinearGradient id={`orb-rim-${id}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.08" />
-              <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.62" />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.08" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="48" height="48" fill={`url(#orb-grad-${id})`} />
-          <Line x1="8" y1="1.2" x2="40" y2="1.2" stroke={`url(#orb-rim-${id})`} strokeWidth="1.3" />
-        </Svg>
-      </View>
-      {children}
-    </View>
-  );
-}
-
 /**
- * Netflix cinema billboard + Liquid Glass refraction backdrop for hero and utility cards.
+ * Editorial cinema card backdrop: crisp photorealistic artwork for Live TV and Movies
+ * with a clean left-edge readability fade using the active theme's elevated surface hue.
  */
-function LiquidCinemaCardArt({
+function CinemaCardBackdrop({
   section,
-  accent,
-  compact = false
+  surfaceColor
 }: {
   section: HubSection;
-  accent: string;
-  compact?: boolean;
+  surfaceColor: string;
 }) {
-  const uid = `${section}-${compact ? "c" : "f"}`;
-  const W = compact ? 220 : 380;
-  const H = compact ? 92 : 190;
   const isLive = section === "live";
   const isDiscover = section === "discover";
   const bannerSource = isLive ? LIVE_TV_BANNER : isDiscover ? MOVIES_BANNER : null;
 
-  if (bannerSource && !compact) {
-    return (
-      <View pointerEvents="none" style={styles.fillLayer}>
-        <Image
-          source={bannerSource}
-          style={[styles.fillLayer, { width: "100%", height: "100%", opacity: 0.95 }]}
-          resizeMode="cover"
-        />
-        <Svg
-          width="100%"
-          height="100%"
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          fill="none"
-          style={styles.fillLayer}
-        >
-          <Defs>
-            {/* Light, airy left readability fade so vibrant artwork shines through */}
-            <LinearGradient id={`nf-scrim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#161C29" stopOpacity="0.88" />
-              <Stop offset="34%" stopColor="#161C29" stopOpacity="0.60" />
-              <Stop offset="62%" stopColor="#161C29" stopOpacity="0.14" />
-              <Stop offset="100%" stopColor="#161C29" stopOpacity="0" />
-            </LinearGradient>
-            <LinearGradient id={`nf-bot-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
-              <Stop offset="55%" stopColor="#000000" stopOpacity="0" />
-              <Stop offset="100%" stopColor="#141925" stopOpacity="0.52" />
-            </LinearGradient>
-            <LinearGradient id={`nf-rim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.10" />
-              <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.44" />
-              <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.44" />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.10" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-scrim-${uid})`} />
-          <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-bot-${uid})`} />
-          <Line x1="16" y1="0.9" x2={W - 16} y2="0.9" stroke={`url(#nf-rim-${uid})`} strokeWidth="1.25" />
-        </Svg>
-      </View>
-    );
-  }
+  if (!bannerSource) return null;
+
+  const gradId = `card-fade-${section}`;
+  const botId = `card-bot-${section}`;
 
   return (
     <View pointerEvents="none" style={styles.fillLayer}>
+      <Image
+        source={bannerSource}
+        style={[styles.fillLayer, styles.bannerImg]}
+        resizeMode="cover"
+      />
       <Svg
         width="100%"
         height="100%"
-        viewBox={`0 0 ${W} ${H}`}
+        viewBox="0 0 380 190"
         preserveAspectRatio="none"
-        fill="none"
+        style={styles.fillLayer}
       >
         <Defs>
-          <LinearGradient id={`util-base-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.14" />
-            <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.04" />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.01" />
+          <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0.96" />
+            <Stop offset="36%" stopColor={surfaceColor} stopOpacity="0.72" />
+            <Stop offset="66%" stopColor={surfaceColor} stopOpacity="0.16" />
+            <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.02" />
           </LinearGradient>
-          <LinearGradient id={`util-rim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
-            <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.34" />
-            <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.34" />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.06" />
+          <LinearGradient id={botId} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0" />
+            <Stop offset="65%" stopColor={surfaceColor} stopOpacity="0.08" />
+            <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.62" />
           </LinearGradient>
         </Defs>
-        <Rect x="0" y="0" width={W} height={H} fill={`url(#util-base-${uid})`} />
-        <Line x1="12" y1="0.8" x2={W - 12} y2="0.8" stroke={`url(#util-rim-${uid})`} strokeWidth="1.15" />
+        <Rect x="0" y="0" width="380" height="190" fill={`url(#${gradId})`} />
+        <Rect x="0" y="0" width="380" height="190" fill={`url(#${botId})`} />
       </Svg>
     </View>
   );
@@ -311,12 +222,12 @@ export function HomeHubScreen({
 
   const hasHistory = watchHistory.length > 0;
   const sidePad = isTvMode
-    ? tv.pad(26, 44)
+    ? tv.pad(28, 46)
     : isCompactLandscape
-      ? 18
+      ? 20
       : isTabletPortrait
         ? 28
-        : 16;
+        : 18;
 
   const historyCols = isTvMode
     ? width >= 1440
@@ -335,8 +246,8 @@ export function HomeHubScreen({
         : width >= 640
           ? 3
           : 2;
-  const historyGap = isTvMode ? tv.pad(12, 16) : 11;
-  const maxContainerWidth = isTvMode ? width : 1360;
+  const historyGap = isTvMode ? tv.pad(12, 16) : 12;
+  const maxContainerWidth = isTvMode ? width : 1320;
   const effectiveWidth = Math.min(width, maxContainerWidth);
   const historyCardWidth = Math.max(
     142,
@@ -350,7 +261,7 @@ export function HomeHubScreen({
   useEffect(() => {
     Animated.timing(fadeAnim, {
       toValue: 1,
-      duration: 240,
+      duration: 220,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true
     }).start();
@@ -382,7 +293,7 @@ export function HomeHubScreen({
     {
       key: "settings",
       title: "Ayarlar",
-      eyebrow: "TERCİHLER",
+      eyebrow: "SİSTEM",
       subtitle: "Tema ve sistem"
     }
   ];
@@ -394,7 +305,7 @@ export function HomeHubScreen({
   if (pluginCount > 0) summaryBits.push(`${pluginCount} eklenti`);
   if (repoCount > 0) summaryBits.push(`${repoCount} repo`);
   const summaryLine =
-    summaryBits.length > 0 ? summaryBits.join("  •  ") : "Sinema, Dizi ve Canlı Yayın";
+    summaryBits.length > 0 ? summaryBits.join("  •  ") : "Sinema, Dizi ve Canlı TV";
 
   const historyActionModal = (
     <Modal
@@ -412,141 +323,135 @@ export function HomeHubScreen({
         <AnimatedModalCard
           visible={Boolean(selectedHistoryItem)}
           style={[
-            styles.historyModalShell,
-            isTvMode && { maxWidth: tv.dim(380, 500) }
+            styles.historyModalCard,
+            isTvMode && { maxWidth: tv.dim(390, 510), padding: tv.pad(20, 26), gap: 14 },
+            {
+              backgroundColor: theme.surfaceElevated,
+              borderColor: theme.borderTint
+            }
           ]}
         >
-          <LiquidGlassCard
-            intensity="elevated"
-            radius={RADII.xl}
-            style={[
-              styles.historyModalCard,
-              isTvMode && { padding: tv.pad(20, 26), gap: 14 }
-            ]}
-          >
-            {selectedHistoryItem && (
-              <>
-                <View style={styles.historyModalHeader}>
-                  {selectedHistoryItem.posterUrl ? (
-                    <Image
-                      source={{ uri: selectedHistoryItem.posterUrl }}
-                      style={[
-                        styles.historyModalPoster,
-                        isTvMode && { width: tv.dim(56, 78), height: tv.dim(80, 112) },
-                        { backgroundColor: theme.card }
-                      ]}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View
-                      style={[
-                        styles.historyModalPoster,
-                        isTvMode && { width: tv.dim(56, 78), height: tv.dim(80, 112) },
-                        styles.historyPosterFallback,
-                        { backgroundColor: theme.card }
-                      ]}
-                    >
-                      <PlayIcon size={isTvMode ? 26 : 18} color={COLORS.textSecondary} />
-                    </View>
-                  )}
-                  <View style={styles.historyModalCopy}>
-                    <Text
-                      numberOfLines={2}
-                      style={[
-                        styles.historyModalTitle,
-                        isTvMode && { fontSize: tv.font(16, 23) }
-                      ]}
-                    >
-                      {selectedHistoryItem.showTitle || selectedHistoryItem.title}
-                    </Text>
-                    {!!formatEpisodeBadge(selectedHistoryItem) && (
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.historyEpisode,
-                          isTvMode && { fontSize: tv.font(11, 16) },
-                          { color: theme.accent }
-                        ]}
-                      >
-                        {formatEpisodeBadge(selectedHistoryItem)}
-                        {selectedHistoryItem.episodeName &&
-                        (typeof selectedHistoryItem.season === "number" ||
-                          typeof selectedHistoryItem.episode === "number")
-                          ? ` • ${selectedHistoryItem.episodeName}`
-                          : ""}
-                      </Text>
-                    )}
-                    <Text
-                      style={[
-                        styles.historySub,
-                        isTvMode && { fontSize: tv.font(11, 15) },
-                        { color: theme.textMuted }
-                      ]}
-                    >
-                      {formatRemainingTime(
-                        selectedHistoryItem.positionSeconds,
-                        selectedHistoryItem.durationSeconds
-                      )}
-                    </Text>
+          {selectedHistoryItem && (
+            <>
+              <View style={styles.historyModalHeader}>
+                {selectedHistoryItem.posterUrl ? (
+                  <Image
+                    source={{ uri: selectedHistoryItem.posterUrl }}
+                    style={[
+                      styles.historyModalPoster,
+                      isTvMode && { width: tv.dim(58, 80), height: tv.dim(84, 114) },
+                      { backgroundColor: theme.card }
+                    ]}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.historyModalPoster,
+                      isTvMode && { width: tv.dim(58, 80), height: tv.dim(84, 114) },
+                      styles.historyPosterFallback,
+                      { backgroundColor: theme.card }
+                    ]}
+                  >
+                    <PlayIcon size={isTvMode ? 26 : 18} color={COLORS.textSecondary} />
                   </View>
+                )}
+                <View style={styles.historyModalCopy}>
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.historyModalTitle,
+                      isTvMode && { fontSize: tv.font(16, 23) }
+                    ]}
+                  >
+                    {selectedHistoryItem.showTitle || selectedHistoryItem.title}
+                  </Text>
+                  {!!formatEpisodeBadge(selectedHistoryItem) && (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.historyEpisode,
+                        isTvMode && { fontSize: tv.font(11, 16) },
+                        { color: theme.accent }
+                      ]}
+                    >
+                      {formatEpisodeBadge(selectedHistoryItem)}
+                      {selectedHistoryItem.episodeName &&
+                      (typeof selectedHistoryItem.season === "number" ||
+                        typeof selectedHistoryItem.episode === "number")
+                        ? ` • ${selectedHistoryItem.episodeName}`
+                        : ""}
+                    </Text>
+                  )}
+                  <Text
+                    style={[
+                      styles.historySub,
+                      isTvMode && { fontSize: tv.font(11, 15) },
+                      { color: theme.textMuted }
+                    ]}
+                  >
+                    {formatRemainingTime(
+                      selectedHistoryItem.positionSeconds,
+                      selectedHistoryItem.durationSeconds
+                    )}
+                  </Text>
                 </View>
+              </View>
 
-                {/* Netflix Primary Play CTA: Crisp white pill with dark ink */}
-                <FocusablePressable
-                  disableFocusScale
-                  hasTVPreferredFocus={isTvMode}
-                  onPress={() => {
-                    const target = selectedHistoryItem;
-                    setSelectedHistoryItem(null);
-                    onResumeHistory(target);
-                  }}
+              <FocusablePressable
+                disableFocusScale
+                hasTVPreferredFocus={isTvMode}
+                onPress={() => {
+                  const target = selectedHistoryItem;
+                  setSelectedHistoryItem(null);
+                  onResumeHistory(target);
+                }}
+                style={[
+                  styles.historyModalPrimaryBtn,
+                  isTvMode && { height: tv.dim(48, 58) },
+                  { backgroundColor: theme.accent }
+                ]}
+              >
+                <PlayIcon size={isTvMode ? 18 : 15} color={theme.onAccent} />
+                <Text
                   style={[
-                    styles.historyModalPrimaryBtn,
-                    isTvMode && { height: tv.dim(48, 58) },
-                    { backgroundColor: "#FFFFFF", flexDirection: "row", gap: 8 }
+                    styles.historyModalPrimaryText,
+                    isTvMode && { fontSize: tv.font(14, 19) },
+                    { color: theme.onAccent }
                   ]}
                 >
-                  <PlayIcon size={isTvMode ? 18 : 15} color="#090A0E" />
-                  <Text
-                    style={[
-                      styles.historyModalPrimaryText,
-                      isTvMode && { fontSize: tv.font(14, 19) },
-                      { color: "#090A0E" }
-                    ]}
-                  >
-                    Oynatmaya Devam Et
-                  </Text>
-                </FocusablePressable>
+                  Oynatmaya Devam Et
+                </Text>
+              </FocusablePressable>
 
-                <FocusablePressable
-                  onPress={() => {
-                    const removeId = selectedHistoryItem.id;
-                    setSelectedHistoryItem(null);
-                    onRemoveHistory(removeId);
-                  }}
+              <FocusablePressable
+                onPress={() => {
+                  const removeId = selectedHistoryItem.id;
+                  setSelectedHistoryItem(null);
+                  onRemoveHistory(removeId);
+                }}
+                style={[
+                  styles.historyModalRemoveBtn,
+                  isTvMode && { height: tv.dim(44, 54) }
+                ]}
+              >
+                <Text
                   style={[
-                    styles.historyModalRemoveBtn,
-                    isTvMode && { height: tv.dim(44, 54) }
+                    styles.historyModalRemoveText,
+                    isTvMode && { fontSize: tv.font(13, 17) }
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.historyModalRemoveText,
-                      isTvMode && { fontSize: tv.font(13, 17) }
-                    ]}
-                  >
-                    Listeden Kaldır
-                  </Text>
-                </FocusablePressable>
-              </>
-            )}
-          </LiquidGlassCard>
+                  Listeden Kaldır
+                </Text>
+              </FocusablePressable>
+            </>
+          )}
         </AnimatedModalCard>
       </View>
     </Modal>
   );
 
-  const renderHeroBillboardCard = (card: HubCardConfig, index: number, inRow: boolean) => {
+  const renderHeroCard = (card: HubCardConfig, index: number, inRow: boolean) => {
     const isLive = card.key === "live";
     return (
       <FocusablePressable
@@ -559,42 +464,36 @@ export function HomeHubScreen({
           styles.heroCard,
           !inRow && styles.heroCardPortrait,
           {
-            height: isTabletPortrait ? 204 : 186,
-            backgroundColor: theme.surfaceGlass,
-            borderColor: theme.glassEdge
+            height: isTabletPortrait ? 210 : 190,
+            backgroundColor: theme.surfaceElevated,
+            borderColor: theme.borderTint
           }
         ]}
       >
-        <LiquidCinemaCardArt section={card.key} accent={theme.accent} />
+        <CinemaCardBackdrop section={card.key} surfaceColor={theme.surfaceElevated} />
 
         <View style={styles.heroCardInner}>
           <View style={styles.heroTopRow}>
-            <LiquidIconOrb
-              id={`hero-${card.key}`}
-              accent={theme.accent}
-              size={44}
-              radius={14}
-            >
-              <HubVectorIcon section={card.key} color="#FFFFFF" size={21} />
-            </LiquidIconOrb>
-
             <View
               style={[
-                styles.eyebrowGlassPill,
+                styles.eyebrowPill,
                 {
-                  backgroundColor: isLive
-                    ? theme.accentSoft
-                    : "rgba(255, 255, 255, 0.09)",
-                  borderColor: isLive
-                    ? "rgba(255, 255, 255, 0.22)"
-                    : "rgba(255, 255, 255, 0.16)"
+                  backgroundColor: isLive ? theme.accentSoft : "rgba(16, 23, 34, 0.72)",
+                  borderColor: isLive ? theme.accentBorder : theme.borderTint
                 }
               ]}
             >
               {isLive && (
-                <View style={[styles.livePulseDot, { backgroundColor: theme.accent }]} />
+                <View style={[styles.liveDot, { backgroundColor: theme.accent }]} />
               )}
-              <Text style={styles.eyebrowText}>{card.eyebrow}</Text>
+              <Text
+                style={[
+                  styles.eyebrowText,
+                  { color: isLive ? theme.accent : COLORS.textSecondary }
+                ]}
+              >
+                {card.eyebrow}
+              </Text>
             </View>
           </View>
 
@@ -614,13 +513,11 @@ export function HomeHubScreen({
                 style={[
                   styles.heroCtaPill,
                   isLive
-                    ? {
-                        backgroundColor: theme.accent,
-                        borderColor: "transparent"
-                      }
+                    ? { backgroundColor: theme.accent }
                     : {
-                        backgroundColor: "rgba(255, 255, 255, 0.09)",
-                        borderColor: "rgba(255, 255, 255, 0.14)"
+                        backgroundColor: theme.card,
+                        borderWidth: 1,
+                        borderColor: theme.borderTint
                       }
                 ]}
               >
@@ -628,12 +525,15 @@ export function HomeHubScreen({
                 <Text
                   style={[
                     styles.heroCtaText,
-                    isLive && { color: theme.onAccent }
+                    { color: isLive ? theme.onAccent : COLORS.text }
                   ]}
                 >
                   {isLive ? "Şimdi İzle" : "Keşfet"}
                 </Text>
-                <ChevronRightIcon size={13} color={isLive ? theme.onAccent : "#FFFFFF"} />
+                <ChevronRightIcon
+                  size={13}
+                  color={isLive ? theme.onAccent : COLORS.textSecondary}
+                />
               </View>
             </View>
           </View>
@@ -644,7 +544,7 @@ export function HomeHubScreen({
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
-      <CinemaAmbientBackdrop />
+      <ScreenBackdrop />
 
       <ScrollView
         style={styles.container}
@@ -657,37 +557,31 @@ export function HomeHubScreen({
             alignSelf: "center"
           },
           isCompactLandscape && styles.contentCompactLandscape,
-          isTvMode && { paddingTop: tv.pad(22, 30), paddingBottom: tv.pad(28, 38) }
+          isTvMode && { paddingTop: tv.pad(24, 34), paddingBottom: tv.pad(30, 42) }
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Floating Liquid Glass Navigation Bar */}
-        <LiquidGlassCard
-          intensity="regular"
-          radius={isTvMode ? tv.dim(18, 24) : 20}
+        {/* Clean, open brand header */}
+        <View
           style={[
-            styles.glassHeaderBar,
-            isCompactLandscape && styles.glassHeaderBarCompact,
-            isTvMode && {
-              paddingHorizontal: tv.pad(16, 24),
-              paddingVertical: tv.pad(11, 16),
-              marginBottom: tv.pad(16, 24)
-            }
+            styles.headerRow,
+            isCompactLandscape && styles.headerRowCompact,
+            isTvMode && { marginBottom: tv.pad(20, 28) }
           ]}
         >
-          <View style={[styles.brandRow, isTvMode && { gap: tv.pad(12, 16) }]}>
+          <View style={[styles.brandRow, isTvMode && { gap: tv.pad(14, 18) }]}>
             <View
               style={[
                 styles.brandIconFrame,
                 {
-                  borderColor: "rgba(255, 255, 255, 0.22)",
+                  borderColor: theme.borderTint,
                   backgroundColor: theme.surfaceElevated
                 },
                 isCompactLandscape && styles.brandIconFrameCompact,
                 isTvMode && {
-                  width: tv.dim(46, 62),
-                  height: tv.dim(46, 62),
-                  borderRadius: tv.dim(13, 18)
+                  width: tv.dim(48, 64),
+                  height: tv.dim(48, 64),
+                  borderRadius: tv.dim(14, 18)
                 }
               ]}
             >
@@ -698,7 +592,7 @@ export function HomeHubScreen({
                 style={[
                   styles.brandTitle,
                   isCompactLandscape && styles.brandTitleCompact,
-                  isTvMode && { fontSize: tv.font(22, 32) }
+                  isTvMode && { fontSize: tv.font(24, 34) }
                 ]}
               >
                 Beq<Text style={{ color: theme.accent }}>TV</Text>
@@ -708,7 +602,7 @@ export function HomeHubScreen({
                 style={[
                   styles.brandSubtitle,
                   isCompactLandscape && styles.brandSubtitleCompact,
-                  isTvMode && { fontSize: tv.font(11, 16) },
+                  isTvMode && { fontSize: tv.font(12, 16) },
                   { color: theme.textMuted }
                 ]}
               >
@@ -724,8 +618,8 @@ export function HomeHubScreen({
                   styles.connectedPill,
                   isTvMode && { paddingHorizontal: 16, paddingVertical: 8, gap: 9 },
                   {
-                    backgroundColor: "rgba(255, 255, 255, 0.08)",
-                    borderColor: "rgba(255, 255, 255, 0.18)"
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: theme.borderTint
                   }
                 ]}
               >
@@ -755,30 +649,31 @@ export function HomeHubScreen({
                 style={[
                   styles.headerCircleBtn,
                   {
-                    backgroundColor: "rgba(255, 255, 255, 0.08)",
-                    borderColor: "rgba(255, 255, 255, 0.16)"
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: theme.borderTint
                   }
                 ]}
               >
-                <HubVectorIcon section="settings" color={COLORS.text} size={18} />
+                <HubVectorIcon section="settings" color={COLORS.textSecondary} size={18} />
               </FocusablePressable>
             )}
           </View>
-        </LiquidGlassCard>
+        </View>
 
         <Animated.View
           style={[
             styles.body,
             isCompactLandscape && styles.bodyCompact,
-            isTvMode && { gap: tv.pad(16, 24) },
+            isTvMode && { gap: tv.pad(20, 28) },
             { opacity: fadeAnim }
           ]}
         >
           {isLandscape ? (
-            /* Android TV, Landscape Tablet & Landscape Phone: 4-Column Liquid Cinema Dock */
-            <View style={[styles.singleLandscapeRow, isTvMode && { gap: tv.pad(14, 20) }]}>
+            /* Android TV, Landscape Tablet & Landscape Phone: Balanced 4-Card Row */
+            <View style={[styles.landscapeRow, isTvMode && { gap: tv.pad(14, 20) }]}>
               {allCards.map((card, index) => {
                 const isLive = card.key === "live";
+                const isMedia = card.key === "live" || card.key === "discover";
                 return (
                   <FocusablePressable
                     key={card.key}
@@ -787,64 +682,69 @@ export function HomeHubScreen({
                     containerStyle={{ flex: 1 }}
                     onPress={() => onSelectSection(card.key)}
                     style={[
-                      styles.landscapeRowCard,
+                      styles.landscapeCard,
                       {
-                        height: isCompactLandscape ? 124 : tv.dim(168, 224),
-                        backgroundColor: theme.surfaceGlass,
-                        borderColor: theme.glassEdge
+                        height: isCompactLandscape ? 128 : tv.dim(174, 232),
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >
-                    <LiquidCinemaCardArt section={card.key} accent={theme.accent} />
+                    {isMedia && (
+                      <CinemaCardBackdrop
+                        section={card.key}
+                        surfaceColor={theme.surfaceElevated}
+                      />
+                    )}
 
                     <View
                       style={[
-                        styles.landscapeRowInner,
-                        isTvMode && { padding: tv.pad(16, 24) }
+                        styles.landscapeCardInner,
+                        isTvMode && { padding: tv.pad(18, 24) }
                       ]}
                     >
                       <View style={styles.landscapeCardTop}>
-                        <LiquidIconOrb
-                          id={`tv-${card.key}`}
-                          accent={theme.accent}
-                          size={isTvMode ? tv.dim(42, 56) : 42}
-                          radius={isTvMode ? tv.dim(13, 17) : 13}
+                        <View
+                          style={[
+                            styles.iconBadge,
+                            isTvMode && {
+                              width: tv.dim(44, 58),
+                              height: tv.dim(44, 58),
+                              borderRadius: tv.dim(13, 16)
+                            },
+                            {
+                              backgroundColor: isLive ? theme.accentSoft : theme.card,
+                              borderColor: isLive ? theme.accentBorder : theme.borderTint
+                            }
+                          ]}
                         >
                           <HubVectorIcon
                             section={card.key}
-                            color="#FFFFFF"
-                            size={isCompactLandscape ? 19 : tv.dim(20, 27)}
+                            color={isLive ? theme.accent : COLORS.text}
+                            size={isCompactLandscape ? 19 : tv.dim(21, 28)}
                           />
-                        </LiquidIconOrb>
+                        </View>
 
-                        {!isCompactLandscape && (
+                        {!isCompactLandscape && isLive && (
                           <View
                             style={[
-                              styles.eyebrowGlassPill,
+                              styles.eyebrowPill,
                               isTvMode && { paddingHorizontal: 10, paddingVertical: 4 },
                               {
-                                backgroundColor: isLive
-                                  ? "rgba(229, 9, 20, 0.24)"
-                                  : "rgba(255, 255, 255, 0.08)",
-                                borderColor: "rgba(255, 255, 255, 0.16)"
+                                backgroundColor: theme.accentSoft,
+                                borderColor: theme.accentBorder
                               }
                             ]}
                           >
-                            {isLive && (
-                              <View
-                                style={[
-                                  styles.livePulseDot,
-                                  { backgroundColor: theme.accent }
-                                ]}
-                              />
-                            )}
+                            <View style={[styles.liveDot, { backgroundColor: theme.accent }]} />
                             <Text
                               style={[
                                 styles.eyebrowText,
-                                isTvMode && { fontSize: tv.font(9, 12) }
+                                isTvMode && { fontSize: tv.font(9, 12) },
+                                { color: theme.accent }
                               ]}
                             >
-                              {card.eyebrow}
+                              CANLI
                             </Text>
                           </View>
                         )}
@@ -854,35 +754,23 @@ export function HomeHubScreen({
                         <Text
                           numberOfLines={1}
                           style={[
-                            styles.landscapeRowTitle,
-                            isTvMode && { fontSize: tv.font(17, 26) }
+                            styles.landscapeTitle,
+                            isTvMode && { fontSize: tv.font(18, 27) }
                           ]}
                         >
                           {card.shortTitle || card.title}
                         </Text>
                         {!isCompactLandscape && (
-                          <View style={styles.dotMetaRow}>
-                            <View
-                              style={[
-                                styles.metaDot,
-                                {
-                                  backgroundColor: isLive
-                                    ? theme.accent
-                                    : "rgba(255, 255, 255, 0.45)"
-                                }
-                              ]}
-                            />
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.cardSubtitle,
-                                isTvMode && { fontSize: tv.font(11, 16) },
-                                { color: COLORS.textSecondary }
-                              ]}
-                            >
-                              {card.subtitle}
-                            </Text>
-                          </View>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.cardSubtitle,
+                              isTvMode && { fontSize: tv.font(12, 16) },
+                              { color: isMedia ? COLORS.textSecondary : theme.textMuted }
+                            ]}
+                          >
+                            {card.subtitle}
+                          </Text>
                         )}
                       </View>
                     </View>
@@ -891,19 +779,17 @@ export function HomeHubScreen({
               })}
             </View>
           ) : (
-            /* Portrait Phone & Portrait Tablet Layout */
+            /* Portrait Phone & Portrait Tablet */
             <>
               <View
-                style={
-                  isTabletPortrait ? styles.heroRowTabletPortrait : styles.heroColumnMobile
-                }
+                style={isTabletPortrait ? styles.heroRowTablet : styles.heroStackPhone}
               >
                 {primaryCards.map((card, index) =>
-                  renderHeroBillboardCard(card, index, isTabletPortrait)
+                  renderHeroCard(card, index, isTabletPortrait)
                 )}
               </View>
 
-              <View style={styles.secondaryRowMobile}>
+              <View style={styles.secondaryRow}>
                 {secondaryCards.map(card => (
                   <FocusablePressable
                     key={card.key}
@@ -912,26 +798,21 @@ export function HomeHubScreen({
                     onPress={() => onSelectSection(card.key)}
                     style={[
                       styles.secondaryCard,
-                      isTabletPortrait && { height: 84, paddingHorizontal: 16 },
+                      isTabletPortrait && { height: 86, paddingHorizontal: 18 },
                       {
-                        backgroundColor: theme.surfaceGlass,
-                        borderColor: theme.glassEdge
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >
-                    <LiquidCinemaCardArt
-                      section={card.key}
-                      accent={theme.accent}
-                      compact
-                    />
-                    <LiquidIconOrb
-                      id={`sec-${card.key}`}
-                      accent={theme.accent}
-                      size={42}
-                      radius={13}
+                    <View
+                      style={[
+                        styles.secondaryIconTile,
+                        { backgroundColor: theme.card, borderColor: theme.borderTint }
+                      ]}
                     >
-                      <HubVectorIcon section={card.key} color="#FFFFFF" size={19} />
-                    </LiquidIconOrb>
+                      <HubVectorIcon section={card.key} color={theme.accent} size={19} />
+                    </View>
                     <View style={styles.secondaryCopy}>
                       <Text numberOfLines={1} style={styles.secondaryTitle}>
                         {card.shortTitle || card.title}
@@ -943,16 +824,14 @@ export function HomeHubScreen({
                         {card.subtitle}
                       </Text>
                     </View>
-                    <View style={styles.secondaryChevronOrb}>
-                      <ChevronRightIcon size={13} color={COLORS.textSecondary} />
-                    </View>
+                    <ChevronRightIcon size={16} color={theme.textMuted} />
                   </FocusablePressable>
                 ))}
               </View>
             </>
           )}
 
-          {/* Netflix-style Continue Watching Liquid Glass Shelf */}
+          {/* Continue Watching Shelf */}
           {hasHistory && (
             <View
               style={[
@@ -966,7 +845,7 @@ export function HomeHubScreen({
                 <Text
                   style={[
                     styles.historyHeading,
-                    isTvMode && { fontSize: tv.font(15, 22) }
+                    isTvMode && { fontSize: tv.font(16, 23) }
                   ]}
                 >
                   Kaldığın Yerden Devam Et
@@ -994,13 +873,13 @@ export function HomeHubScreen({
                           styles.historyCard,
                           isCompactLandscape && styles.historyCardCompact,
                           isTvMode && {
-                            padding: tv.pad(9, 12),
-                            paddingRight: tv.pad(13, 16),
-                            gap: tv.pad(10, 14)
+                            padding: tv.pad(10, 13),
+                            paddingRight: tv.pad(14, 18),
+                            gap: tv.pad(12, 15)
                           },
                           {
-                            backgroundColor: theme.surfaceGlass,
-                            borderColor: theme.glassEdge
+                            backgroundColor: theme.surfaceElevated,
+                            borderColor: theme.borderTint
                           }
                         ]}
                       >
@@ -1012,8 +891,8 @@ export function HomeHubScreen({
                                 styles.historyPoster,
                                 isCompactLandscape && styles.historyPosterCompact,
                                 isTvMode && {
-                                  width: tv.dim(48, 62),
-                                  height: tv.dim(68, 88),
+                                  width: tv.dim(50, 66),
+                                  height: tv.dim(72, 94),
                                   borderRadius: 9
                                 }
                               ]}
@@ -1025,8 +904,8 @@ export function HomeHubScreen({
                                 styles.historyPoster,
                                 isCompactLandscape && styles.historyPosterCompact,
                                 isTvMode && {
-                                  width: tv.dim(48, 62),
-                                  height: tv.dim(68, 88),
+                                  width: tv.dim(50, 66),
+                                  height: tv.dim(72, 94),
                                   borderRadius: 9
                                 },
                                 styles.historyPosterFallback,
@@ -1098,23 +977,27 @@ export function HomeHubScreen({
             </View>
           )}
 
-          {/* Same-Network Devices (Phone & Tablet — hidden on Android TV layout) */}
+          {/* Same-Network Devices (Phone & Tablet only — hidden on Android TV layout) */}
           {remoteSupported && !isTvMode && (
-            <LiquidGlassCard
-              intensity="regular"
-              radius={RADII.lg}
-              style={styles.devicesSection}
+            <View
+              style={[
+                styles.devicesSection,
+                {
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.borderTint
+                }
+              ]}
             >
               <View style={styles.devicesHeader}>
                 <View style={styles.devicesTitleRow}>
-                  <LiquidIconOrb
-                    id="devices-wifi"
-                    accent={theme.accent}
-                    size={40}
-                    radius={12}
+                  <View
+                    style={[
+                      styles.secondaryIconTile,
+                      { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+                    ]}
                   >
-                    <WifiIcon size={18} color="#FFFFFF" />
-                  </LiquidIconOrb>
+                    <WifiIcon size={18} color={theme.accent} />
+                  </View>
                   <View style={{ minWidth: 0, flex: 1 }}>
                     <Text numberOfLines={1} style={styles.devicesTitle}>
                       Yakındaki Cihazlar
@@ -1131,24 +1014,21 @@ export function HomeHubScreen({
                 </View>
 
                 {onRefreshPeers && (
-                  <View style={styles.devicesScanWrap}>
-                    <View style={styles.devicesDivider} />
-                    <FocusablePressable
-                      disableFocusScale
-                      accessibilityLabel="Ağdaki cihazları yenile"
-                      onPress={onRefreshPeers}
-                      style={[
-                        styles.devicesMiniBtn,
-                        {
-                          backgroundColor: "rgba(255, 255, 255, 0.08)",
-                          borderColor: "rgba(255, 255, 255, 0.18)"
-                        }
-                      ]}
-                    >
-                      <RefreshIcon size={13} color={COLORS.textSecondary} />
-                      <Text style={styles.devicesMiniBtnText}>Tara</Text>
-                    </FocusablePressable>
-                  </View>
+                  <FocusablePressable
+                    disableFocusScale
+                    accessibilityLabel="Ağdaki cihazları yenile"
+                    onPress={onRefreshPeers}
+                    style={[
+                      styles.devicesScanBtn,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: theme.borderTint
+                      }
+                    ]}
+                  >
+                    <RefreshIcon size={13} color={theme.accent} />
+                    <Text style={styles.devicesScanBtnText}>Tara</Text>
+                  </FocusablePressable>
                 )}
               </View>
 
@@ -1165,7 +1045,7 @@ export function HomeHubScreen({
                   <View
                     style={[
                       styles.peerIconWrap,
-                      { backgroundColor: "rgba(255, 255, 255, 0.09)" }
+                      { backgroundColor: theme.accentSoft }
                     ]}
                   >
                     {connectedPeer.deviceType === "tv" ? (
@@ -1175,10 +1055,7 @@ export function HomeHubScreen({
                     )}
                   </View>
                   <View style={styles.peerCopy}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.peerName, { color: COLORS.text }]}
-                    >
+                    <Text numberOfLines={1} style={styles.peerName}>
                       {connectedPeer.name}
                     </Text>
                     <Text numberOfLines={1} style={styles.peerMeta}>
@@ -1210,15 +1087,15 @@ export function HomeHubScreen({
                     style={[
                       styles.peerRow,
                       {
-                        backgroundColor: "rgba(255, 255, 255, 0.045)",
-                        borderColor: "rgba(255, 255, 255, 0.10)"
+                        backgroundColor: theme.card,
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >
                     <View
                       style={[
                         styles.peerIconWrap,
-                        { backgroundColor: "rgba(255, 255, 255, 0.07)" }
+                        { backgroundColor: theme.surface }
                       ]}
                     >
                       {peer.deviceType === "tv" ? (
@@ -1238,7 +1115,7 @@ export function HomeHubScreen({
                     <ChevronRightIcon size={16} color={COLORS.textSecondary} />
                   </FocusablePressable>
                 ))}
-            </LiquidGlassCard>
+            </View>
           )}
         </Animated.View>
 
@@ -1259,40 +1136,35 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0
   },
+  bannerImg: {
+    width: "100%",
+    height: "100%",
+    opacity: 0.9
+  },
   container: {
     flex: 1
   },
   content: {
     flexGrow: 1,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 28,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 32,
     justifyContent: "flex-start"
   },
   contentCompactLandscape: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: 16
+    paddingBottom: 18
   },
-  body: {
-    gap: 14
-  },
-  bodyCompact: {
-    gap: 10
-  },
-  glassHeaderBar: {
+  headerRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    marginBottom: 16,
+    marginBottom: 20,
     gap: 12
   },
-  glassHeaderBarCompact: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 10
+  headerRowCompact: {
+    marginBottom: 12
   },
   brandRow: {
     flexDirection: "row",
@@ -1304,9 +1176,9 @@ const styles = StyleSheet.create({
   brandIconFrame: {
     width: 44,
     height: 44,
-    borderRadius: 13,
+    borderRadius: 12,
     overflow: "hidden",
-    borderWidth: 1.5
+    borderWidth: 1
   },
   brandIconFrameCompact: {
     width: 36,
@@ -1317,38 +1189,22 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%"
   },
-  brandWordmarkRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8
-  },
   brandTitle: {
     color: COLORS.text,
-    fontSize: 21,
+    fontSize: 22,
     fontWeight: "800",
     letterSpacing: -0.4
   },
   brandTitleCompact: {
-    fontSize: 17
-  },
-  cinemaTagPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: RADII.pill,
-    borderWidth: 1.5
-  },
-  cinemaTagText: {
-    fontSize: 8.5,
-    fontWeight: "900",
-    letterSpacing: 1
+    fontSize: 18
   },
   brandSubtitle: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "500",
     marginTop: 1
   },
   brandSubtitleCompact: {
-    fontSize: 10,
+    fontSize: 10.5,
     marginTop: 0
   },
   headerActionsRow: {
@@ -1360,7 +1216,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1371,31 +1227,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: RADII.pill,
-    borderWidth: 1.5,
+    borderWidth: 1,
     maxWidth: 230
   },
   connectedDot: {
-    width: 6.5,
-    height: 6.5,
-    borderRadius: 3.5
+    width: 7,
+    height: 7,
+    borderRadius: 4
   },
   connectedText: {
     color: COLORS.text,
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "700"
   },
-  singleLandscapeRow: {
+  body: {
+    gap: 16
+  },
+  bodyCompact: {
+    gap: 10
+  },
+  landscapeRow: {
     flexDirection: "row",
     width: "100%",
-    gap: 12
+    gap: 14
   },
-  landscapeRowCard: {
+  landscapeCard: {
     width: "100%",
-    borderRadius: 22,
-    borderWidth: 1.5,
+    borderRadius: RADII.xl,
+    borderWidth: 1,
     overflow: "hidden"
   },
-  landscapeRowInner: {
+  landscapeCardInner: {
     flex: 1,
     padding: 16,
     justifyContent: "space-between"
@@ -1406,42 +1268,40 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8
   },
-  dotMetaRow: {
-    flexDirection: "row",
+  iconBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: "center",
-    gap: 6
-  },
-  metaDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3
+    justifyContent: "center"
   },
   cardCopy: {
-    gap: 4,
+    gap: 3,
     flexShrink: 1
   },
-  landscapeRowTitle: {
+  landscapeTitle: {
     color: COLORS.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "800",
     letterSpacing: -0.3
   },
   cardSubtitle: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "500"
   },
-  heroColumnMobile: {
+  heroStackPhone: {
     flexDirection: "column",
     gap: 14
   },
-  heroRowTabletPortrait: {
+  heroRowTablet: {
     flexDirection: "row",
     gap: 14
   },
   heroCard: {
     flex: 1,
-    borderRadius: 24,
-    borderWidth: 1.5,
+    borderRadius: RADII.xl,
+    borderWidth: 1,
     overflow: "hidden"
   },
   heroCardPortrait: {
@@ -1450,81 +1310,84 @@ const styles = StyleSheet.create({
   },
   heroCardInner: {
     flex: 1,
-    padding: 18,
+    padding: 20,
     justifyContent: "space-between"
   },
   heroTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10
+    justifyContent: "flex-start"
   },
-  eyebrowGlassPill: {
+  eyebrowPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 9,
+    gap: 6,
+    paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: RADII.pill,
-    borderWidth: 1.5
+    borderWidth: 1
   },
-  livePulseDot: {
-    width: 5.5,
-    height: 5.5,
+  liveDot: {
+    width: 6,
+    height: 6,
     borderRadius: 3
   },
   eyebrowText: {
-    color: "#FFFFFF",
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: "800",
-    letterSpacing: 0.9
+    letterSpacing: 0.8
   },
   heroContentBlock: {
-    gap: 5
+    gap: 4
+  },
+  heroTitle: {
+    color: COLORS.text,
+    fontSize: 24,
+    fontWeight: "800",
+    letterSpacing: -0.5
+  },
+  heroSubtitle: {
+    fontSize: 13,
+    fontWeight: "500"
   },
   heroCtaRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 7
+    marginTop: 10
   },
   heroCtaPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
     paddingHorizontal: 16,
-    paddingVertical: 8.5,
-    borderRadius: RADII.pill,
-    borderWidth: 1.5
+    paddingVertical: 9,
+    borderRadius: RADII.pill
   },
   heroCtaText: {
-    color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "800"
   },
-  heroTitle: {
-    color: COLORS.text,
-    fontSize: 23,
-    fontWeight: "900",
-    letterSpacing: -0.4
-  },
-  heroSubtitle: {
-    fontSize: 12.5,
-    fontWeight: "500"
-  },
-  secondaryRowMobile: {
+  secondaryRow: {
     flexDirection: "row",
     gap: 12
   },
   secondaryCard: {
     width: "100%",
-    height: 78,
-    paddingHorizontal: 13,
-    borderRadius: 20,
-    borderWidth: 1.5,
+    height: 76,
+    paddingHorizontal: 14,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
-    overflow: "hidden"
+    gap: 12
+  },
+  secondaryIconTile: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
   },
   secondaryCopy: {
     flex: 1,
@@ -1532,50 +1395,42 @@ const styles = StyleSheet.create({
   },
   secondaryTitle: {
     color: COLORS.text,
-    fontSize: 14,
-    fontWeight: "800"
+    fontSize: 14.5,
+    fontWeight: "700"
   },
   secondarySub: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "500",
     marginTop: 2
-  },
-  secondaryChevronOrb: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
-    alignItems: "center",
-    justifyContent: "center"
   },
   sectionHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8
+    gap: 9
   },
   sectionAccentBar: {
     width: 3.5,
-    height: 15,
+    height: 16,
     borderRadius: 2
   },
   historySection: {
-    marginTop: 4,
-    gap: 11
+    marginTop: 6,
+    gap: 12
   },
   historySectionCompact: {
     marginTop: 2,
-    gap: 7
+    gap: 8
   },
   historyHeading: {
     color: COLORS.text,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "800",
-    letterSpacing: -0.1
+    letterSpacing: -0.2
   },
   historyWrapGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 11
+    gap: 12
   },
   historyCard: {
     flexDirection: "row",
@@ -1583,7 +1438,7 @@ const styles = StyleSheet.create({
     padding: 8,
     paddingRight: 12,
     borderRadius: RADII.md,
-    borderWidth: 1.5,
+    borderWidth: 1,
     gap: 10
   },
   historyCardCompact: {
@@ -1594,8 +1449,8 @@ const styles = StyleSheet.create({
     position: "relative"
   },
   historyPoster: {
-    width: 46,
-    height: 66,
+    width: 48,
+    height: 68,
     borderRadius: 8
   },
   historyPosterCompact: {
@@ -1610,12 +1465,10 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: 4,
     bottom: 4,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: "rgba(0, 0, 0, 0.68)",
-    borderWidth: 1.5,
-    borderColor: "rgba(255, 255, 255, 0.28)",
+    width: 19,
+    height: 19,
+    borderRadius: 10,
+    backgroundColor: "rgba(10, 14, 22, 0.78)",
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1626,23 +1479,23 @@ const styles = StyleSheet.create({
   },
   historyTitle: {
     color: COLORS.text,
-    fontSize: 12.5,
-    fontWeight: "800"
+    fontSize: 13,
+    fontWeight: "700"
   },
   historyEpisode: {
-    fontSize: 10,
-    fontWeight: "800"
+    fontSize: 10.5,
+    fontWeight: "700"
   },
   historySub: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: "500"
   },
   progressTrack: {
     height: 3.5,
     borderRadius: 2,
-    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
     overflow: "hidden",
-    marginTop: 3
+    marginTop: 4
   },
   progressFill: {
     height: "100%",
@@ -1650,16 +1503,16 @@ const styles = StyleSheet.create({
   },
   historyModalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(3, 4, 7, 0.82)",
+    backgroundColor: "rgba(6, 10, 16, 0.80)",
     alignItems: "center",
     justifyContent: "center",
     padding: 20
   },
-  historyModalShell: {
-    width: "100%",
-    maxWidth: 380
-  },
   historyModalCard: {
+    width: "100%",
+    maxWidth: 380,
+    borderRadius: RADII.xl,
+    borderWidth: 1,
     padding: 18,
     gap: 11
   },
@@ -1670,8 +1523,8 @@ const styles = StyleSheet.create({
     marginBottom: 4
   },
   historyModalPoster: {
-    width: 54,
-    height: 78,
+    width: 56,
+    height: 80,
     borderRadius: 10
   },
   historyModalCopy: {
@@ -1681,27 +1534,27 @@ const styles = StyleSheet.create({
   },
   historyModalTitle: {
     color: COLORS.text,
-    fontSize: 15.5,
+    fontSize: 16,
     fontWeight: "800"
   },
   historyModalPrimaryBtn: {
     height: 46,
-    borderRadius: RADII.pill,
+    borderRadius: RADII.md,
+    flexDirection: "row",
+    gap: 8,
     alignItems: "center",
     justifyContent: "center"
   },
   historyModalPrimaryText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800"
   },
   historyModalRemoveBtn: {
     height: 44,
-    borderRadius: RADII.pill,
+    borderRadius: RADII.md,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255, 90, 103, 0.14)",
-    borderWidth: 1.5,
-    borderColor: "rgba(255, 90, 103, 0.28)"
+    backgroundColor: COLORS.errorSoft
   },
   historyModalRemoveText: {
     color: COLORS.error,
@@ -1709,6 +1562,8 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   devicesSection: {
+    borderRadius: RADII.lg,
+    borderWidth: 1,
     padding: 14,
     gap: 10
   },
@@ -1722,38 +1577,28 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 11,
     minWidth: 0
   },
   devicesTitle: {
     color: COLORS.text,
-    fontSize: 13.5,
-    fontWeight: "800"
+    fontSize: 14,
+    fontWeight: "700"
   },
   devicesSubtitle: {
-    fontSize: 10.5,
+    fontSize: 11,
     marginTop: 1
   },
-  devicesScanWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10
-  },
-  devicesDivider: {
-    width: 1,
-    height: 28,
-    backgroundColor: "rgba(255, 255, 255, 0.12)"
-  },
-  devicesMiniBtn: {
-    height: 35,
+  devicesScanBtn: {
+    height: 36,
     paddingHorizontal: 14,
     borderRadius: RADII.pill,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    borderWidth: 1.5
+    borderWidth: 1
   },
-  devicesMiniBtnText: {
+  devicesScanBtnText: {
     color: COLORS.text,
     fontSize: 12,
     fontWeight: "700"
@@ -1761,7 +1606,7 @@ const styles = StyleSheet.create({
   peerRow: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 10,
+    padding: 11,
     borderRadius: RADII.md,
     borderWidth: 1,
     gap: 10
@@ -1769,7 +1614,7 @@ const styles = StyleSheet.create({
   peerIconWrap: {
     width: 36,
     height: 36,
-    borderRadius: 11,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1784,13 +1629,13 @@ const styles = StyleSheet.create({
   },
   peerMeta: {
     color: COLORS.textSecondary,
-    fontSize: 10.5,
+    fontSize: 11,
     marginTop: 1
   },
   peerDisconnectBtn: {
     width: 32,
     height: 32,
-    borderRadius: 10,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: COLORS.errorSoft

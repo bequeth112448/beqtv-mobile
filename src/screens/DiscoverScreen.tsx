@@ -34,7 +34,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
-import { CinemaAmbientBackdrop, LiquidGlassCard } from "../components/LiquidGlass";
+import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -2040,7 +2040,7 @@ export function DiscoverScreen({
             styles.heroBillboardCard,
             {
               height: heroBannerHeight,
-              borderColor: theme.glassEdge,
+              borderColor: theme.borderTint,
               backgroundColor: theme.surfaceElevated
             }
           ]}
@@ -2060,25 +2060,18 @@ export function DiscoverScreen({
             <Svg width="100%" height="100%" viewBox="0 0 400 220" preserveAspectRatio="none">
               <Defs>
                 <LinearGradient id="discHeroScrimX" x1="0" y1="0" x2="1" y2="0">
-                  <Stop offset="0%" stopColor="#06070A" stopOpacity="0.95" />
-                  <Stop offset="48%" stopColor="#06070A" stopOpacity="0.68" />
-                  <Stop offset="100%" stopColor="#06070A" stopOpacity="0.16" />
+                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.96" />
+                  <Stop offset="48%" stopColor={theme.background} stopOpacity="0.68" />
+                  <Stop offset="100%" stopColor={theme.background} stopOpacity="0.14" />
                 </LinearGradient>
                 <LinearGradient id="discHeroScrimY" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#06070A" stopOpacity="0.08" />
-                  <Stop offset="62%" stopColor="#06070A" stopOpacity="0.34" />
-                  <Stop offset="100%" stopColor="#06070A" stopOpacity="0.94" />
-                </LinearGradient>
-                <LinearGradient id="discHeroRim" x1="0" y1="0" x2="1" y2="0">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.05" />
-                  <Stop offset="34%" stopColor="#FFFFFF" stopOpacity="0.44" />
-                  <Stop offset="70%" stopColor="#FFFFFF" stopOpacity="0.14" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
+                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.06" />
+                  <Stop offset="62%" stopColor={theme.background} stopOpacity="0.34" />
+                  <Stop offset="100%" stopColor={theme.background} stopOpacity="0.95" />
                 </LinearGradient>
               </Defs>
               <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimX)" />
               <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimY)" />
-              <Rect x="16" y="0" width="368" height="1.2" fill="url(#discHeroRim)" />
             </Svg>
           </View>
 
@@ -2103,13 +2096,13 @@ export function DiscoverScreen({
                 </Text>
               </View>
               {!!featuredHeroItem.quality && (
-                <View style={styles.heroGlassChip}>
-                  <Text style={styles.heroGlassChipText}>{featuredHeroItem.quality}</Text>
+                <View style={styles.heroMetaChip}>
+                  <Text style={styles.heroMetaChipText}>{featuredHeroItem.quality}</Text>
                 </View>
               )}
               {!!featuredHeroItem.rating && (
-                <View style={styles.heroGlassChip}>
-                  <Text style={[styles.heroGlassChipText, { color: COLORS.amber }]}>
+                <View style={styles.heroMetaChip}>
+                  <Text style={[styles.heroMetaChipText, { color: COLORS.amber }]}>
                     ★ {featuredHeroItem.rating}
                   </Text>
                 </View>
@@ -2143,21 +2136,22 @@ export function DiscoverScreen({
             </Text>
 
             <View style={styles.heroBillboardActions}>
-              <View style={styles.heroPlayWhiteBtn}>
-                <PlayIcon size={isTvLayout ? 15 : 13} color="#090A0E" />
+              <View style={[styles.heroPlayBtn, { backgroundColor: theme.accent }]}>
+                <PlayIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
                 <Text
                   style={[
-                    styles.heroPlayWhiteText,
+                    styles.heroPlayBtnText,
+                    { color: theme.onAccent },
                     isTvLayout && { fontSize: tv.font(13, 17) }
                   ]}
                 >
                   Hemen İzle
                 </Text>
               </View>
-              <View style={styles.heroInfoGlassBtn}>
+              <View style={[styles.heroInfoBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }]}>
                 <Text
                   style={[
-                    styles.heroInfoGlassText,
+                    styles.heroInfoBtnText,
                     isTvLayout && { fontSize: tv.font(12, 16) }
                   ]}
                 >
@@ -2172,7 +2166,7 @@ export function DiscoverScreen({
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <CinemaAmbientBackdrop />
+      <ScreenBackdrop />
       {topControlsHeader}
 
       {searchResults !== null ? (
@@ -3799,15 +3793,15 @@ const styles = StyleSheet.create({
     fontWeight: "900",
     letterSpacing: 0.9
   },
-  heroGlassChip: {
-    paddingHorizontal: 7,
+  heroMetaChip: {
+    paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: RADII.pill,
-    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    backgroundColor: "rgba(16, 23, 34, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)"
+    borderColor: "rgba(255, 255, 255, 0.14)"
   },
-  heroGlassChipText: {
+  heroMetaChipText: {
     color: "#FFFFFF",
     fontSize: 9.5,
     fontWeight: "800"
@@ -3829,29 +3823,25 @@ const styles = StyleSheet.create({
     gap: 9,
     marginTop: 4
   },
-  heroPlayWhiteBtn: {
+  heroPlayBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderRadius: RADII.pill,
-    backgroundColor: "#FFFFFF"
+    borderRadius: RADII.pill
   },
-  heroPlayWhiteText: {
-    color: "#090A0E",
+  heroPlayBtnText: {
     fontSize: 12.5,
     fontWeight: "800"
   },
-  heroInfoGlassBtn: {
+  heroInfoBtn: {
     paddingHorizontal: 15,
     paddingVertical: 8,
     borderRadius: RADII.pill,
-    backgroundColor: "rgba(255, 255, 255, 0.14)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.24)"
+    borderWidth: 1
   },
-  heroInfoGlassText: {
+  heroInfoBtnText: {
     color: "#FFFFFF",
     fontSize: 12,
     fontWeight: "700"

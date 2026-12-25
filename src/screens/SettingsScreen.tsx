@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { FocusablePressable } from "../components/FocusablePressable";
-import { CinemaAmbientBackdrop } from "../components/LiquidGlass";
+import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CheckIcon } from "../components/PlayerIcons";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
 import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
@@ -108,7 +108,7 @@ export function SettingsScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
-      <CinemaAmbientBackdrop />
+      <ScreenBackdrop />
       <ScrollView
         style={styles.container}
         contentContainerStyle={[
@@ -121,7 +121,7 @@ export function SettingsScreen({
           style={[
             styles.card,
             cardTvStyle,
-            { backgroundColor: theme.surfaceGlass, borderColor: theme.glassEdge }
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
           ]}
         >
         <Text style={[styles.cardTitle, titleTvStyle]}>Renk Teması</Text>
@@ -189,7 +189,7 @@ export function SettingsScreen({
         style={[
           styles.card,
           cardTvStyle,
-          { backgroundColor: theme.surfaceGlass, borderColor: theme.glassEdge }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Önbellek & Depolama</Text>
@@ -241,7 +241,7 @@ export function SettingsScreen({
         style={[
           styles.card,
           cardTvStyle,
-          { backgroundColor: theme.surfaceGlass, borderColor: theme.glassEdge }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Yayın & Oynatıcı Ayarları</Text>
@@ -377,7 +377,7 @@ export function SettingsScreen({
         style={[
           styles.card,
           cardTvStyle,
-          { backgroundColor: theme.surfaceGlass, borderColor: theme.glassEdge }
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>M3U Kanal Listeleri ({playlists.length})</Text>
@@ -466,7 +466,7 @@ export function SettingsScreen({
           style={[
             styles.card,
             cardTvStyle,
-            { backgroundColor: theme.surfaceGlass, borderColor: theme.glassEdge }
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
           ]}
         >
           <Text style={[styles.cardTitle, titleTvStyle]}>Uygulama Güncellemesi</Text>
@@ -536,9 +536,15 @@ export function SettingsScreen({
       )}
 
       {/* CloudStream & Cihaz */}
-      <View style={[styles.card, { backgroundColor: theme.surfaceElevated }]}>
-        <Text style={styles.cardTitle}>Uygulama & Cihaz</Text>
-        <Text style={styles.cardDesc}>
+      <View
+        style={[
+          styles.card,
+          cardTvStyle,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
+        <Text style={[styles.cardTitle, titleTvStyle]}>Uygulama & Cihaz</Text>
+        <Text style={[styles.cardDesc, descTvStyle]}>
           Aktif düzen: {isTvLayout ? "Android TV / Kumanda (D-Pad)" : "Mobil"}
         </Text>
         <Text style={styles.cardHint}>

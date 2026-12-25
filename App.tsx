@@ -3349,11 +3349,11 @@ export default function App() {
     setPlaybackSource({ ...playbackSource });
   }
 
-  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["liquid-glass"];
+  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["neon-night"];
 
   if (!settingsReady) {
     return (
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#03060E" }]}>
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#101722" }]}>
         <StatusBar barStyle="light-content" />
       </SafeAreaView>
     );
@@ -3501,9 +3501,9 @@ export default function App() {
             style={[
               styles.header,
               {
-                backgroundColor: activeTheme.surfaceGlass,
+                backgroundColor: activeTheme.surface,
                 borderBottomWidth: 1,
-                borderBottomColor: activeTheme.glassEdge
+                borderBottomColor: activeTheme.borderTint
               },
               isTvLayout && { paddingHorizontal: tv.pad(14, 36), height: tv.dim(52, 68) },
               width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
@@ -3521,8 +3521,8 @@ export default function App() {
                   gap: 8
                 },
                 {
-                  backgroundColor: activeTheme.glassFill,
-                  borderColor: activeTheme.glassEdge
+                  backgroundColor: activeTheme.surfaceElevated,
+                  borderColor: activeTheme.borderTint
                 }
               ]}
             >
@@ -3549,8 +3549,8 @@ export default function App() {
                     gap: 8
                   },
                   {
-                    backgroundColor: activeTheme.glassFill,
-                    borderColor: activeTheme.glassEdge
+                    backgroundColor: activeTheme.surfaceElevated,
+                    borderColor: activeTheme.borderTint
                   }
                 ]}
               >

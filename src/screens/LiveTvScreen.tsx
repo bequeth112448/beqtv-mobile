@@ -11,7 +11,7 @@ import {
 import { getCategoryIcon } from "../categoryIcons";
 import { ChannelLogo } from "../components/ChannelLogo";
 import { FocusablePressable } from "../components/FocusablePressable";
-import { CinemaAmbientBackdrop } from "../components/LiquidGlass";
+import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -84,7 +84,7 @@ export function LiveTvScreen({
             paddingVertical: tv.pad(8, 13),
             marginBottom: tv.pad(8, 12)
           },
-          { backgroundColor: theme.surfaceGlass, borderColor: theme.glassEdge },
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
           selected && {
             borderColor: theme.activeBorder,
             backgroundColor: theme.active
@@ -226,7 +226,7 @@ export function LiveTvScreen({
 
   return (
     <View style={[styles.screenRoot, { backgroundColor: theme.background }]}>
-      <CinemaAmbientBackdrop />
+      <ScreenBackdrop />
       <View
         style={[
           styles.browseHeader,

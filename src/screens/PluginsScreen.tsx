@@ -25,7 +25,7 @@ import type {
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { LanguageFlag } from "../components/LanguageFlag";
-import { CinemaAmbientBackdrop } from "../components/LiquidGlass";
+import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CloseIcon, RefreshIcon, SearchIcon } from "../components/PlayerIcons";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
@@ -626,7 +626,8 @@ export function PluginsScreen({
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.background }]}>
+      <ScreenBackdrop />
       <FlatList
         data={repos}
         extraData={installedPlugins.length}
