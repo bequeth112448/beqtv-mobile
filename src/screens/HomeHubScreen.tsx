@@ -239,181 +239,40 @@ export function HomeHubScreen({
   const visibleShelfCount =
     (hasHistory ? 1 : 0) + (hasWatchlist ? 1 : 0) + (hasFavorites ? 1 : 0) + (hasDevices ? 1 : 0);
 
-  const [rootHeight, setRootHeight] = useState(0);
-  const availH = rootHeight > 120 ? rootHeight : height;
-
   const sidePad = isTvMode
-    ? tv.pad(26, 44)
+    ? tv.pad(28, 46)
     : isCompactLandscape
       ? 18
       : isTabletPortrait
-        ? 26
+        ? 28
         : 16;
 
-  const padTop = isCompactLandscape ? 8 : isTvMode ? 18 : 12;
-  const padBottom = isCompactLandscape ? 8 : isTvMode ? 16 : 12;
-  const headerH = isCompactLandscape ? 34 : isTvMode ? Math.min(54, Math.round(availH * 0.085)) : 44;
-  const headerMB = isCompactLandscape ? 6 : isTvMode ? 12 : 10;
-  const bodyGap = isCompactLandscape
-    ? 6
-    : visibleShelfCount >= 3
-      ? 8
-      : isTvMode
-        ? 14
-        : 12;
+  const padTop = isCompactLandscape ? 8 : isTvMode ? tv.pad(16, 26) : 12;
+  const padBottom = isCompactLandscape ? 8 : isTvMode ? tv.pad(16, 24) : 12;
+  const headerMB = isCompactLandscape ? 8 : isTvMode ? tv.pad(14, 22) : 12;
+  const bodyGap = isCompactLandscape ? 8 : isTvMode ? tv.pad(12, 18) : visibleShelfCount >= 3 ? 10 : 14;
 
-  const useSideBySideHero = !isLandscape && (isTabletPortrait || visibleShelfCount >= 2 || availH < 760);
-  const navBlockCount = isLandscape ? 1 : 2;
-  const totalGaps = Math.max(0, navBlockCount + visibleShelfCount - 1);
-  const bodyBudget = Math.max(
-    180,
-    availH - padTop - padBottom - headerH - headerMB - bodyGap * totalGaps
-  );
+  // Keep full-width stacked hero cards whenever space comfortably allows.
+  const useSideBySideHero =
+    !isLandscape && (isTabletPortrait || visibleShelfCount >= 3 || (height < 720 && visibleShelfCount >= 2));
 
-  // Target ideal heights before proportional viewport fitting
-  const idealNavPrimaryH = isLandscape
-    ? isCompactLandscape
-      ? visibleShelfCount >= 3
-        ? 70
-        : visibleShelfCount >= 2
-          ? 84
-          : 112
-      : visibleShelfCount >= 3
-        ? 124
-        : visibleShelfCount >= 2
-          ? 148
-          : tv.dim(168, 214)
-    : useSideBySideHero
-      ? visibleShelfCount >= 3
-        ? 126
-        : 156
-      : 166;
-  const idealNavSecondaryH = isLandscape ? 0 : visibleShelfCount >= 3 ? 58 : 68;
-  const idealNavTotal = isLandscape
-    ? idealNavPrimaryH
-    : (useSideBySideHero ? idealNavPrimaryH : idealNavPrimaryH * 2 + 12) + idealNavSecondaryH;
+  // Pair History + Listem side-by-side on compact landscape phones, short TVs, or tight portrait phones with all 4 shelves
+  const pairMediaShelves =
+    hasHistory &&
+    hasWatchlist &&
+    (isCompactLandscape || (isTvMode && height < 620) || (!isLandscape && height < 720 && visibleShelfCount >= 4));
 
-  const shelfHeaderH = isCompactLandscape ? 16 : isTvMode ? 24 : 20;
-  const shelfInnerGap = isCompactLandscape ? 4 : isTvMode ? 9 : 7;
+  // Pair Favori Kanallar + Yakındaki Cihazlar inline on compact landscape phones
+  const pairBottomRow = isCompactLandscape && hasFavorites && hasDevices;
+  const compactWatchlistCards = pairMediaShelves || isCompactLandscape || (!isLandscape && height < 720 && visibleShelfCount >= 3);
+  const inlineDevicesBar = isCompactLandscape;
+  const compactPortraitDevices = !isLandscape && visibleShelfCount >= 3;
 
-  const idealHistoryCardH = isCompactLandscape ? 48 : isTvMode ? tv.dim(78, 96) : 72;
-  const idealWatchlistPosterH = isCompactLandscape ? 46 : isTvMode ? tv.dim(118, 152) : 112;
-  const idealWatchlistLabelH = isCompactLandscape ? 0 : 24;
-  const idealFavPillH = isCompactLandscape ? 36 : isTvMode ? 50 : 44;
-  const hasPeers = Boolean(connectedPeer || remotePeers.length > 0);
-  const idealDevicesH = isCompactLandscape ? 40 : hasPeers ? 96 : 62;
-
-  const idealShelvesTotal =
-    (hasHistory ? shelfHeaderH + shelfInnerGap + idealHistoryCardH : 0) +
-    (hasWatchlist ? shelfHeaderH + shelfInnerGap + idealWatchlistPosterH + idealWatchlistLabelH : 0) +
-    (hasFavorites ? shelfHeaderH + shelfInnerGap + idealFavPillH : 0) +
-    (hasDevices ? idealDevicesH : 0);
-
-  const idealGrandTotal = idealNavTotal + idealShelvesTotal;
-  const fitScale = idealGrandTotal > bodyBudget ? Math.max(0.5, bodyBudget / idealGrandTotal) : 1;
-
-  let scaledShelfHeaderH = Math.max(14, Math.round(shelfHeaderH * fitScale));
-  let scaledShelfGap = Math.max(2, Math.round(shelfInnerGap * fitScale));
-  let navPrimaryH = Math.max(
-    isLandscape ? (isCompactLandscape ? 50 : 88) : useSideBySideHero ? 84 : 104,
-    Math.round(idealNavPrimaryH * fitScale)
-  );
-  let navSecondaryH = isLandscape ? 0 : Math.max(42, Math.round(idealNavSecondaryH * fitScale));
-
-  let historyCardH = Math.max(40, Math.round(idealHistoryCardH * fitScale));
-  let watchlistLabelH = isCompactLandscape ? 0 : Math.max(18, Math.round(idealWatchlistLabelH * fitScale));
-  let watchlistPosterRawH = Math.round(idealWatchlistPosterH * fitScale);
-  let watchlistCompact = isCompactLandscape || watchlistPosterRawH < 66;
-  let watchlistCompactH = Math.max(36, Math.min(52, watchlistPosterRawH));
-  let watchlistPosterH = watchlistCompact ? watchlistCompactH - 8 : Math.max(66, watchlistPosterRawH);
-
-  let favPillH = Math.max(28, Math.round(idealFavPillH * fitScale));
-  const devicesInline = isCompactLandscape;
-  let devicesCardH = devicesInline
-    ? Math.max(34, Math.round(idealDevicesH * fitScale))
-    : Math.max(hasPeers ? 66 : 44, Math.round(idealDevicesH * fitScale));
-
-  // Final strict pass: ensure rendered stack height never overflows bodyBudget.
-  const calcTotalH = () =>
-    (isLandscape
-      ? navPrimaryH
-      : (useSideBySideHero ? navPrimaryH : navPrimaryH * 2 + 12) + navSecondaryH) +
-    (hasHistory ? scaledShelfHeaderH + scaledShelfGap + historyCardH : 0) +
-    (hasWatchlist
-      ? scaledShelfHeaderH +
-        scaledShelfGap +
-        (watchlistCompact ? watchlistCompactH : watchlistPosterH + watchlistLabelH)
-      : 0) +
-    (hasFavorites ? scaledShelfHeaderH + scaledShelfGap + favPillH : 0) +
-    (hasDevices ? devicesCardH : 0);
-
-  let overflow = calcTotalH() - bodyBudget;
-  if (overflow > 0 && hasWatchlist && !watchlistCompact) {
-    const canTrimPoster = watchlistPosterH - 66;
-    const trim = Math.min(overflow, canTrimPoster);
-    watchlistPosterH -= trim;
-    overflow -= trim;
-    if (overflow > 0) {
-      const savedByCompact = watchlistPosterH + watchlistLabelH - 40;
-      watchlistCompact = true;
-      watchlistCompactH = 40;
-      watchlistPosterH = watchlistCompactH - 8;
-      overflow = calcTotalH() - bodyBudget;
-      if (savedByCompact < 0) overflow = Math.max(0, overflow);
-    }
-  }
-  if (overflow > 0) {
-    const minNav = isLandscape ? (isCompactLandscape ? 46 : 74) : useSideBySideHero ? 74 : 92;
-    const navFactor = !isLandscape && !useSideBySideHero ? 2 : 1;
-    const maxTrim = Math.max(0, (navPrimaryH - minNav) * navFactor);
-    const trimUnits = Math.min(Math.ceil(overflow / navFactor), Math.floor(maxTrim / navFactor));
-    navPrimaryH -= trimUnits;
-    overflow = calcTotalH() - bodyBudget;
-  }
-  if (overflow > 0 && hasWatchlist && watchlistCompact && watchlistCompactH > 34) {
-    const trim = Math.min(overflow, watchlistCompactH - 34);
-    watchlistCompactH -= trim;
-    watchlistPosterH = watchlistCompactH - 8;
-    overflow -= trim;
-  }
-  if (overflow > 0 && hasHistory && historyCardH > 36) {
-    const trim = Math.min(overflow, historyCardH - 36);
-    historyCardH -= trim;
-    overflow -= trim;
-  }
-  if (overflow > 0 && hasFavorites && favPillH > 26) {
-    const trim = Math.min(overflow, favPillH - 26);
-    favPillH -= trim;
-    overflow -= trim;
-  }
-  if (overflow > 0 && !isLandscape && navSecondaryH > 38) {
-    const trim = Math.min(overflow, navSecondaryH - 38);
-    navSecondaryH -= trim;
-    overflow -= trim;
-  }
-  if (overflow > 0 && hasDevices) {
-    const minDev = devicesInline ? 30 : hasPeers ? 58 : 40;
-    if (devicesCardH > minDev) {
-      devicesCardH = Math.max(minDev, devicesCardH - overflow);
-      overflow = calcTotalH() - bodyBudget;
-    }
-  }
-  if (overflow > 0) {
-    const trimGap = Math.min(scaledShelfGap - 1, Math.ceil(overflow / Math.max(1, visibleShelfCount)));
-    if (trimGap > 0) {
-      scaledShelfGap -= trimGap;
-    }
-  }
-
-  const historyPosterH = Math.max(28, historyCardH - (isCompactLandscape ? 8 : 12));
-  const historyPosterW = Math.round(historyPosterH * 0.72);
-  const watchlistCardW = watchlistCompact
-    ? Math.max(138, Math.min(176, Math.round(width * 0.24)))
-    : Math.max(72, Math.round(watchlistPosterH * 0.72));
-  const favLogoSize = Math.max(18, Math.min(34, favPillH - 10));
-  const tightHero = navPrimaryH < 105;
-  const devicesTight = !devicesInline && devicesCardH < 88;
-  const showDevicesSubtitle = !devicesInline && (hasPeers ? devicesCardH >= 90 : devicesCardH >= 56);
+  const maxContainerWidth = isTvMode ? width : 1320;
+  const effectiveWidth = Math.min(width, maxContainerWidth);
+  const innerWidth = Math.max(240, effectiveWidth - sidePad * 2);
+  const pairGap = isTvMode ? tv.pad(12, 18) : 10;
+  const historyGap = isTvMode ? tv.pad(12, 16) : 10;
 
   const historyCols = isTvMode
     ? width >= 1440
@@ -432,16 +291,31 @@ export function HomeHubScreen({
         : width >= 640
           ? 3
           : 2;
-  const historyGap = isTvMode ? tv.pad(12, 16) : 10;
-  const maxContainerWidth = isTvMode ? width : 1320;
-  const effectiveWidth = Math.min(width, maxContainerWidth);
-  const historyCardWidth = Math.max(
-    isCompactLandscape ? 168 : 148,
-    Math.floor(
-      (effectiveWidth - sidePad * 2 - historyGap * (historyCols - 1)) /
-        (watchHistory.length > historyCols ? historyCols + 0.15 : historyCols)
-    )
-  );
+
+  const historyCardWidth = pairMediaShelves
+    ? Math.max(140, Math.min(260, Math.floor(((innerWidth - pairGap) / 2) * (watchHistory.length > 1 ? 0.88 : 1))))
+    : Math.max(
+        156,
+        Math.floor(
+          (innerWidth - historyGap * (historyCols - 1)) /
+            (watchHistory.length > historyCols ? historyCols + 0.16 : historyCols)
+        )
+      );
+
+  const watchlistCompactCardW = pairMediaShelves
+    ? Math.max(136, Math.min(230, Math.floor(((innerWidth - pairGap) / 2) * (watchlist.length > 1 ? 0.86 : 1))))
+    : isCompactLandscape
+      ? 168
+      : 158;
+
+  const compactMediaCardH = isCompactLandscape ? 60 : isTvMode ? tv.dim(72, 86) : 64;
+  const fullHistoryCardH = isCompactLandscape ? 62 : isTvMode ? tv.dim(84, 108) : 76;
+  const activeHistoryCardH = pairMediaShelves ? compactMediaCardH : fullHistoryCardH;
+  const historyPosterH = activeHistoryCardH - (isCompactLandscape ? 12 : 14);
+  const historyPosterW = Math.round(historyPosterH * 0.72);
+
+  const watchlistPosterW = isTvMode ? tv.dim(114, 148) : isTabletPortrait ? 108 : 90;
+  const watchlistPosterH = isTvMode ? tv.dim(152, 196) : isTabletPortrait ? 148 : 122;
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const [selectedHistoryItem, setSelectedHistoryItem] =
@@ -647,13 +521,14 @@ export function HomeHubScreen({
         key={card.key}
         hasTVPreferredFocus={isTvMode && index === 0}
         accessibilityRole="button"
-        containerStyle={inRow ? { flex: 1 } : undefined}
+        containerStyle={{ flex: 1 }}
         onPress={() => onSelectSection(card.key)}
         style={[
           styles.heroCard,
           !inRow && styles.heroCardPortrait,
           {
-            height: navPrimaryH,
+            flex: 1,
+            minHeight: inRow ? 108 : 102,
             backgroundColor: theme.surfaceElevated,
             borderColor: theme.borderTint
           }
@@ -661,17 +536,11 @@ export function HomeHubScreen({
       >
         <CinemaCardBackdrop section={card.key} surfaceColor={theme.surfaceElevated} />
 
-        <View
-          style={[
-            styles.heroCardInner,
-            inRow && { padding: tightHero ? 11 : 14 }
-          ]}
-        >
+        <View style={[styles.heroCardInner, inRow && { padding: 15 }]}>
           <View style={styles.heroTopRow}>
             <View
               style={[
                 styles.eyebrowPill,
-                inRow && { paddingHorizontal: 8, paddingVertical: 2.5 },
                 {
                   backgroundColor: isLive ? theme.accentSoft : "rgba(16, 23, 34, 0.72)",
                   borderColor: isLive ? theme.accentBorder : theme.borderTint
@@ -685,7 +554,6 @@ export function HomeHubScreen({
                 numberOfLines={1}
                 style={[
                   styles.eyebrowText,
-                  inRow && { fontSize: 8.5 },
                   { color: isLive ? theme.accent : COLORS.textSecondary }
                 ]}
               >
@@ -697,25 +565,20 @@ export function HomeHubScreen({
           <View style={styles.heroContentBlock}>
             <Text
               numberOfLines={1}
-              style={[
-                styles.heroTitle,
-                inRow && { fontSize: tightHero ? 16 : 19 }
-              ]}
+              style={[styles.heroTitle, inRow && { fontSize: 19 }]}
             >
               {card.title}
             </Text>
-            {!tightHero && (
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.heroSubtitle,
-                  inRow && { fontSize: 11 },
-                  { color: COLORS.textSecondary }
-                ]}
-              >
-                {card.subtitle}
-              </Text>
-            )}
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.heroSubtitle,
+                inRow && { fontSize: 12 },
+                { color: COLORS.textSecondary }
+              ]}
+            >
+              {card.subtitle}
+            </Text>
 
             {!inRow && (
               <View style={styles.heroCtaRow}>
@@ -753,22 +616,513 @@ export function HomeHubScreen({
     );
   };
 
-  return (
+  const renderHistoryShelf = (flexFill = false) => (
+    <View style={[flexFill ? { flex: 1, minWidth: 0 } : { width: "100%" }, { gap: isCompactLandscape ? 5 : 8 }]}>
+      <View style={styles.sectionHeaderRow}>
+        <View style={[styles.sectionAccentBar, { backgroundColor: theme.accent }]} />
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.historyHeading,
+            isCompactLandscape && { fontSize: 13.5 },
+            isTvMode && { fontSize: tv.font(15, 22) }
+          ]}
+        >
+          Kaldığın Yerden Devam Et
+        </Text>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={[styles.shelfRow, { gap: historyGap }]}
+      >
+        {watchHistory.map(item => {
+          const progress = Math.min(
+            1,
+            Math.max(
+              0.05,
+              item.durationSeconds > 0
+                ? item.positionSeconds / item.durationSeconds
+                : 0
+            )
+          );
+          return (
+            <View key={item.id} style={{ width: historyCardWidth }}>
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={RADII.md}
+                onPress={() => setSelectedHistoryItem(item)}
+                style={[
+                  styles.historyCard,
+                  {
+                    height: activeHistoryCardH,
+                    padding: isCompactLandscape ? 6 : 7,
+                    paddingRight: isCompactLandscape ? 10 : 12,
+                    gap: isCompactLandscape ? 8 : 10,
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: theme.borderTint
+                  }
+                ]}
+              >
+                <View style={styles.historyPosterWrap}>
+                  {item.posterUrl ? (
+                    <Image
+                      source={{ uri: item.posterUrl }}
+                      style={{
+                        width: historyPosterW,
+                        height: historyPosterH,
+                        borderRadius: 7
+                      }}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        {
+                          width: historyPosterW,
+                          height: historyPosterH,
+                          borderRadius: 7,
+                          backgroundColor: theme.card
+                        },
+                        styles.historyPosterFallback
+                      ]}
+                    >
+                      <PlayIcon size={isTvMode ? 20 : 15} color={COLORS.textSecondary} />
+                    </View>
+                  )}
+                  <View style={styles.historyPlayOverlay}>
+                    <PlayIcon size={9} color="#FFFFFF" />
+                  </View>
+                </View>
+
+                <View style={styles.historyMeta}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.historyTitle,
+                      isCompactLandscape && { fontSize: 12 },
+                      isTvMode && { fontSize: tv.font(13, 17) }
+                    ]}
+                  >
+                    {item.showTitle || item.title}
+                  </Text>
+                  {!!formatEpisodeBadge(item) && !isCompactLandscape && (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.historyEpisode,
+                        isTvMode && { fontSize: tv.font(10, 13.5) },
+                        { color: theme.accent }
+                      ]}
+                    >
+                      {formatEpisodeBadge(item)}
+                    </Text>
+                  )}
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.historySub,
+                      isCompactLandscape && { fontSize: 10 },
+                      isTvMode && { fontSize: tv.font(10, 13) },
+                      { color: theme.textMuted }
+                    ]}
+                  >
+                    {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
+                  </Text>
+                  <View style={[styles.progressTrack, isTvMode && { height: 4 }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${Math.round(progress * 100)}%`,
+                          backgroundColor: theme.accent
+                        }
+                      ]}
+                    />
+                  </View>
+                </View>
+              </FocusablePressable>
+            </View>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+
+  const renderWatchlistShelf = (flexFill = false) => (
+    <View style={[flexFill ? { flex: 1, minWidth: 0 } : { width: "100%" }, { gap: isCompactLandscape ? 5 : 8 }]}>
+      <View style={styles.sectionHeaderRow}>
+        <View style={[styles.sectionAccentBar, { backgroundColor: theme.accent }]} />
+        <BookmarkFilledIcon size={isCompactLandscape ? 13 : isTvMode ? 17 : 14} color={theme.accent} />
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.historyHeading,
+            isCompactLandscape && { fontSize: 13.5 },
+            isTvMode && { fontSize: tv.font(15, 22) }
+          ]}
+        >
+          Listem
+        </Text>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 12 : 10 }]}
+      >
+        {watchlist.map(item =>
+          compactWatchlistCards ? (
+            <FocusablePressable
+              key={item.id}
+              disableFocusScale
+              focusRadius={RADII.md}
+              onPress={() => onOpenWatchlistItem?.(item)}
+              style={[
+                styles.watchlistCompactCard,
+                {
+                  width: watchlistCompactCardW,
+                  height: activeHistoryCardH,
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.borderTint
+                }
+              ]}
+            >
+              {item.posterUrl ? (
+                <Image
+                  source={{ uri: item.posterUrl, headers: item.posterHeaders }}
+                  style={{
+                    width: historyPosterW,
+                    height: historyPosterH,
+                    borderRadius: 7
+                  }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View
+                  style={[
+                    {
+                      width: historyPosterW,
+                      height: historyPosterH,
+                      borderRadius: 7,
+                      backgroundColor: theme.card
+                    },
+                    styles.historyPosterFallback
+                  ]}
+                >
+                  <PlayIcon size={14} color={COLORS.textSecondary} />
+                </View>
+              )}
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text
+                  numberOfLines={2}
+                  style={[
+                    styles.watchlistCompactTitle,
+                    isTvMode && { fontSize: tv.font(12, 16) }
+                  ]}
+                >
+                  {item.name}
+                </Text>
+                {!!item.year && (
+                  <Text style={[styles.historySub, { color: theme.textMuted }]}>
+                    {item.year}
+                  </Text>
+                )}
+              </View>
+            </FocusablePressable>
+          ) : (
+            <FocusablePressable
+              key={item.id}
+              disableFocusScale
+              focusRadius={RADII.md}
+              onPress={() => onOpenWatchlistItem?.(item)}
+              style={[
+                styles.watchlistCard,
+                {
+                  width: watchlistPosterW,
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.borderTint
+                }
+              ]}
+            >
+              {item.posterUrl ? (
+                <Image
+                  source={{ uri: item.posterUrl, headers: item.posterHeaders }}
+                  style={{ width: "100%", height: watchlistPosterH }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View
+                  style={[
+                    {
+                      width: "100%",
+                      height: watchlistPosterH,
+                      backgroundColor: theme.card
+                    },
+                    styles.historyPosterFallback
+                  ]}
+                >
+                  <PlayIcon size={18} color={COLORS.textSecondary} />
+                </View>
+              )}
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.watchlistTitle,
+                  isTvMode && { fontSize: tv.font(12, 15) }
+                ]}
+              >
+                {item.name}
+              </Text>
+            </FocusablePressable>
+          )
+        )}
+      </ScrollView>
+    </View>
+  );
+
+  const renderFavoritesShelf = (compactInline = false) => (
     <View
-      style={[styles.root, { backgroundColor: theme.background }]}
-      onLayout={e => {
-        const h = Math.round(e.nativeEvent.layout.height);
-        if (h > 0 && Math.abs(h - rootHeight) > 1) {
-          setRootHeight(h);
-        }
-      }}
+      style={[
+        compactInline
+          ? { flex: 1.15, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }
+          : { width: "100%", gap: isCompactLandscape ? 5 : 8 }
+      ]}
     >
+      {compactInline ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          <StarFilledIcon size={14} color={COLORS.amber} />
+          <Text style={[styles.historyHeading, { fontSize: 13 }]}>Favori</Text>
+        </View>
+      ) : (
+        <View style={styles.sectionHeaderRow}>
+          <View style={[styles.sectionAccentBar, { backgroundColor: COLORS.amber }]} />
+          <StarFilledIcon size={isTvMode ? 17 : 14} color={COLORS.amber} />
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.historyHeading,
+              isTvMode && { fontSize: tv.font(15, 22) }
+            ]}
+          >
+            Favori Kanallar
+          </Text>
+        </View>
+      )}
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={compactInline ? { flex: 1, minWidth: 0 } : { flexGrow: 0 }}
+        contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 11 : 8 }]}
+      >
+        {favoriteChannels.map(ch => (
+          <FocusablePressable
+            key={ch.url}
+            disableFocusScale
+            focusRadius={RADII.md}
+            onPress={() => onPlayFavoriteChannel?.(ch)}
+            style={[
+              styles.favChannelPill,
+              compactInline
+                ? { height: 40, paddingHorizontal: 10, paddingVertical: 0, gap: 7 }
+                : isTvMode
+                  ? { height: tv.dim(46, 56), paddingHorizontal: 14, paddingVertical: 0 }
+                  : { height: 42, paddingHorizontal: 11, paddingVertical: 0 },
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.borderTint
+              }
+            ]}
+          >
+            <ChannelLogo
+              uri={ch.logo}
+              name={ch.name}
+              size={compactInline ? 22 : isTvMode ? tv.dim(26, 34) : 25}
+            />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.favChannelText,
+                compactInline && { fontSize: 12, maxWidth: 116 },
+                isTvMode && { fontSize: tv.font(12, 16), maxWidth: 165 }
+              ]}
+            >
+              {ch.name}
+            </Text>
+          </FocusablePressable>
+        ))}
+      </ScrollView>
+    </View>
+  );
+
+  const hasPeers = Boolean(connectedPeer || remotePeers.length > 0);
+  const renderDevicesCard = (inlineHalf = false) => (
+    <View
+      style={[
+        styles.devicesSection,
+        inlineDevicesBar
+          ? {
+              flex: inlineHalf ? 1 : undefined,
+              minWidth: inlineHalf ? 0 : undefined,
+              height: 40,
+              paddingVertical: 0,
+              paddingHorizontal: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8
+            }
+          : {
+              paddingHorizontal: 12,
+              paddingVertical: compactPortraitDevices ? 8 : 11,
+              gap: compactPortraitDevices ? 6 : 9
+            },
+        {
+          flexShrink: 0,
+          backgroundColor: theme.surfaceElevated,
+          borderColor: theme.borderTint
+        }
+      ]}
+    >
+      <View style={inlineDevicesBar ? styles.devicesInlineHead : styles.devicesHeader}>
+        <View style={inlineDevicesBar ? styles.devicesInlineTitleRow : styles.devicesTitleRow}>
+          <View
+            style={[
+              styles.secondaryIconTile,
+              inlineDevicesBar
+                ? { width: 26, height: 26, borderRadius: 8 }
+                : { width: 32, height: 32, borderRadius: 10 },
+              { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
+            ]}
+          >
+            <WifiIcon size={inlineDevicesBar ? 14 : 16} color={theme.accent} />
+          </View>
+          <View style={{ minWidth: 0, flexShrink: 1 }}>
+            <Text
+              numberOfLines={1}
+              style={[styles.devicesTitle, inlineDevicesBar && { fontSize: 12.5 }]}
+            >
+              {inlineHalf ? "Cihazlar" : "Yakındaki Cihazlar"}
+            </Text>
+            {!inlineDevicesBar && !compactPortraitDevices && (
+              <Text
+                numberOfLines={1}
+                style={[styles.devicesSubtitle, { color: theme.textMuted }]}
+              >
+                {hasPeers
+                  ? "Uzaktan kontrol etmek için seç"
+                  : "Aynı Wi-Fi'daki açık BeqTV cihazları burada görünür"}
+              </Text>
+            )}
+          </View>
+        </View>
+
+        {onRefreshPeers && (
+          <FocusablePressable
+            disableFocusScale
+            accessibilityLabel="Ağdaki cihazları yenile"
+            onPress={onRefreshPeers}
+            style={[
+              styles.devicesScanBtn,
+              inlineDevicesBar
+                ? { height: 28, paddingHorizontal: 10 }
+                : { height: 32, paddingHorizontal: 13 },
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.borderTint
+              }
+            ]}
+          >
+            <RefreshIcon size={12} color={theme.accent} />
+            <Text style={[styles.devicesScanBtnText, inlineDevicesBar && { fontSize: 11 }]}>
+              Tara
+            </Text>
+          </FocusablePressable>
+        )}
+      </View>
+
+      {hasPeers && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={inlineDevicesBar ? { flex: 1, minWidth: 0 } : { flexGrow: 0 }}
+          contentContainerStyle={[styles.shelfRow, { gap: 8 }]}
+        >
+          {connectedPeer && (
+            <View
+              style={[
+                styles.peerPill,
+                inlineDevicesBar && { height: 28, paddingVertical: 0, paddingHorizontal: 9 },
+                {
+                  backgroundColor: theme.active,
+                  borderColor: theme.accentBorder
+                }
+              ]}
+            >
+              {connectedPeer.deviceType === "tv" ? (
+                <TvIcon size={14} color={theme.accent} />
+              ) : (
+                <PhoneDeviceIcon size={14} color={theme.accent} />
+              )}
+              <Text numberOfLines={1} style={styles.peerPillName}>
+                {connectedPeer.name}
+              </Text>
+              {onDisconnectPeer && (
+                <FocusablePressable
+                  disableFocusScale
+                  accessibilityLabel="Bağlantıyı kes"
+                  onPress={onDisconnectPeer}
+                  style={styles.peerPillDisconnect}
+                >
+                  <UnlinkIcon size={11} color={COLORS.error} />
+                </FocusablePressable>
+              )}
+            </View>
+          )}
+
+          {remotePeers
+            .filter(p => !connectedPeer || p.id !== connectedPeer.id)
+            .map(peer => (
+              <FocusablePressable
+                key={peer.id}
+                disableFocusScale
+                onPress={() => onConnectPeer?.(peer)}
+                style={[
+                  styles.peerPill,
+                  inlineDevicesBar && { height: 28, paddingVertical: 0, paddingHorizontal: 9 },
+                  {
+                    backgroundColor: theme.card,
+                    borderColor: theme.borderTint
+                  }
+                ]}
+              >
+                {peer.deviceType === "tv" ? (
+                  <TvIcon size={14} color={COLORS.text} />
+                ) : (
+                  <PhoneDeviceIcon size={14} color={COLORS.textSecondary} />
+                )}
+                <Text numberOfLines={1} style={styles.peerPillName}>
+                  {peer.name}
+                </Text>
+                <ChevronRightIcon size={13} color={COLORS.textSecondary} />
+              </FocusablePressable>
+            ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
       <ScreenBackdrop />
 
       <View
+        key={isLandscape ? "home-layout-landscape" : "home-layout-portrait"}
         style={[
           styles.container,
-          styles.contentNoScroll,
           {
             paddingHorizontal: sidePad,
             paddingTop: padTop,
@@ -780,25 +1134,20 @@ export function HomeHubScreen({
         ]}
       >
         {/* Clean, open brand header */}
-        <View
-          style={[
-            styles.headerRow,
-            {
-              height: headerH,
-              marginBottom: headerMB
-            }
-          ]}
-        >
-          <View style={[styles.brandRow, isTvMode && { gap: tv.pad(12, 16) }]}>
+        <View style={[styles.headerRow, { marginBottom: headerMB }]}>
+          <View style={[styles.brandRow, isTvMode && { gap: tv.pad(14, 18) }]}>
             <View
               style={[
                 styles.brandIconFrame,
                 {
-                  width: Math.max(30, headerH - 6),
-                  height: Math.max(30, headerH - 6),
-                  borderRadius: isCompactLandscape ? 9 : isTvMode ? 14 : 12,
                   borderColor: theme.borderTint,
                   backgroundColor: theme.surfaceElevated
+                },
+                isCompactLandscape && { width: 38, height: 38, borderRadius: 11 },
+                isTvMode && {
+                  width: tv.dim(46, 62),
+                  height: tv.dim(46, 62),
+                  borderRadius: tv.dim(13, 18)
                 }
               ]}
             >
@@ -809,24 +1158,23 @@ export function HomeHubScreen({
                 numberOfLines={1}
                 style={[
                   styles.brandTitle,
-                  isCompactLandscape && styles.brandTitleCompact,
-                  isTvMode && { fontSize: tv.font(22, 30) }
+                  isCompactLandscape && { fontSize: 19 },
+                  isTvMode && { fontSize: tv.font(24, 34) }
                 ]}
               >
                 Beq<Text style={{ color: theme.accent }}>TV</Text>
               </Text>
-              {!isCompactLandscape && (
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.brandSubtitle,
-                    isTvMode && { fontSize: tv.font(11, 14) },
-                    { color: theme.textMuted }
-                  ]}
-                >
-                  {summaryLine}
-                </Text>
-              )}
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.brandSubtitle,
+                  isCompactLandscape && { fontSize: 11 },
+                  isTvMode && { fontSize: tv.font(12, 16) },
+                  { color: theme.textMuted }
+                ]}
+              >
+                {summaryLine}
+              </Text>
             </View>
           </View>
 
@@ -835,8 +1183,7 @@ export function HomeHubScreen({
               <View
                 style={[
                   styles.connectedPill,
-                  isCompactLandscape && { paddingHorizontal: 10, paddingVertical: 4 },
-                  isTvMode && { paddingHorizontal: 16, paddingVertical: 7, gap: 9 },
+                  isTvMode && { paddingHorizontal: 16, paddingVertical: 8, gap: 9 },
                   {
                     backgroundColor: theme.surfaceElevated,
                     borderColor: theme.borderTint
@@ -854,7 +1201,7 @@ export function HomeHubScreen({
                   numberOfLines={1}
                   style={[
                     styles.connectedText,
-                    isTvMode && { fontSize: tv.font(11, 15) }
+                    isTvMode && { fontSize: tv.font(11, 16) }
                   ]}
                 >
                   {connectedPeer.name}
@@ -869,15 +1216,12 @@ export function HomeHubScreen({
                 style={[
                   styles.headerCircleBtn,
                   {
-                    width: Math.max(34, headerH - 6),
-                    height: Math.max(34, headerH - 6),
-                    borderRadius: 999,
                     backgroundColor: theme.surfaceElevated,
                     borderColor: theme.borderTint
                   }
                 ]}
               >
-                <HubVectorIcon section="settings" color={COLORS.textSecondary} size={17} />
+                <HubVectorIcon section="settings" color={COLORS.textSecondary} size={18} />
               </FocusablePressable>
             )}
           </View>
@@ -893,12 +1237,20 @@ export function HomeHubScreen({
           ]}
         >
           {isLandscape ? (
-            /* Android TV, Landscape Tablet & Landscape Phone: Balanced 4-Card Row */
-            <View style={[styles.landscapeRow, isTvMode && { gap: tv.pad(12, 18) }]}>
+            /* Android TV, Landscape Tablet & Landscape Phone: Bold Full-Height 4-Card Row */
+            <View
+              style={[
+                styles.landscapeRow,
+                {
+                  flex: 1,
+                  minHeight: isTvMode ? tv.dim(148, 210) : 112
+                },
+                isTvMode && { gap: tv.pad(14, 20) }
+              ]}
+            >
               {allCards.map((card, index) => {
                 const isLive = card.key === "live";
                 const isMedia = card.key === "live" || card.key === "discover";
-                const ultraCompactCard = navPrimaryH < 78;
                 return (
                   <FocusablePressable
                     key={card.key}
@@ -909,7 +1261,7 @@ export function HomeHubScreen({
                     style={[
                       styles.landscapeCard,
                       {
-                        height: navPrimaryH,
+                        flex: 1,
                         backgroundColor: theme.surfaceElevated,
                         borderColor: theme.borderTint
                       }
@@ -925,26 +1277,20 @@ export function HomeHubScreen({
                     <View
                       style={[
                         styles.landscapeCardInner,
-                        ultraCompactCard
-                          ? { paddingHorizontal: 10, paddingVertical: 8, flexDirection: "row", alignItems: "center", justifyContent: "flex-start", gap: 9 }
-                          : isCompactLandscape
-                            ? { padding: 11 }
-                            : isTvMode && { padding: tv.pad(14, 22) }
+                        isCompactLandscape && { padding: 13 },
+                        isTvMode && { padding: tv.pad(16, 24) }
                       ]}
                     >
-                      <View style={ultraCompactCard ? undefined : styles.landscapeCardTop}>
+                      <View style={styles.landscapeCardTop}>
                         <View
                           style={[
                             styles.iconBadge,
-                            ultraCompactCard
-                              ? { width: 32, height: 32, borderRadius: 9 }
-                              : isCompactLandscape
-                                ? { width: 34, height: 34, borderRadius: 10 }
-                                : isTvMode && {
-                                    width: tv.dim(38, 52),
-                                    height: tv.dim(38, 52),
-                                    borderRadius: tv.dim(11, 15)
-                                  },
+                            isCompactLandscape && { width: 38, height: 38, borderRadius: 11 },
+                            isTvMode && {
+                              width: tv.dim(44, 58),
+                              height: tv.dim(44, 58),
+                              borderRadius: tv.dim(13, 16)
+                            },
                             {
                               backgroundColor: isLive ? theme.accentSoft : theme.card,
                               borderColor: isLive ? theme.accentBorder : theme.borderTint
@@ -954,15 +1300,15 @@ export function HomeHubScreen({
                           <HubVectorIcon
                             section={card.key}
                             color={isLive ? theme.accent : COLORS.text}
-                            size={ultraCompactCard ? 16 : isCompactLandscape ? 17 : tv.dim(19, 25)}
+                            size={isCompactLandscape ? 19 : tv.dim(21, 27)}
                           />
                         </View>
 
-                        {!isCompactLandscape && isLive && navPrimaryH >= 112 && (
+                        {isLive && (
                           <View
                             style={[
                               styles.eyebrowPill,
-                              isTvMode && { paddingHorizontal: 9, paddingVertical: 3 },
+                              isTvMode && { paddingHorizontal: 10, paddingVertical: 4 },
                               {
                                 backgroundColor: theme.accentSoft,
                                 borderColor: theme.accentBorder
@@ -973,7 +1319,7 @@ export function HomeHubScreen({
                             <Text
                               style={[
                                 styles.eyebrowText,
-                                isTvMode && { fontSize: tv.font(9, 11) },
+                                isTvMode && { fontSize: tv.font(9, 12) },
                                 { color: theme.accent }
                               ]}
                             >
@@ -988,27 +1334,23 @@ export function HomeHubScreen({
                           numberOfLines={1}
                           style={[
                             styles.landscapeTitle,
-                            ultraCompactCard
-                              ? { fontSize: 13.5 }
-                              : isCompactLandscape
-                                ? { fontSize: 14.5 }
-                                : isTvMode && { fontSize: tv.font(16, 24) }
+                            isCompactLandscape && { fontSize: 16 },
+                            isTvMode && { fontSize: tv.font(18, 27) }
                           ]}
                         >
                           {card.shortTitle || card.title}
                         </Text>
-                        {!isCompactLandscape && navPrimaryH >= 116 && (
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.cardSubtitle,
-                              isTvMode && { fontSize: tv.font(11, 15) },
-                              { color: isMedia ? COLORS.textSecondary : theme.textMuted }
-                            ]}
-                          >
-                            {card.subtitle}
-                          </Text>
-                        )}
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.cardSubtitle,
+                            isCompactLandscape && { fontSize: 11.5 },
+                            isTvMode && { fontSize: tv.font(12, 16) },
+                            { color: isMedia ? COLORS.textSecondary : theme.textMuted }
+                          ]}
+                        >
+                          {card.subtitle}
+                        </Text>
                       </View>
                     </View>
                   </FocusablePressable>
@@ -1016,10 +1358,13 @@ export function HomeHubScreen({
               })}
             </View>
           ) : (
-            /* Portrait Phone & Portrait Tablet */
+            /* Portrait Phone & Portrait Tablet: Bold Full-Height Cards */
             <>
               <View
-                style={useSideBySideHero ? styles.heroRowTablet : styles.heroStackPhone}
+                style={[
+                  useSideBySideHero ? styles.heroRowTablet : styles.heroStackPhone,
+                  { flex: 1, minHeight: useSideBySideHero ? 108 : 210 }
+                ]}
               >
                 {primaryCards.map((card, index) =>
                   renderHeroCard(card, index, useSideBySideHero)
@@ -1036,8 +1381,8 @@ export function HomeHubScreen({
                     style={[
                       styles.secondaryCard,
                       {
-                        height: navSecondaryH,
-                        paddingHorizontal: navSecondaryH < 56 ? 10 : 14,
+                        height: isTabletPortrait ? 84 : visibleShelfCount >= 3 ? 62 : 74,
+                        paddingHorizontal: isTabletPortrait ? 18 : 13,
                         backgroundColor: theme.surfaceElevated,
                         borderColor: theme.borderTint
                       }
@@ -1047,564 +1392,55 @@ export function HomeHubScreen({
                       style={[
                         styles.secondaryIconTile,
                         {
-                          width: Math.max(30, navSecondaryH - 22),
-                          height: Math.max(30, navSecondaryH - 22),
-                          borderRadius: 10,
                           backgroundColor: theme.card,
                           borderColor: theme.borderTint
                         }
                       ]}
                     >
-                      <HubVectorIcon
-                        section={card.key}
-                        color={theme.accent}
-                        size={navSecondaryH < 56 ? 16 : 19}
-                      />
+                      <HubVectorIcon section={card.key} color={theme.accent} size={19} />
                     </View>
                     <View style={styles.secondaryCopy}>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.secondaryTitle,
-                          navSecondaryH < 56 && { fontSize: 13 }
-                        ]}
-                      >
+                      <Text numberOfLines={1} style={styles.secondaryTitle}>
                         {card.shortTitle || card.title}
                       </Text>
-                      {navSecondaryH >= 54 && (
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.secondarySub,
-                            { color: theme.textMuted }
-                          ]}
-                        >
-                          {card.subtitle}
-                        </Text>
-                      )}
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.secondarySub, { color: theme.textMuted }]}
+                      >
+                        {card.subtitle}
+                      </Text>
                     </View>
-                    <ChevronRightIcon size={15} color={theme.textMuted} />
+                    <ChevronRightIcon size={16} color={theme.textMuted} />
                   </FocusablePressable>
                 ))}
               </View>
             </>
           )}
 
-          {/* Continue Watching Shelf — strictly single horizontal row */}
-          {hasHistory && (
-            <View style={{ gap: scaledShelfGap, flexShrink: 0 }}>
-              <View style={[styles.sectionHeaderRow, { height: scaledShelfHeaderH }]}>
-                <View style={[styles.sectionAccentBar, { height: Math.min(15, scaledShelfHeaderH - 2), backgroundColor: theme.accent }]} />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.historyHeading,
-                    isCompactLandscape && { fontSize: 12.5 },
-                    isTvMode && { fontSize: tv.font(14, 20) }
-                  ]}
-                >
-                  Kaldığın Yerden Devam Et
-                </Text>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ flexGrow: 0, height: historyCardH }}
-                contentContainerStyle={[styles.shelfRow, { gap: historyGap }]}
-              >
-                {watchHistory.map(item => {
-                  const progress = Math.min(
-                    1,
-                    Math.max(
-                      0.05,
-                      item.durationSeconds > 0
-                        ? item.positionSeconds / item.durationSeconds
-                        : 0
-                    )
-                  );
-                  const compactHistory = historyCardH < 56;
-                  return (
-                    <View key={item.id} style={{ width: historyCardWidth, height: historyCardH }}>
-                      <FocusablePressable
-                        disableFocusScale
-                        focusRadius={RADII.md}
-                        onPress={() => setSelectedHistoryItem(item)}
-                        style={[
-                          styles.historyCard,
-                          {
-                            height: historyCardH,
-                            padding: compactHistory ? 5 : 7,
-                            paddingRight: compactHistory ? 9 : 11,
-                            gap: compactHistory ? 8 : 10,
-                            backgroundColor: theme.surfaceElevated,
-                            borderColor: theme.borderTint
-                          }
-                        ]}
-                      >
-                        <View style={styles.historyPosterWrap}>
-                          {item.posterUrl ? (
-                            <Image
-                              source={{ uri: item.posterUrl }}
-                              style={{
-                                width: historyPosterW,
-                                height: historyPosterH,
-                                borderRadius: compactHistory ? 6 : 8
-                              }}
-                              resizeMode="cover"
-                            />
-                          ) : (
-                            <View
-                              style={[
-                                {
-                                  width: historyPosterW,
-                                  height: historyPosterH,
-                                  borderRadius: compactHistory ? 6 : 8,
-                                  backgroundColor: theme.card
-                                },
-                                styles.historyPosterFallback
-                              ]}
-                            >
-                              <PlayIcon size={compactHistory ? 13 : isTvMode ? 20 : 15} color={COLORS.textSecondary} />
-                            </View>
-                          )}
-                          {!compactHistory && (
-                            <View style={styles.historyPlayOverlay}>
-                              <PlayIcon size={9} color="#FFFFFF" />
-                            </View>
-                          )}
-                        </View>
-
-                        <View style={styles.historyMeta}>
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.historyTitle,
-                              compactHistory && { fontSize: 11.5 },
-                              isTvMode && { fontSize: tv.font(12, 16) }
-                            ]}
-                          >
-                            {item.showTitle || item.title}
-                          </Text>
-                          {!!formatEpisodeBadge(item) && !compactHistory && (
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.historyEpisode,
-                                isTvMode && { fontSize: tv.font(9.5, 13) },
-                                { color: theme.accent }
-                              ]}
-                            >
-                              {formatEpisodeBadge(item)}
-                            </Text>
-                          )}
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.historySub,
-                              compactHistory && { fontSize: 9.5 },
-                              isTvMode && { fontSize: tv.font(9.5, 12.5) },
-                              { color: theme.textMuted }
-                            ]}
-                          >
-                            {formatRemainingTime(item.positionSeconds, item.durationSeconds)}
-                          </Text>
-                          <View style={[styles.progressTrack, { marginTop: compactHistory ? 2 : 3 }, isTvMode && { height: 4 }]}>
-                            <View
-                              style={[
-                                styles.progressFill,
-                                {
-                                  width: `${Math.round(progress * 100)}%`,
-                                  backgroundColor: theme.accent
-                                }
-                              ]}
-                            />
-                          </View>
-                        </View>
-                      </FocusablePressable>
-                    </View>
-                  );
-                })}
-              </ScrollView>
+          {/* Media Shelves: Paired Side-by-Side on Compact Landscape / Short TV / Tight Portrait */}
+          {pairMediaShelves ? (
+            <View style={{ flexDirection: "row", gap: pairGap, flexShrink: 0 }}>
+              {renderHistoryShelf(true)}
+              {renderWatchlistShelf(true)}
             </View>
+          ) : (
+            <>
+              {hasHistory && renderHistoryShelf(false)}
+              {hasWatchlist && renderWatchlistShelf(false)}
+            </>
           )}
 
-          {/* Listem (Watchlist Shelf) — single horizontal row, switches to compact cards when short */}
-          {hasWatchlist && (
-            <View style={{ gap: scaledShelfGap, flexShrink: 0 }}>
-              <View style={[styles.sectionHeaderRow, { height: scaledShelfHeaderH }]}>
-                <View style={[styles.sectionAccentBar, { height: Math.min(15, scaledShelfHeaderH - 2), backgroundColor: theme.accent }]} />
-                <BookmarkFilledIcon size={isCompactLandscape ? 12 : isTvMode ? 16 : 14} color={theme.accent} />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.historyHeading,
-                    isCompactLandscape && { fontSize: 12.5 },
-                    isTvMode && { fontSize: tv.font(14, 20) }
-                  ]}
-                >
-                  Listem
-                </Text>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{
-                  flexGrow: 0,
-                  height: watchlistCompact ? watchlistCompactH : watchlistPosterH + watchlistLabelH
-                }}
-                contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 12 : 9 }]}
-              >
-                {watchlist.map(item =>
-                  watchlistCompact ? (
-                    <FocusablePressable
-                      key={item.id}
-                      disableFocusScale
-                      focusRadius={RADII.md}
-                      onPress={() => onOpenWatchlistItem?.(item)}
-                      style={[
-                        styles.watchlistCompactCard,
-                        {
-                          width: watchlistCardW,
-                          height: watchlistCompactH,
-                          backgroundColor: theme.surfaceElevated,
-                          borderColor: theme.borderTint
-                        }
-                      ]}
-                    >
-                      {item.posterUrl ? (
-                        <Image
-                          source={{ uri: item.posterUrl, headers: item.posterHeaders }}
-                          style={{
-                            width: Math.round((watchlistCompactH - 8) * 0.72),
-                            height: watchlistCompactH - 8,
-                            borderRadius: 6
-                          }}
-                          resizeMode="cover"
-                        />
-                      ) : (
-                        <View
-                          style={[
-                            {
-                              width: Math.round((watchlistCompactH - 8) * 0.72),
-                              height: watchlistCompactH - 8,
-                              borderRadius: 6,
-                              backgroundColor: theme.card
-                            },
-                            styles.historyPosterFallback
-                          ]}
-                        >
-                          <PlayIcon size={12} color={COLORS.textSecondary} />
-                        </View>
-                      )}
-                      <Text numberOfLines={1} style={styles.watchlistCompactTitle}>
-                        {item.name}
-                      </Text>
-                    </FocusablePressable>
-                  ) : (
-                    <FocusablePressable
-                      key={item.id}
-                      disableFocusScale
-                      focusRadius={RADII.md}
-                      onPress={() => onOpenWatchlistItem?.(item)}
-                      style={[
-                        styles.watchlistCard,
-                        {
-                          width: watchlistCardW,
-                          height: watchlistPosterH + watchlistLabelH,
-                          backgroundColor: theme.surfaceElevated,
-                          borderColor: theme.borderTint
-                        }
-                      ]}
-                    >
-                      {item.posterUrl ? (
-                        <Image
-                          source={{ uri: item.posterUrl, headers: item.posterHeaders }}
-                          style={{ width: "100%", height: watchlistPosterH }}
-                          resizeMode="cover"
-                        />
-                      ) : (
-                        <View
-                          style={[
-                            {
-                              width: "100%",
-                              height: watchlistPosterH,
-                              backgroundColor: theme.card
-                            },
-                            styles.historyPosterFallback
-                          ]}
-                        >
-                          <PlayIcon size={18} color={COLORS.textSecondary} />
-                        </View>
-                      )}
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.watchlistTitle,
-                          {
-                            height: watchlistLabelH,
-                            paddingVertical: 0,
-                            lineHeight: watchlistLabelH
-                          },
-                          isTvMode && { fontSize: tv.font(11, 14) }
-                        ]}
-                      >
-                        {item.name}
-                      </Text>
-                    </FocusablePressable>
-                  )
-                )}
-              </ScrollView>
+          {/* Favorites & Nearby Devices: Paired Side-by-Side Inline on Compact Landscape */}
+          {pairBottomRow ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: pairGap, flexShrink: 0 }}>
+              {renderFavoritesShelf(true)}
+              {renderDevicesCard(true)}
             </View>
-          )}
-
-          {/* Favori Kanallar Shelf — single horizontal row */}
-          {hasFavorites && (
-            <View style={{ gap: scaledShelfGap, flexShrink: 0 }}>
-              <View style={[styles.sectionHeaderRow, { height: scaledShelfHeaderH }]}>
-                <View style={[styles.sectionAccentBar, { height: Math.min(15, scaledShelfHeaderH - 2), backgroundColor: COLORS.amber }]} />
-                <StarFilledIcon size={isCompactLandscape ? 12 : isTvMode ? 16 : 14} color={COLORS.amber} />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.historyHeading,
-                    isCompactLandscape && { fontSize: 12.5 },
-                    isTvMode && { fontSize: tv.font(14, 20) }
-                  ]}
-                >
-                  Favori Kanallar
-                </Text>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ flexGrow: 0, height: favPillH }}
-                contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 11 : 8 }]}
-              >
-                {favoriteChannels.map(ch => (
-                  <FocusablePressable
-                    key={ch.url}
-                    disableFocusScale
-                    focusRadius={RADII.md}
-                    onPress={() => onPlayFavoriteChannel?.(ch)}
-                    style={[
-                      styles.favChannelPill,
-                      {
-                        height: favPillH,
-                        paddingHorizontal: favPillH < 38 ? 8 : 11,
-                        paddingVertical: 0,
-                        gap: favPillH < 38 ? 6 : 8,
-                        backgroundColor: theme.surfaceElevated,
-                        borderColor: theme.borderTint
-                      }
-                    ]}
-                  >
-                    <ChannelLogo
-                      uri={ch.logo}
-                      name={ch.name}
-                      size={favLogoSize}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.favChannelText,
-                        favPillH < 38 && { fontSize: 11 },
-                        isTvMode && { fontSize: tv.font(12, 16), maxWidth: 160 }
-                      ]}
-                    >
-                      {ch.name}
-                    </Text>
-                  </FocusablePressable>
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Same-Network Devices (Phone & Tablet only — strictly single row horizontal peers) */}
-          {hasDevices && (
-            <View
-              style={[
-                styles.devicesSection,
-                devicesInline
-                  ? {
-                      height: devicesCardH,
-                      paddingVertical: 0,
-                      paddingHorizontal: 10,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 8
-                    }
-                  : {
-                      height: devicesCardH,
-                      paddingHorizontal: devicesTight ? 10 : 12,
-                      paddingVertical: devicesCardH < 64 ? 4 : devicesTight ? 6 : 9,
-                      justifyContent: hasPeers ? "space-between" : "center",
-                      gap: devicesTight ? 4 : 7
-                    },
-                {
-                  flexShrink: 0,
-                  overflow: "hidden",
-                  backgroundColor: theme.surfaceElevated,
-                  borderColor: theme.borderTint
-                }
-              ]}
-            >
-              <View style={devicesInline ? styles.devicesInlineHead : styles.devicesHeader}>
-                <View style={devicesInline ? styles.devicesInlineTitleRow : styles.devicesTitleRow}>
-                  <View
-                    style={[
-                      styles.secondaryIconTile,
-                      devicesInline || devicesTight
-                        ? { width: 24, height: 24, borderRadius: 7 }
-                        : { width: 32, height: 32, borderRadius: 9 },
-                      { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
-                    ]}
-                  >
-                    <WifiIcon size={devicesInline || devicesTight ? 13 : 16} color={theme.accent} />
-                  </View>
-                  <View style={{ minWidth: 0, flexShrink: 1 }}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.devicesTitle, (devicesInline || devicesTight) && { fontSize: 12 }]}
-                    >
-                      Yakındaki Cihazlar
-                    </Text>
-                    {showDevicesSubtitle && (
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.devicesSubtitle, { color: theme.textMuted }]}
-                      >
-                        {hasPeers
-                          ? "Uzaktan kontrol etmek için seç"
-                          : "Aynı Wi-Fi'daki açık BeqTV cihazları burada görünür"}
-                      </Text>
-                    )}
-                  </View>
-                </View>
-
-                {onRefreshPeers && (
-                  <FocusablePressable
-                    disableFocusScale
-                    accessibilityLabel="Ağdaki cihazları yenile"
-                    onPress={onRefreshPeers}
-                    style={[
-                      styles.devicesScanBtn,
-                      devicesInline || devicesTight
-                        ? { height: 24, paddingHorizontal: 9 }
-                        : { height: 30, paddingHorizontal: 12 },
-                      {
-                        backgroundColor: theme.card,
-                        borderColor: theme.borderTint
-                      }
-                    ]}
-                  >
-                    <RefreshIcon size={devicesInline || devicesTight ? 11 : 12} color={theme.accent} />
-                    <Text
-                      style={[
-                        styles.devicesScanBtnText,
-                        (devicesInline || devicesTight) && { fontSize: 10.5 }
-                      ]}
-                    >
-                      Tara
-                    </Text>
-                  </FocusablePressable>
-                )}
-              </View>
-
-              {hasPeers && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={devicesInline ? { flex: 1, minWidth: 0 } : { flexGrow: 0 }}
-                  contentContainerStyle={[styles.shelfRow, { gap: 8 }]}
-                >
-                  {connectedPeer && (
-                    <View
-                      style={[
-                        styles.peerPill,
-                        (devicesInline || devicesTight) && {
-                          height: 24,
-                          paddingHorizontal: 8,
-                          paddingVertical: 0
-                        },
-                        {
-                          backgroundColor: theme.active,
-                          borderColor: theme.accentBorder
-                        }
-                      ]}
-                    >
-                      {connectedPeer.deviceType === "tv" ? (
-                        <TvIcon size={devicesInline || devicesTight ? 12 : 15} color={theme.accent} />
-                      ) : (
-                        <PhoneDeviceIcon size={devicesInline || devicesTight ? 12 : 15} color={theme.accent} />
-                      )}
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.peerPillName,
-                          (devicesInline || devicesTight) && { fontSize: 11 }
-                        ]}
-                      >
-                        {connectedPeer.name}
-                      </Text>
-                      {onDisconnectPeer && (
-                        <FocusablePressable
-                          disableFocusScale
-                          accessibilityLabel="Bağlantıyı kes"
-                          onPress={onDisconnectPeer}
-                          style={[
-                            styles.peerPillDisconnect,
-                            (devicesInline || devicesTight) && { width: 17, height: 17, borderRadius: 9 }
-                          ]}
-                        >
-                          <UnlinkIcon size={devicesInline || devicesTight ? 10 : 12} color={COLORS.error} />
-                        </FocusablePressable>
-                      )}
-                    </View>
-                  )}
-
-                  {remotePeers
-                    .filter(p => !connectedPeer || p.id !== connectedPeer.id)
-                    .map(peer => (
-                      <FocusablePressable
-                        key={peer.id}
-                        disableFocusScale
-                        onPress={() => onConnectPeer?.(peer)}
-                        style={[
-                          styles.peerPill,
-                          (devicesInline || devicesTight) && {
-                            height: 24,
-                            paddingHorizontal: 8,
-                            paddingVertical: 0
-                          },
-                          {
-                            backgroundColor: theme.card,
-                            borderColor: theme.borderTint
-                          }
-                        ]}
-                      >
-                        {peer.deviceType === "tv" ? (
-                          <TvIcon size={devicesInline || devicesTight ? 12 : 15} color={COLORS.text} />
-                        ) : (
-                          <PhoneDeviceIcon size={devicesInline || devicesTight ? 12 : 15} color={COLORS.textSecondary} />
-                        )}
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.peerPillName,
-                            (devicesInline || devicesTight) && { fontSize: 11 }
-                          ]}
-                        >
-                          {peer.name}
-                        </Text>
-                        <ChevronRightIcon size={devicesInline || devicesTight ? 11 : 13} color={COLORS.textSecondary} />
-                      </FocusablePressable>
-                    ))}
-                </ScrollView>
-              )}
-            </View>
+          ) : (
+            <>
+              {hasFavorites && renderFavoritesShelf(false)}
+              {hasDevices && renderDevicesCard(false)}
+            </>
           )}
         </Animated.View>
 
@@ -1616,8 +1452,7 @@ export function HomeHubScreen({
 
 const styles = StyleSheet.create({
   root: {
-    flex: 1,
-    overflow: "hidden"
+    flex: 1
   },
   fillLayer: {
     position: "absolute",
@@ -1635,9 +1470,7 @@ const styles = StyleSheet.create({
     flex: 1
   },
   contentNoScroll: {
-    flex: 1,
-    overflow: "hidden",
-    justifyContent: "flex-start"
+    flex: 1
   },
   content: {
     flexGrow: 1,
@@ -1741,7 +1574,6 @@ const styles = StyleSheet.create({
   bodyNoScroll: {
     flex: 1,
     minHeight: 0,
-    overflow: "hidden",
     justifyContent: "flex-start"
   },
   bodyCompact: {
