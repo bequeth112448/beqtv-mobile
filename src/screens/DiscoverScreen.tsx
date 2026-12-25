@@ -1747,16 +1747,12 @@ export function DiscoverScreen({
         }
 
         if (remoteResults.length > 0) {
-          const exactMatches: SearchResponseItem[] = [];
-          const fuzzyMatches: SearchResponseItem[] = [];
-          for (const r of remoteResults) {
-            if (matchesSearchQuery(r.name, q, tokens)) {
-              exactMatches.push(r);
-            } else {
-              fuzzyMatches.push(r);
-            }
+          const strictMatches = remoteResults.filter(
+            r => r?.name && matchesSearchQuery(r.name, q, tokens)
+          );
+          if (strictMatches.length > 0) {
+            pushMatches(plugin, strictMatches);
           }
-          pushMatches(plugin, [...exactMatches, ...fuzzyMatches]);
         } else if (!skipHomeFallback && !homeCacheRef.current.has(plugin.id)) {
           const pages = await withTimeout(prov.getMainPage(bridge), SEARCH_PLUGIN_TIMEOUT_MS);
           cacheHomePages(plugin.id, pages);
