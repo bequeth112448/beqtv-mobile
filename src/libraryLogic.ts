@@ -395,3 +395,92 @@ export function findMovieResumeEntry(
   if (hit.positionSeconds / hit.durationSeconds >= 0.95) return null;
   return hit;
 }
+
+export function toggleEpisodeWatched(
+  current: Record<string, EpisodeProgressEntry>,
+  input: {
+    showTitle: string;
+    episodeData?: string;
+    season?: number;
+    episode?: number;
+    episodeName?: string;
+  }
+): { map: Record<string, EpisodeProgressEntry>; completed: boolean } {
+  const showKey = normalizeLibraryTitle(input.showTitle);
+  if (!showKey) return { map: current, completed: false };
+
+  const existing = findEpisodeProgress(current, input.showTitle, {
+    data: input.episodeData || "",
+    season: input.season,
+    episode: input.episode,
+    name: input.episodeName || ""
+  });
+  const key =
+    existing?.key ||
+    getEpisodeProgressKey(input.showTitle, {
+      data: input.episodeData,
+      season: input.season,
+      episode: input.episode,
+      name: input.episodeName
+    });
+
+  if (existing?.completed) {
+    const next = { ...current };
+    delete next[key];
+    return { map: next, completed: false };
+  }
+
+  const dur = existing?.durationSeconds && existing.durationSeconds > 0 ? existing.durationSeconds : 1;
+  const entry: EpisodeProgressEntry = {
+    key,
+    showKey,
+    episodeData: input.episodeData || existing?.episodeData || "",
+    season: input.season ?? existing?.season,
+    episode: input.episode ?? existing?.episode,
+    episodeName: input.episodeName ?? existing?.episodeName,
+    positionSeconds: dur,
+    durationSeconds: dur,
+    completed: true,
+    updatedAt: new Date().toISOString()
+  };
+  return {
+    map: { ...current, [key]: entry },
+    completed: true
+  };
+}
+
+/**
+ * Normalizes messy CloudStream poster URLs (protocol-relative //, relative paths,
+ * HTML-escaped ampersands, unencoded spaces) so Android Image loads them reliably.
+ */
+export function normalizePosterUrl(rawUrl?: string, pageUrl?: string): string {
+  const cleaned = (rawUrl || "")
+    .trim()
+    .replace(/&amp;/g, "&");
+  if (!cleaned) return "";
+  if (cleaned.startsWith("data:image/")) return cleaned;
+
+  let resolved = cleaned;
+  if (resolved.startsWith("//")) {
+    resolved = `https:${resolved}`;
+  } else if (!/^https?:\/\//i.test(resolved) && pageUrl && /^https?:\/\//i.test(pageUrl)) {
+    try {
+      resolved = new URL(resolved, pageUrl).toString();
+    } catch {
+      return "";
+    }
+  } else if (!/^https?:\/\//i.test(resolved)) {
+    return "";
+  }
+
+  return resolved.replace(/\s+/g, "%20");
+}
+
+export function extractUrlOrigin(rawUrl?: string): string | null {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return null;
+  }
+}

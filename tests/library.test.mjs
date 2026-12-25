@@ -5,7 +5,9 @@ import {
   findMovieResumeEntry,
   isFavoriteChannel,
   isInWatchlist,
+  normalizePosterUrl,
   resolveSmartSeriesResume,
+  toggleEpisodeWatched,
   toggleFavoriteChannel,
   toggleWatchlistItem,
   upsertEpisodeProgress
@@ -206,4 +208,45 @@ test("finds movie resume progress from watchHistory and ignores series or finish
   assert.equal(findMovieResumeEntry(history, "dune")?.positionSeconds, 600);
   assert.equal(findMovieResumeEntry(history, "Bitmiş Film"), null);
   assert.equal(findMovieResumeEntry(history, "Show • Pilot"), null);
+});
+
+test("toggles episode watched status manually and clears on second toggle", () => {
+  const first = toggleEpisodeWatched({}, {
+    showTitle: "Lost",
+    episodeData: "lost-1",
+    season: 1,
+    episode: 1,
+    episodeName: "Pilot"
+  });
+  assert.equal(first.completed, true);
+  assert.equal(
+    findEpisodeProgress(first.map, "Lost", { name: "Pilot", data: "lost-1", season: 1, episode: 1 })?.completed,
+    true
+  );
+
+  const second = toggleEpisodeWatched(first.map, {
+    showTitle: "Lost",
+    episodeData: "lost-1",
+    season: 1,
+    episode: 1,
+    episodeName: "Pilot"
+  });
+  assert.equal(second.completed, false);
+  assert.equal(
+    findEpisodeProgress(second.map, "Lost", { name: "Pilot", data: "lost-1", season: 1, episode: 1 }),
+    null
+  );
+});
+
+test("normalizes protocol-relative, relative, HTML-escaped, and spaced poster URLs", () => {
+  assert.equal(
+    normalizePosterUrl("//cdn.example.com/a b.jpg&amp;w=300"),
+    "https://cdn.example.com/a%20b.jpg&w=300"
+  );
+  assert.equal(
+    normalizePosterUrl("/uploads/poster.webp", "https://site.example.com/dizi/test"),
+    "https://site.example.com/uploads/poster.webp"
+  );
+  assert.equal(normalizePosterUrl("not a url"), "");
+  assert.equal(normalizePosterUrl(""), "");
 });

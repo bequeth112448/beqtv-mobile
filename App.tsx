@@ -138,6 +138,7 @@ import {
 } from "./src/watchHistoryStorage";
 import {
   EMPTY_LIBRARY_STATE,
+  toggleEpisodeWatched,
   toggleFavoriteChannel,
   toggleWatchlistItem,
   upsertEpisodeProgress,
@@ -3405,6 +3406,20 @@ export default function App() {
     void saveLibraryState(nextLib);
   }
 
+  function handleToggleEpisodeWatched(showTitle: string, ep: EpisodeItem) {
+    const { map } = toggleEpisodeWatched(libraryStateRef.current.episodeProgress, {
+      showTitle,
+      episodeData: ep.data,
+      season: ep.season,
+      episode: ep.episode,
+      episodeName: ep.name
+    });
+    const nextLib: LibraryState = { ...libraryStateRef.current, episodeProgress: map };
+    libraryStateRef.current = nextLib;
+    setLibraryState(nextLib);
+    void saveLibraryState(nextLib);
+  }
+
   function handleToggleFavoriteChannel(channel: Channel) {
     const { list } = toggleFavoriteChannel(libraryStateRef.current.favoriteChannels, {
       url: channel.url,
@@ -3503,6 +3518,7 @@ export default function App() {
               source={playbackSource}
               availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
               episodes={activeScreen === "live" ? [] : activeEpisodes}
+              episodeProgress={libraryState.episodeProgress}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen
@@ -3527,6 +3543,7 @@ export default function App() {
                 cancelledAutoNextEpisodeRef.current = null;
                 void loadEpisodeDirectly(ep);
               }}
+              onToggleEpisodeWatched={handleToggleEpisodeWatched}
               onCancelAutoNextEpisode={epData => {
                 cancelledAutoNextEpisodeRef.current = epData;
               }}
@@ -3670,6 +3687,7 @@ export default function App() {
               source={playbackSource}
               availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
               episodes={activeScreen === "live" ? [] : activeEpisodes}
+              episodeProgress={libraryState.episodeProgress}
               playlists={activeScreen === "live" ? playlists : []}
               channels={activeScreen === "live" ? channels : []}
               isFullscreen={false}
@@ -3693,6 +3711,7 @@ export default function App() {
               onSelectEpisode={ep => {
                 void loadEpisodeDirectly(ep);
               }}
+              onToggleEpisodeWatched={handleToggleEpisodeWatched}
               onFirstFrameRender={() => {
                 firstFrameRenderedRef.current = true;
                 firstFrameWaitStartedAtRef.current = 0;
@@ -3742,6 +3761,7 @@ export default function App() {
                 episodeProgress={libraryState.episodeProgress}
                 watchHistory={watchHistory}
                 onToggleWatchlist={handleToggleWatchlist}
+                onToggleEpisodeWatched={handleToggleEpisodeWatched}
                 pendingDetailItem={pendingDetailItem}
                 onConsumePendingDetail={() => setPendingDetailItem(null)}
                 onRegisterEpisodeLoader={fn => {

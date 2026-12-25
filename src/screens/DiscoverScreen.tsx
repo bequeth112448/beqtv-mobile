@@ -56,6 +56,7 @@ import {
   SlidersIcon
 } from "../components/PlayerIcons";
 import { ShimmerPlaceholder } from "../components/ShimmerPlaceholder";
+import { SmartPosterImage } from "../components/SmartPosterImage";
 import type { PlaybackSource } from "../components/VideoPlayerBar";
 import {
   findEpisodeProgress,
@@ -95,6 +96,7 @@ type DiscoverScreenProps = {
   episodeProgress?: Record<string, EpisodeProgressEntry>;
   watchHistory?: WatchHistoryItem[];
   onToggleWatchlist?: (item: Omit<WatchlistItem, "id" | "addedAt">) => void;
+  onToggleEpisodeWatched?: (showTitle: string, episode: EpisodeItem) => void;
   pendingDetailItem?: WatchlistItem | null;
   onConsumePendingDetail?: () => void;
   onStartResolvingStream: (meta: {
@@ -193,22 +195,15 @@ const PosterCard = React.memo(function PosterCard({
           isTvLayout ? { width: cardW, height: cardH } : { width: CARD_WIDTH, height: 172 }
         ]}
       >
-        {item.posterUrl ? (
-          <Image
-            source={{
-              uri: item.posterUrl,
-              headers: item.posterHeaders
-            }}
-            resizeMode="cover"
-            style={styles.posterImage}
-          />
-        ) : (
-          <View style={[styles.posterImage, styles.posterFallback]}>
-            <Text style={[styles.posterFallbackText, isTvLayout && { fontSize: tv ? tv.font(12, 14) : 14 }]}>
-              {item.type}
-            </Text>
-          </View>
-        )}
+        <SmartPosterImage
+          uri={item.posterUrl}
+          pageUrl={item.url}
+          headers={item.posterHeaders}
+          resizeMode="cover"
+          style={styles.posterImage}
+          fallbackStyle={[styles.posterImage, styles.posterFallback]}
+          fallbackLabel={item.name}
+        />
         {!!item.quality && (
           <View style={styles.qualityBadge}>
             <Text style={[styles.qualityBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 10) : 10 }]}>
@@ -523,10 +518,12 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
   progress,
   showSeasonBadge,
   fallbackBackdropUrl,
+  pageUrl,
   posterHeaders,
   theme,
   tv,
-  onSelect
+  onSelect,
+  onToggleWatched
 }: {
   episode: EpisodeItem;
   index: number;
@@ -534,10 +531,12 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
   progress?: EpisodeProgressEntry | null;
   showSeasonBadge: boolean;
   fallbackBackdropUrl?: string;
+  pageUrl?: string;
   posterHeaders?: Record<string, string>;
   theme: ThemePreset;
   tv?: TvScale;
   onSelect: (ep: EpisodeItem) => void;
+  onToggleWatched?: (ep: EpisodeItem) => void;
 }) {
   const thumbUri = episode.posterUrl || fallbackBackdropUrl;
   const epNum = episode.episode ?? index + 1;
@@ -557,83 +556,94 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
       : 0;
 
   return (
-    <FocusablePressable
-      onPress={() => onSelect(episode)}
+    <View
       style={[
         styles.episodeCard,
-        tv?.isTv && { padding: tv.pad(10, 14), marginBottom: 10, gap: 14 },
+        tv?.isTv && { marginBottom: 10 },
         {
+          padding: 0,
+          gap: 0,
           backgroundColor: active ? theme.active : theme.surfaceElevated,
           borderColor: active ? theme.accentBorder : theme.borderTint
         }
       ]}
     >
-      <View
+      <FocusablePressable
+        containerStyle={{ flex: 1, minWidth: 0 }}
+        focusRadius={RADII.md}
+        onPress={() => onSelect(episode)}
         style={[
-          styles.episodeThumbWrap,
-          tv?.isTv && { width: tv.dim(120, 168), height: tv.dim(68, 95) },
-          { backgroundColor: theme.card },
-          isCompleted && { opacity: 0.72 }
+          styles.episodeMainTouch,
+          tv?.isTv && { padding: tv.pad(10, 14), gap: 14 }
         ]}
       >
-        {thumbUri ? (
-          <Image
-            source={{ uri: thumbUri, headers: posterHeaders }}
+        <View
+          style={[
+            styles.episodeThumbWrap,
+            tv?.isTv && { width: tv.dim(120, 168), height: tv.dim(68, 95) },
+            { backgroundColor: theme.card },
+            isCompleted && { opacity: 0.72 }
+          ]}
+        >
+          <SmartPosterImage
+            uri={thumbUri}
+            pageUrl={pageUrl}
+            headers={posterHeaders}
             style={StyleSheet.absoluteFill}
+            fallbackStyle={StyleSheet.absoluteFill}
             resizeMode="cover"
-          />
-        ) : (
-          <Text
-            style={[
-              styles.episodeThumbFallbackNum,
-              tv?.isTv && { fontSize: tv.font(16, 22) },
-              { color: theme.accent }
-            ]}
           >
-            {epNum}
-          </Text>
-        )}
-        <View style={styles.episodeThumbScrim}>
-          <View
-            style={[
-              styles.episodePlayCircle,
-              tv?.isTv && { width: tv.dim(30, 38), height: tv.dim(30, 38), borderRadius: 19 },
-              (active || isCompleted) && { backgroundColor: theme.accent, borderColor: theme.accent }
-            ]}
-          >
-            {isCompleted ? (
-              <CheckIcon size={tv?.isTv ? 15 : 12} color={theme.onAccent} />
-            ) : (
-              <View style={{ marginLeft: 1.5 }}>
-                <PlayIcon
-                  size={tv?.isTv ? 13 : 11}
-                  color={active ? theme.onAccent : "#FFFFFF"}
-                />
-              </View>
-            )}
-          </View>
-        </View>
-        {progressRatio > 0 && (
-          <View style={styles.episodeProgressTrack}>
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+              <Text
+                style={[
+                  styles.episodeThumbFallbackNum,
+                  tv?.isTv && { fontSize: tv.font(16, 22) },
+                  { color: theme.accent }
+                ]}
+              >
+                {epNum}
+              </Text>
+            </View>
+          </SmartPosterImage>
+          <View style={styles.episodeThumbScrim}>
             <View
               style={[
-                styles.episodeProgressFill,
-                {
-                  width: `${Math.round(progressRatio * 100)}%`,
-                  backgroundColor: theme.accent
-                }
+                styles.episodePlayCircle,
+                tv?.isTv && { width: tv.dim(30, 38), height: tv.dim(30, 38), borderRadius: 19 },
+                (active || isCompleted) && { backgroundColor: theme.accent, borderColor: theme.accent }
               ]}
-            />
+            >
+              {isCompleted ? (
+                <CheckIcon size={tv?.isTv ? 15 : 12} color={theme.onAccent} />
+              ) : (
+                <View style={{ marginLeft: 1.5 }}>
+                  <PlayIcon
+                    size={tv?.isTv ? 13 : 11}
+                    color={active ? theme.onAccent : "#FFFFFF"}
+                  />
+                </View>
+              )}
+            </View>
           </View>
-        )}
-      </View>
+          {progressRatio > 0 && (
+            <View style={styles.episodeProgressTrack}>
+              <View
+                style={[
+                  styles.episodeProgressFill,
+                  {
+                    width: `${Math.round(progressRatio * 100)}%`,
+                    backgroundColor: theme.accent
+                  }
+                ]}
+              />
+            </View>
+          )}
+        </View>
 
-      <View style={styles.episodeCopy}>
-        <View style={styles.episodeTitleRow}>
+        <View style={styles.episodeCopy}>
           <Text
             style={[
               styles.episodeTitle,
-              { flex: 1 },
               tv?.isTv && { fontSize: tv.font(13, 18) },
               active && { color: theme.accent }
             ]}
@@ -641,27 +651,51 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
           >
             {displayTitle}
           </Text>
+          {!!episode.description && (
+            <Text
+              style={[
+                styles.episodeDesc,
+                tv?.isTv && { fontSize: tv.font(11, 15), lineHeight: 20 }
+              ]}
+              numberOfLines={2}
+            >
+              {episode.description}
+            </Text>
+          )}
           {isCompleted && (
-            <View style={[styles.episodeWatchedBadge, { backgroundColor: theme.accentSoft }]}>
-              <Text style={[styles.episodeWatchedBadgeText, { color: theme.accent }]}>
-                İzlendi
-              </Text>
-            </View>
+            <Text style={[styles.episodeWatchedInlineText, { color: theme.accent }]}>
+              İzlendi
+            </Text>
           )}
         </View>
-        {!!episode.description && (
-          <Text
-            style={[
-              styles.episodeDesc,
-              tv?.isTv && { fontSize: tv.font(11, 15), lineHeight: 20 }
-            ]}
-            numberOfLines={2}
-          >
-            {episode.description}
-          </Text>
-        )}
-      </View>
-    </FocusablePressable>
+      </FocusablePressable>
+
+      {onToggleWatched && (
+        <FocusablePressable
+          disableFocusScale
+          focusRadius={10}
+          accessibilityLabel={isCompleted ? "İzlenmedi olarak işaretle" : "İzlendi olarak işaretle"}
+          onPress={() => onToggleWatched(episode)}
+          style={[
+            styles.episodeWatchToggleBtn,
+            tv?.isTv && {
+              width: tv.dim(38, 48),
+              height: tv.dim(38, 48),
+              marginRight: tv.pad(10, 14)
+            },
+            {
+              backgroundColor: isCompleted ? theme.accentSoft : "transparent",
+              borderColor: isCompleted ? theme.accentBorder : theme.borderTint
+            }
+          ]}
+        >
+          <CheckIcon
+            size={tv?.isTv ? 17 : 15}
+            color={isCompleted ? theme.accent : COLORS.muted}
+          />
+        </FocusablePressable>
+      )}
+    </View>
   );
 });
 
@@ -674,6 +708,7 @@ export function DiscoverScreen({
   episodeProgress = {},
   watchHistory = [],
   onToggleWatchlist,
+  onToggleEpisodeWatched,
   pendingDetailItem,
   onConsumePendingDetail,
   onStartResolvingStream,
@@ -2010,10 +2045,16 @@ export function DiscoverScreen({
             progress={epProgress}
             showSeasonBadge={availableSeasons.length > 1 && selectedSeason === "all"}
             fallbackBackdropUrl={detailData?.backgroundPosterUrl || detailData?.posterUrl}
+            pageUrl={detailData?.url}
             posterHeaders={detailData?.posterHeaders}
             theme={theme}
             tv={tv}
             onSelect={handleSelectEpisode}
+            onToggleWatched={
+              onToggleEpisodeWatched && detailData
+                ? ep => onToggleEpisodeWatched(detailData.name, ep)
+                : undefined
+            }
           />
         </View>
       );
@@ -2024,6 +2065,7 @@ export function DiscoverScreen({
       episodeProgress,
       handleSelectEpisode,
       isTvLayout,
+      onToggleEpisodeWatched,
       screenWidth,
       selectedEpisodeName,
       selectedSeason,
@@ -2468,16 +2510,14 @@ export function DiscoverScreen({
             }
           ]}
         >
-          {featuredHeroItem.posterUrl ? (
-            <Image
-              source={{
-                uri: featuredHeroItem.posterUrl,
-                headers: featuredHeroItem.posterHeaders
-              }}
-              resizeMode="cover"
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null}
+          <SmartPosterImage
+            uri={featuredHeroItem.posterUrl}
+            pageUrl={featuredHeroItem.url}
+            headers={featuredHeroItem.posterHeaders}
+            resizeMode="cover"
+            style={StyleSheet.absoluteFill}
+            fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.surfaceElevated }]}
+          />
 
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <Svg width="100%" height="100%" viewBox="0 0 400 220" preserveAspectRatio="none">
@@ -2890,11 +2930,10 @@ export function DiscoverScreen({
                           ]}
                         >
                           {detailData.posterUrl && (!hasWideBackdrop || isTvLayout || screenWidth >= 680) ? (
-                            <Image
-                              source={{
-                                uri: detailData.posterUrl,
-                                headers: detailData.posterHeaders
-                              }}
+                            <SmartPosterImage
+                              uri={detailData.posterUrl}
+                              pageUrl={detailData.url}
+                              headers={detailData.posterHeaders}
                               style={[
                                 styles.detailHeroPoster,
                                 isTvLayout && {
@@ -2906,6 +2945,18 @@ export function DiscoverScreen({
                                   borderColor: "rgba(255, 255, 255, 0.14)"
                                 }
                               ]}
+                              fallbackStyle={[
+                                styles.detailHeroPoster,
+                                isTvLayout && {
+                                  width: tv.dim(104, 142),
+                                  height: tv.dim(154, 210)
+                                },
+                                {
+                                  backgroundColor: theme.card,
+                                  borderColor: "rgba(255, 255, 255, 0.14)"
+                                }
+                              ]}
+                              fallbackLabel={detailData.name}
                               resizeMode="cover"
                             />
                           ) : null}
@@ -4463,6 +4514,27 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 8
+  },
+  episodeMainTouch: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 9,
+    gap: 12
+  },
+  episodeWatchToggleBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 10
+  },
+  episodeWatchedInlineText: {
+    fontSize: 10.5,
+    fontWeight: "800",
+    marginTop: 2
   },
   episodeWatchedBadge: {
     paddingHorizontal: 7,
