@@ -34,6 +34,11 @@ import type {
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
+import {
+  HeroPreviewPlayer,
+  VolumeOffIcon,
+  VolumeOnIcon
+} from "../components/HeroPreviewPlayer";
 import { LanguageFlag } from "../components/LanguageFlag";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import {
@@ -786,6 +791,9 @@ export function DiscoverScreen({
   const [selectedEpisodeName, setSelectedEpisodeName] = useState<string>("");
   const [selectedSeason, setSelectedSeason] = useState<number | "all">("all");
   const [plotExpanded, setPlotExpanded] = useState(false);
+  const [heroPreviewMuted, setHeroPreviewMuted] = useState(true);
+  const [heroPreviewPlaying, setHeroPreviewPlaying] = useState(false);
+  const [seriesPreviewLinks, setSeriesPreviewLinks] = useState<ExtractorLink[]>([]);
   const detailProviderRef = useRef<CloudStreamJsProvider | null>(null);
   const detailPluginIdRef = useRef<string>("");
   const detailDataRef = useRef<LoadResponse | null>(null);
@@ -1357,6 +1365,9 @@ export function DiscoverScreen({
       setSelectedEpisodeName("");
       setSelectedSeason("all");
       setPlotExpanded(false);
+      setHeroPreviewMuted(true);
+      setHeroPreviewPlaying(false);
+      setSeriesPreviewLinks([]);
 
       // Always open the Netflix-style detail screen immediately and never auto-launch the player
       const cachedDetail = detailCacheRef.current.get(detailKey);
@@ -1407,8 +1418,61 @@ export function DiscoverScreen({
         setDetailData(loaded);
         setLoadingDetail(false);
 
-        // Series/Anime with episodes: wait for user to tap Play or pick an episode
+        // Series/Anime with episodes: wait for user to tap Play or pick an episode,
+        // and silently preload Episode 1 links in the background for the hero video preview.
         if (loaded.episodes && loaded.episodes.length > 0) {
+          const previewEp = loaded.episodes[0];
+          if (previewEp?.data) {
+            const epLinksKey = `${targetPlugin.id}@@${previewEp.data}`;
+            const cachedEpLinks = linksCacheRef.current.get(epLinksKey);
+            if (cachedEpLinks && cachedEpLinks.length > 0) {
+              setSeriesPreviewLinks(cachedEpLinks);
+            } else {
+              void (async () => {
+                try {
+                  const collected: ExtractorLink[] = [];
+                  const seen = new Set<string>();
+                  const rankPreview = (list: ExtractorLink[]) =>
+                    rankSourcesForPlayback(
+                      list.map(l => ({ ...l, serverName: l.name || l.source }))
+                    );
+                  const pushPreview = (link: ExtractorLink) => {
+                    if (!link?.url || seen.has(link.url)) return;
+                    if (detailReqIdRef.current !== reqId) return;
+                    seen.add(link.url);
+                    collected.push(link);
+                    if (collected.length <= 2) {
+                      setSeriesPreviewLinks(rankPreview(collected));
+                    }
+                  };
+                  const raw =
+                    targetPlugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()
+                      ? await loadNativeLinksStream(
+                          targetPlugin.id,
+                          previewEp.data,
+                          pushPreview
+                        )
+                      : await prov.loadLinks(previewEp.data, bridge);
+                  const merged = [...collected];
+                  for (const l of raw) {
+                    if (l?.url && !seen.has(l.url)) {
+                      seen.add(l.url);
+                      merged.push(l);
+                    }
+                  }
+                  const ranked = rankPreview(merged);
+                  if (ranked.length > 0) {
+                    cacheLinks(epLinksKey, ranked);
+                    if (detailReqIdRef.current === reqId) {
+                      setSeriesPreviewLinks(ranked);
+                    }
+                  }
+                } catch {
+                  // Silent preview failure simply keeps the animated hero backdrop
+                }
+              })();
+            }
+          }
           return;
         }
 
@@ -1653,6 +1717,14 @@ export function DiscoverScreen({
     if (!loadingLinks && !loadingDetail && detailData.dataUrl) {
       void handleRetryDetailLinks();
     }
+  }
+
+  function closeDetailModal() {
+    detailReqIdRef.current += 1;
+    linksReqIdRef.current += 1;
+    setHeroPreviewPlaying(false);
+    setSeriesPreviewLinks([]);
+    setDetailVisible(false);
   }
 
   const categoryRows = useMemo<CategoryRowData[]>(() => {
@@ -2456,12 +2528,13 @@ export function DiscoverScreen({
         animationType="fade"
         transparent={false}
         visible={detailVisible}
-        onRequestClose={() => setDetailVisible(false)}
+        onRequestClose={closeDetailModal}
       >
         {(() => {
           const isSeries = Boolean(detailData?.episodes && detailData.episodes.length > 0);
           const hasWideBackdrop = Boolean(detailData?.backgroundPosterUrl);
           const heroBackdropUri = detailData?.backgroundPosterUrl || detailData?.posterUrl;
+          const previewCandidates = isSeries ? seriesPreviewLinks : links;
           const isCompactH = isLandscape && screenHeight < 520;
           const heroHeight = isTvLayout
             ? tv.dim(280, 390)
@@ -2514,7 +2587,7 @@ export function DiscoverScreen({
               <FocusablePressable
                 disableFocusScale
                 accessibilityLabel="Geri dön"
-                onPress={() => setDetailVisible(false)}
+                onPress={closeDetailModal}
                 style={[
                   styles.detailBackBtn,
                   {
@@ -2532,6 +2605,54 @@ export function DiscoverScreen({
               >
                 <ArrowLeftIcon size={isTvLayout ? 22 : 19} color="#FFFFFF" />
               </FocusablePressable>
+
+              {/* Subtle Preview Badge + Mute Toggle (shown only while video highlight plays) */}
+              {heroPreviewPlaying && (
+                <View
+                  style={[
+                    styles.detailTopRightControls,
+                    { top: topPad, right: hPad }
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.detailPreviewBadge,
+                      {
+                        backgroundColor: "rgba(10, 14, 22, 0.68)",
+                        borderColor: "rgba(255, 255, 255, 0.16)"
+                      }
+                    ]}
+                  >
+                    <View style={[styles.detailPreviewDot, { backgroundColor: theme.accent }]} />
+                    <Text style={styles.detailPreviewBadgeText}>
+                      {detailData?.type === "Live" ? "CANLI" : "ÖNİZLEME"}
+                    </Text>
+                  </View>
+                  <FocusablePressable
+                    disableFocusScale
+                    accessibilityLabel={heroPreviewMuted ? "Sesi aç" : "Sesi kapat"}
+                    onPress={() => setHeroPreviewMuted(prev => !prev)}
+                    style={[
+                      styles.detailMuteBtn,
+                      {
+                        backgroundColor: "rgba(10, 14, 22, 0.68)",
+                        borderColor: "rgba(255, 255, 255, 0.16)"
+                      },
+                      isTvLayout && {
+                        width: tv.dim(40, 48),
+                        height: tv.dim(40, 48),
+                        borderRadius: 24
+                      }
+                    ]}
+                  >
+                    {heroPreviewMuted ? (
+                      <VolumeOffIcon size={isTvLayout ? 20 : 17} color="#FFFFFF" />
+                    ) : (
+                      <VolumeOnIcon size={isTvLayout ? 20 : 17} color={theme.accent} />
+                    )}
+                  </FocusablePressable>
+                </View>
+              )}
 
               {!detailData ? (
                 <View style={styles.loadingBox}>
@@ -2555,26 +2676,23 @@ export function DiscoverScreen({
                   ]}
                   ListHeaderComponent={
                     <View>
-                      {/* Atmospheric Full-Bleed Netflix Hero Header */}
+                      {/* Atmospheric Full-Bleed Netflix Hero Header with Highlight Video Preview */}
                       <View
                         style={[
                           styles.detailHeroSection,
                           { minHeight: heroHeight, paddingTop: topPad + (isTvLayout ? 48 : 42) }
                         ]}
                       >
-                        {heroBackdropUri ? (
-                          <Image
-                            source={{
-                              uri: heroBackdropUri,
-                              headers: detailData.posterHeaders
-                            }}
-                            style={[
-                              StyleSheet.absoluteFill,
-                              { opacity: hasWideBackdrop ? 0.85 : 0.42 }
-                            ]}
-                            resizeMode="cover"
-                          />
-                        ) : null}
+                        <HeroPreviewPlayer
+                          backdropUri={heroBackdropUri}
+                          backdropHeaders={detailData.posterHeaders}
+                          hasWideBackdrop={hasWideBackdrop}
+                          links={previewCandidates}
+                          isLive={detailData.type === "Live"}
+                          active={detailVisible}
+                          muted={heroPreviewMuted}
+                          onVideoActiveChange={setHeroPreviewPlaying}
+                        />
 
                         {/* Smooth Top + Left + Bottom Fade into theme.background */}
                         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -3851,6 +3969,43 @@ const styles = StyleSheet.create({
   detailBackBtn: {
     position: "absolute",
     zIndex: 30,
+    elevation: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  detailTopRightControls: {
+    position: "absolute",
+    zIndex: 30,
+    elevation: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  detailPreviewBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1
+  },
+  detailPreviewDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3
+  },
+  detailPreviewBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.7
+  },
+  detailMuteBtn: {
     width: 40,
     height: 40,
     borderRadius: 20,
