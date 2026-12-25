@@ -6,7 +6,10 @@ const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
 export type AppSettings = {
   autoLandscapePlayer: boolean;
   autoPlayFirstChannel: boolean;
+  autoSourceSwitch: boolean;
+  liveFailoverEnabled: boolean;
   autoResolveLogos: boolean;
+  autoCheckUpdates: boolean;
   hudTimeoutSeconds: 3 | 4 | 6;
   bufferDurationSeconds: 10 | 20 | 30 | 60;
   themeColor: ThemePresetKey;
@@ -15,7 +18,10 @@ export type AppSettings = {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoLandscapePlayer: true,
   autoPlayFirstChannel: true,
+  autoSourceSwitch: true,
+  liveFailoverEnabled: true,
   autoResolveLogos: true,
+  autoCheckUpdates: true,
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
   themeColor: "neon-night"
@@ -62,10 +68,22 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.autoPlayFirstChannel === "boolean"
           ? parsed.autoPlayFirstChannel
           : DEFAULT_APP_SETTINGS.autoPlayFirstChannel,
+      autoSourceSwitch:
+        typeof parsed.autoSourceSwitch === "boolean"
+          ? parsed.autoSourceSwitch
+          : DEFAULT_APP_SETTINGS.autoSourceSwitch,
+      liveFailoverEnabled:
+        typeof parsed.liveFailoverEnabled === "boolean"
+          ? parsed.liveFailoverEnabled
+          : DEFAULT_APP_SETTINGS.liveFailoverEnabled,
       autoResolveLogos:
         typeof parsed.autoResolveLogos === "boolean"
           ? parsed.autoResolveLogos
           : DEFAULT_APP_SETTINGS.autoResolveLogos,
+      autoCheckUpdates:
+        typeof parsed.autoCheckUpdates === "boolean"
+          ? parsed.autoCheckUpdates
+          : DEFAULT_APP_SETTINGS.autoCheckUpdates,
       hudTimeoutSeconds:
         parsed.hudTimeoutSeconds === 3 ||
         parsed.hudTimeoutSeconds === 4 ||

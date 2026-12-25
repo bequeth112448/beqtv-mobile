@@ -417,7 +417,7 @@ export function HomeHubScreen({
     {
       key: "settings",
       title: "Ayarlar",
-      subtitle: sourceLabel ? sourceLabel : "Tema ve sistem"
+      subtitle: "Tema ve sistem"
     }
   ];
 

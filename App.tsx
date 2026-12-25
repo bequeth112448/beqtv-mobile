@@ -263,6 +263,8 @@ export default function App() {
   activeScreenRef.current = activeScreen;
   const isPlayerPausedRef = React.useRef(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const settingsRef = React.useRef<AppSettings>(DEFAULT_APP_SETTINGS);
+  settingsRef.current = settings;
   const [settingsReady, setSettingsReady] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -750,7 +752,7 @@ export default function App() {
           prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
         );
         const list = availableSourcesRef.current;
-        if (list.length > 1) {
+        if (settingsRef.current.autoSourceSwitch && list.length > 1) {
           const nextIdx = list.findIndex(
             s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
           );
@@ -774,6 +776,7 @@ export default function App() {
 
   const scheduleLiveFailover = React.useCallback(
     (currentSrc: PlaybackSource, reasonLabel: string, immediateOnError = false) => {
+      if (!settingsRef.current.liveFailoverEnabled) return;
       const isLiveLike = Boolean(currentSrc.isLive || detectedLiveStreamRef.current);
       if (!isLiveLike || !currentSrc.url) return;
       clearLiveFailoverTimer();
@@ -1036,7 +1039,7 @@ export default function App() {
       }
 
       // Automatic failover to next untried source if multiple sources exist
-      if (currentSrc && availableSourcesRef.current.length > 1) {
+      if (settingsRef.current.autoSourceSwitch && currentSrc && availableSourcesRef.current.length > 1) {
         const list = availableSourcesRef.current;
         const nextIdx = list.findIndex(
           s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
@@ -2255,6 +2258,7 @@ export default function App() {
     markGitHubOtaHealthy();
 
     const runBothChecks = () => {
+      if (!settingsRef.current.autoCheckUpdates) return;
       const now = Date.now();
       if (now - lastCheckAt < 4000) return;
       lastCheckAt = now;

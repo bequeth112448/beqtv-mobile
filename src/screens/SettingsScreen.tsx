@@ -273,6 +273,36 @@ export function SettingsScreen({
           />
         </View>
 
+        <View style={styles.settingRow}>
+          <View style={styles.settingCopy}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>Otomatik Kaynak Arama ve Geçiş</Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
+              Bir kaynak açılmazsa veya hata verirse sıradaki çalışan kaynağı otomatik dener
+            </Text>
+          </View>
+          <Switch
+            value={settings.autoSourceSwitch}
+            onValueChange={value => onUpdateSettings({ autoSourceSwitch: value })}
+            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
+            thumbColor={settings.autoSourceSwitch ? theme.accent : COLORS.muted}
+          />
+        </View>
+
+        <View style={styles.settingRow}>
+          <View style={styles.settingCopy}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>Canlı Yayında Donma & Kesilme Koruması</Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
+              Yayın koparsa 3 sn, donarsa veya siyah ekran olursa 5 sn sonra yedek kaynağa geçer
+            </Text>
+          </View>
+          <Switch
+            value={settings.liveFailoverEnabled}
+            onValueChange={value => onUpdateSettings({ liveFailoverEnabled: value })}
+            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
+            thumbColor={settings.liveFailoverEnabled ? theme.accent : COLORS.muted}
+          />
+        </View>
+
         <View style={styles.timeoutBlock}>
           <Text style={[styles.settingLabel, labelTvStyle]}>Canlı Yayın Önbellek Süresi</Text>
           <Text style={[styles.settingSub, subTvStyle]}>
@@ -440,6 +470,21 @@ export function SettingsScreen({
           <Text style={[styles.cardDesc, descTvStyle]}>
             Yeni özellikler ve düzeltmeler için güncellemeleri kontrol et
           </Text>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={[styles.settingLabel, labelTvStyle]}>Otomatik Güncelleme Kontrolü</Text>
+              <Text style={[styles.settingSub, subTvStyle]}>
+                Uygulama açıkken yeni GitHub OTA ve APK güncellemelerini otomatik kontrol eder
+              </Text>
+            </View>
+            <Switch
+              value={settings.autoCheckUpdates}
+              onValueChange={value => onUpdateSettings({ autoCheckUpdates: value })}
+              trackColor={{ false: COLORS.card, true: theme.accentSoft }}
+              thumbColor={settings.autoCheckUpdates ? theme.accent : COLORS.muted}
+            />
+          </View>
           <View style={styles.btnRow}>
             <FocusablePressable
               disabled={checkingUpdate || isUpdating}
