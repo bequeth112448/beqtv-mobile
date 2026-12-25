@@ -201,14 +201,16 @@ const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 12;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
-const GLOBAL_SEARCH_CONCURRENCY = 4;
+const GLOBAL_SEARCH_CONCURRENCY = 6;
+const FAST_SEARCH_CONCURRENCY_TV = 4;
 const UNIFIED_EXT_CONCURRENCY = 2;
-const SEARCH_PLUGIN_TIMEOUT_MS = 4000;
-const INSTALL_TEMP_TIMEOUT_MS = 8000;
+const SEARCH_PLUGIN_TIMEOUT_MS = 2800;
+const INSTALL_TEMP_TIMEOUT_MS = 7000;
 const UNIFIED_SEARCH_MAX_MS = 90000;
 const CURATED_MATCH_MAX_MS = 20000;
 const MAX_SEARCH_CACHE = 20;
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_KNOWN_TITLES = 1500;
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -234,7 +236,8 @@ const PosterCard = React.memo(function PosterCard({
   cardWidth,
   cardHeight,
   onPress,
-  onCardFocus
+  onCardFocus,
+  deferImage = false
 }: {
   item: DiscoverCardItem;
   showPluginBadge?: boolean;
@@ -244,6 +247,7 @@ const PosterCard = React.memo(function PosterCard({
   cardHeight?: number;
   onPress: (item: DiscoverCardItem) => void;
   onCardFocus?: () => void;
+  deferImage?: boolean;
 }) {
   const hasCustomSize = typeof cardWidth === "number" && cardWidth > 0;
   const imgW = hasCustomSize
@@ -286,6 +290,7 @@ const PosterCard = React.memo(function PosterCard({
           title={item.name}
           contentType={item.type}
           resizeMode="cover"
+          deferLoad={deferImage}
           style={styles.posterImage}
           fallbackStyle={[styles.posterImage, styles.posterFallback]}
           fallbackLabel={item.name}
@@ -424,7 +429,8 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   isLandscape = false,
   tv,
   theme,
-  onPressItem
+  onPressItem,
+  deferImages = false
 }: {
   group: SearchPluginGroup;
   sideBySide: boolean;
@@ -433,15 +439,22 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   tv?: TvScale;
   theme: ReturnType<typeof useTheme>;
   onPressItem: (item: DiscoverCardItem) => void;
+  deferImages?: boolean;
 }) {
   const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
   const slotSize = isTvLayout ? cardW + 6 + CARD_GAP : CARD_SLOT;
 
   const renderPoster = useCallback(
     ({ item }: { item: DiscoverCardItem }) => (
-      <PosterCard item={item} isTvLayout={isTvLayout} tv={tv} onPress={onPressItem} />
+      <PosterCard
+        item={item}
+        isTvLayout={isTvLayout}
+        tv={tv}
+        onPress={onPressItem}
+        deferImage={deferImages}
+      />
     ),
-    [isTvLayout, tv, onPressItem]
+    [deferImages, isTvLayout, tv, onPressItem]
   );
 
   const keyExtractor = useCallback(
@@ -520,7 +533,8 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
   isLandscape = false,
   tv,
   theme,
-  onPressItem
+  onPressItem,
+  deferImages = false
 }: {
   section: SearchRepoSectionData;
   sideBySide: boolean;
@@ -529,6 +543,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
   tv?: TvScale;
   theme: ReturnType<typeof useTheme>;
   onPressItem: (item: DiscoverCardItem) => void;
+  deferImages?: boolean;
 }) {
   return (
     <View
@@ -575,6 +590,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
             tv={tv}
             theme={theme}
             onPressItem={onPressItem}
+            deferImages={deferImages}
           />
         </View>
       ))}
@@ -913,6 +929,74 @@ export function DiscoverScreen({
   const markSearchInteracted = useCallback(() => {
     userInteractedWithResultsRef.current = true;
   }, []);
+  const [posterRevealCount, setPosterRevealCount] = useState<number>(Number.MAX_SAFE_INTEGER);
+  const posterRevealTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const posterRevealSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSearchResultCountRef = useRef(0);
+  const isSearchingRef = useRef(false);
+  isSearchingRef.current = searching;
+  const pluginLatencyRef = useRef<Map<string, number>>(new Map());
+  const knownTitleItemsRef = useRef<Map<string, DiscoverCardItem>>(new Map());
+
+  const indexKnownItems = useCallback((items: DiscoverCardItem[]) => {
+    if (!items.length) return;
+    const map = knownTitleItemsRef.current;
+    for (const item of items) {
+      if (!item?.name || !item?.url || !item?.pluginId) continue;
+      const key = `${item.pluginId}@@${item.url}`;
+      if (map.has(key)) {
+        map.delete(key);
+      } else if (map.size >= MAX_KNOWN_TITLES) {
+        const oldest = map.keys().next().value;
+        if (oldest) map.delete(oldest);
+      }
+      map.set(key, item);
+    }
+  }, []);
+
+  const stopPosterReveal = useCallback(() => {
+    if (posterRevealTimerRef.current) {
+      clearInterval(posterRevealTimerRef.current);
+      posterRevealTimerRef.current = null;
+    }
+    if (posterRevealSafetyTimerRef.current) {
+      clearTimeout(posterRevealSafetyTimerRef.current);
+      posterRevealSafetyTimerRef.current = null;
+    }
+  }, []);
+
+  const startPosterReveal = useCallback(
+    (reqId: number) => {
+      if (searchReqIdRef.current !== reqId) return;
+      if (posterRevealTimerRef.current) return;
+      if (posterRevealSafetyTimerRef.current) {
+        clearTimeout(posterRevealSafetyTimerRef.current);
+        posterRevealSafetyTimerRef.current = null;
+      }
+      const step = isTvLayout ? 3 : 4;
+      const intervalMs = isTvLayout ? 260 : 180;
+      let revealed = step;
+      setPosterRevealCount(revealed);
+      posterRevealTimerRef.current = setInterval(() => {
+        if (searchReqIdRef.current !== reqId) {
+          stopPosterReveal();
+          return;
+        }
+        revealed += step;
+        const target = latestSearchResultCountRef.current;
+        if (!isSearchingRef.current && revealed >= target) {
+          stopPosterReveal();
+          setPosterRevealCount(Number.MAX_SAFE_INTEGER);
+          return;
+        }
+        if (revealed <= target + step) {
+          setPosterRevealCount(revealed);
+        }
+      }, intervalMs);
+    },
+    [isTvLayout, stopPosterReveal]
+  );
+
   const searchFocusCountRef = useRef(0);
   const searchCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -951,8 +1035,9 @@ export function DiscoverScreen({
       if (searchCloseTimerRef.current) {
         clearTimeout(searchCloseTimerRef.current);
       }
+      stopPosterReveal();
     };
-  }, []);
+  }, [stopPosterReveal]);
 
   useEffect(() => {
     let mounted = true;
@@ -1481,6 +1566,9 @@ export function DiscoverScreen({
   function clearSearch() {
     searchReqIdRef.current += 1;
     userInteractedWithResultsRef.current = false;
+    stopPosterReveal();
+    latestSearchResultCountRef.current = 0;
+    setPosterRevealCount(Number.MAX_SAFE_INTEGER);
     setSearching(false);
     setSearchProgress("");
     setSearchQuery("");
@@ -1512,19 +1600,30 @@ export function DiscoverScreen({
     const checkedPlugins = runnablePlugins.filter(p =>
       selectedSearchPluginIds.includes(p.id)
     );
-    const priorityScore = (entry: Pick<CloudStreamPluginEntry, "id" | "url" | "language" | "runtimeType">) => {
+    const priorityScore = (
+      entry: Pick<CloudStreamPluginEntry, "id" | "url" | "language" | "runtimeType" | "tvTypes">
+    ) => {
       let score = 0;
       const baseId = entry.id.split("::")[0];
       const lang = (entry.language || "").toLowerCase();
       if (lang === "tr" || lang.startsWith("tr")) score += 40;
-      if (loadedTempBundlesRef.current.has(baseId)) score += 35;
-      if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) score += 30;
-      if (homeCacheRef.current.has(entry.id)) score += 20;
-      if (entry.runtimeType === "js-provider") score += 15;
+      const types = (entry.tvTypes || []).map(t => t.toLowerCase());
+      if (types.includes("movie") || types.includes("tvseries") || types.includes("anime")) {
+        score += 25;
+      }
+      if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) score += 25;
+      if (loadedTempBundlesRef.current.has(baseId)) score += 20;
+      if (homeCacheRef.current.has(entry.id)) score += 15;
+      if (entry.runtimeType === "js-provider") score += 10;
+      const lat = pluginLatencyRef.current.get(entry.id);
+      if (lat !== undefined) {
+        if (lat < 800) score += 25;
+        else if (lat > 2000) score -= 35;
+      }
       return score;
     };
 
-    const rawTargets = isUnified
+    const installedTargets = isUnified
       ? runnablePlugins.filter(
           p => !isInstallerOrMetaPlugin(p) && (pluginFailCountRef.current.get(p.id) || 0) < 3
         )
@@ -1535,29 +1634,71 @@ export function DiscoverScreen({
         : activePlugin
           ? [activePlugin]
           : [];
-    const targets = isUnified
-      ? [...rawTargets].sort((a, b) => priorityScore(b) - priorityScore(a))
-      : rawTargets;
 
-    const rawUninstalledTargets = isUnified
-      ? uninstalledRepoTargets.filter(t => {
-          const baseId = t.plugin.id.split("::")[0];
-          const persisted = persistedTempBundlesRef.current[baseId];
-          if (persisted?.kind === "skipped" && isMatchingTempBundleRecord(persisted, t.plugin.url, t.plugin.version || 0)) {
-            return false;
+    // Split repo plugins into WARM (already extracted on disk / persisted — 0ms lookup!)
+    // vs COLD (never downloaded .cs3 — must download & extract in background).
+    const fastTargetsMap = new Map<string, InstalledPlugin>();
+    for (const p of installedTargets) {
+      fastTargetsMap.set(p.id, p);
+    }
+
+    const coldTargets: Array<{ plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }> = [];
+    if (isUnified) {
+      for (const t of uninstalledRepoTargets) {
+        const baseId = t.plugin.id.split("::")[0];
+        const pluginVer = t.plugin.version || 0;
+        const persisted = persistedTempBundlesRef.current[baseId];
+        if (persisted?.kind === "skipped" && isMatchingTempBundleRecord(persisted, t.plugin.url, pluginVer)) {
+          continue;
+        }
+        if (
+          persisted?.kind === "provider" &&
+          persisted.entries.length > 0 &&
+          isMatchingTempBundleRecord(persisted, t.plugin.url, pluginVer)
+        ) {
+          if (!loadedTempBundlesRef.current.has(baseId)) {
+            loadedTempBundlesRef.current.set(baseId, persisted.entries);
+            for (const entry of persisted.entries) {
+              tempPluginsRef.current.set(entry.id, entry);
+            }
           }
-          return (
-            !skippedTempBaseIdsRef.current.has(baseId) &&
-            (pluginFailCountRef.current.get(t.plugin.id) || 0) < 3
-          );
-        })
-      : [];
-    const uninstalledTargets = isUnified
-      ? [...rawUninstalledTargets].sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
+          for (const entry of persisted.entries) {
+            if ((pluginFailCountRef.current.get(entry.id) || 0) < 3) {
+              fastTargetsMap.set(entry.id, entry);
+            }
+          }
+          continue;
+        }
+        const warmEntries = loadedTempBundlesRef.current.get(baseId);
+        if (warmEntries && warmEntries.length > 0) {
+          for (const entry of warmEntries) {
+            if ((pluginFailCountRef.current.get(entry.id) || 0) < 3) {
+              fastTargetsMap.set(entry.id, entry);
+            }
+          }
+          continue;
+        }
+        if (
+          !skippedTempBaseIdsRef.current.has(baseId) &&
+          (pluginFailCountRef.current.get(t.plugin.id) || 0) < 3
+        ) {
+          coldTargets.push(t);
+        }
+      }
+    }
+
+    const fastTargets = isUnified
+      ? Array.from(fastTargetsMap.values()).sort((a, b) => priorityScore(b) - priorityScore(a))
+      : Array.from(fastTargetsMap.values());
+    const sortedColdTargets = isUnified
+      ? [...coldTargets].sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
       : [];
 
-    if (targets.length === 0 && uninstalledTargets.length === 0) {
+    if (fastTargets.length === 0 && sortedColdTargets.length === 0) {
       userInteractedWithResultsRef.current = false;
+      stopPosterReveal();
+      latestSearchResultCountRef.current = 0;
+      setPosterRevealCount(Number.MAX_SAFE_INTEGER);
       setSubmittedSearchQuery(q);
       setSearchResults([]);
       setSearching(false);
@@ -1567,10 +1708,13 @@ export function DiscoverScreen({
 
     const reqId = ++searchReqIdRef.current;
     userInteractedWithResultsRef.current = false;
+    stopPosterReveal();
     const normQuery = normalizeSearchText(q);
-    const normKey = `${isUnified ? "u" : isGlobal ? "g" : "s"}:${targets.length}:${uninstalledTargets.length}:${normQuery}`;
+    const normKey = `${isUnified ? "u" : isGlobal ? "g" : "s"}:${fastTargets.length}:${sortedColdTargets.length}:${normQuery}`;
     const cachedSearch = searchCacheRef.current.get(normKey);
     if (cachedSearch && Date.now() - cachedSearch.ts < SEARCH_CACHE_TTL_MS) {
+      latestSearchResultCountRef.current = cachedSearch.results.length;
+      setPosterRevealCount(Number.MAX_SAFE_INTEGER);
       setSubmittedSearchQuery(q);
       setSearching(false);
       setHomeError("");
@@ -1588,21 +1732,27 @@ export function DiscoverScreen({
     const queryVariants = isUnified
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
-    const totalCount = targets.length + uninstalledTargets.length;
-    const firstFlushDelayMs = isTvLayout ? 550 : 380;
-    const updateFlushIntervalMs = 1500;
+    const totalCount = fastTargets.length + sortedColdTargets.length;
+    // Ultra-fast text-first flushes (zero images load during Phase 1!)
+    const firstFlushDelayMs = isTvLayout ? 180 : 120;
+    const updateFlushIntervalMs = isTvLayout ? 650 : 450;
     const scoreItem = (name: string) => scoreSearchRelevance(name, q, normQuery, tokens);
     const hasValidItemPoster = (item: DiscoverCardItem) => {
       const valid = normalizePosterUrl(item.posterUrl, item.url);
       return Boolean(valid && !isKnownFailedPosterUrl(valid));
     };
 
+    // Phase 1: Keep all posters deferred (0 image network/decode traffic) until fast name scan completes!
+    latestSearchResultCountRef.current = 0;
+    setPosterRevealCount(0);
     setSubmittedSearchQuery(q);
     setSearching(true);
     setHomeError("");
     setSearchResults([]);
     setSearchProgress(
-      totalCount > 1 ? `Tüm kaynaklar taranıyor (${totalCount})…` : "Aranıyor…"
+      totalCount > 1
+        ? `İsimler hızla taranıyor (${totalCount})…`
+        : "Aranıyor…"
     );
 
     // Yield a frame so keyboard dismissal and loading spinner paint smoothly before bridge calls
@@ -1616,35 +1766,47 @@ export function DiscoverScreen({
     let flushedFirst = false;
     let lastFlushedAccumCount = 0;
 
-    // Automatically deliver ALL hits from ALL plugins:
+    // Automatically deliver ALL matching names first:
     // - While user hasn't scrolled or moved focus, sort merged hits so exact matches sit on top.
     // - Once user scrolls or focuses a result card, strictly append new unique hits to the end so focus NEVER jumps.
     const commitFlush = () => {
       if (searchReqIdRef.current !== reqId) return;
-      if (!isUnified) {
-        if (accumulated.length === lastFlushedAccumCount && flushedFirst) return;
-        lastFlushedAccumCount = accumulated.length;
-        flushedFirst = true;
-        displayedList = [...accumulated];
-        setSearchResults(displayedList);
-        return;
-      }
-
       if (accumulated.length === lastFlushedAccumCount && flushedFirst) return;
       lastFlushedAccumCount = accumulated.length;
       flushedFirst = true;
 
-      const nextList = userInteractedWithResultsRef.current && displayedList.length > 0
-        ? appendNewUnifiedItems(displayedList, accumulated, scoreItem, hasValidItemPoster, {
-            includeLive: true
-          })
-        : buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
-            includeLive: true
-          });
+      if (!isUnified) {
+        displayedList = [...accumulated];
+        latestSearchResultCountRef.current = displayedList.length;
+        setSearchResults(displayedList);
+        if (!posterRevealSafetyTimerRef.current && !posterRevealTimerRef.current) {
+          posterRevealSafetyTimerRef.current = setTimeout(() => {
+            posterRevealSafetyTimerRef.current = null;
+            startPosterReveal(reqId);
+          }, 2200);
+        }
+        return;
+      }
+
+      const nextList =
+        userInteractedWithResultsRef.current && displayedList.length > 0
+          ? appendNewUnifiedItems(displayedList, accumulated, scoreItem, hasValidItemPoster, {
+              includeLive: true
+            })
+          : buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
+              includeLive: true
+            });
 
       if (nextList !== displayedList) {
         displayedList = nextList;
+        latestSearchResultCountRef.current = nextList.length;
         setSearchResults(nextList);
+        if (!posterRevealSafetyTimerRef.current && !posterRevealTimerRef.current) {
+          posterRevealSafetyTimerRef.current = setTimeout(() => {
+            posterRevealSafetyTimerRef.current = null;
+            startPosterReveal(reqId);
+          }, 2200);
+        }
       }
     };
 
@@ -1668,51 +1830,78 @@ export function DiscoverScreen({
 
     const pushMatches = (plugin: InstalledPlugin, items: SearchResponseItem[]) => {
       let added = false;
+      const indexedBatch: DiscoverCardItem[] = [];
       for (const item of items) {
         if (!item?.url || !item?.name) continue;
         const dedupKey = `${plugin.id}@@${item.url}`;
         if (seenKeys.has(dedupKey)) continue;
         seenKeys.add(dedupKey);
-        accumulated.push({
+        const cardItem: DiscoverCardItem = {
           ...item,
           pluginId: plugin.id,
           pluginName: plugin.name,
           repoName: plugin.repoName,
           pluginTvTypes: plugin.tvTypes
-        });
+        };
+        accumulated.push(cardItem);
+        indexedBatch.push(cardItem);
         added = true;
+      }
+      if (indexedBatch.length > 0) {
+        indexKnownItems(indexedBatch);
       }
       if (added) {
         scheduleFlush(false);
       }
     };
 
-    // 1. Instant local match across already-cached main pages (0ms)
-    for (const plugin of targets) {
+    // 1. Instant 0ms local match across session title index & cached home pages
+    const localMatchSet = new Map<string, DiscoverCardItem>();
+    for (const item of knownTitleItemsRef.current.values()) {
+      if (matchesSearchQuery(item.name, q, tokens)) {
+        localMatchSet.set(`${item.pluginId}@@${item.url}`, item);
+      }
+    }
+    for (const plugin of fastTargets) {
       const cachedPages = homeCacheRef.current.get(plugin.id);
-      if (cachedPages) {
-        const localHits: SearchResponseItem[] = [];
-        for (const cat of cachedPages) {
-          for (const item of cat.list) {
-            if (matchesSearchQuery(item.name, q, tokens)) {
-              localHits.push(item);
+      if (!cachedPages) continue;
+      for (const cat of cachedPages) {
+        for (const item of cat.list) {
+          if (matchesSearchQuery(item.name, q, tokens)) {
+            const k = `${plugin.id}@@${item.url}`;
+            if (!localMatchSet.has(k)) {
+              localMatchSet.set(k, {
+                ...item,
+                pluginId: plugin.id,
+                pluginName: plugin.name,
+                repoName: plugin.repoName,
+                pluginTvTypes: plugin.tvTypes
+              });
             }
           }
         }
-        if (localHits.length > 0) {
-          pushMatches(plugin, localHits);
-        }
       }
     }
+    if (localMatchSet.size > 0) {
+      for (const card of localMatchSet.values()) {
+        const dedupKey = `${card.pluginId}@@${card.url}`;
+        if (seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+        accumulated.push(card);
+      }
+      scheduleFlush(false);
+    }
 
-    // 2. Scan ALL installed and uninstalled plugins with low-contention worker pools
-    let completedInstalled = 0;
-    let completedUninstalled = 0;
-    let cursor = 0;
-    let extCursor = 0;
+    // 2. Scan ALL fast (installed + warm persisted) plugins in parallel FIRST (100% network for names!),
+    // while cold un-downloaded .cs3 plugins run in their own lane without ever blocking fast hits.
+    let completedFast = 0;
+    let completedCold = 0;
+    let fastCursor = 0;
+    let coldCursor = 0;
 
     async function searchOnePlugin(plugin: InstalledPlugin, skipHomeFallback = false) {
       if (isPastUnifiedDeadline()) return;
+      const started = Date.now();
       try {
         const prov = await withTimeout(getOrLoadProvider(plugin), INSTALL_TEMP_TIMEOUT_MS);
         let remoteResults: SearchResponseItem[] = [];
@@ -1725,6 +1914,7 @@ export function DiscoverScreen({
               prov.search(variant, bridge),
               SEARCH_PLUGIN_TIMEOUT_MS
             );
+            pluginLatencyRef.current.set(plugin.id, Date.now() - started);
             pluginFailCountRef.current.delete(plugin.id);
             if (res && res.length > 0) {
               remoteResults = res;
@@ -1732,6 +1922,7 @@ export function DiscoverScreen({
             }
           } catch (err) {
             hadError = true;
+            pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
             const msg = err instanceof Error ? err.message : "";
             if (/dosyası bulunamadı|not found|yeniden yükle/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
@@ -1769,6 +1960,7 @@ export function DiscoverScreen({
           }
         }
       } catch {
+        pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
         if (isUnified) {
           pluginFailCountRef.current.set(
             plugin.id,
@@ -1778,26 +1970,27 @@ export function DiscoverScreen({
       }
     }
 
-    const installedWorkers = Array.from(
-      { length: Math.min(isTvLayout ? 3 : GLOBAL_SEARCH_CONCURRENCY, targets.length) },
+    const fastConcurrency = isTvLayout ? FAST_SEARCH_CONCURRENCY_TV : GLOBAL_SEARCH_CONCURRENCY;
+    const fastWorkers = Array.from(
+      { length: Math.min(fastConcurrency, fastTargets.length) },
       async () => {
-        while (cursor < targets.length) {
+        while (fastCursor < fastTargets.length) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-          const nextIdx = cursor++;
-          await searchOnePlugin(targets[nextIdx], isUnified);
-          completedInstalled += 1;
+          const nextIdx = fastCursor++;
+          await searchOnePlugin(fastTargets[nextIdx], isUnified);
+          completedFast += 1;
         }
       }
     );
 
-    const extWorkers =
-      isUnified && uninstalledTargets.length > 0
+    const coldWorkers =
+      isUnified && sortedColdTargets.length > 0
         ? Array.from(
-            { length: Math.min(isTvLayout ? 1 : UNIFIED_EXT_CONCURRENCY, uninstalledTargets.length) },
+            { length: Math.min(isTvLayout ? 1 : UNIFIED_EXT_CONCURRENCY, sortedColdTargets.length) },
             async () => {
-              while (extCursor < uninstalledTargets.length) {
+              while (coldCursor < sortedColdTargets.length) {
                 if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-                const entry = uninstalledTargets[extCursor++];
+                const entry = sortedColdTargets[coldCursor++];
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
                   if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
@@ -1809,14 +2002,27 @@ export function DiscoverScreen({
                 } catch {
                   // Ignore broken uninstalled plugin
                 } finally {
-                  completedUninstalled += 1;
+                  completedCold += 1;
                 }
               }
             }
           )
         : [];
 
-    await Promise.all([...installedWorkers, ...extWorkers]);
+    const fastDone = Promise.all(fastWorkers).then(() => {
+      if (searchReqIdRef.current !== reqId) return;
+      scheduleFlush(true);
+      if (accumulated.length > 0) {
+        startPosterReveal(reqId);
+      }
+      if (sortedColdTargets.length > 0) {
+        setSearchProgress(
+          `${completedFast} hızlı tarandı · ${sortedColdTargets.length} kaynak arka planda…`
+        );
+      }
+    });
+
+    await Promise.all([fastDone, ...coldWorkers]);
 
     if (flushTimer) {
       clearTimeout(flushTimer);
@@ -1840,7 +2046,13 @@ export function DiscoverScreen({
       }
       setSearching(false);
       scheduleFlush(true);
-      const scanned = completedInstalled + completedUninstalled;
+      if (accumulated.length > 0) {
+        startPosterReveal(reqId);
+      } else {
+        stopPosterReveal();
+        setPosterRevealCount(Number.MAX_SAFE_INTEGER);
+      }
+      const scanned = completedFast + completedCold;
       setSearchProgress(
         totalCount > 1
           ? scanned < totalCount
@@ -3319,7 +3531,7 @@ export function DiscoverScreen({
   }, [unifiedCategoryFilter, unifiedSearchEnabled, unifiedSearchItems]);
 
   const renderUnifiedPosterCard = useCallback(
-    ({ item }: { item: DiscoverCardItem }) => (
+    ({ item, index }: { item: DiscoverCardItem; index: number }) => (
       <PosterCard
         item={item}
         showPluginBadge={false}
@@ -3329,9 +3541,18 @@ export function DiscoverScreen({
         cardHeight={gridMetrics.cardHeight}
         onPress={openItemDetail}
         onCardFocus={markSearchInteracted}
+        deferImage={index >= posterRevealCount}
       />
     ),
-    [gridMetrics.cardHeight, gridMetrics.cardWidth, isTvLayout, markSearchInteracted, tv, openItemDetail]
+    [
+      gridMetrics.cardHeight,
+      gridMetrics.cardWidth,
+      isTvLayout,
+      markSearchInteracted,
+      posterRevealCount,
+      tv,
+      openItemDetail
+    ]
   );
 
   const handleSearchRef = useRef(handleSearch);
@@ -3413,9 +3634,10 @@ export function DiscoverScreen({
         tv={tv}
         theme={theme}
         onPressItem={openItemDetail}
+        deferImages={posterRevealCount === 0}
       />
     ),
-    [isTvLayout, isLandscape, tv, theme, openItemDetail]
+    [isTvLayout, isLandscape, posterRevealCount, tv, theme, openItemDetail]
   );
 
   const renderEpisodeItem = useCallback(
@@ -4134,6 +4356,7 @@ export function DiscoverScreen({
           <FlatList
             key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}-${unifiedCategoryFilter}`}
             data={filteredUnifiedSearchItems}
+            extraData={posterRevealCount}
             numColumns={gridColumns}
             keyExtractor={item => `${item.pluginId}-${item.url}`}
             renderItem={renderUnifiedPosterCard}
@@ -4210,6 +4433,7 @@ export function DiscoverScreen({
           <FlatList
             key={`search-repos-${searchGlobal ? "all" : "one"}`}
             data={searchRepoRows}
+            extraData={posterRevealCount === 0}
             keyExtractor={item => item.id}
             renderItem={renderSearchRepoRow}
             onScrollBeginDrag={() => {

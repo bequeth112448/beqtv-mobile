@@ -75,6 +75,7 @@ type SmartPosterImageProps = {
   fallbackStyle?: StyleProp<ViewStyle>;
   fallbackLabel?: string;
   resizeMode?: "cover" | "contain" | "stretch" | "center";
+  deferLoad?: boolean;
   children?: React.ReactNode;
 };
 
@@ -98,14 +99,28 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
   fallbackStyle,
   fallbackLabel,
   resizeMode = "cover",
+  deferLoad = false,
   children
 }: SmartPosterImageProps) {
-  const normalized = useMemo(() => normalizePosterUrl(uri, pageUrl), [pageUrl, uri]);
-  const altNormalized = useMemo(() => normalizePosterUrl(altPosterUrl, undefined), [altPosterUrl]);
-  const cleanHeaders = useMemo(() => sanitizeHeaders(headers), [headers]);
-  const cleanAltHeaders = useMemo(() => sanitizeHeaders(altPosterHeaders), [altPosterHeaders]);
+  const normalized = useMemo(
+    () => (deferLoad ? "" : normalizePosterUrl(uri, pageUrl)),
+    [deferLoad, pageUrl, uri]
+  );
+  const altNormalized = useMemo(
+    () => (deferLoad ? "" : normalizePosterUrl(altPosterUrl, undefined)),
+    [altPosterUrl, deferLoad]
+  );
+  const cleanHeaders = useMemo(
+    () => (deferLoad ? undefined : sanitizeHeaders(headers)),
+    [deferLoad, headers]
+  );
+  const cleanAltHeaders = useMemo(
+    () => (deferLoad ? undefined : sanitizeHeaders(altPosterHeaders)),
+    [altPosterHeaders, deferLoad]
+  );
 
   const attempts = useMemo(() => {
+    if (deferLoad) return [];
     const list: Array<{ uri: string; headers?: Record<string, string>; sourceUrl: string }> = [];
     const seen = new Set<string>();
     const push = (
@@ -179,7 +194,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     };
   });
 
-  const cachedFallback = getCachedFallbackPoster(title, contentType);
+  const cachedFallback = deferLoad ? undefined : getCachedFallbackPoster(title, contentType);
   const activeState =
     loadState.itemKey === itemKey
       ? loadState
@@ -190,12 +205,15 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
           fallbackFailed: false
         };
 
-  const primaryExhausted = activeState.attemptIdx >= attempts.length;
+  const primaryExhausted = !deferLoad && activeState.attemptIdx >= attempts.length;
   const didExhaustLiveAttempts =
-    attempts.length > 0 && loadState.itemKey === itemKey && loadState.attemptIdx >= attempts.length;
+    !deferLoad &&
+    attempts.length > 0 &&
+    loadState.itemKey === itemKey &&
+    loadState.attemptIdx >= attempts.length;
 
   useEffect(() => {
-    if (!primaryExhausted) return;
+    if (deferLoad || !primaryExhausted) return;
     if (didExhaustLiveAttempts) {
       if (normalized && attempts.some(a => a.sourceUrl === normalized)) {
         markFailedPosterUrl(normalized);
@@ -226,6 +244,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     altNormalized,
     attempts,
     contentType,
+    deferLoad,
     didExhaustLiveAttempts,
     itemKey,
     normalized,
@@ -249,7 +268,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     });
   };
 
-  const current = attempts[activeState.attemptIdx];
+  const current = deferLoad ? undefined : attempts[activeState.attemptIdx];
   if (current) {
     return (
       <Image
@@ -270,7 +289,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     );
   }
 
-  if (activeState.fallbackUri && !activeState.fallbackFailed) {
+  if (!deferLoad && activeState.fallbackUri && !activeState.fallbackFailed) {
     return (
       <Image
         key={`fb::${itemKey}::${activeState.fallbackUri}`}
