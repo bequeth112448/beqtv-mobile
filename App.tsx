@@ -18,7 +18,7 @@ import * as SecureStore from "expo-secure-store";
 import { useVideoPlayer } from "expo-video";
 import {
   checkGitHubOtaUpdate,
-  downloadGitHubOta,
+  downloadAndApplyGitHubOta,
   isGitHubOtaSupported,
   markGitHubOtaHealthy,
   type GitHubOtaManifest
@@ -2302,14 +2302,18 @@ export default function App() {
         setUpdateAvailable(false);
         return;
       }
-      await downloadGitHubOta(manifest);
+      const { appliedImmediately } = await downloadAndApplyGitHubOta(manifest);
       pendingOtaManifestRef.current = null;
       setIsUpdating(false);
       setMandatoryOtaUpdate(false);
       setUpdateAvailable(false);
       setUpdateDismissed(true);
       setMandatoryUpdateError("");
-      setPluginNotice("Güncelleme indirildi. Uygulamayı kapatıp yeniden açtığında aktif olacak.");
+      setPluginNotice(
+        appliedImmediately
+          ? "Güncelleme uygulanıyor..."
+          : "Güncelleme indirildi. Uygulamayı kapatıp yeniden açtığında aktif olacak."
+      );
     } catch {
       setIsUpdating(false);
       setUpdateDismissed(false);

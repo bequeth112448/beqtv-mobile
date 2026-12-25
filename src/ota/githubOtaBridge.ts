@@ -149,10 +149,32 @@ export async function downloadGitHubOta(
   );
 }
 
+function supportsSafeInProcessReload(appVersion: string): boolean {
+  const parts = appVersion.replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+  const major = parts[0] ?? 0;
+  const minor = parts[1] ?? 0;
+  const patch = parts[2] ?? 0;
+  if (major !== 1) return major > 1;
+  if (minor !== 4) return minor > 4;
+  return patch >= 3;
+}
+
 export async function downloadAndApplyGitHubOta(
   manifest: GitHubOtaManifest
-): Promise<void> {
+): Promise<{ appliedImmediately: boolean }> {
   await downloadGitHubOta(manifest);
   const mod = getNativeOta();
-  mod?.reloadApp();
+  if (!mod) {
+    return { appliedImmediately: false };
+  }
+  const info = getGitHubOtaInfo();
+  if (!info || !supportsSafeInProcessReload(info.appVersion)) {
+    return { appliedImmediately: false };
+  }
+  try {
+    const ok = mod.reloadApp();
+    return { appliedImmediately: Boolean(ok) };
+  } catch {
+    return { appliedImmediately: false };
+  }
 }

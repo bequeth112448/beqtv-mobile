@@ -1,14 +1,8 @@
 package com.beqtv.ota
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.os.Process
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -300,9 +294,9 @@ class BeqTvOtaModule : Module() {
     }
 
     /**
-     * Swaps reactHostDelegate.jsBundleLoader to the newly verified OTA .hbc file
-     * and triggers ReactHost.reload() completely in-process so the app never exits
-     * to the Android launcher.
+     * Swaps ExpoReactHostDelegate._jsBundleLoader (the backing field Expo leaves
+     * specifically for in-process reloads) to the newly verified OTA .hbc file and
+     * triggers ReactHost.reload() completely in-process so the app never closes.
      */
     @JvmStatic
     fun tryInProcessReactHostReload(context: Context, bundlePath: String): Boolean {
@@ -313,31 +307,35 @@ class BeqTvOtaModule : Module() {
         } ?: return false
         val reactHost = getReactHost.invoke(app) ?: return false
 
-        val delegateField = generateSequence<Class<*>>(reactHost.javaClass) { it.superclass }
-          .mapNotNull { cls ->
-            try {
-              cls.getDeclaredField("reactHostDelegate").apply { isAccessible = true }
-            } catch (_: NoSuchFieldException) {
-              null
-            }
-          }
-          .firstOrNull() ?: return false
+        val delegateField = findFieldInHierarchy(reactHost.javaClass, "reactHostDelegate")
+          ?: return false
         val delegate = delegateField.get(reactHost) ?: return false
 
         val loaderClass = Class.forName("com.facebook.react.bridge.JSBundleLoader")
         val createFileLoader = loaderClass.getMethod("createFileLoader", String::class.java)
         val newLoader = createFileLoader.invoke(null, bundlePath) ?: return false
 
-        val bundleLoaderField = generateSequence<Class<*>>(delegate.javaClass) { it.superclass }
-          .mapNotNull { cls ->
-            try {
-              cls.getDeclaredField("jsBundleLoader").apply { isAccessible = true }
-            } catch (_: NoSuchFieldException) {
-              null
-            }
+        var updated = false
+        // ExpoReactHostDelegate keeps `_jsBundleLoader` specifically for replacing the bundle loader
+        findFieldInHierarchy(delegate.javaClass, "_jsBundleLoader")?.let { field ->
+          field.set(delegate, newLoader)
+          updated = true
+        }
+        // Also keep `jsBundleFilePath` in sync if present
+        findFieldInHierarchy(delegate.javaClass, "jsBundleFilePath")?.let { field ->
+          field.set(delegate, bundlePath)
+          updated = true
+        }
+        // Fallback for stock DefaultReactHostDelegate
+        if (!updated) {
+          findFieldInHierarchy(delegate.javaClass, "jsBundleLoader")?.let { field ->
+            field.set(delegate, newLoader)
+            updated = true
           }
-          .firstOrNull() ?: return false
-        bundleLoaderField.set(delegate, newLoader)
+        }
+        if (!updated) {
+          return false
+        }
 
         val reloadMethod = reactHost.javaClass.methods.firstOrNull {
           it.name == "reload" && it.parameterCount == 1 && it.parameterTypes[0] == String::class.java
@@ -347,6 +345,18 @@ class BeqTvOtaModule : Module() {
       } catch (_: Throwable) {
         false
       }
+    }
+
+    private fun findFieldInHierarchy(startClass: Class<*>, fieldName: String): java.lang.reflect.Field? {
+      var cls: Class<*>? = startClass
+      while (cls != null) {
+        try {
+          return cls.getDeclaredField(fieldName).apply { isAccessible = true }
+        } catch (_: NoSuchFieldException) {
+          cls = cls.superclass
+        }
+      }
+      return null
     }
   }
 }
