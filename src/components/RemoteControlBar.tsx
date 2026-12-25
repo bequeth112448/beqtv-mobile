@@ -1,12 +1,16 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  Dimensions,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
-  View
+  View,
+  useWindowDimensions
 } from "react-native";
 import type { RemoteCommand, RemotePeer, RemotePlaybackStatus } from "../remote/remoteBridge";
 import { COLORS, RADII, useTheme } from "../theme";
@@ -59,6 +63,26 @@ export function RemoteControlBar({
   onDisconnect
 }: RemoteControlBarProps) {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const isPortrait = height > width;
+  const screenHeight = Dimensions.get("screen").height;
+  const statusBarHeight = Platform.OS === "android" ? (StatusBar.currentHeight ?? 0) : 0;
+  const rawBottomInset =
+    Platform.OS === "android" && isPortrait
+      ? Math.max(0, screenHeight - height - statusBarHeight)
+      : 0;
+  // On Android 15+ (API 35+) with edgeToEdgeEnabled, window.height equals screen.height
+  // so RN reports 0 inset even when a 3-button navigation bar overlaps the bottom ~48dp.
+  const isEdgeToEdgeAndroid =
+    Platform.OS === "android" && Number(Platform.Version) >= 35;
+  const bottomInset =
+    Platform.OS === "android" && isPortrait
+      ? rawBottomInset >= 12
+        ? Math.min(rawBottomInset, 72)
+        : isEdgeToEdgeAndroid
+          ? 48
+          : 0
+      : 0;
   const [expanded, setExpanded] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -140,7 +164,8 @@ export function RemoteControlBar({
           styles.bar,
           {
             backgroundColor: theme.surfaceElevated,
-            borderTopColor: theme.borderTint
+            borderTopColor: theme.borderTint,
+            paddingBottom: 9 + bottomInset
           }
         ]}
       >
@@ -547,7 +572,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderTopWidth: 1,
-    gap: 10
+    gap: 10,
+    flexShrink: 0,
+    zIndex: 30,
+    elevation: 18
   },
   flexItem: {
     flex: 1,
