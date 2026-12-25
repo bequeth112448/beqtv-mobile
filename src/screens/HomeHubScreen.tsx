@@ -596,7 +596,7 @@ export function HomeHubScreen({
                 styles.eyebrowGlassPill,
                 {
                   backgroundColor: isLive
-                    ? "rgba(229, 9, 20, 0.24)"
+                    ? theme.accentSoft
                     : "rgba(255, 255, 255, 0.09)",
                   borderColor: isLive
                     ? "rgba(255, 255, 255, 0.22)"
@@ -707,30 +707,15 @@ export function HomeHubScreen({
               <Image source={APP_ICON} style={styles.brandLogoImg} resizeMode="cover" />
             </View>
             <View>
-              <View style={styles.brandWordmarkRow}>
-                <Text
-                  style={[
-                    styles.brandTitle,
-                    isCompactLandscape && styles.brandTitleCompact,
-                    isTvMode && { fontSize: tv.font(22, 32) }
-                  ]}
-                >
-                  BEQ<Text style={{ color: theme.accent }}>TV</Text>
-                </Text>
-                <View
-                  style={[
-                    styles.cinemaTagPill,
-                    {
-                      backgroundColor: theme.accentSoft,
-                      borderColor: theme.accentBorder
-                    }
-                  ]}
-                >
-                  <Text style={[styles.cinemaTagText, { color: theme.accent }]}>
-                    STREAM
-                  </Text>
-                </View>
-              </View>
+              <Text
+                style={[
+                  styles.brandTitle,
+                  isCompactLandscape && styles.brandTitleCompact,
+                  isTvMode && { fontSize: tv.font(22, 32) }
+                ]}
+              >
+                Beq<Text style={{ color: theme.accent }}>TV</Text>
+              </Text>
               <Text
                 numberOfLines={1}
                 style={[
@@ -1353,8 +1338,8 @@ const styles = StyleSheet.create({
   brandTitle: {
     color: COLORS.text,
     fontSize: 21,
-    fontWeight: "900",
-    letterSpacing: 0.6
+    fontWeight: "800",
+    letterSpacing: -0.4
   },
   brandTitleCompact: {
     fontSize: 17

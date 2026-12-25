@@ -1234,7 +1234,6 @@ export function DiscoverScreen({
       const reqId = ++detailReqIdRef.current;
       const lReqId = ++linksReqIdRef.current;
       const detailKey = `${targetPlugin.id}@@${item.url}`;
-      const isLikelyMovieOrLive = item.type !== "TvSeries" && item.type !== "Anime";
 
       detailPluginIdRef.current = targetPlugin.id;
       setDetailPluginName(targetPlugin.name);
@@ -1242,59 +1241,41 @@ export function DiscoverScreen({
       setSelectedEpisodeName("");
       setSelectedSeason("all");
 
-      // Fast path: cached detail with episodes -> open episode modal directly
+      // Always open the detail screen immediately so user sees poster, plot, rating, seasons/episodes and sources
       const cachedDetail = detailCacheRef.current.get(detailKey);
-      if (cachedDetail && cachedDetail.episodes && cachedDetail.episodes.length > 0) {
-        setDetailData(cachedDetail);
-        setLoadingDetail(false);
-        setDetailVisible(true);
-        setLinks([]);
-        try {
-          detailProviderRef.current = await getOrLoadProvider(targetPlugin);
-        } catch {
-          // ignore
+      setDetailVisible(true);
+      setDetailData(
+        cachedDetail || {
+          name: item.name,
+          url: item.url,
+          type: item.type,
+          posterUrl: item.posterUrl,
+          posterHeaders: item.posterHeaders,
+          year: item.year,
+          rating: item.rating
         }
-        return;
-      }
+      );
+      setLoadingDetail(!cachedDetail);
 
-      // Fast path: cached detail with cached links -> play immediately
-      if (cachedDetail && cachedDetail.dataUrl) {
+      // Show cached links right away for single-stream items (movies/live)
+      if (cachedDetail && cachedDetail.dataUrl && !(cachedDetail.episodes && cachedDetail.episodes.length > 0)) {
         const cachedLinks = linksCacheRef.current.get(
           `${targetPlugin.id}@@${cachedDetail.dataUrl}`
         );
         if (cachedLinks && cachedLinks.length > 0) {
-          buildAndPlayRankedLinks(cachedDetail, cachedLinks, undefined, targetPlugin.name);
+          setLinks(cachedLinks);
+          setLoadingLinks(false);
+          try {
+            detailProviderRef.current = await getOrLoadProvider(targetPlugin);
+          } catch {
+            // ignore
+          }
           return;
         }
       }
 
-      // Open player immediately for movies/live with "Kaynak aranıyor…" status!
-      if (isLikelyMovieOrLive) {
-        setDetailVisible(false);
-        onStartResolvingStream({
-          id: `${targetPlugin.id}@@${item.url}`,
-          title: item.name,
-          subtitle: targetPlugin.name,
-          isLive: item.type === "Live",
-          posterUrl: item.posterUrl,
-          statusHint: "Kaynak aranıyor…"
-        });
-      } else {
-        setDetailVisible(true);
-        setDetailData(
-          cachedDetail || {
-            name: item.name,
-            url: item.url,
-            type: item.type,
-            posterUrl: item.posterUrl,
-            posterHeaders: item.posterHeaders,
-            year: item.year,
-            rating: item.rating
-          }
-        );
-        setLoadingDetail(!cachedDetail);
-        setLinks([]);
-      }
+      setLinks([]);
+      setLoadingLinks(false);
 
       try {
         const prov = await getOrLoadProvider(targetPlugin);
@@ -1309,15 +1290,12 @@ export function DiscoverScreen({
         setDetailData(loaded);
         setLoadingDetail(false);
 
-        // If it actually has episodes, switch to the episode picker modal
+        // Series/Anime with episodes: wait for user to pick an episode
         if (loaded.episodes && loaded.episodes.length > 0) {
-          if (isLikelyMovieOrLive) {
-            onResolveStreamFailed("");
-          }
-          setDetailVisible(true);
           return;
         }
 
+        // Movies/Live: fetch playable sources in the background and display them inside the detail screen
         if (loaded.dataUrl) {
           const linksKey = `${targetPlugin.id}@@${loaded.dataUrl}`;
           const existingLinks = linksCacheRef.current.get(linksKey);
@@ -1325,29 +1303,8 @@ export function DiscoverScreen({
             if (linksReqIdRef.current === lReqId) {
               setLinks(existingLinks);
               setLoadingLinks(false);
-              buildAndPlayRankedLinks(loaded, existingLinks, undefined, targetPlugin.name);
             }
             return;
-          }
-
-          if (!isLikelyMovieOrLive) {
-            onStartResolvingStream({
-              id: `${targetPlugin.id}@@${item.url}`,
-              title: loaded.name,
-              subtitle: targetPlugin.name,
-              isLive: loaded.type === "Live",
-              posterUrl: loaded.posterUrl,
-              statusHint: "Kaynak aranıyor…"
-            });
-          } else {
-            onStartResolvingStream({
-              id: `${targetPlugin.id}@@${item.url}`,
-              title: loaded.name,
-              subtitle: targetPlugin.name,
-              isLive: loaded.type === "Live",
-              posterUrl: loaded.posterUrl,
-              statusHint: "Uygun yayın bağlantısı bulunuyor…"
-            });
           }
 
           setLoadingLinks(true);
@@ -1366,7 +1323,7 @@ export function DiscoverScreen({
             if (linksReqIdRef.current === lReqId) {
               setLinks(extracted);
               if (extracted.length === 0) {
-                onResolveStreamFailed("Bu içerik için uygun kaynak bulunamadı.");
+                setDetailError("Bu içerik için uygun kaynak bulunamadı.");
               }
             }
           } finally {
@@ -1374,8 +1331,6 @@ export function DiscoverScreen({
               setLoadingLinks(false);
             }
           }
-        } else if (isLikelyMovieOrLive) {
-          onResolveStreamFailed("Bu içerik için oynatılabilir kaynak bulunamadı.");
         }
       } catch (err) {
         if (detailReqIdRef.current === reqId) {
@@ -1383,9 +1338,6 @@ export function DiscoverScreen({
           setLoadingLinks(false);
           const msg = err instanceof Error ? err.message : "İçerik detayları alınamadı.";
           setDetailError(msg);
-          if (isLikelyMovieOrLive) {
-            onResolveStreamFailed(msg);
-          }
         }
       }
     },
