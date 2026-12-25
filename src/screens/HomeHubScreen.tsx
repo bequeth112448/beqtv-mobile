@@ -217,7 +217,7 @@ function LiquidCinemaCardArt({
       <View pointerEvents="none" style={styles.fillLayer}>
         <Image
           source={bannerSource}
-          style={[styles.fillLayer, { width: "100%", height: "100%", opacity: 0.94 }]}
+          style={[styles.fillLayer, { width: "100%", height: "100%", opacity: 0.62 }]}
           resizeMode="cover"
         />
         <Svg
@@ -229,36 +229,35 @@ function LiquidCinemaCardArt({
           style={styles.fillLayer}
         >
           <Defs>
-            {/* Netflix billboard left-to-right cinema vignette */}
+            {/* Unified neutral cinema color-grading scrim (harmonizes artwork with any theme) */}
             <LinearGradient id={`nf-scrim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#06070A" stopOpacity="0.97" />
-              <Stop offset="38%" stopColor="#06070A" stopOpacity="0.82" />
-              <Stop offset="66%" stopColor="#06070A" stopOpacity="0.24" />
-              <Stop offset="100%" stopColor="#000000" stopOpacity="0.06" />
+              <Stop offset="0%" stopColor="#0A0C11" stopOpacity="0.98" />
+              <Stop offset="42%" stopColor="#0A0C11" stopOpacity="0.86" />
+              <Stop offset="72%" stopColor="#0A0C11" stopOpacity="0.44" />
+              <Stop offset="100%" stopColor="#0A0C11" stopOpacity="0.28" />
             </LinearGradient>
-            {/* Bottom cinema vignette */}
+            {/* Subtle bottom vignette */}
             <LinearGradient id={`nf-bot-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor="#000000" stopOpacity="0.05" />
-              <Stop offset="62%" stopColor="#000000" stopOpacity="0.12" />
-              <Stop offset="100%" stopColor="#050609" stopOpacity="0.88" />
+              <Stop offset="0%" stopColor="#08090C" stopOpacity="0.16" />
+              <Stop offset="55%" stopColor="#08090C" stopOpacity="0.26" />
+              <Stop offset="100%" stopColor="#08090C" stopOpacity="0.92" />
             </LinearGradient>
-            {/* Liquid Glass top refraction caustic */}
-            <LinearGradient id={`nf-glass-${uid}`} x1="0" y1="0" x2="0.8" y2="0.6">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.12" />
-              <Stop offset="35%" stopColor={accent} stopOpacity="0.06" />
+            {/* Very subtle single-accent corner kiss */}
+            <RadialGradient id={`nf-tint-${uid}`} cx="8%" cy="10%" r="52%">
+              <Stop offset="0%" stopColor={accent} stopOpacity="0.12" />
               <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-            </LinearGradient>
+            </RadialGradient>
             <LinearGradient id={`nf-rim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.04" />
-              <Stop offset="28%" stopColor="#FFFFFF" stopOpacity="0.46" />
-              <Stop offset="64%" stopColor="#FFFFFF" stopOpacity="0.20" />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.02" />
+              <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.22" />
+              <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.22" />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.02" />
             </LinearGradient>
           </Defs>
           <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-scrim-${uid})`} />
           <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-bot-${uid})`} />
-          <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-glass-${uid})`} />
-          <Line x1="16" y1="0.9" x2={W - 16} y2="0.9" stroke={`url(#nf-rim-${uid})`} strokeWidth="1.35" />
+          <Rect x="0" y="0" width={W} height={H} fill={`url(#nf-tint-${uid})`} />
+          <Line x1="16" y1="0.8" x2={W - 16} y2="0.8" stroke={`url(#nf-rim-${uid})`} strokeWidth="1.15" />
         </Svg>
       </View>
     );
@@ -274,25 +273,20 @@ function LiquidCinemaCardArt({
         fill="none"
       >
         <Defs>
-          <LinearGradient id={`util-base-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.11" />
-            <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.04" />
-            <Stop offset="100%" stopColor="#05060A" stopOpacity="0.45" />
+          <LinearGradient id={`util-base-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
+            <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.015" />
+            <Stop offset="100%" stopColor="#000000" stopOpacity="0.20" />
           </LinearGradient>
-          <RadialGradient id={`util-aura-${uid}`} cx="14%" cy="18%" r="68%">
-            <Stop offset="0%" stopColor={accent} stopOpacity="0.12" />
-            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-          </RadialGradient>
           <LinearGradient id={`util-rim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.03" />
-            <Stop offset="32%" stopColor="#FFFFFF" stopOpacity="0.38" />
-            <Stop offset="70%" stopColor="#FFFFFF" stopOpacity="0.14" />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.03" />
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.02" />
+            <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.20" />
+            <Stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.20" />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.02" />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width={W} height={H} fill={`url(#util-base-${uid})`} />
-        <Rect x="0" y="0" width={W} height={H} fill={`url(#util-aura-${uid})`} />
-        <Line x1="12" y1="0.8" x2={W - 12} y2="0.8" stroke={`url(#util-rim-${uid})`} strokeWidth="1.2" />
+        <Line x1="12" y1="0.8" x2={W - 12} y2="0.8" stroke={`url(#util-rim-${uid})`} strokeWidth="1.1" />
       </Svg>
     </View>
   );
@@ -628,25 +622,25 @@ export function HomeHubScreen({
                   styles.heroCtaPill,
                   isLive
                     ? {
-                        backgroundColor: "#FFFFFF",
-                        borderColor: "rgba(255, 255, 255, 0.95)"
+                        backgroundColor: theme.accent,
+                        borderColor: "transparent"
                       }
                     : {
-                        backgroundColor: "rgba(255, 255, 255, 0.13)",
-                        borderColor: "rgba(255, 255, 255, 0.26)"
+                        backgroundColor: "rgba(255, 255, 255, 0.09)",
+                        borderColor: "rgba(255, 255, 255, 0.14)"
                       }
                 ]}
               >
-                {isLive && <PlayIcon size={12} color="#090A0E" />}
+                {isLive && <PlayIcon size={12} color={theme.onAccent} />}
                 <Text
                   style={[
                     styles.heroCtaText,
-                    isLive && { color: "#090A0E" }
+                    isLive && { color: theme.onAccent }
                   ]}
                 >
                   {isLive ? "Şimdi İzle" : "Keşfet"}
                 </Text>
-                <ChevronRightIcon size={13} color={isLive ? "#090A0E" : "#FFFFFF"} />
+                <ChevronRightIcon size={13} color={isLive ? theme.onAccent : "#FFFFFF"} />
               </View>
             </View>
           </View>
