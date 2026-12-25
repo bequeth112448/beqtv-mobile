@@ -31,6 +31,7 @@ import { COLORS, RADII, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
 import { ChannelLogo } from "./ChannelLogo";
 import { FocusablePressable } from "./FocusablePressable";
+import { SmartPosterImage } from "./SmartPosterImage";
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
@@ -600,6 +601,7 @@ function EpisodePickerModal({
   visible,
   isTvUi,
   showTitle,
+  fallbackPosterUrl,
   episodes,
   episodeProgress = {},
   activeEpisodeData,
@@ -613,6 +615,7 @@ function EpisodePickerModal({
   visible: boolean;
   isTvUi: boolean;
   showTitle?: string;
+  fallbackPosterUrl?: string;
   episodes: EpisodeItem[];
   episodeProgress?: Record<string, EpisodeProgressEntry>;
   activeEpisodeData?: string;
@@ -627,10 +630,10 @@ function EpisodePickerModal({
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
   const drawerWidth = isTvUi
-    ? Math.min(440, Math.round(width * 0.44))
+    ? Math.min(460, Math.round(width * 0.45))
     : isLandscape
-      ? Math.min(370, Math.round(width * 0.56))
-      : Math.min(390, Math.round(width * 0.88));
+      ? Math.min(390, Math.round(width * 0.56))
+      : Math.min(400, Math.round(width * 0.9));
   const vPad = isLandscape ? 8 : 16;
 
   return (
@@ -650,8 +653,8 @@ function EpisodePickerModal({
               top: vPad,
               bottom: vPad,
               right: isLandscape ? 10 : 12,
-              backgroundColor: theme.surfaceElevated,
-              borderColor: theme.borderTint
+              backgroundColor: "rgba(15, 19, 28, 0.97)",
+              borderColor: "rgba(255, 255, 255, 0.1)"
             }
           ]}
         >
@@ -665,8 +668,9 @@ function EpisodePickerModal({
             </View>
             <FocusablePressable
               accessibilityLabel="Kapat"
+              focusBorderColor="rgba(255, 255, 255, 0.6)"
               onPress={onClose}
-              style={[styles.nfEpCloseBtn, { backgroundColor: theme.card }]}
+              style={[styles.nfEpCloseBtn, { backgroundColor: "rgba(255, 255, 255, 0.08)" }]}
             >
               <CloseIcon size={15} color={COLORS.text} />
             </FocusablePressable>
@@ -682,19 +686,22 @@ function EpisodePickerModal({
             >
               <FocusablePressable
                 disableFocusScale
+                focusBorderColor="rgba(255, 255, 255, 0.6)"
                 onPress={() => onChangeSeason("all")}
                 style={[
                   styles.nfEpSeasonChip,
                   {
-                    backgroundColor: seasonFilter === "all" ? theme.active : theme.card,
-                    borderColor: seasonFilter === "all" ? theme.accentBorder : theme.borderTint
+                    backgroundColor:
+                      seasonFilter === "all" ? theme.accent : "rgba(255, 255, 255, 0.06)",
+                    borderColor:
+                      seasonFilter === "all" ? theme.accent : "rgba(255, 255, 255, 0.1)"
                   }
                 ]}
               >
                 <Text
                   style={[
                     styles.nfEpSeasonText,
-                    seasonFilter === "all" && { color: theme.accent, fontWeight: "800" }
+                    seasonFilter === "all" && { color: theme.onAccent, fontWeight: "800" }
                   ]}
                 >
                   Tümü
@@ -706,22 +713,23 @@ function EpisodePickerModal({
                   <FocusablePressable
                     key={`ep-season-${s}`}
                     disableFocusScale
+                    focusBorderColor="rgba(255, 255, 255, 0.6)"
                     onPress={() => onChangeSeason(s)}
                     style={[
                       styles.nfEpSeasonChip,
                       {
-                        backgroundColor: active ? theme.active : theme.card,
-                        borderColor: active ? theme.accentBorder : theme.borderTint
+                        backgroundColor: active ? theme.accent : "rgba(255, 255, 255, 0.06)",
+                        borderColor: active ? theme.accent : "rgba(255, 255, 255, 0.1)"
                       }
                     ]}
                   >
                     <Text
                       style={[
                         styles.nfEpSeasonText,
-                        active && { color: theme.accent, fontWeight: "800" }
+                        active && { color: theme.onAccent, fontWeight: "800" }
                       ]}
                     >
-                      S{s}
+                      Sezon {s}
                     </Text>
                   </FocusablePressable>
                 );
@@ -746,27 +754,49 @@ function EpisodePickerModal({
                   : 0;
               const epNum = typeof ep.episode === "number" ? ep.episode : idx + 1;
               const cleanedName = (ep.name || "").trim();
+              const titleText = cleanedName
+                ? new RegExp(`(?:^|\\s)(?:${epNum}\\.?\\s*b[oö]l[uü]m|b[oö]l[uü]m\\s*${epNum})(?:$|\\s|[:•-])`, "i").test(
+                    cleanedName
+                  )
+                  ? cleanedName
+                  : `${epNum}. ${cleanedName}`
+                : `${epNum}. Bölüm`;
               const metaParts: string[] = [];
               if (seasons.length > 1 && seasonFilter === "all" && typeof ep.season === "number") {
                 metaParts.push(`Sezon ${ep.season}`);
               }
               if (active) metaParts.push("Oynatılıyor");
               else if (isWatched) metaParts.push("İzlendi");
+              const thumbUri = ep.posterUrl || fallbackPosterUrl;
 
               return (
                 <View
                   style={[
                     styles.nfEpRow,
                     {
-                      backgroundColor: active ? theme.active : theme.card,
-                      borderColor: active ? theme.accentBorder : theme.borderTint
+                      backgroundColor: active
+                        ? "rgba(255, 255, 255, 0.1)"
+                        : "rgba(255, 255, 255, 0.04)",
+                      borderColor: active
+                        ? "rgba(255, 255, 255, 0.14)"
+                        : "rgba(255, 255, 255, 0.06)"
                     }
                   ]}
                 >
+                  {active && (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.nfEpActiveBar,
+                        { backgroundColor: theme.accent }
+                      ]}
+                    />
+                  )}
                   <FocusablePressable
                     containerStyle={{ flex: 1, minWidth: 0 }}
                     disableFocusScale
                     focusRadius={9}
+                    focusBorderColor="rgba(255, 255, 255, 0.55)"
                     hasTVPreferredFocus={isTvUi && active}
                     onPress={() => {
                       onClose();
@@ -776,49 +806,62 @@ function EpisodePickerModal({
                   >
                     <View
                       style={[
-                        styles.nfEpNumBox,
-                        {
-                          backgroundColor: active
-                            ? theme.accent
-                            : isWatched
-                              ? theme.accentSoft
-                              : "rgba(255,255,255,0.08)"
-                        }
+                        styles.nfEpThumbWrap,
+                        isTvUi && { width: 84, height: 48 }
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.nfEpNumText,
-                          {
-                            color: active
-                              ? theme.onAccent
-                              : isWatched
-                                ? theme.accent
-                                : COLORS.textSecondary
-                          }
-                        ]}
+                      <SmartPosterImage
+                        key={`ep-thumb-${ep.data}-${thumbUri || ""}`}
+                        uri={thumbUri}
+                        contentType="TvSeries"
+                        resizeMode="cover"
+                        style={styles.nfEpThumbImg}
+                        fallbackStyle={styles.nfEpThumbFallback}
                       >
-                        {epNum}
-                      </Text>
+                        <Text style={styles.nfEpThumbFallbackNum}>{epNum}</Text>
+                      </SmartPosterImage>
+                      {active ? (
+                        <View style={styles.nfEpThumbActiveScrim}>
+                          <PlayIcon size={13} color="#FFFFFF" />
+                        </View>
+                      ) : (
+                        <View style={styles.nfEpThumbNumBadge}>
+                          <Text style={styles.nfEpThumbNumBadgeText}>{epNum}</Text>
+                        </View>
+                      )}
+                      {progressRatio > 0 && (
+                        <View style={styles.nfEpThumbProgressTrack}>
+                          <View
+                            style={[
+                              styles.nfEpProgressFill,
+                              {
+                                width: `${Math.round(progressRatio * 100)}%`,
+                                backgroundColor: theme.accent
+                              }
+                            ]}
+                          />
+                        </View>
+                      )}
                     </View>
 
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text
-                        numberOfLines={1}
+                        numberOfLines={2}
                         style={[
                           styles.nfEpTitle,
-                          active && { color: theme.accent, fontWeight: "800" },
+                          active && { color: "#FFFFFF", fontWeight: "700" },
                           !active && isWatched && { color: COLORS.textSecondary }
                         ]}
                       >
-                        {cleanedName || `${epNum}. Bölüm`}
+                        {titleText}
                       </Text>
                       {metaParts.length > 0 && (
                         <Text
                           numberOfLines={1}
                           style={[
                             styles.nfEpMetaText,
-                            (active || isWatched) && { color: theme.accent }
+                            active && { color: theme.accent, fontWeight: "700" },
+                            !active && isWatched && { color: COLORS.textSecondary }
                           ]}
                         >
                           {metaParts.join(" • ")}
@@ -831,6 +874,7 @@ function EpisodePickerModal({
                     <FocusablePressable
                       disableFocusScale
                       focusRadius={8}
+                      focusBorderColor="rgba(255, 255, 255, 0.55)"
                       accessibilityLabel={
                         isWatched ? "İzlenmedi olarak işaretle" : "İzlendi olarak işaretle"
                       }
@@ -838,8 +882,12 @@ function EpisodePickerModal({
                       style={[
                         styles.nfEpWatchedBtn,
                         {
-                          backgroundColor: isWatched ? theme.accentSoft : "transparent",
-                          borderColor: isWatched ? theme.accentBorder : theme.borderTint
+                          backgroundColor: isWatched
+                            ? "rgba(255, 255, 255, 0.12)"
+                            : "transparent",
+                          borderColor: isWatched
+                            ? "rgba(255, 255, 255, 0.2)"
+                            : "rgba(255, 255, 255, 0.1)"
                         }
                       ]}
                     >
@@ -848,20 +896,6 @@ function EpisodePickerModal({
                         color={isWatched ? theme.accent : COLORS.muted}
                       />
                     </FocusablePressable>
-                  )}
-
-                  {progressRatio > 0 && (
-                    <View style={styles.nfEpProgressTrack}>
-                      <View
-                        style={[
-                          styles.nfEpProgressFill,
-                          {
-                            width: `${Math.round(progressRatio * 100)}%`,
-                            backgroundColor: theme.accent
-                          }
-                        ]}
-                      />
-                    </View>
                   )}
                 </View>
               );
@@ -1750,6 +1784,7 @@ export function VideoPlayerBar({
         visible={episodePickerVisible}
         isTvUi={isTvUi}
         showTitle={source.showTitle || source.title.split(" • ")[0]}
+        fallbackPosterUrl={source.posterUrl}
         episodes={filteredModalEpisodes}
         episodeProgress={episodeProgress}
         activeEpisodeData={source.episodeData}
@@ -2200,6 +2235,44 @@ export function VideoPlayerBar({
               </View>
 
               <View style={[styles.fullscreenTopActions, isTvUi && { gap: tv.pad(6, 7) }]}>
+                {availableSources.length > 1 && onSelectSource && (
+                  <FocusablePressable
+                    focusable={!scrubLocked}
+                    disabled={scrubLocked}
+                    accessibilityLabel="Kaynak değiştir"
+                    onFocus={showHudTemporarily}
+                    onPress={
+                      scrubLocked
+                        ? undefined
+                        : () => {
+                            clearHideTimer();
+                            setSourcePickerVisible(true);
+                          }
+                    }
+                    style={[
+                      styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) }
+                    ]}
+                  >
+                    {({ focused }) => (
+                      <>
+                        <SlidersIcon
+                          size={isTvUi ? tv.dim(13, 14) : 13}
+                          color={focused ? theme.accent : COLORS.text}
+                        />
+                        <Text
+                          style={[
+                            styles.hudActionText,
+                            isTvUi && { fontSize: tv.font(11, 13) },
+                            { color: focused ? theme.accent : COLORS.text }
+                          ]}
+                        >
+                          Kaynak ({availableSources.length})
+                        </Text>
+                      </>
+                    )}
+                  </FocusablePressable>
+                )}
                 {source.url ? (
                   <FocusablePressable
                     focusable={!scrubLocked}
@@ -2779,8 +2852,7 @@ export function VideoPlayerBar({
                 </Text>
               </View>
 
-                {((episodes.length > 0 && Boolean(onSelectEpisode)) ||
-                  (availableSources.length > 1 && Boolean(onSelectSource))) && (
+                {episodes.length > 0 && Boolean(onSelectEpisode) && (
                   <View
                     pointerEvents={scrubLocked ? "none" : "box-none"}
                     importantForAccessibility={scrubLocked ? "no-hide-descendants" : "auto"}
@@ -2866,45 +2938,6 @@ export function VideoPlayerBar({
                         >
                           {isTvUi ? "Sonraki Bölüm" : "Sonraki"}
                         </Text>
-                      </FocusablePressable>
-                    )}
-
-                    {availableSources.length > 1 && onSelectSource && (
-                      <FocusablePressable
-                        focusable={!scrubLocked}
-                        disabled={scrubLocked}
-                        accessibilityLabel="Kaynak değiştir"
-                        onFocus={showHudTemporarily}
-                        onPress={
-                          scrubLocked
-                            ? undefined
-                            : () => {
-                                clearHideTimer();
-                                setSourcePickerVisible(true);
-                              }
-                        }
-                        style={[
-                          styles.hudActionBtn,
-                          isTvUi && { height: tv.dim(30, 36), paddingHorizontal: tv.pad(10, 12) }
-                        ]}
-                      >
-                        {({ focused }) => (
-                          <>
-                            <SlidersIcon
-                              size={isTvUi ? tv.dim(12, 14) : 12}
-                              color={focused ? theme.accent : COLORS.text}
-                            />
-                            <Text
-                              style={[
-                                styles.hudActionText,
-                                isTvUi && { fontSize: tv.font(11, 13) },
-                                { color: focused ? theme.accent : COLORS.text }
-                              ]}
-                            >
-                              Kaynak ({availableSources.length})
-                            </Text>
-                          </>
-                        )}
                       </FocusablePressable>
                     )}
                   </View>
@@ -4757,42 +4790,102 @@ const styles = StyleSheet.create({
     paddingBottom: 6
   },
   nfEpRow: {
+    position: "relative",
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 10,
     borderWidth: 1,
     overflow: "hidden"
   },
+  nfEpActiveBar: {
+    position: "absolute",
+    left: 0,
+    top: 8,
+    bottom: 8,
+    width: 3,
+    borderTopRightRadius: 3,
+    borderBottomRightRadius: 3,
+    zIndex: 5
+  },
   nfEpMainTouch: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 9,
-    paddingVertical: 8,
-    gap: 9
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    gap: 10
   },
-  nfEpNumBox: {
-    minWidth: 28,
-    height: 28,
-    paddingHorizontal: 5,
+  nfEpThumbWrap: {
+    width: 74,
+    height: 42,
     borderRadius: 7,
+    overflow: "hidden",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    flexShrink: 0,
+    position: "relative"
+  },
+  nfEpThumbImg: {
+    width: "100%",
+    height: "100%"
+  },
+  nfEpThumbFallback: {
+    width: "100%",
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.08)"
+  },
+  nfEpThumbFallbackNum: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: "800"
+  },
+  nfEpThumbActiveScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(0, 0, 0, 0.42)",
     alignItems: "center",
     justifyContent: "center"
   },
-  nfEpNumText: {
-    fontSize: 11.5,
+  nfEpThumbNumBadge: {
+    position: "absolute",
+    left: 4,
+    bottom: 4,
+    minWidth: 17,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 4,
+    backgroundColor: "rgba(0, 0, 0, 0.72)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  nfEpThumbNumBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
     fontWeight: "800"
+  },
+  nfEpThumbProgressTrack: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2.5,
+    backgroundColor: "rgba(255, 255, 255, 0.24)"
   },
   nfEpTitle: {
     color: COLORS.text,
     fontSize: 12.5,
-    fontWeight: "600"
+    fontWeight: "600",
+    lineHeight: 16.5
   },
   nfEpMetaText: {
     color: COLORS.muted,
     fontSize: 10,
     fontWeight: "600",
-    marginTop: 1
+    marginTop: 2
   },
   nfEpWatchedBtn: {
     width: 30,
@@ -4802,14 +4895,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginRight: 8
-  },
-  nfEpProgressTrack: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 2.5,
-    backgroundColor: "rgba(255, 255, 255, 0.14)"
   },
   nfEpProgressFill: {
     height: "100%"

@@ -67,6 +67,7 @@ import {
   type EpisodeProgressEntry,
   type WatchlistItem
 } from "../libraryLogic";
+import { cleanTitleForPosterLookup } from "../posterFallbackResolver";
 import {
   buildProviderQueryVariants,
   matchesSearchQuery,
@@ -130,6 +131,8 @@ type DiscoverCardItem = SearchResponseItem & {
   pluginId: string;
   pluginName: string;
   repoName: string;
+  altPosterUrl?: string;
+  altPosterHeaders?: Record<string, string>;
 };
 
 type CategoryRowData = {
@@ -197,10 +200,12 @@ const PosterCard = React.memo(function PosterCard({
         ]}
       >
         <SmartPosterImage
-          key={`${item.pluginId}-${item.url}-${item.posterUrl || ""}`}
+          key={`${item.pluginId}-${item.url}-${item.posterUrl || ""}-${item.altPosterUrl || ""}`}
           uri={item.posterUrl}
           pageUrl={item.url}
           headers={item.posterHeaders}
+          altPosterUrl={item.altPosterUrl}
+          altPosterHeaders={item.altPosterHeaders}
           title={item.name}
           contentType={item.type}
           resizeMode="cover"
@@ -1954,7 +1959,8 @@ export function DiscoverScreen({
       rawPageUrl?: string,
       rawHeaders?: Record<string, string>
     ) => {
-      const key = normalizeSearchText(rawName);
+      const cleaned = cleanTitleForPosterLookup(rawName) || rawName;
+      const key = normalizeSearchText(cleaned);
       if (!key || posterByTitle.has(key)) return;
       const valid = normalizePosterUrl(rawPoster, rawPageUrl);
       if (valid && !isKnownFailedPosterUrl(valid)) {
@@ -1975,16 +1981,25 @@ export function DiscoverScreen({
     const repoMap = new Map<string, Map<string, { pluginName: string; items: DiscoverCardItem[] }>>();
 
     for (const rawItem of searchResults) {
+      const titleKey = normalizeSearchText(cleanTitleForPosterLookup(rawItem.name) || rawItem.name);
+      const siblingPoster = titleKey ? posterByTitle.get(titleKey) : undefined;
       const ownPoster = normalizePosterUrl(rawItem.posterUrl, rawItem.url);
       const validOwn = ownPoster && !isKnownFailedPosterUrl(ownPoster);
-      const borrowed = validOwn ? null : posterByTitle.get(normalizeSearchText(rawItem.name));
-      const item: DiscoverCardItem = borrowed
-        ? {
-            ...rawItem,
-            posterUrl: borrowed.posterUrl,
-            posterHeaders: borrowed.posterHeaders
-          }
-        : rawItem;
+      const item: DiscoverCardItem = validOwn
+        ? siblingPoster && siblingPoster.posterUrl !== ownPoster
+          ? {
+              ...rawItem,
+              altPosterUrl: siblingPoster.posterUrl,
+              altPosterHeaders: siblingPoster.posterHeaders
+            }
+          : rawItem
+        : siblingPoster
+          ? {
+              ...rawItem,
+              posterUrl: siblingPoster.posterUrl,
+              posterHeaders: siblingPoster.posterHeaders
+            }
+          : rawItem;
 
       const repoKey = item.repoName || "Diğer";
       let pluginMap = repoMap.get(repoKey);

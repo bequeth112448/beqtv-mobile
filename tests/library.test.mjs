@@ -254,11 +254,35 @@ test("normalizes protocol-relative, relative, HTML-escaped, and spaced poster UR
   assert.equal(normalizePosterUrl("https://site.example.com/img/placeholder.jpg"), "");
 });
 
-import { cleanTitleForPosterLookup, isStrictTitleMatch } from "../src/posterFallbackResolver.ts";
+import {
+  cleanTitleForPosterLookup,
+  extractTitleCandidates,
+  isStrictTitleMatch
+} from "../src/posterFallbackResolver.ts";
 
 test("strips noisy Turkish streaming suffixes for poster lookup", () => {
   assert.equal(cleanTitleForPosterLookup("Arrow izle (2012) Türkçe Dublaj 1080p Full HD"), "Arrow");
   assert.equal(cleanTitleForPosterLookup("Dune: Çöl Gezegeni [4K]"), "Dune Çöl Gezegeni");
+  assert.equal(
+    cleanTitleForPosterLookup("Arrow Türkçe Dublaj Altyazılı 1. Sezon 2. Bölüm"),
+    "Arrow"
+  );
+  assert.deepEqual(extractTitleCandidates("Yıldızlararası (Interstellar) 2014"), [
+    "Yıldızlararası 2014",
+    "Interstellar"
+  ]);
+  assert.deepEqual(extractTitleCandidates("Arrow (2012)"), ["Arrow"]);
+});
+
+test("encodes non-ASCII poster URLs and avoids dropping legitimate film filenames", () => {
+  assert.equal(
+    normalizePosterUrl("https://site.example.com/uploads/aşk-filmi.jpg"),
+    "https://site.example.com/uploads/a%C5%9Fk-filmi.jpg"
+  );
+  assert.equal(
+    normalizePosterUrl("https://site.example.com/uploads/lazy-dog.jpg"),
+    "https://site.example.com/uploads/lazy-dog.jpg"
+  );
 });
 
 test("matches poster fallback titles strictly to prevent duplicate wrong posters", () => {

@@ -60,21 +60,60 @@ function setCached(key: string, value: string | null) {
   posterCache.set(key, value);
 }
 
+const NOISE_TOKENS_RE =
+  /(?:^|[\s|•:–—\-/()[\]]+)(?:türkçe|turkce|dublaj|altyazılı|altyazili|altyazı|altyazi|full\s*hd|hd|4k|uhd|1080p|720p|480p|izle|film|dizi|\d+\.\s*sezon|\d+\.\s*bölüm|\d+\.\s*bolum|sezon\s*\d+|bölüm\s*\d+|bolum\s*\d+|season\s*\d+)(?=$|[\s|•:–—\-/()[\]]+)/gi;
+
+let tvMazeCooldownUntil = 0;
+
 /**
- * Strips noisy Turkish streaming suffixes ("izle", "Türkçe Dublaj", "1080p", "(2023)")
- * so fallback metadata lookups match the real movie/series title.
+ * Strips noisy Turkish streaming suffixes ("izle", "Türkçe Dublaj", "Altyazılı", "1080p", "(2023)")
+ * using Unicode-safe boundaries so non-ASCII endings (ı, ü, ö, ş, ç, ğ) are stripped accurately.
  */
 export function cleanTitleForPosterLookup(rawTitle: string): string {
-  return (rawTitle || "")
+  let out = (rawTitle || "")
     .replace(/\([^)]*\)/g, " ")
     .replace(/\[[^\]]*\]/g, " ")
-    .replace(/\b(türkçe|turkce|dublaj|altyazılı|altyazili|altyazı|altyazi|full\s*hd|hd|4k|uhd|1080p|720p|480p|izle|film|dizi|sezon\s*\d+|bölüm\s*\d+|bolum\s*\d+)\b/gi, " ")
     .replace(/[|•:–—-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  // Repeat until fixed point so adjacent noise tokens ("Türkçe Dublaj Altyazılı") are all cleared
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(NOISE_TOKENS_RE, " ").replace(/\s+/g, " ").trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 4500): Promise<any | null> {
+/**
+ * Extracts main title plus non-numeric parenthetical titles (e.g. "Yıldızlararası (Interstellar)")
+ * so strict fallback lookup can match Turkish plugins that keep the original title in parentheses.
+ */
+export function extractTitleCandidates(rawTitle: string): string[] {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const push = (val: string) => {
+    const cleaned = cleanTitleForPosterLookup(val);
+    const key = normalizeLibraryTitle(cleaned);
+    if (!cleaned || cleaned.length < 2 || !key || seen.has(key)) return;
+    seen.add(key);
+    candidates.push(cleaned);
+  };
+
+  push(rawTitle);
+
+  const parenMatches = (rawTitle || "").matchAll(/\(([^)]+)\)|\[([^\]]+)\]/g);
+  for (const m of parenMatches) {
+    const inner = (m[1] || m[2] || "").trim();
+    if (!inner || /^\d{4}$/.test(inner)) continue;
+    push(inner);
+  }
+  return candidates;
+}
+
+type FetchJsonResult = { ok: boolean; status: number; data: any | null };
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 4500): Promise<FetchJsonResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -82,40 +121,52 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4500): Promise<any 
       signal: controller.signal,
       headers: { Accept: "application/json" }
     });
-    if (!res.ok) return null;
-    return await res.json();
+    if (!res.ok) return { ok: false, status: res.status, data: null };
+    return { ok: true, status: res.status, data: await res.json() };
   } catch {
-    return null;
+    return { ok: false, status: 0, data: null };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchTvMazePoster(cleanTitle: string): Promise<string | null> {
-  const data = await fetchJsonWithTimeout(
+async function fetchTvMazePoster(cleanTitle: string): Promise<{ poster: string | null; ok: boolean }> {
+  if (Date.now() < tvMazeCooldownUntil) {
+    return { poster: null, ok: false };
+  }
+  const resp = await fetchJsonWithTimeout(
     `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(cleanTitle)}`
   );
-  const results = Array.isArray(data) ? data : [];
+  if (!resp.ok) {
+    if (resp.status === 429) {
+      tvMazeCooldownUntil = Date.now() + 15_000;
+    }
+    return { poster: null, ok: false };
+  }
+  const results = Array.isArray(resp.data) ? resp.data : [];
   for (const item of results.slice(0, 6)) {
     const show = item?.show;
     if (!show?.name) continue;
     if (!isStrictTitleMatch(cleanTitle, show.name)) continue;
     const img = show.image?.original || show.image?.medium;
     if (typeof img === "string" && /^https?:\/\//i.test(img)) {
-      return img.replace(/^http:\/\//i, "https://");
+      return { poster: img.replace(/^http:\/\//i, "https://"), ok: true };
     }
   }
-  return null;
+  return { poster: null, ok: true };
 }
 
 async function fetchItunesPoster(
   cleanTitle: string,
   entity: "movie" | "tvSeason"
-): Promise<string | null> {
-  const data = await fetchJsonWithTimeout(
+): Promise<{ poster: string | null; ok: boolean }> {
+  const resp = await fetchJsonWithTimeout(
     `https://itunes.apple.com/search?term=${encodeURIComponent(cleanTitle)}&entity=${entity}&limit=6`
   );
-  const results = Array.isArray(data?.results) ? data.results : [];
+  if (!resp.ok) {
+    return { poster: null, ok: false };
+  }
+  const results = Array.isArray(resp.data?.results) ? resp.data.results : [];
   for (const r of results) {
     const rawName = r?.trackName || r?.collectionName || "";
     const name =
@@ -125,21 +176,24 @@ async function fetchItunesPoster(
     if (!isStrictTitleMatch(cleanTitle, name)) continue;
     const art = r?.artworkUrl100 || r?.artworkUrl60;
     if (typeof art === "string" && /^https?:\/\//i.test(art)) {
-      return art
-        .replace(/^http:\/\//i, "https://")
-        .replace(/\/\d+x\d+bb\./i, "/600x600bb.");
+      return {
+        poster: art
+          .replace(/^http:\/\//i, "https://")
+          .replace(/\/\d+x\d+bb\./i, "/600x600bb."),
+        ok: true
+      };
     }
   }
-  return null;
+  return { poster: null, ok: true };
 }
 
 export function getCachedFallbackPoster(
   title?: string,
   contentType?: string
 ): string | null | undefined {
-  const cleaned = cleanTitleForPosterLookup(title || "");
-  if (!cleaned) return null;
-  const key = `${contentType || "any"}::${normalizeLibraryTitle(cleaned)}`;
+  const candidates = extractTitleCandidates(title || "");
+  if (candidates.length === 0) return null;
+  const key = `${contentType || "any"}::${normalizeLibraryTitle(candidates[0])}`;
   return posterCache.has(key) ? posterCache.get(key) : undefined;
 }
 
@@ -147,9 +201,9 @@ export function resolveFallbackPoster(
   title?: string,
   contentType?: string
 ): Promise<string | null> {
-  const cleaned = cleanTitleForPosterLookup(title || "");
-  if (!cleaned || cleaned.length < 2) return Promise.resolve(null);
-  const key = `${contentType || "any"}::${normalizeLibraryTitle(cleaned)}`;
+  const candidates = extractTitleCandidates(title || "");
+  if (candidates.length === 0) return Promise.resolve(null);
+  const key = `${contentType || "any"}::${normalizeLibraryTitle(candidates[0])}`;
   if (posterCache.has(key)) {
     return Promise.resolve(posterCache.get(key) ?? null);
   }
@@ -160,19 +214,42 @@ export function resolveFallbackPoster(
   const task = runWithLimit(async () => {
     try {
       let found: string | null = null;
-      if (isSeriesLike) {
-        found =
-          (await fetchTvMazePoster(cleaned)) ||
-          (await fetchItunesPoster(cleaned, "tvSeason"));
-      } else {
-        found =
-          (await fetchItunesPoster(cleaned, "movie")) ||
-          (await fetchTvMazePoster(cleaned));
+      let allOk = true;
+      for (const candidate of candidates) {
+        if (isSeriesLike) {
+          const tv = await fetchTvMazePoster(candidate);
+          if (!tv.ok) allOk = false;
+          if (tv.poster) {
+            found = tv.poster;
+            break;
+          }
+          const it = await fetchItunesPoster(candidate, "tvSeason");
+          if (!it.ok) allOk = false;
+          if (it.poster) {
+            found = it.poster;
+            break;
+          }
+        } else {
+          const it = await fetchItunesPoster(candidate, "movie");
+          if (!it.ok) allOk = false;
+          if (it.poster) {
+            found = it.poster;
+            break;
+          }
+          const tv = await fetchTvMazePoster(candidate);
+          if (!tv.ok) allOk = false;
+          if (tv.poster) {
+            found = tv.poster;
+            break;
+          }
+        }
       }
-      setCached(key, found);
+      // Only cache null when every fallback API answered OK (never poison cache on 429/timeout)
+      if (found || allOk) {
+        setCached(key, found);
+      }
       return found;
     } catch {
-      setCached(key, null);
       return null;
     } finally {
       inflightMap.delete(key);

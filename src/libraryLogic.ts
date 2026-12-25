@@ -464,9 +464,10 @@ export function normalizePosterUrl(rawUrl?: string, pageUrl?: string): string {
   }
   if (cleaned.startsWith("data:image/")) return cleaned;
   if (
-    /(?:^|[/._-])(?:blank|spacer|pixel|loading|no[-_]?image|no[-_]?poster|placeholder|default[-_]?poster|lazy)(?:[/._-]|$)/.test(
+    /(?:^|[/._-])(?:no[-_]?image|no[-_]?poster|placeholder|default[-_]?poster|1x1)(?:[/._-]|$)/.test(
       lower
-    )
+    ) ||
+    /\/(?:blank|spacer|pixel|loading)\.(?:gif|png|jpg|jpeg|webp)(?:[?#]|$)/.test(lower)
   ) {
     return "";
   }
@@ -484,7 +485,11 @@ export function normalizePosterUrl(rawUrl?: string, pageUrl?: string): string {
     return "";
   }
 
-  return resolved.replace(/\s+/g, "%20");
+  try {
+    return new URL(resolved).toString();
+  } catch {
+    return resolved.replace(/\s+/g, "%20");
+  }
 }
 
 export function extractUrlOrigin(rawUrl?: string): string | null {
