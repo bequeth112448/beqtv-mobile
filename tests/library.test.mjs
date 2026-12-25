@@ -391,6 +391,7 @@ test("deduplicates unified search list, excludes live streams, and preserves alt
 });
 
 import {
+  appendNewUnifiedItems,
   buildHomeFilterChips,
   buildResultFilterChips,
   classifyPluginCategories,
@@ -551,3 +552,39 @@ test("isDirectLiveItem detects Live and live-plugin Other items without flagging
     false
   );
 });
+
+test("appendNewUnifiedItems preserves existing indices and appends only new unique sorted items", () => {
+  const existing = [
+    { name: "Arrow", url: "https://a/1", type: "TvSeries", posterUrl: "https://img/a.jpg" },
+    { name: "Arrowhead", url: "https://a/2", type: "TvSeries", posterUrl: "https://img/b.jpg" }
+  ];
+  const incoming = [
+    ...existing,
+    { name: "Arrow Türkçe Dublaj", url: "https://b/1", type: "TvSeries", posterUrl: "https://img/dup.jpg" },
+    { name: "Broken Arrow", url: "https://b/2", type: "TvSeries", posterUrl: "https://img/ba.jpg" },
+    { name: "Arrow: Legacy", url: "https://b/3", type: "TvSeries", posterUrl: "https://img/al.jpg" }
+  ];
+  const scores = { "Arrow: Legacy": 80, "Broken Arrow": 50 };
+  const merged = appendNewUnifiedItems(
+    existing,
+    incoming,
+    name => scores[name] ?? 0,
+    it => Boolean(it.posterUrl),
+    { includeLive: true }
+  );
+  assert.equal(merged.length, 4);
+  assert.equal(merged[0].url, "https://a/1");
+  assert.equal(merged[1].url, "https://a/2");
+  assert.equal(merged[2].name, "Arrow: Legacy");
+  assert.equal(merged[3].name, "Broken Arrow");
+
+  const unchanged = appendNewUnifiedItems(
+    merged,
+    incoming,
+    name => scores[name] ?? 0,
+    it => Boolean(it.posterUrl),
+    { includeLive: true }
+  );
+  assert.equal(unchanged, merged);
+});
+

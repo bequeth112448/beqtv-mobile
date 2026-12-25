@@ -72,6 +72,7 @@ import {
 } from "../libraryLogic";
 import { cleanTitleForPosterLookup, isStrictTitleMatch } from "../posterFallbackResolver";
 import {
+  appendNewUnifiedItems,
   buildHomeFilterChips,
   buildResultFilterChips,
   buildUnifiedSearchList,
@@ -202,12 +203,10 @@ const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
 const GLOBAL_SEARCH_CONCURRENCY = 4;
 const UNIFIED_EXT_CONCURRENCY = 2;
-const MAX_COLD_TEMP_INSTALLS_PHONE = 4;
-const MAX_COLD_TEMP_INSTALLS_TV = 2;
-const SEARCH_PLUGIN_TIMEOUT_MS = 2400;
-const INSTALL_TEMP_TIMEOUT_MS = 4500;
-const UNIFIED_SEARCH_MAX_MS = 8000;
-const CURATED_MATCH_MAX_MS = 7500;
+const SEARCH_PLUGIN_TIMEOUT_MS = 4000;
+const INSTALL_TEMP_TIMEOUT_MS = 8000;
+const UNIFIED_SEARCH_MAX_MS = 90000;
+const CURATED_MATCH_MAX_MS = 20000;
 const MAX_SEARCH_CACHE = 20;
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -234,7 +233,8 @@ const PosterCard = React.memo(function PosterCard({
   tv,
   cardWidth,
   cardHeight,
-  onPress
+  onPress,
+  onCardFocus
 }: {
   item: DiscoverCardItem;
   showPluginBadge?: boolean;
@@ -243,6 +243,7 @@ const PosterCard = React.memo(function PosterCard({
   cardWidth?: number;
   cardHeight?: number;
   onPress: (item: DiscoverCardItem) => void;
+  onCardFocus?: () => void;
 }) {
   const hasCustomSize = typeof cardWidth === "number" && cardWidth > 0;
   const imgW = hasCustomSize
@@ -262,6 +263,7 @@ const PosterCard = React.memo(function PosterCard({
     <FocusablePressable
       disableFocusScale
       focusRadius={RADII.md}
+      onFocus={onCardFocus}
       onPress={() => onPress(item)}
       style={[
         styles.posterCard,
@@ -819,6 +821,7 @@ export function DiscoverScreen({
   const cs3InstallChainRef = useRef<Promise<void>>(Promise.resolve());
   const searchCacheRef = useRef<Map<string, { ts: number; results: DiscoverCardItem[] }>>(new Map());
   const skippedTempBaseIdsRef = useRef<Set<string>>(new Set());
+  const tempInstallFailCountRef = useRef<Map<string, number>>(new Map());
   const pluginFailCountRef = useRef<Map<string, number>>(new Map());
 
   const runnablePlugins = useMemo(
@@ -899,7 +902,6 @@ export function DiscoverScreen({
   const [searchResults, setSearchResults] = useState<DiscoverCardItem[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState("");
-  const [pendingNewCount, setPendingNewCount] = useState(0);
   const [searchFilterVisible, setSearchFilterVisible] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [searchHistoryOpen, setSearchHistoryOpen] = useState(false);
@@ -907,7 +909,10 @@ export function DiscoverScreen({
     () => runnablePlugins.map(p => p.id)
   );
   const searchReqIdRef = useRef(0);
-  const pendingSearchResultsRef = useRef<DiscoverCardItem[] | null>(null);
+  const userInteractedWithResultsRef = useRef(false);
+  const markSearchInteracted = useCallback(() => {
+    userInteractedWithResultsRef.current = true;
+  }, []);
   const searchFocusCountRef = useRef(0);
   const searchCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1194,6 +1199,7 @@ export function DiscoverScreen({
             for (const entry of entries) {
               tempPluginsRef.current.set(entry.id, entry);
             }
+            tempInstallFailCountRef.current.delete(baseId);
             loadedTempBundlesRef.current.set(baseId, entries);
             const nextMap: PersistedTempBundleMap = {
               ...persistedTempBundlesRef.current,
@@ -1221,12 +1227,17 @@ export function DiscoverScreen({
             hasMainApi: true
           };
           await withTimeout(getOrLoadProvider(jsEntry), INSTALL_TEMP_TIMEOUT_MS);
+          tempInstallFailCountRef.current.delete(baseId);
           tempPluginsRef.current.set(jsEntry.id, jsEntry);
           loadedTempBundlesRef.current.set(baseId, [jsEntry]);
           return [jsEntry];
         } catch {
-          // Do not permanently persist transient timeouts; only skip for current session
-          skippedTempBaseIdsRef.current.add(baseId);
+          // Do not skip a plugin permanently on a single transient timeout
+          const fails = (tempInstallFailCountRef.current.get(baseId) || 0) + 1;
+          tempInstallFailCountRef.current.set(baseId, fails);
+          if (fails >= 2) {
+            skippedTempBaseIdsRef.current.add(baseId);
+          }
           return [];
         } finally {
           inflightTempBundlesRef.current.delete(baseId);
@@ -1469,8 +1480,7 @@ export function DiscoverScreen({
 
   function clearSearch() {
     searchReqIdRef.current += 1;
-    pendingSearchResultsRef.current = null;
-    setPendingNewCount(0);
+    userInteractedWithResultsRef.current = false;
     setSearching(false);
     setSearchProgress("");
     setSearchQuery("");
@@ -1516,7 +1526,7 @@ export function DiscoverScreen({
 
     const rawTargets = isUnified
       ? runnablePlugins.filter(
-          p => !isInstallerOrMetaPlugin(p) && (pluginFailCountRef.current.get(p.id) || 0) < 2
+          p => !isInstallerOrMetaPlugin(p) && (pluginFailCountRef.current.get(p.id) || 0) < 3
         )
       : isGlobal
         ? checkedPlugins.length > 0
@@ -1538,7 +1548,7 @@ export function DiscoverScreen({
           }
           return (
             !skippedTempBaseIdsRef.current.has(baseId) &&
-            (pluginFailCountRef.current.get(t.plugin.id) || 0) < 2
+            (pluginFailCountRef.current.get(t.plugin.id) || 0) < 3
           );
         })
       : [];
@@ -1547,8 +1557,7 @@ export function DiscoverScreen({
       : [];
 
     if (targets.length === 0 && uninstalledTargets.length === 0) {
-      pendingSearchResultsRef.current = null;
-      setPendingNewCount(0);
+      userInteractedWithResultsRef.current = false;
       setSubmittedSearchQuery(q);
       setSearchResults([]);
       setSearching(false);
@@ -1557,11 +1566,11 @@ export function DiscoverScreen({
     }
 
     const reqId = ++searchReqIdRef.current;
-    const normKey = `${isUnified ? "u" : isGlobal ? "g" : "s"}:${targets.length}:${uninstalledTargets.length}:${normalizeSearchText(q)}`;
+    userInteractedWithResultsRef.current = false;
+    const normQuery = normalizeSearchText(q);
+    const normKey = `${isUnified ? "u" : isGlobal ? "g" : "s"}:${targets.length}:${uninstalledTargets.length}:${normQuery}`;
     const cachedSearch = searchCacheRef.current.get(normKey);
     if (cachedSearch && Date.now() - cachedSearch.ts < SEARCH_CACHE_TTL_MS) {
-      pendingSearchResultsRef.current = null;
-      setPendingNewCount(0);
       setSubmittedSearchQuery(q);
       setSearching(false);
       setHomeError("");
@@ -1573,69 +1582,88 @@ export function DiscoverScreen({
     }
 
     const searchStartedAt = Date.now();
-    const maxBudgetMs = isTvLayout ? 7000 : UNIFIED_SEARCH_MAX_MS;
     const isPastUnifiedDeadline = () =>
-      isUnified && Date.now() - searchStartedAt >= maxBudgetMs;
+      isUnified && Date.now() - searchStartedAt >= UNIFIED_SEARCH_MAX_MS;
     const tokens = tokenizeSearchQuery(q);
     const queryVariants = isUnified
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = targets.length + uninstalledTargets.length;
-    const snapshotDelayMs = isTvLayout ? 1000 : 500;
-    const maxColdInstalls = isTvLayout
-      ? MAX_COLD_TEMP_INSTALLS_TV
-      : MAX_COLD_TEMP_INSTALLS_PHONE;
+    const firstFlushDelayMs = isTvLayout ? 550 : 380;
+    const updateFlushIntervalMs = 1500;
+    const scoreItem = (name: string) => scoreSearchRelevance(name, q, normQuery, tokens);
+    const hasValidItemPoster = (item: DiscoverCardItem) => {
+      const valid = normalizePosterUrl(item.posterUrl, item.url);
+      return Boolean(valid && !isKnownFailedPosterUrl(valid));
+    };
 
-    pendingSearchResultsRef.current = null;
-    setPendingNewCount(0);
     setSubmittedSearchQuery(q);
     setSearching(true);
     setHomeError("");
     setSearchResults([]);
-    setSearchProgress(totalCount > 1 ? "Kaynaklar taranıyor…" : "Aranıyor…");
+    setSearchProgress(
+      totalCount > 1 ? `Tüm kaynaklar taranıyor (${totalCount})…` : "Aranıyor…"
+    );
 
-    // Yield a frame so keyboard dismissal and loading spinner paint smoothly before heavy bridge calls
+    // Yield a frame so keyboard dismissal and loading spinner paint smoothly before bridge calls
     await new Promise<void>(resolve => setTimeout(resolve, 40));
     if (searchReqIdRef.current !== reqId) return;
 
     const seenKeys = new Set<string>();
     const accumulated: DiscoverCardItem[] = [];
+    let displayedList: DiscoverCardItem[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
-    let snapshotShown = false;
-    let displayedCount = 0;
+    let flushedFirst = false;
+    let lastFlushedAccumCount = 0;
 
-    // Show ONE stable sorted batch quickly; keep later background hits queued so the grid NEVER reshuffles or steals focus!
-    const flushResults = (finalPass = false) => {
+    // Automatically deliver ALL hits from ALL plugins:
+    // - While user hasn't scrolled or moved focus, sort merged hits so exact matches sit on top.
+    // - Once user scrolls or focuses a result card, strictly append new unique hits to the end so focus NEVER jumps.
+    const commitFlush = () => {
+      if (searchReqIdRef.current !== reqId) return;
+      if (!isUnified) {
+        if (accumulated.length === lastFlushedAccumCount && flushedFirst) return;
+        lastFlushedAccumCount = accumulated.length;
+        flushedFirst = true;
+        displayedList = [...accumulated];
+        setSearchResults(displayedList);
+        return;
+      }
+
+      if (accumulated.length === lastFlushedAccumCount && flushedFirst) return;
+      lastFlushedAccumCount = accumulated.length;
+      flushedFirst = true;
+
+      const nextList = userInteractedWithResultsRef.current && displayedList.length > 0
+        ? appendNewUnifiedItems(displayedList, accumulated, scoreItem, hasValidItemPoster, {
+            includeLive: true
+          })
+        : buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
+            includeLive: true
+          });
+
+      if (nextList !== displayedList) {
+        displayedList = nextList;
+        setSearchResults(nextList);
+      }
+    };
+
+    const scheduleFlush = (finalPass = false) => {
       if (searchReqIdRef.current !== reqId) return;
       if (finalPass) {
         if (flushTimer) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
-        if (!snapshotShown || displayedCount === 0) {
-          snapshotShown = true;
-          displayedCount = accumulated.length;
-          pendingSearchResultsRef.current = null;
-          setPendingNewCount(0);
-          setSearchResults([...accumulated]);
-        } else if (accumulated.length > displayedCount) {
-          pendingSearchResultsRef.current = [...accumulated];
-          setPendingNewCount(accumulated.length - displayedCount);
-        }
+        commitFlush();
         return;
       }
-      if (snapshotShown || accumulated.length === 0) return;
-      if (!flushTimer) {
-        flushTimer = setTimeout(() => {
-          flushTimer = null;
-          if (searchReqIdRef.current !== reqId || snapshotShown) return;
-          if (accumulated.length > 0) {
-            snapshotShown = true;
-            displayedCount = accumulated.length;
-            setSearchResults([...accumulated]);
-          }
-        }, snapshotDelayMs);
-      }
+      if (accumulated.length === 0 || flushTimer) return;
+      const delayMs = flushedFirst ? updateFlushIntervalMs : firstFlushDelayMs;
+      flushTimer = setTimeout(() => {
+        flushTimer = null;
+        commitFlush();
+      }, delayMs);
     };
 
     const pushMatches = (plugin: InstalledPlugin, items: SearchResponseItem[]) => {
@@ -1655,7 +1683,7 @@ export function DiscoverScreen({
         added = true;
       }
       if (added) {
-        flushResults(false);
+        scheduleFlush(false);
       }
     };
 
@@ -1677,10 +1705,9 @@ export function DiscoverScreen({
       }
     }
 
-    // 2. Low-contention worker pools so neither phones nor TVs stutter on GC / loadMutex
+    // 2. Scan ALL installed and uninstalled plugins with low-contention worker pools
     let completedInstalled = 0;
     let completedUninstalled = 0;
-    let coldInstallsStarted = 0;
     let cursor = 0;
     let extCursor = 0;
 
@@ -1775,20 +1802,12 @@ export function DiscoverScreen({
               while (extCursor < uninstalledTargets.length) {
                 if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
                 const entry = uninstalledTargets[extCursor++];
-                const baseId = entry.plugin.id.split("::")[0];
-                const isWarm = loadedTempBundlesRef.current.has(baseId);
-                if (!isWarm) {
-                  if (coldInstallsStarted >= maxColdInstalls) {
-                    continue;
-                  }
-                  coldInstallsStarted += 1;
-                }
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
                   if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
                   for (const sub of loadedSubs) {
                     if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-                    if ((pluginFailCountRef.current.get(sub.id) || 0) >= 2) continue;
+                    if ((pluginFailCountRef.current.get(sub.id) || 0) >= 3) continue;
                     await searchOnePlugin(sub, true);
                   }
                 } catch {
@@ -1810,21 +1829,26 @@ export function DiscoverScreen({
 
     if (searchReqIdRef.current === reqId) {
       if (accumulated.length > 0) {
+        const cachePayload = isUnified
+          ? buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
+              includeLive: true
+            })
+          : [...accumulated];
         const cache = searchCacheRef.current;
         if (cache.has(normKey)) cache.delete(normKey);
         else if (cache.size >= MAX_SEARCH_CACHE) {
           const oldest = cache.keys().next().value;
           if (oldest) cache.delete(oldest);
         }
-        cache.set(normKey, { ts: Date.now(), results: [...accumulated] });
+        cache.set(normKey, { ts: Date.now(), results: cachePayload });
       }
       setSearching(false);
-      flushResults(true);
+      scheduleFlush(true);
       const scanned = completedInstalled + completedUninstalled;
       setSearchProgress(
         totalCount > 1
-          ? scanned < totalCount && isUnified
-            ? `${scanned} kaynak hızlı tarandı`
+          ? scanned < totalCount
+            ? `${scanned} / ${totalCount} kaynak tarandı`
             : `${scanned} kaynak tarandı`
           : ""
       );
@@ -2778,21 +2802,12 @@ export function DiscoverScreen({
       );
 
       let uninstIdx = 0;
-      let coldMatchInstalls = 0;
-      const maxColdMatchInstalls = isTvLayout
-        ? MAX_COLD_TEMP_INSTALLS_TV
-        : MAX_COLD_TEMP_INSTALLS_PHONE;
       const uninstWorkers = Array.from(
         { length: Math.min(isTvLayout ? 1 : 2, uninstalledPool.length) },
         async () => {
           while (uninstIdx < uninstalledPool.length && !resolvedSuccess && !isPastMatchDeadline()) {
             if (detailReqIdRef.current !== reqId) return;
             const entry = uninstalledPool[uninstIdx++];
-            const baseId = entry.plugin.id.split("::")[0];
-            if (!loadedTempBundlesRef.current.has(baseId)) {
-              if (coldMatchInstalls >= maxColdMatchInstalls) continue;
-              coldMatchInstalls += 1;
-            }
             try {
               const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
               if (resolvedSuccess || detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
@@ -3291,18 +3306,8 @@ export function DiscoverScreen({
 
   const unifiedSearchItems = useMemo<DiscoverCardItem[]>(() => {
     if (!unifiedSearchEnabled || !searchResults || searchResults.length === 0) return [];
-    const normQuery = normalizeSearchText(submittedSearchQuery);
-    const tokens = tokenizeSearchQuery(submittedSearchQuery);
-    return buildUnifiedSearchList(
-      searchResults,
-      name => scoreSearchRelevance(name, submittedSearchQuery, normQuery, tokens),
-      item => {
-        const valid = normalizePosterUrl(item.posterUrl, item.url);
-        return Boolean(valid && !isKnownFailedPosterUrl(valid));
-      },
-      { includeLive: true }
-    );
-  }, [submittedSearchQuery, searchResults, unifiedSearchEnabled]);
+    return searchResults;
+  }, [searchResults, unifiedSearchEnabled]);
 
   const resultFilterChips = useMemo(
     () => (unifiedSearchEnabled ? buildResultFilterChips(unifiedSearchItems) : []),
@@ -3327,9 +3332,10 @@ export function DiscoverScreen({
         cardWidth={gridMetrics.cardWidth}
         cardHeight={gridMetrics.cardHeight}
         onPress={openItemDetail}
+        onCardFocus={markSearchInteracted}
       />
     ),
-    [gridMetrics.cardHeight, gridMetrics.cardWidth, isTvLayout, tv, openItemDetail]
+    [gridMetrics.cardHeight, gridMetrics.cardWidth, isTvLayout, markSearchInteracted, tv, openItemDetail]
   );
 
   const handleSearchRef = useRef(handleSearch);
@@ -3858,45 +3864,16 @@ export function DiscoverScreen({
               </View>
             )}
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            {pendingNewCount > 0 && (
-              <FocusablePressable
-                disableFocusScale
-                focusRadius={RADII.pill}
-                onPress={() => {
-                  const latest = pendingSearchResultsRef.current;
-                  pendingSearchResultsRef.current = null;
-                  setPendingNewCount(0);
-                  if (latest && latest.length > 0) {
-                    setSearchResults(latest);
-                  }
-                }}
-                style={[
-                  styles.seasonChip,
-                  {
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    backgroundColor: theme.accent,
-                    borderColor: theme.accent
-                  }
-                ]}
-              >
-                <Text style={[styles.seasonChipText, { color: theme.onAccent, fontWeight: "800" }]}>
-                  +{pendingNewCount} yeni • Yenile
-                </Text>
-              </FocusablePressable>
-            )}
-            <FocusablePressable
-              onPress={() => {
-                closeSearchHistory();
-                clearSearch();
-              }}
-            >
-              <Text style={[styles.linkText, { color: theme.accent }]}>
-                Kataloğa Dön
-              </Text>
-            </FocusablePressable>
-          </View>
+          <FocusablePressable
+            onPress={() => {
+              closeSearchHistory();
+              clearSearch();
+            }}
+          >
+            <Text style={[styles.linkText, { color: theme.accent }]}>
+              Kataloğa Dön
+            </Text>
+          </FocusablePressable>
         </View>
       )}
 
@@ -4174,9 +4151,16 @@ export function DiscoverScreen({
                 : undefined
             }
             onScrollBeginDrag={() => {
+              markSearchInteracted();
               Keyboard.dismiss();
               closeSearchHistory();
             }}
+            onScroll={e => {
+              if (!userInteractedWithResultsRef.current && e.nativeEvent.contentOffset.y > 24) {
+                userInteractedWithResultsRef.current = true;
+              }
+            }}
+            scrollEventThrottle={120}
             ListEmptyComponent={
               searching ? (
                 <View style={styles.loadingBox}>

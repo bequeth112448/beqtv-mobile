@@ -367,6 +367,20 @@ function itemRichnessScore<T extends UnifiedSearchLikeItem>(
   return score;
 }
 
+export function unifiedItemBucketKey(item: Pick<UnifiedSearchLikeItem, "name" | "type">): string {
+  const titleKey = normalizeTitleKey(item.name);
+  if (!titleKey) return "";
+  const bucket =
+    item.type === "Live"
+      ? "live"
+      : item.type === "TvSeries" || item.type === "Anime"
+        ? "series"
+        : item.type === "Other"
+          ? "other"
+          : "movie";
+  return `${bucket}::${titleKey}`;
+}
+
 /**
  * Merges search results from all plugins into a single deduplicated list
  * without repo/plugin grouping. Pass { includeLive: true } to keep Live & Sports streams.
@@ -384,17 +398,8 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
     if (!item?.name || !item?.url) continue;
     if (!includeLive && item.type === "Live") continue;
 
-    const titleKey = normalizeTitleKey(item.name);
-    if (!titleKey) continue;
-    const bucket =
-      item.type === "Live"
-        ? "live"
-        : item.type === "TvSeries" || item.type === "Anime"
-          ? "series"
-          : item.type === "Other"
-            ? "other"
-            : "movie";
-    const key = `${bucket}::${titleKey}`;
+    const key = unifiedItemBucketKey(item);
+    if (!key) continue;
 
     const existing = dedupMap.get(key);
     if (!existing) {
@@ -432,4 +437,34 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
     if (posterDiff !== 0) return posterDiff;
     return (b.year ?? 0) - (a.year ?? 0);
   });
+}
+
+/**
+ * Appends newly discovered unique items to the end while keeping every
+ * already-displayed item at its exact index (prevents TV/scroll focus jumps).
+ */
+export function appendNewUnifiedItems<T extends UnifiedSearchLikeItem>(
+  existing: T[],
+  incoming: T[],
+  scoreRelevance: (name: string) => number,
+  hasValidPoster: (item: T) => boolean,
+  options?: { includeLive?: boolean }
+): T[] {
+  const seenBuckets = new Set<string>();
+  for (const item of existing) {
+    const key = unifiedItemBucketKey(item);
+    if (key) seenBuckets.add(key);
+  }
+  const fresh: T[] = [];
+  for (const item of incoming) {
+    if (!item?.name || !item?.url) continue;
+    if (!options?.includeLive && item.type === "Live") continue;
+    const key = unifiedItemBucketKey(item);
+    if (!key || seenBuckets.has(key)) continue;
+    fresh.push(item);
+  }
+  if (fresh.length === 0) return existing;
+  const dedupedFresh = buildUnifiedSearchList(fresh, scoreRelevance, hasValidPoster, options);
+  if (dedupedFresh.length === 0) return existing;
+  return [...existing, ...dedupedFresh];
 }
