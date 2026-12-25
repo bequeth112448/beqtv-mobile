@@ -62,6 +62,13 @@ import { RemoteControlBar } from "./src/components/RemoteControlBar";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
 import {
+  isNativeFrameMonitorSupported,
+  resetNativeFrameMonitor,
+  startNativeFrameMonitor,
+  stopNativeFrameMonitor,
+  subscribeFrozenFrame
+} from "./src/player/frameMonitorBridge";
+import {
   discoverRemotePeers,
   fetchRemotePeerStatus,
   isNativeRemoteSupported,
@@ -305,6 +312,8 @@ export default function App() {
   const hasVideoFrameProgressRef = React.useRef<boolean>(false);
   const freezeTriggeredForUrlRef = React.useRef<string | null>(null);
   const detectedLiveStreamRef = React.useRef<boolean>(false);
+  const firstFrameRenderedRef = React.useRef<boolean>(false);
+  const firstFrameWaitStartedAtRef = React.useRef<number>(0);
 
   const visibleAvailableSources = useMemo(() => {
     if (failedSourceUrls.length === 0) return availableSources;
@@ -714,6 +723,9 @@ export default function App() {
       hasVideoFrameProgressRef.current = false;
       freezeTriggeredForUrlRef.current = null;
       detectedLiveStreamRef.current = Boolean(src.isLive);
+      firstFrameRenderedRef.current = false;
+      firstFrameWaitStartedAtRef.current = 0;
+      resetNativeFrameMonitor();
       clearStartupWatchdog();
       const headers = buildStreamHeaders(src.url, src.isLive, src.headers, forceUaMode);
       player.replace({
@@ -860,6 +872,9 @@ export default function App() {
       const activeSrc = playbackSourceRef.current;
       if (activeSrc && !hasVideoFrameProgressRef.current) {
         lastPlaybackProgressAtRef.current = Date.now();
+      }
+      if (activeSrc && !firstFrameRenderedRef.current && firstFrameWaitStartedAtRef.current === 0) {
+        firstFrameWaitStartedAtRef.current = Date.now();
       }
       if (activeSrc && (activeSrc.isLive || detectedLiveStreamRef.current)) {
         liveHadPlayedRef.current = true;
@@ -2411,30 +2426,26 @@ export default function App() {
     };
   }, [player, playbackSource, loadStreamWithType, clearStartupWatchdog, clearLiveFailoverTimer]);
 
-  // 5-second freeze / black-screen watchdog for Live TV, plugin live streams, and stalled sources
+  // 5-second freeze / black-screen watchdog:
+  // 1) currentTime stall (all streams, OTA + APK)
+  // 2) missing onFirstFrameRender for 5s after readyToPlay (black screen even when audio/time ticks)
+  // 3) native 32x18 BeqTvFrameMonitor identical-frame / black-screen detector (live streams on new APK)
   useEffect(() => {
     const activeUrl = playbackSource?.url;
-    if (!activeUrl || playerError) return;
+    if (!activeUrl || playerError) {
+      stopNativeFrameMonitor();
+      return;
+    }
 
-    const timerId = setInterval(() => {
+    const triggerFailover = (reasonLabel: string) => {
       const activeSrc = playbackSourceRef.current;
       if (!activeSrc || activeSrc.url !== activeUrl) return;
       if (liveFailoverTimerRef.current) return;
       if (freezeTriggeredForUrlRef.current === activeUrl) return;
-      if (lastPlaybackProgressAtRef.current <= 0) return;
-
-      const isPausedByUser =
-        isPlayerPausedRef.current && player.status === "readyToPlay";
-      if (isPausedByUser) {
-        lastPlaybackProgressAtRef.current = Date.now();
-        return;
-      }
-
-      const stalledMs = Date.now() - lastPlaybackProgressAtRef.current;
-      if (stalledMs < 5000) return;
 
       freezeTriggeredForUrlRef.current = activeUrl;
       clearStartupWatchdog();
+      stopNativeFrameMonitor();
 
       const list = availableSourcesRef.current;
       const nextIdx = list.findIndex(
@@ -2449,7 +2460,7 @@ export default function App() {
         liveHadPlayedRef.current = false;
         liveReconnectCountRef.current = 0;
         setPlayerStatusHint(
-          `Yayın dondu / siyah ekran (5 sn), yeni kaynağa geçiliyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
+          `${reasonLabel} (5 sn), yeni kaynağa geçiliyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
         );
         setIsBuffering(true);
         setPlayerError("");
@@ -2466,7 +2477,7 @@ export default function App() {
           getCachedStreamContentType(activeSrc.url) ||
           inferInitialContentType(activeSrc.url, activeSrc.isM3u8);
         setPlayerStatusHint(
-          `Görüntü dondu, yayına yeniden bağlanılıyor (${liveReconnectCountRef.current}/2)…`
+          `${reasonLabel}, yayına yeniden bağlanılıyor (${liveReconnectCountRef.current}/2)…`
         );
         setIsBuffering(true);
         setPlayerError("");
@@ -2475,20 +2486,91 @@ export default function App() {
         } catch {
           setIsBuffering(false);
           setPlayerStatusHint("");
-          setPlayerError("Yayın dondu veya görüntü alınamadı. Başka bir kaynak seçebilirsin.");
+          setPlayerError(`${reasonLabel}. Başka bir kaynak seçebilirsin.`);
         }
         return;
       }
 
       setIsBuffering(false);
       setPlayerStatusHint("");
-      setPlayerError(
-        "Yayın dondu veya siyah ekranda kaldı (5 sn). Başka bir kaynak seçebilirsin."
+      setPlayerError(`${reasonLabel} (5 sn). Başka bir kaynak seçebilirsin.`);
+    };
+
+    const nativeSupported = isNativeFrameMonitorSupported();
+    let nativeRunning = false;
+    const unsubNative = nativeSupported
+      ? subscribeFrozenFrame(event => {
+          const isPausedByUser =
+            isPlayerPausedRef.current && player.status === "readyToPlay";
+          if (isPausedByUser) return;
+          triggerFailover(
+            event.reason === "black"
+              ? "Yayın siyah ekranda kaldı"
+              : "Görüntü sabit/donmuş kaldı"
+          );
+        })
+      : () => {};
+
+    const syncNativeMonitor = () => {
+      if (!nativeSupported) return;
+      const activeSrc = playbackSourceRef.current;
+      const isLiveLike = Boolean(activeSrc && (activeSrc.isLive || detectedLiveStreamRef.current));
+      const isPausedByUser =
+        isPlayerPausedRef.current && player.status === "readyToPlay";
+      const shouldRun = Boolean(
+        isLiveLike &&
+          !isPausedByUser &&
+          firstFrameRenderedRef.current &&
+          freezeTriggeredForUrlRef.current !== activeUrl
       );
+      if (shouldRun && !nativeRunning) {
+        nativeRunning = startNativeFrameMonitor(2000, 5000);
+      } else if (!shouldRun && nativeRunning) {
+        stopNativeFrameMonitor();
+        nativeRunning = false;
+      }
+    };
+
+    const timerId = setInterval(() => {
+      const activeSrc = playbackSourceRef.current;
+      if (!activeSrc || activeSrc.url !== activeUrl) return;
+      if (liveFailoverTimerRef.current) return;
+      if (freezeTriggeredForUrlRef.current === activeUrl) return;
+
+      const isPausedByUser =
+        isPlayerPausedRef.current && player.status === "readyToPlay";
+      if (isPausedByUser) {
+        lastPlaybackProgressAtRef.current = Date.now();
+        if (firstFrameWaitStartedAtRef.current > 0 && !firstFrameRenderedRef.current) {
+          firstFrameWaitStartedAtRef.current = Date.now();
+        }
+        syncNativeMonitor();
+        return;
+      }
+
+      syncNativeMonitor();
+
+      // True black-screen check: readyToPlay fired, yet no frame rendered in 5s (even if time ticks)
+      if (
+        !firstFrameRenderedRef.current &&
+        firstFrameWaitStartedAtRef.current > 0 &&
+        Date.now() - firstFrameWaitStartedAtRef.current >= 5000
+      ) {
+        triggerFailover("Yayın siyah ekranda kaldı");
+        return;
+      }
+
+      if (lastPlaybackProgressAtRef.current <= 0) return;
+      const stalledMs = Date.now() - lastPlaybackProgressAtRef.current;
+      if (stalledMs < 5000) return;
+
+      triggerFailover("Yayın dondu / siyah ekran");
     }, 1000);
 
     return () => {
       clearInterval(timerId);
+      unsubNative();
+      stopNativeFrameMonitor();
     };
   }, [player, playbackSource?.url, playerError, clearStartupWatchdog, loadStreamWithType]);
 
@@ -3314,6 +3396,12 @@ export default function App() {
               onCancelAutoNextEpisode={epData => {
                 cancelledAutoNextEpisodeRef.current = epData;
               }}
+              onFirstFrameRender={() => {
+                firstFrameRenderedRef.current = true;
+                firstFrameWaitStartedAtRef.current = 0;
+                lastPlaybackProgressAtRef.current = Date.now();
+                resetNativeFrameMonitor();
+              }}
               onEnterPip={enterPip}
               onToggleFullscreen={() => setManualFullscreen(false)}
               onGoHome={goHome}
@@ -3466,6 +3554,12 @@ export default function App() {
               }}
               onSelectEpisode={ep => {
                 void loadEpisodeDirectly(ep);
+              }}
+              onFirstFrameRender={() => {
+                firstFrameRenderedRef.current = true;
+                firstFrameWaitStartedAtRef.current = 0;
+                lastPlaybackProgressAtRef.current = Date.now();
+                resetNativeFrameMonitor();
               }}
               onEnterPip={enterPip}
               onToggleFullscreen={() => setManualFullscreen(true)}

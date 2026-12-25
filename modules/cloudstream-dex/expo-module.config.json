@@ -3,7 +3,8 @@
   "android": {
     "modules": [
       "com.beqtv.cloudstream.CloudStreamDexModule",
-      "com.beqtv.remote.BeqTvRemoteModule"
+      "com.beqtv.remote.BeqTvRemoteModule",
+      "com.beqtv.player.BeqTvFrameMonitorModule"
     ]
   }
 }

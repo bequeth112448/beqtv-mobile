@@ -94,6 +94,7 @@ type VideoPlayerBarProps = {
   onSelectSource?: (source: PlaybackSource) => void;
   onSelectEpisode?: (episode: EpisodeItem) => void;
   onCancelAutoNextEpisode?: (episodeData: string) => void;
+  onFirstFrameRender?: () => void;
   onEnterPip?: () => void;
   onToggleFullscreen: () => void;
   onGoHome: () => void;
@@ -773,6 +774,7 @@ export function VideoPlayerBar({
   onSelectSource,
   onSelectEpisode,
   onCancelAutoNextEpisode,
+  onFirstFrameRender,
   onToggleFullscreen,
   onGoHome,
   onRetry,
@@ -1651,6 +1653,7 @@ export function VideoPlayerBar({
             allowsPictureInPicture
             startsPictureInPictureAutomatically
             fullscreenOptions={{ enable: false }}
+            onFirstFrameRender={onFirstFrameRender}
           />
         ) : null}
 
@@ -3186,6 +3189,7 @@ export function VideoPlayerBar({
             allowsPictureInPicture
             startsPictureInPictureAutomatically
             fullscreenOptions={{ enable: false }}
+            onFirstFrameRender={onFirstFrameRender}
           />
         ) : null}
 
