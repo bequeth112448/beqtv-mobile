@@ -20,6 +20,7 @@ type SettingsScreenProps = {
   pluginCount: number;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClearCloudStreamCache: () => void;
+  onClearSearchCatalogCache?: () => void;
   onTogglePlaylist: (playlistId: string) => void;
   onEditPlaylist: (playlist: SavedPlaylist) => void;
   onRemoveSinglePlaylist: (playlistId: string) => void;
@@ -45,6 +46,7 @@ export function SettingsScreen({
   pluginCount,
   onUpdateSettings,
   onClearCloudStreamCache,
+  onClearSearchCatalogCache,
   onTogglePlaylist,
   onEditPlaylist,
   onRemoveSinglePlaylist,
@@ -62,6 +64,7 @@ export function SettingsScreen({
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
   const [cacheNotice, setCacheNotice] = useState("");
+  const [searchCacheNotice, setSearchCacheNotice] = useState("");
   const [updateNotice, setUpdateNotice] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
@@ -88,6 +91,11 @@ export function SettingsScreen({
   function handleClearPluginsCache() {
     onClearCloudStreamCache();
     setCacheNotice("CloudStream repo ve eklenti önbelleği temizlendi.");
+  }
+
+  function handleClearSearchCache() {
+    onClearSearchCatalogCache?.();
+    setSearchCacheNotice("Repo arama önbelleği temizlendi. Sonraki aramada yeniden taranacak.");
   }
 
   const cardTvStyle = isTvLayout
@@ -396,6 +404,42 @@ export function SettingsScreen({
             thumbColor={settings.unifiedSearchEnabled ? theme.accent : COLORS.muted}
           />
         </View>
+
+        <View style={styles.settingRow}>
+          <View style={styles.settingCopy}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>Detay ekranında video önizleme</Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
+              Film ve dizi detayları açıldığında üst kısımda sessiz video kesiti oynatır (kapalıyken daha hızlı açılır ve daha az veri harcar)
+            </Text>
+          </View>
+          <Switch
+            value={settings.detailPreviewEnabled}
+            onValueChange={value => onUpdateSettings({ detailPreviewEnabled: value })}
+            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
+            thumbColor={settings.detailPreviewEnabled ? theme.accent : COLORS.muted}
+          />
+        </View>
+
+        {onClearSearchCatalogCache && (
+          <View style={styles.btnRow}>
+            <FocusablePressable
+              onPress={handleClearSearchCache}
+              style={[
+                styles.secondaryBtn,
+                btnTvStyle,
+                { backgroundColor: theme.card, borderColor: theme.accentBorder }
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
+                Repo Arama Önbelleğini Temizle
+              </Text>
+            </FocusablePressable>
+          </View>
+        )}
+
+        {!!searchCacheNotice && (
+          <Text style={[styles.noticeText, subTvStyle]}>{searchCacheNotice}</Text>
+        )}
       </View>
 
       {/* M3U Kanal Listeleri */}

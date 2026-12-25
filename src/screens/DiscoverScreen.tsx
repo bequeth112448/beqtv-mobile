@@ -109,6 +109,21 @@ import {
   type PersistedTempBundleMap
 } from "../tempBundleStorage";
 import {
+  buildPluginMetaFromEntry,
+  createEmptyRepoCatalogCache,
+  getAllCachedCatalogItemsMatching,
+  getCachedPluginQueryItems,
+  recordPluginQueryResult,
+  syncRepoCatalogWithSources,
+  upsertPluginCatalogItems,
+  type RepoCatalogCacheFile,
+  type RepoPluginMeta
+} from "../repoCatalogLogic";
+import {
+  loadRepoCatalogCache,
+  saveRepoCatalogCache
+} from "../repoCatalogStorage";
+import {
   getSourceQualityScore,
   probeStreamReachable,
   rankSourcesForPlayback
@@ -121,6 +136,8 @@ type DiscoverScreenProps = {
   isTvLayout?: boolean;
   repos?: CloudStreamRepo[];
   unifiedSearchEnabled?: boolean;
+  detailPreviewEnabled?: boolean;
+  repoCacheResetNonce?: number;
   installedPlugins: InstalledPlugin[];
   activePluginId: string | null;
   onSelectPlugin: (pluginId: string) => void;
@@ -805,6 +822,8 @@ export function DiscoverScreen({
   isTvLayout = false,
   repos = [],
   unifiedSearchEnabled = false,
+  detailPreviewEnabled = false,
+  repoCacheResetNonce = 0,
   installedPlugins,
   activePluginId,
   onSelectPlugin,
@@ -1030,10 +1049,38 @@ export function DiscoverScreen({
     setSearchHistoryOpen(false);
   }, [cancelSearchClose]);
 
+  const repoCatalogCacheRef = useRef<RepoCatalogCacheFile>(createEmptyRepoCatalogCache());
+  const repoCatalogSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [repoCatalogReady, setRepoCatalogReady] = useState(false);
+
+  const scheduleSaveRepoCatalog = useCallback(() => {
+    if (repoCatalogSaveTimerRef.current) return;
+    repoCatalogSaveTimerRef.current = setTimeout(() => {
+      repoCatalogSaveTimerRef.current = null;
+      void saveRepoCatalogCache(repoCatalogCacheRef.current);
+    }, 1200);
+  }, []);
+
+  const buildMetaForPlugin = useCallback(
+    (plugin: InstalledPlugin): RepoPluginMeta =>
+      buildPluginMetaFromEntry(
+        plugin,
+        plugin.repoId || plugin.repoName || "default",
+        plugin.repoName || "Diğer",
+        plugin.id
+      ),
+    []
+  );
+
   useEffect(() => {
     return () => {
       if (searchCloseTimerRef.current) {
         clearTimeout(searchCloseTimerRef.current);
+      }
+      if (repoCatalogSaveTimerRef.current) {
+        clearTimeout(repoCatalogSaveTimerRef.current);
+        repoCatalogSaveTimerRef.current = null;
+        void saveRepoCatalogCache(repoCatalogCacheRef.current);
       }
       stopPosterReveal();
     };
@@ -1062,6 +1109,15 @@ export function DiscoverScreen({
         }
       })
       .catch(() => {});
+    loadRepoCatalogCache()
+      .then(cache => {
+        if (!mounted) return;
+        repoCatalogCacheRef.current = cache;
+        setRepoCatalogReady(true);
+      })
+      .catch(() => {
+        if (mounted) setRepoCatalogReady(true);
+      });
     return () => {
       mounted = false;
     };
@@ -1335,16 +1391,93 @@ export function DiscoverScreen({
     [evictTempBundle, getOrLoadProvider]
   );
 
-  const cacheHomePages = useCallback((pluginId: string, pages: HomePageList[]) => {
-    const cache = homeCacheRef.current;
-    if (cache.has(pluginId)) {
-      cache.delete(pluginId);
-    } else if (cache.size >= MAX_HOME_CACHE) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey) cache.delete(oldestKey);
+  const cacheHomePages = useCallback(
+    (pluginId: string, pages: HomePageList[]) => {
+      const cache = homeCacheRef.current;
+      if (cache.has(pluginId)) {
+        cache.delete(pluginId);
+      } else if (cache.size >= MAX_HOME_CACHE) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) cache.delete(oldestKey);
+      }
+      cache.set(pluginId, pages);
+
+      const metaPlugin = findPluginById(pluginId);
+      if (metaPlugin && pages.length > 0) {
+        const flat = pages.flatMap(cat => cat.list || []);
+        if (flat.length > 0) {
+          upsertPluginCatalogItems(
+            repoCatalogCacheRef.current,
+            buildMetaForPlugin(metaPlugin),
+            flat,
+            { markHomeCached: true }
+          );
+          scheduleSaveRepoCatalog();
+        }
+      }
+    },
+    [buildMetaForPlugin, findPluginById, scheduleSaveRepoCatalog]
+  );
+
+  // Diff-sync persistent repo catalog cache whenever repos or installed plugins change:
+  // unchanged plugins keep all cached items & query results; changed/removed plugins are pruned.
+  useEffect(() => {
+    if (!repoCatalogReady) return;
+    const sources: RepoPluginMeta[] = [];
+    for (const p of runnablePlugins) {
+      sources.push(buildMetaForPlugin(p));
     }
-    cache.set(pluginId, pages);
-  }, []);
+    for (const repo of repos) {
+      for (const p of repo.plugins || []) {
+        sources.push(buildPluginMetaFromEntry(p, repo.id, repo.name));
+      }
+    }
+    if (sources.length === 0 && Object.keys(repoCatalogCacheRef.current.plugins).length === 0) {
+      return;
+    }
+    const { nextCache, changedBaseIds, prunedPluginIds, didChange } =
+      syncRepoCatalogWithSources(repoCatalogCacheRef.current, sources);
+    if (!didChange) return;
+
+    repoCatalogCacheRef.current = nextCache;
+    for (const baseId of changedBaseIds) {
+      evictTempBundle(baseId);
+      skippedTempBaseIdsRef.current.delete(baseId);
+      tempInstallFailCountRef.current.delete(baseId);
+    }
+    for (const pid of prunedPluginIds) {
+      homeCacheRef.current.delete(pid);
+    }
+    if (changedBaseIds.length > 0 || prunedPluginIds.length > 0) {
+      searchCacheRef.current.clear();
+      sourceCatCacheRef.current.clear();
+    }
+    scheduleSaveRepoCatalog();
+  }, [
+    buildMetaForPlugin,
+    evictTempBundle,
+    repoCatalogReady,
+    repos,
+    runnablePlugins,
+    scheduleSaveRepoCatalog
+  ]);
+
+  useEffect(() => {
+    if (!repoCacheResetNonce) return;
+    if (repoCatalogSaveTimerRef.current) {
+      clearTimeout(repoCatalogSaveTimerRef.current);
+      repoCatalogSaveTimerRef.current = null;
+    }
+    repoCatalogCacheRef.current = createEmptyRepoCatalogCache();
+    searchCacheRef.current.clear();
+    knownTitleItemsRef.current.clear();
+    homeCacheRef.current.clear();
+    sourceCatCacheRef.current.clear();
+    pluginLatencyRef.current.clear();
+    pluginFailCountRef.current.clear();
+    tempInstallFailCountRef.current.clear();
+    skippedTempBaseIdsRef.current.clear();
+  }, [repoCacheResetNonce]);
 
   const [curatedCatalog, setCuratedCatalog] = useState<CuratedCatalogPayload | null>(
     () => getCachedCuratedCatalog()
@@ -1855,8 +1988,15 @@ export function DiscoverScreen({
       }
     };
 
-    // 1. Instant 0ms local match across session title index & cached home pages
+    // 1. Instant 0ms local match across persistent repo catalog, session title index & cached home pages
     const localMatchSet = new Map<string, DiscoverCardItem>();
+    const persistedCatalogHits = getAllCachedCatalogItemsMatching(
+      repoCatalogCacheRef.current,
+      name => matchesSearchQuery(name, q, tokens)
+    );
+    for (const item of persistedCatalogHits) {
+      localMatchSet.set(`${item.pluginId}@@${item.url}`, item);
+    }
     for (const item of knownTitleItemsRef.current.values()) {
       if (matchesSearchQuery(item.name, q, tokens)) {
         localMatchSet.set(`${item.pluginId}@@${item.url}`, item);
@@ -1882,6 +2022,28 @@ export function DiscoverScreen({
         }
       }
     }
+
+    // Check which plugins have NOT changed and already answered this exact normalized query
+    const uncachedFastTargets: InstalledPlugin[] = [];
+    let cachedSkippedCount = 0;
+    for (const plugin of fastTargets) {
+      const cachedQueryHits = getCachedPluginQueryItems(
+        repoCatalogCacheRef.current,
+        buildMetaForPlugin(plugin),
+        normQuery
+      );
+      if (cachedQueryHits !== null) {
+        cachedSkippedCount += 1;
+        for (const item of cachedQueryHits) {
+          if (matchesSearchQuery(item.name, q, tokens)) {
+            localMatchSet.set(`${item.pluginId}@@${item.url}`, item);
+          }
+        }
+      } else {
+        uncachedFastTargets.push(plugin);
+      }
+    }
+
     if (localMatchSet.size > 0) {
       for (const card of localMatchSet.values()) {
         const dedupKey = `${card.pluginId}@@${card.url}`;
@@ -1889,10 +2051,30 @@ export function DiscoverScreen({
         seenKeys.add(dedupKey);
         accumulated.push(card);
       }
+    }
+
+    // If every plugin is unchanged and already cached for this query, return instantly with zero network calls!
+    if (uncachedFastTargets.length === 0 && sortedColdTargets.length === 0) {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      scheduleFlush(true);
+      setSearching(false);
+      setPosterRevealCount(Number.MAX_SAFE_INTEGER);
+      setSearchProgress(
+        cachedSkippedCount > 0
+          ? `Önbellekten getirildi (${cachedSkippedCount} kaynakta değişiklik yok)`
+          : "Sonuç bulunamadı"
+      );
+      return;
+    }
+
+    if (accumulated.length > 0) {
       scheduleFlush(false);
     }
 
-    // 2. Scan ALL fast (installed + warm persisted) plugins in parallel FIRST (100% network for names!),
+    // 2. Scan ONLY new/changed/uncached plugins in parallel FIRST (100% network for names!),
     // while cold un-downloaded .cs3 plugins run in their own lane without ever blocking fast hits.
     let completedFast = 0;
     let completedCold = 0;
@@ -1901,11 +2083,27 @@ export function DiscoverScreen({
 
     async function searchOnePlugin(plugin: InstalledPlugin, skipHomeFallback = false) {
       if (isPastUnifiedDeadline()) return;
+      const meta = buildMetaForPlugin(plugin);
+      const cachedQueryHits = getCachedPluginQueryItems(
+        repoCatalogCacheRef.current,
+        meta,
+        normQuery
+      );
+      if (cachedQueryHits !== null) {
+        cachedSkippedCount += 1;
+        const filtered = cachedQueryHits.filter(it => matchesSearchQuery(it.name, q, tokens));
+        if (filtered.length > 0) {
+          pushMatches(plugin, filtered);
+        }
+        return;
+      }
+
       const started = Date.now();
       try {
         const prov = await withTimeout(getOrLoadProvider(plugin), INSTALL_TEMP_TIMEOUT_MS);
         let remoteResults: SearchResponseItem[] = [];
         let hadError = false;
+        let searchSucceeded = false;
 
         for (const variant of queryVariants) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
@@ -1914,6 +2112,7 @@ export function DiscoverScreen({
               prov.search(variant, bridge),
               SEARCH_PLUGIN_TIMEOUT_MS
             );
+            searchSucceeded = true;
             pluginLatencyRef.current.set(plugin.id, Date.now() - started);
             pluginFailCountRef.current.delete(plugin.id);
             if (res && res.length > 0) {
@@ -1944,19 +2143,34 @@ export function DiscoverScreen({
           if (strictMatches.length > 0) {
             pushMatches(plugin, strictMatches);
           }
-        } else if (!skipHomeFallback && !homeCacheRef.current.has(plugin.id)) {
-          const pages = await withTimeout(prov.getMainPage(bridge), SEARCH_PLUGIN_TIMEOUT_MS);
-          cacheHomePages(plugin.id, pages);
-          const pageHits: SearchResponseItem[] = [];
-          for (const cat of pages) {
-            for (const item of cat.list) {
-              if (matchesSearchQuery(item.name, q, tokens)) {
-                pageHits.push(item);
+          if (searchSucceeded) {
+            recordPluginQueryResult(
+              repoCatalogCacheRef.current,
+              meta,
+              normQuery,
+              strictMatches
+            );
+            scheduleSaveRepoCatalog();
+          }
+        } else {
+          if (searchSucceeded) {
+            recordPluginQueryResult(repoCatalogCacheRef.current, meta, normQuery, []);
+            scheduleSaveRepoCatalog();
+          }
+          if (!skipHomeFallback && !homeCacheRef.current.has(plugin.id)) {
+            const pages = await withTimeout(prov.getMainPage(bridge), SEARCH_PLUGIN_TIMEOUT_MS);
+            cacheHomePages(plugin.id, pages);
+            const pageHits: SearchResponseItem[] = [];
+            for (const cat of pages) {
+              for (const item of cat.list) {
+                if (matchesSearchQuery(item.name, q, tokens)) {
+                  pageHits.push(item);
+                }
               }
             }
-          }
-          if (pageHits.length > 0) {
-            pushMatches(plugin, pageHits);
+            if (pageHits.length > 0) {
+              pushMatches(plugin, pageHits);
+            }
           }
         }
       } catch {
@@ -1972,12 +2186,12 @@ export function DiscoverScreen({
 
     const fastConcurrency = isTvLayout ? FAST_SEARCH_CONCURRENCY_TV : GLOBAL_SEARCH_CONCURRENCY;
     const fastWorkers = Array.from(
-      { length: Math.min(fastConcurrency, fastTargets.length) },
+      { length: Math.min(fastConcurrency, uncachedFastTargets.length) },
       async () => {
-        while (fastCursor < fastTargets.length) {
+        while (fastCursor < uncachedFastTargets.length) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
           const nextIdx = fastCursor++;
-          await searchOnePlugin(fastTargets[nextIdx], isUnified);
+          await searchOnePlugin(uncachedFastTargets[nextIdx], isUnified);
           completedFast += 1;
         }
       }
@@ -2017,7 +2231,7 @@ export function DiscoverScreen({
       }
       if (sortedColdTargets.length > 0) {
         setSearchProgress(
-          `${completedFast} hızlı tarandı · ${sortedColdTargets.length} kaynak arka planda…`
+          `${completedFast} tarandı · ${sortedColdTargets.length} kaynak arka planda…`
         );
       }
     });
@@ -2055,9 +2269,11 @@ export function DiscoverScreen({
       const scanned = completedFast + completedCold;
       setSearchProgress(
         totalCount > 1
-          ? scanned < totalCount
-            ? `${scanned} / ${totalCount} kaynak tarandı`
-            : `${scanned} kaynak tarandı`
+          ? cachedSkippedCount > 0
+            ? `${scanned} tarandı · ${cachedSkippedCount} önbellekten`
+            : scanned < totalCount
+              ? `${scanned} / ${totalCount} kaynak tarandı`
+              : `${scanned} kaynak tarandı`
           : ""
       );
     }
@@ -2585,9 +2801,12 @@ export function DiscoverScreen({
         setDetailData(loaded);
         setLoadingDetail(false);
 
-        // Series/Anime with episodes: wait for user to tap Play or pick an episode,
-        // and silently preload Episode 1 links in the background for the hero video preview.
+        // Series/Anime with episodes: wait for user to tap Play or pick an episode;
+        // preload Episode 1 preview links only when detail preview setting is enabled.
         if (loadedHasEpisodes && loaded.episodes) {
+          if (!detailPreviewEnabled) {
+            return;
+          }
           const previewEp = loaded.episodes[0];
           if (previewEp?.data) {
             const epLinksKey = `${targetPlugin.id}@@${previewEp.data}`;
@@ -2700,6 +2919,7 @@ export function DiscoverScreen({
       cacheDetail,
       cacheLinks,
       closeSearchHistory,
+      detailPreviewEnabled,
       findPluginById,
       getOrLoadProvider,
       loadLinksFast,
@@ -2889,25 +3109,27 @@ export function DiscoverScreen({
                 resolvedSuccess = true;
                 setCuratedResolvingSource(false);
                 setCuratedSourceMessage("");
-                const previewEp = loaded.episodes![0];
-                if (previewEp?.data) {
-                  const epLinksKey = `${next.plugin.id}@@${previewEp.data}`;
-                  const cachedEp = linksCacheRef.current.get(epLinksKey);
-                  if (cachedEp && cachedEp.length > 0) {
-                    setSeriesPreviewLinks(cachedEp);
-                  } else {
-                    void prov
-                      .loadLinks(previewEp.data, bridge)
-                      .then(raw => {
-                        if (detailReqIdRef.current === reqId && raw.length > 0) {
-                          const ranked = rankSourcesForPlayback(
-                            raw.map(l => ({ ...l, serverName: l.name || l.source }))
-                          );
-                          cacheLinks(epLinksKey, ranked);
-                          setSeriesPreviewLinks(ranked);
-                        }
-                      })
-                      .catch(() => {});
+                if (detailPreviewEnabled) {
+                  const previewEp = loaded.episodes![0];
+                  if (previewEp?.data) {
+                    const epLinksKey = `${next.plugin.id}@@${previewEp.data}`;
+                    const cachedEp = linksCacheRef.current.get(epLinksKey);
+                    if (cachedEp && cachedEp.length > 0) {
+                      setSeriesPreviewLinks(cachedEp);
+                    } else {
+                      void prov
+                        .loadLinks(previewEp.data, bridge)
+                        .then(raw => {
+                          if (detailReqIdRef.current === reqId && raw.length > 0) {
+                            const ranked = rankSourcesForPlayback(
+                              raw.map(l => ({ ...l, serverName: l.name || l.source }))
+                            );
+                            cacheLinks(epLinksKey, ranked);
+                            setSeriesPreviewLinks(ranked);
+                          }
+                        })
+                        .catch(() => {});
+                    }
                   }
                 }
                 return true;
@@ -3045,6 +3267,7 @@ export function DiscoverScreen({
       cacheDetail,
       cacheLinks,
       closeSearchHistory,
+      detailPreviewEnabled,
       getOrLoadProvider,
       loadLinksFast,
       loadTempRepoProviders,
@@ -4662,7 +4885,7 @@ export function DiscoverScreen({
               </FocusablePressable>
 
               {/* Subtle Preview Badge + Mute Toggle (shown only while video highlight plays) */}
-              {heroPreviewPlaying && (
+              {detailPreviewEnabled && heroPreviewPlaying && (
                 <View
                   style={[
                     styles.detailTopRightControls,
@@ -4742,9 +4965,9 @@ export function DiscoverScreen({
                           backdropUri={heroBackdropUri}
                           backdropHeaders={detailData.posterHeaders}
                           hasWideBackdrop={hasWideBackdrop}
-                          links={previewCandidates}
+                          links={detailPreviewEnabled ? previewCandidates : []}
                           isLive={detailData.type === "Live"}
-                          active={detailVisible}
+                          active={detailVisible && detailPreviewEnabled}
                           muted={heroPreviewMuted}
                           onVideoActiveChange={setHeroPreviewPlaying}
                         />
