@@ -102,6 +102,12 @@ import {
   saveSearchHistory
 } from "../searchHistoryStorage";
 import {
+  isMatchingTempBundleRecord,
+  loadTempBundleIndex,
+  saveTempBundleIndex,
+  type PersistedTempBundleMap
+} from "../tempBundleStorage";
+import {
   getSourceQualityScore,
   probeStreamReachable,
   rankSourcesForPlayback
@@ -194,12 +200,16 @@ const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 12;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
-const GLOBAL_SEARCH_CONCURRENCY = 8;
-const UNIFIED_EXT_CONCURRENCY = 7;
-const SEARCH_PLUGIN_TIMEOUT_MS = 2600;
-const INSTALL_TEMP_TIMEOUT_MS = 3500;
-const UNIFIED_SEARCH_MAX_MS = 10000;
-const CURATED_MATCH_MAX_MS = 8500;
+const GLOBAL_SEARCH_CONCURRENCY = 4;
+const UNIFIED_EXT_CONCURRENCY = 2;
+const MAX_COLD_TEMP_INSTALLS_PHONE = 4;
+const MAX_COLD_TEMP_INSTALLS_TV = 2;
+const SEARCH_PLUGIN_TIMEOUT_MS = 2400;
+const INSTALL_TEMP_TIMEOUT_MS = 4500;
+const UNIFIED_SEARCH_MAX_MS = 8000;
+const CURATED_MATCH_MAX_MS = 7500;
+const MAX_SEARCH_CACHE = 20;
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -803,6 +813,11 @@ export function DiscoverScreen({
   const [tvPickerMode, setTvPickerMode] = useState<"none" | "repo" | "plugin">("none");
   const tempPluginsRef = useRef<Map<string, InstalledPlugin>>(new Map());
   const loadedTempBundlesRef = useRef<Map<string, InstalledPlugin[]>>(new Map());
+  const persistedTempBundlesRef = useRef<PersistedTempBundleMap>({});
+  const inflightTempBundlesRef = useRef<Map<string, Promise<InstalledPlugin[]>>>(new Map());
+  const inflightProviderLoadsRef = useRef<Map<string, Promise<CloudStreamJsProvider>>>(new Map());
+  const cs3InstallChainRef = useRef<Promise<void>>(Promise.resolve());
+  const searchCacheRef = useRef<Map<string, { ts: number; results: DiscoverCardItem[] }>>(new Map());
   const skippedTempBaseIdsRef = useRef<Set<string>>(new Set());
   const pluginFailCountRef = useRef<Map<string, number>>(new Map());
 
@@ -879,6 +894,7 @@ export function DiscoverScreen({
 
   // Search state (supports Global Search across ALL installed plugins or Active Plugin)
   const [searchQuery, setSearchQuery] = useState("");
+  const [submittedSearchQuery, setSubmittedSearchQuery] = useState("");
   const [searchGlobal, setSearchGlobal] = useState(true);
   const [searchResults, setSearchResults] = useState<DiscoverCardItem[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -940,6 +956,22 @@ export function DiscoverScreen({
         if (mounted) setRecentSearches(items);
       })
       .catch(() => {});
+    loadTempBundleIndex()
+      .then(map => {
+        if (!mounted) return;
+        persistedTempBundlesRef.current = map;
+        for (const [baseId, rec] of Object.entries(map)) {
+          if (rec.kind === "provider" && rec.entries.length > 0) {
+            if (!loadedTempBundlesRef.current.has(baseId)) {
+              loadedTempBundlesRef.current.set(baseId, rec.entries);
+              for (const entry of rec.entries) {
+                tempPluginsRef.current.set(entry.id, entry);
+              }
+            }
+          }
+        }
+      })
+      .catch(() => {});
     return () => {
       mounted = false;
     };
@@ -987,18 +1019,44 @@ export function DiscoverScreen({
   const sourceCatCacheRef = useRef<Map<UnifiedCategoryKey, CategoryRowData[]>>(new Map());
   const sourceCatReqIdRef = useRef(0);
 
+  const evictTempBundle = useCallback((baseId: string) => {
+    const existingEntries = loadedTempBundlesRef.current.get(baseId);
+    loadedTempBundlesRef.current.delete(baseId);
+    if (existingEntries) {
+      for (const entry of existingEntries) {
+        tempPluginsRef.current.delete(entry.id);
+        providerCacheRef.current.delete(`${entry.id}@@${entry.url}`);
+      }
+    }
+    if (persistedTempBundlesRef.current[baseId]) {
+      const next = { ...persistedTempBundlesRef.current };
+      delete next[baseId];
+      persistedTempBundlesRef.current = next;
+      void saveTempBundleIndex(next);
+    }
+  }, []);
+
   const getOrLoadProvider = useCallback(
     async (plugin: InstalledPlugin): Promise<CloudStreamJsProvider> => {
       const cacheKey = `${plugin.id}@@${plugin.url}`;
       const existing = providerCacheRef.current.get(cacheKey);
       if (existing) return existing;
 
-      const compiled =
-        plugin.runtimeType === "cs3-dex"
-          ? createNativeCs3Provider(plugin)
-          : await loadProviderFromPlugin(plugin);
-      providerCacheRef.current.set(cacheKey, compiled);
-      return compiled;
+      const inflight = inflightProviderLoadsRef.current.get(cacheKey);
+      if (inflight) return inflight;
+
+      const task = (async () => {
+        const compiled =
+          plugin.runtimeType === "cs3-dex"
+            ? createNativeCs3Provider(plugin)
+            : await loadProviderFromPlugin(plugin);
+        providerCacheRef.current.set(cacheKey, compiled);
+        return compiled;
+      })().finally(() => {
+        inflightProviderLoadsRef.current.delete(cacheKey);
+      });
+      inflightProviderLoadsRef.current.set(cacheKey, task);
+      return task;
     },
     []
   );
@@ -1037,84 +1095,148 @@ export function DiscoverScreen({
   const loadTempRepoProviders = useCallback(
     async (plugin: CloudStreamPluginEntry, repo: CloudStreamRepo): Promise<InstalledPlugin[]> => {
       const baseId = plugin.id.split("::")[0];
+      const pluginVer = plugin.version || 0;
+      const persisted = persistedTempBundlesRef.current[baseId];
+
+      if (persisted && !isMatchingTempBundleRecord(persisted, plugin.url, pluginVer)) {
+        evictTempBundle(baseId);
+        skippedTempBaseIdsRef.current.delete(baseId);
+      } else if (persisted?.kind === "skipped") {
+        skippedTempBaseIdsRef.current.add(baseId);
+        return [];
+      } else if (persisted?.kind === "provider" && persisted.entries.length > 0) {
+        if (!loadedTempBundlesRef.current.has(baseId)) {
+          loadedTempBundlesRef.current.set(baseId, persisted.entries);
+          for (const entry of persisted.entries) {
+            tempPluginsRef.current.set(entry.id, entry);
+          }
+        }
+        return persisted.entries;
+      }
+
       if (skippedTempBaseIdsRef.current.has(baseId)) return [];
       const cached = loadedTempBundlesRef.current.get(baseId);
       if (cached) return cached;
 
+      const inflight = inflightTempBundlesRef.current.get(baseId);
+      if (inflight) return inflight;
+
       const nowIso = new Date().toISOString();
-      try {
-        if (plugin.runtimeType === "cs3-dex") {
-          const installResult = await withTimeout(
-            installNativeCs3(baseId, plugin.url),
-            INSTALL_TEMP_TIMEOUT_MS
-          );
-          if (installResult.kind !== "provider" || installResult.hasMainApi === false) {
-            skippedTempBaseIdsRef.current.add(baseId);
-            return [];
-          }
-          const allProviders = installResult.providers || [];
-          const mainPageProviders = allProviders.filter(p => p.hasMainPage);
-          const userProviders =
-            mainPageProviders.length > 1 ? mainPageProviders : allProviders.slice(0, 1);
+      const task = (async (): Promise<InstalledPlugin[]> => {
+        try {
+          if (plugin.runtimeType === "cs3-dex") {
+            // Serialize native installCs3 calls to match Kotlin's global loadMutex
+            // and avoid concurrent directory wipes / ART GC freezes
+            const runQueuedInstall = () =>
+              new Promise<Awaited<ReturnType<typeof installNativeCs3>>>((resolve, reject) => {
+                cs3InstallChainRef.current = cs3InstallChainRef.current
+                  .catch(() => {})
+                  .then(() =>
+                    withTimeout(
+                      installNativeCs3(baseId, plugin.url),
+                      INSTALL_TEMP_TIMEOUT_MS
+                    ).then(resolve, reject)
+                  );
+              });
 
-          const entries: InstalledPlugin[] =
-            userProviders.length > 0
-              ? userProviders.map(sub => {
-                  const id = userProviders.length > 1 ? `${baseId}::${sub.name}` : baseId;
-                  return {
-                    ...plugin,
-                    id,
-                    name: userProviders.length > 1 ? sub.name : sub.name || plugin.name,
-                    language: sub.lang || plugin.language,
-                    tvTypes: sub.tvTypes?.length ? sub.tvTypes : plugin.tvTypes,
-                    installedAt: nowIso,
-                    enabled: true,
-                    repoName: repo.name,
-                    repoId: repo.id,
-                    repoUrl: repo.url,
-                    hasMainApi: true
-                  };
-                })
-              : [
-                  {
-                    ...plugin,
-                    id: baseId,
-                    installedAt: nowIso,
-                    enabled: true,
-                    repoName: repo.name,
-                    repoId: repo.id,
-                    repoUrl: repo.url,
-                    hasMainApi: true
-                  }
-                ];
+            const installResult = await runQueuedInstall();
+            if (installResult.kind !== "provider" || installResult.hasMainApi === false) {
+              skippedTempBaseIdsRef.current.add(baseId);
+              const nextMap: PersistedTempBundleMap = {
+                ...persistedTempBundlesRef.current,
+                [baseId]: {
+                  kind: "skipped",
+                  url: plugin.url,
+                  version: pluginVer,
+                  savedAt: Date.now()
+                }
+              };
+              persistedTempBundlesRef.current = nextMap;
+              void saveTempBundleIndex(nextMap);
+              return [];
+            }
+            const allProviders = installResult.providers || [];
+            const mainPageProviders = allProviders.filter(p => p.hasMainPage);
+            const userProviders =
+              mainPageProviders.length > 1 ? mainPageProviders : allProviders.slice(0, 1);
 
-          for (const entry of entries) {
-            tempPluginsRef.current.set(entry.id, entry);
+            const entries: InstalledPlugin[] =
+              userProviders.length > 0
+                ? userProviders.map(sub => {
+                    const id = userProviders.length > 1 ? `${baseId}::${sub.name}` : baseId;
+                    return {
+                      ...plugin,
+                      id,
+                      name: userProviders.length > 1 ? sub.name : sub.name || plugin.name,
+                      language: sub.lang || plugin.language,
+                      tvTypes: sub.tvTypes?.length ? sub.tvTypes : plugin.tvTypes,
+                      installedAt: nowIso,
+                      enabled: true,
+                      repoName: repo.name,
+                      repoId: repo.id,
+                      repoUrl: repo.url,
+                      hasMainApi: true
+                    };
+                  })
+                : [
+                    {
+                      ...plugin,
+                      id: baseId,
+                      installedAt: nowIso,
+                      enabled: true,
+                      repoName: repo.name,
+                      repoId: repo.id,
+                      repoUrl: repo.url,
+                      hasMainApi: true
+                    }
+                  ];
+
+            for (const entry of entries) {
+              tempPluginsRef.current.set(entry.id, entry);
+            }
+            loadedTempBundlesRef.current.set(baseId, entries);
+            const nextMap: PersistedTempBundleMap = {
+              ...persistedTempBundlesRef.current,
+              [baseId]: {
+                kind: "provider",
+                url: plugin.url,
+                version: pluginVer,
+                entries,
+                savedAt: Date.now()
+              }
+            };
+            persistedTempBundlesRef.current = nextMap;
+            void saveTempBundleIndex(nextMap);
+            return entries;
           }
-          loadedTempBundlesRef.current.set(baseId, entries);
-          return entries;
+
+          const jsEntry: InstalledPlugin = {
+            ...plugin,
+            id: baseId,
+            installedAt: nowIso,
+            enabled: true,
+            repoName: repo.name,
+            repoId: repo.id,
+            repoUrl: repo.url,
+            hasMainApi: true
+          };
+          await withTimeout(getOrLoadProvider(jsEntry), INSTALL_TEMP_TIMEOUT_MS);
+          tempPluginsRef.current.set(jsEntry.id, jsEntry);
+          loadedTempBundlesRef.current.set(baseId, [jsEntry]);
+          return [jsEntry];
+        } catch {
+          // Do not permanently persist transient timeouts; only skip for current session
+          skippedTempBaseIdsRef.current.add(baseId);
+          return [];
+        } finally {
+          inflightTempBundlesRef.current.delete(baseId);
         }
+      })();
 
-        const jsEntry: InstalledPlugin = {
-          ...plugin,
-          id: baseId,
-          installedAt: nowIso,
-          enabled: true,
-          repoName: repo.name,
-          repoId: repo.id,
-          repoUrl: repo.url,
-          hasMainApi: true
-        };
-        await withTimeout(getOrLoadProvider(jsEntry), INSTALL_TEMP_TIMEOUT_MS);
-        tempPluginsRef.current.set(jsEntry.id, jsEntry);
-        loadedTempBundlesRef.current.set(baseId, [jsEntry]);
-        return [jsEntry];
-      } catch {
-        skippedTempBaseIdsRef.current.add(baseId);
-        return [];
-      }
+      inflightTempBundlesRef.current.set(baseId, task);
+      return task;
     },
-    [getOrLoadProvider]
+    [evictTempBundle, getOrLoadProvider]
   );
 
   const cacheHomePages = useCallback((pluginId: string, pages: HomePageList[]) => {
@@ -1352,6 +1474,7 @@ export function DiscoverScreen({
     setSearching(false);
     setSearchProgress("");
     setSearchQuery("");
+    setSubmittedSearchQuery("");
     setSearchResults(null);
   }
 
@@ -1381,8 +1504,10 @@ export function DiscoverScreen({
     );
     const priorityScore = (entry: Pick<CloudStreamPluginEntry, "id" | "url" | "language" | "runtimeType">) => {
       let score = 0;
+      const baseId = entry.id.split("::")[0];
       const lang = (entry.language || "").toLowerCase();
       if (lang === "tr" || lang.startsWith("tr")) score += 40;
+      if (loadedTempBundlesRef.current.has(baseId)) score += 35;
       if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) score += 30;
       if (homeCacheRef.current.has(entry.id)) score += 20;
       if (entry.runtimeType === "js-provider") score += 15;
@@ -1405,11 +1530,17 @@ export function DiscoverScreen({
       : rawTargets;
 
     const rawUninstalledTargets = isUnified
-      ? uninstalledRepoTargets.filter(
-          t =>
-            !skippedTempBaseIdsRef.current.has(t.plugin.id.split("::")[0]) &&
+      ? uninstalledRepoTargets.filter(t => {
+          const baseId = t.plugin.id.split("::")[0];
+          const persisted = persistedTempBundlesRef.current[baseId];
+          if (persisted?.kind === "skipped" && isMatchingTempBundleRecord(persisted, t.plugin.url, t.plugin.version || 0)) {
+            return false;
+          }
+          return (
+            !skippedTempBaseIdsRef.current.has(baseId) &&
             (pluginFailCountRef.current.get(t.plugin.id) || 0) < 2
-        )
+          );
+        })
       : [];
     const uninstalledTargets = isUnified
       ? [...rawUninstalledTargets].sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
@@ -1418,6 +1549,7 @@ export function DiscoverScreen({
     if (targets.length === 0 && uninstalledTargets.length === 0) {
       pendingSearchResultsRef.current = null;
       setPendingNewCount(0);
+      setSubmittedSearchQuery(q);
       setSearchResults([]);
       setSearching(false);
       setSearchProgress("Taranabilecek repo veya eklenti yok.");
@@ -1425,6 +1557,21 @@ export function DiscoverScreen({
     }
 
     const reqId = ++searchReqIdRef.current;
+    const normKey = `${isUnified ? "u" : isGlobal ? "g" : "s"}:${targets.length}:${uninstalledTargets.length}:${normalizeSearchText(q)}`;
+    const cachedSearch = searchCacheRef.current.get(normKey);
+    if (cachedSearch && Date.now() - cachedSearch.ts < SEARCH_CACHE_TTL_MS) {
+      pendingSearchResultsRef.current = null;
+      setPendingNewCount(0);
+      setSubmittedSearchQuery(q);
+      setSearching(false);
+      setHomeError("");
+      setSearchResults(cachedSearch.results);
+      setSearchProgress(
+        cachedSearch.results.length > 0 ? "Önbellekten yüklendi" : "Sonuç bulunamadı"
+      );
+      return;
+    }
+
     const searchStartedAt = Date.now();
     const maxBudgetMs = isTvLayout ? 7000 : UNIFIED_SEARCH_MAX_MS;
     const isPastUnifiedDeadline = () =>
@@ -1434,22 +1581,22 @@ export function DiscoverScreen({
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = targets.length + uninstalledTargets.length;
-    const snapshotDelayMs = isTvLayout ? 1400 : 650;
+    const snapshotDelayMs = isTvLayout ? 1000 : 500;
+    const maxColdInstalls = isTvLayout
+      ? MAX_COLD_TEMP_INSTALLS_TV
+      : MAX_COLD_TEMP_INSTALLS_PHONE;
 
     pendingSearchResultsRef.current = null;
     setPendingNewCount(0);
+    setSubmittedSearchQuery(q);
     setSearching(true);
     setHomeError("");
     setSearchResults([]);
-    setSearchProgress(
-      isTvLayout
-        ? "Kaynaklar taranıyor…"
-        : isUnified && uninstalledTargets.length > 0
-          ? `0 / ${totalCount} kaynak tarandı…`
-          : totalCount > 1
-            ? `0 / ${totalCount} eklenti tarandı…`
-            : "Aranıyor…"
-    );
+    setSearchProgress(totalCount > 1 ? "Kaynaklar taranıyor…" : "Aranıyor…");
+
+    // Yield a frame so keyboard dismissal and loading spinner paint smoothly before heavy bridge calls
+    await new Promise<void>(resolve => setTimeout(resolve, 40));
+    if (searchReqIdRef.current !== reqId) return;
 
     const seenKeys = new Set<string>();
     const accumulated: DiscoverCardItem[] = [];
@@ -1457,7 +1604,7 @@ export function DiscoverScreen({
     let snapshotShown = false;
     let displayedCount = 0;
 
-    // Show ONE stable sorted batch quickly; keep later background hits queued so the grid NEVER reshuffles or steals TV focus!
+    // Show ONE stable sorted batch quickly; keep later background hits queued so the grid NEVER reshuffles or steals focus!
     const flushResults = (finalPass = false) => {
       if (searchReqIdRef.current !== reqId) return;
       if (finalPass) {
@@ -1530,25 +1677,12 @@ export function DiscoverScreen({
       }
     }
 
-    // 2. Concurrent worker pools (installed AND uninstalled overlap with hard time budget!)
+    // 2. Low-contention worker pools so neither phones nor TVs stutter on GC / loadMutex
     let completedInstalled = 0;
     let completedUninstalled = 0;
+    let coldInstallsStarted = 0;
     let cursor = 0;
     let extCursor = 0;
-    let lastProgressUpdateAt = 0;
-
-    const updateProgress = (force = false) => {
-      if (searchReqIdRef.current !== reqId) return;
-      // Avoid dozens of full-screen re-renders on TV while scanning!
-      if (isTvLayout && !force) return;
-      const now = Date.now();
-      if (!force && now - lastProgressUpdateAt < 900) return;
-      lastProgressUpdateAt = now;
-      const done = completedInstalled + completedUninstalled;
-      if (totalCount > 1) {
-        setSearchProgress(`${done} / ${totalCount} kaynak tarandı…`);
-      }
-    };
 
     async function searchOnePlugin(plugin: InstalledPlugin, skipHomeFallback = false) {
       if (isPastUnifiedDeadline()) return;
@@ -1569,8 +1703,12 @@ export function DiscoverScreen({
               remoteResults = res;
               break;
             }
-          } catch {
+          } catch (err) {
             hadError = true;
+            const msg = err instanceof Error ? err.message : "";
+            if (/dosyası bulunamadı|not found|yeniden yükle/i.test(msg)) {
+              evictTempBundle(plugin.id.split("::")[0]);
+            }
           }
         }
 
@@ -1618,14 +1756,13 @@ export function DiscoverScreen({
     }
 
     const installedWorkers = Array.from(
-      { length: Math.min(isTvLayout ? 6 : GLOBAL_SEARCH_CONCURRENCY, targets.length) },
+      { length: Math.min(isTvLayout ? 3 : GLOBAL_SEARCH_CONCURRENCY, targets.length) },
       async () => {
         while (cursor < targets.length) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
           const nextIdx = cursor++;
           await searchOnePlugin(targets[nextIdx], isUnified);
           completedInstalled += 1;
-          updateProgress();
         }
       }
     );
@@ -1633,24 +1770,31 @@ export function DiscoverScreen({
     const extWorkers =
       isUnified && uninstalledTargets.length > 0
         ? Array.from(
-            { length: Math.min(isTvLayout ? 5 : UNIFIED_EXT_CONCURRENCY, uninstalledTargets.length) },
+            { length: Math.min(isTvLayout ? 1 : UNIFIED_EXT_CONCURRENCY, uninstalledTargets.length) },
             async () => {
               while (extCursor < uninstalledTargets.length) {
                 if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
                 const entry = uninstalledTargets[extCursor++];
+                const baseId = entry.plugin.id.split("::")[0];
+                const isWarm = loadedTempBundlesRef.current.has(baseId);
+                if (!isWarm) {
+                  if (coldInstallsStarted >= maxColdInstalls) {
+                    continue;
+                  }
+                  coldInstallsStarted += 1;
+                }
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
                   if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-                  await Promise.all(
-                    loadedSubs
-                      .filter(sub => (pluginFailCountRef.current.get(sub.id) || 0) < 2)
-                      .map(sub => searchOnePlugin(sub, true))
-                  );
+                  for (const sub of loadedSubs) {
+                    if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+                    if ((pluginFailCountRef.current.get(sub.id) || 0) >= 2) continue;
+                    await searchOnePlugin(sub, true);
+                  }
                 } catch {
                   // Ignore broken uninstalled plugin
                 } finally {
                   completedUninstalled += 1;
-                  updateProgress();
                 }
               }
             }
@@ -1665,6 +1809,15 @@ export function DiscoverScreen({
     }
 
     if (searchReqIdRef.current === reqId) {
+      if (accumulated.length > 0) {
+        const cache = searchCacheRef.current;
+        if (cache.has(normKey)) cache.delete(normKey);
+        else if (cache.size >= MAX_SEARCH_CACHE) {
+          const oldest = cache.keys().next().value;
+          if (oldest) cache.delete(oldest);
+        }
+        cache.set(normKey, { ts: Date.now(), results: [...accumulated] });
+      }
       setSearching(false);
       flushResults(true);
       const scanned = completedInstalled + completedUninstalled;
@@ -2614,7 +2767,7 @@ export function DiscoverScreen({
 
       let instIdx = 0;
       const instWorkers = Array.from(
-        { length: Math.min(isTvLayout ? 5 : 6, installedPool.length) },
+        { length: Math.min(isTvLayout ? 3 : 4, installedPool.length) },
         async () => {
           while (instIdx < installedPool.length && !resolvedSuccess && !isPastMatchDeadline()) {
             if (detailReqIdRef.current !== reqId) return;
@@ -2625,16 +2778,28 @@ export function DiscoverScreen({
       );
 
       let uninstIdx = 0;
+      let coldMatchInstalls = 0;
+      const maxColdMatchInstalls = isTvLayout
+        ? MAX_COLD_TEMP_INSTALLS_TV
+        : MAX_COLD_TEMP_INSTALLS_PHONE;
       const uninstWorkers = Array.from(
-        { length: Math.min(isTvLayout ? 4 : 6, uninstalledPool.length) },
+        { length: Math.min(isTvLayout ? 1 : 2, uninstalledPool.length) },
         async () => {
           while (uninstIdx < uninstalledPool.length && !resolvedSuccess && !isPastMatchDeadline()) {
             if (detailReqIdRef.current !== reqId) return;
             const entry = uninstalledPool[uninstIdx++];
+            const baseId = entry.plugin.id.split("::")[0];
+            if (!loadedTempBundlesRef.current.has(baseId)) {
+              if (coldMatchInstalls >= maxColdMatchInstalls) continue;
+              coldMatchInstalls += 1;
+            }
             try {
               const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
               if (resolvedSuccess || detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
-              await Promise.all(loadedSubs.map(sub => searchPluginForMatch(sub)));
+              for (const sub of loadedSubs) {
+                if (resolvedSuccess || detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
+                await searchPluginForMatch(sub);
+              }
             } catch {
               // ignore
             }
@@ -3005,8 +3170,8 @@ export function DiscoverScreen({
 
   const searchRepoRows = useMemo<SearchRepoSectionData[]>(() => {
     if (unifiedSearchEnabled || !searchResults || searchResults.length === 0) return [];
-    const normQuery = normalizeSearchText(searchQuery);
-    const tokens = tokenizeSearchQuery(searchQuery);
+    const normQuery = normalizeSearchText(submittedSearchQuery);
+    const tokens = tokenizeSearchQuery(submittedSearchQuery);
     const posterByTitle = new Map<
       string,
       { posterUrl: string; posterHeaders?: Record<string, string> }
@@ -3080,14 +3245,14 @@ export function DiscoverScreen({
           .map(([pluginId, bucket]) => {
             const items = [...bucket.items].sort((a, b) => {
               const scoreDiff =
-                scoreSearchRelevance(b.name, searchQuery, normQuery, tokens) -
-                scoreSearchRelevance(a.name, searchQuery, normQuery, tokens);
+                scoreSearchRelevance(b.name, submittedSearchQuery, normQuery, tokens) -
+                scoreSearchRelevance(a.name, submittedSearchQuery, normQuery, tokens);
               if (scoreDiff !== 0) return scoreDiff;
               return (b.year ?? 0) - (a.year ?? 0);
             });
             const bestScore =
               items.length > 0
-                ? scoreSearchRelevance(items[0].name, searchQuery, normQuery, tokens)
+                ? scoreSearchRelevance(items[0].name, submittedSearchQuery, normQuery, tokens)
                 : 0;
             return {
               pluginId,
@@ -3110,7 +3275,7 @@ export function DiscoverScreen({
         };
       })
       .sort((a, b) => b.bestScore - a.bestScore);
-  }, [searchQuery, searchResults, unifiedSearchEnabled]);
+  }, [submittedSearchQuery, searchResults, unifiedSearchEnabled]);
 
   const renderCategoryRow = useCallback(
     ({ item }: { item: CategoryRowData }) => (
@@ -3126,18 +3291,18 @@ export function DiscoverScreen({
 
   const unifiedSearchItems = useMemo<DiscoverCardItem[]>(() => {
     if (!unifiedSearchEnabled || !searchResults || searchResults.length === 0) return [];
-    const normQuery = normalizeSearchText(searchQuery);
-    const tokens = tokenizeSearchQuery(searchQuery);
+    const normQuery = normalizeSearchText(submittedSearchQuery);
+    const tokens = tokenizeSearchQuery(submittedSearchQuery);
     return buildUnifiedSearchList(
       searchResults,
-      name => scoreSearchRelevance(name, searchQuery, normQuery, tokens),
+      name => scoreSearchRelevance(name, submittedSearchQuery, normQuery, tokens),
       item => {
         const valid = normalizePosterUrl(item.posterUrl, item.url);
         return Boolean(valid && !isKnownFailedPosterUrl(valid));
       },
       { includeLive: true }
     );
-  }, [searchQuery, searchResults, unifiedSearchEnabled]);
+  }, [submittedSearchQuery, searchResults, unifiedSearchEnabled]);
 
   const resultFilterChips = useMemo(
     () => (unifiedSearchEnabled ? buildResultFilterChips(unifiedSearchItems) : []),
@@ -3999,7 +4164,7 @@ export function DiscoverScreen({
             numColumns={gridColumns}
             keyExtractor={item => `${item.pluginId}-${item.url}`}
             renderItem={renderUnifiedPosterCard}
-            removeClippedSubviews={false}
+            removeClippedSubviews={Platform.OS === "android" && !isTvLayout}
             columnWrapperStyle={
               gridColumns > 1
                 ? {
@@ -4040,13 +4205,14 @@ export function DiscoverScreen({
                 </View>
               ) : (
                 <Text style={styles.emptySearchText}>
-                  "{searchQuery}" için eşleşen içerik bulunamadı.
+                  "{submittedSearchQuery}" için eşleşen içerik bulunamadı.
                 </Text>
               )
             }
-            initialNumToRender={isTvLayout ? 10 : 12}
-            maxToRenderPerBatch={isTvLayout ? 6 : 10}
-            windowSize={isTvLayout ? 3 : 5}
+            initialNumToRender={isTvLayout ? 8 : 9}
+            maxToRenderPerBatch={isTvLayout ? 4 : 6}
+            windowSize={isTvLayout ? 3 : 4}
+            updateCellsBatchingPeriod={50}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.scrollContent,
@@ -4080,13 +4246,13 @@ export function DiscoverScreen({
                 </View>
               ) : (
                 <Text style={styles.emptySearchText}>
-                  "{searchQuery}" için eşleşen içerik bulunamadı.
+                  "{submittedSearchQuery}" için eşleşen içerik bulunamadı.
                 </Text>
               )
             }
             initialNumToRender={4}
             maxToRenderPerBatch={4}
-            windowSize={5}
+            windowSize={4}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.scrollContent,

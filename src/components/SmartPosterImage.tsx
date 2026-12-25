@@ -86,7 +86,7 @@ type SmartPosterImageProps = {
  * 4. Rejects 1x1 / tiny dummy hotlink-block images via onLoad dimensions
  * 5. Strictly title-verified metadata fallback (TVMaze / iTunes) only if all image URLs fail
  */
-export function SmartPosterImage({
+export const SmartPosterImage = React.memo(function SmartPosterImage({
   uri,
   pageUrl,
   headers,
@@ -102,18 +102,20 @@ export function SmartPosterImage({
 }: SmartPosterImageProps) {
   const normalized = useMemo(() => normalizePosterUrl(uri, pageUrl), [pageUrl, uri]);
   const altNormalized = useMemo(() => normalizePosterUrl(altPosterUrl, undefined), [altPosterUrl]);
-  const headersSig = useMemo(() => JSON.stringify(sanitizeHeaders(headers) || {}), [headers]);
-  const altHeadersSig = useMemo(
-    () => JSON.stringify(sanitizeHeaders(altPosterHeaders) || {}),
-    [altPosterHeaders]
-  );
+  const cleanHeaders = useMemo(() => sanitizeHeaders(headers), [headers]);
+  const cleanAltHeaders = useMemo(() => sanitizeHeaders(altPosterHeaders), [altPosterHeaders]);
 
   const attempts = useMemo(() => {
     const list: Array<{ uri: string; headers?: Record<string, string>; sourceUrl: string }> = [];
     const seen = new Set<string>();
-    const push = (nextUri: string, sourceUrl: string, nextHeaders?: Record<string, string>) => {
+    const push = (
+      nextUri: string,
+      sourceUrl: string,
+      sigTag: string,
+      nextHeaders?: Record<string, string>
+    ) => {
       if (!nextUri) return;
-      const sig = `${nextUri}@@${JSON.stringify(nextHeaders || {})}`;
+      const sig = `${nextUri}@@${sigTag}`;
       if (seen.has(sig)) return;
       seen.add(sig);
       list.push({ uri: nextUri, sourceUrl, headers: nextHeaders });
@@ -121,55 +123,44 @@ export function SmartPosterImage({
 
     const appendUrlAttempts = (
       targetUrl: string,
-      targetHeadersRaw?: Record<string, string>,
+      targetHeadersClean?: Record<string, string>,
       refPageUrl?: string
     ) => {
       if (!targetUrl || isKnownFailedPosterUrl(targetUrl)) return;
-      const cleanCustom = sanitizeHeaders(targetHeadersRaw);
       const pageOrigin = extractUrlOrigin(refPageUrl);
-      const imgOrigin = extractUrlOrigin(targetUrl);
 
       // 1. Explicit plugin posterHeaders (sanitized + Chrome UA + non-AVIF Accept)
-      if (cleanCustom) {
-        push(targetUrl, targetUrl, buildHeadersWithDefaults(cleanCustom));
+      if (targetHeadersClean) {
+        push(targetUrl, targetUrl, "custom", buildHeadersWithDefaults(targetHeadersClean));
       }
 
-      // 2. Chrome UA + non-AVIF Accept with NO Referer (passes WAF UA blocks & CDN referer blocks)
-      push(targetUrl, targetUrl, buildHeadersWithDefaults());
-
-      // 3. Hotlink-protected CDN retry with page origin Referer
+      // 2. Chrome UA + non-AVIF Accept with page origin Referer (passes most hotlink checks)
       if (pageOrigin) {
-        push(targetUrl, targetUrl, buildHeadersWithDefaults(undefined, `${pageOrigin}/`));
+        push(
+          targetUrl,
+          targetUrl,
+          `ref:${pageOrigin}`,
+          buildHeadersWithDefaults(undefined, `${pageOrigin}/`)
+        );
       }
 
-      // 4. Same-host image origin Referer retry
-      if (imgOrigin && imgOrigin !== pageOrigin) {
-        push(targetUrl, targetUrl, buildHeadersWithDefaults(undefined, `${imgOrigin}/`));
-      }
+      // 3. Chrome UA + non-AVIF Accept with NO Referer
+      push(targetUrl, targetUrl, "noref", buildHeadersWithDefaults());
 
-      // 5. Bare no-header request (for strict CDNs/proxies that reject custom headers)
-      push(targetUrl, targetUrl);
-
-      // 6. Flip http <-> https
+      // 4. Upgrade http:// -> https:// once (cleartext/TLS-only CDN edge)
       if (/^http:\/\//i.test(targetUrl)) {
         const upgraded = targetUrl.replace(/^http:\/\//i, "https://");
-        push(upgraded, targetUrl, buildHeadersWithDefaults());
-        if (pageOrigin) {
-          push(upgraded, targetUrl, buildHeadersWithDefaults(undefined, `${pageOrigin}/`));
-        }
-      } else if (/^https:\/\//i.test(targetUrl)) {
-        const downgraded = targetUrl.replace(/^https:\/\//i, "http://");
-        push(downgraded, targetUrl, buildHeadersWithDefaults());
+        push(upgraded, targetUrl, "https", buildHeadersWithDefaults());
       }
     };
 
-    appendUrlAttempts(normalized, headers, pageUrl);
+    appendUrlAttempts(normalized, cleanHeaders, pageUrl);
     if (altNormalized && altNormalized !== normalized) {
-      appendUrlAttempts(altNormalized, altPosterHeaders);
+      appendUrlAttempts(altNormalized, cleanAltHeaders);
     }
 
     return list;
-  }, [altHeadersSig, altNormalized, altPosterHeaders, headers, headersSig, normalized, pageUrl]);
+  }, [altNormalized, cleanAltHeaders, cleanHeaders, normalized, pageUrl]);
 
   const itemKey = `${normalized}||${altNormalized}||${pageUrl || ""}||${title || ""}||${contentType || ""}`;
 
@@ -334,4 +325,4 @@ export function SmartPosterImage({
       )}
     </View>
   );
-}
+});
