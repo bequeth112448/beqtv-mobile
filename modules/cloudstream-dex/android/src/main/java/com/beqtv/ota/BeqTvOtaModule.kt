@@ -1,11 +1,14 @@
 package com.beqtv.ota
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -172,20 +175,42 @@ class BeqTvOtaModule : Module() {
       val ctx = reactContext
       val handler = Handler(Looper.getMainLooper())
       handler.post {
+        val bundlePath = resolveBundleFile(ctx)
+        if (!bundlePath.isNullOrBlank() && tryInProcessReactHostReload(ctx, bundlePath)) {
+          return@post
+        }
+
+        // Safe fallback: schedule relaunch via AlarmManager before terminating old process
         try {
           val launchIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
           if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            ctx.startActivity(launchIntent)
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+              PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+              PendingIntent.FLAG_CANCEL_CURRENT
+            }
+            val pendingIntent = PendingIntent.getActivity(ctx, 19451, launchIntent, flags)
+            val alarmManager = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (alarmManager != null) {
+              alarmManager.set(
+                AlarmManager.RTC,
+                System.currentTimeMillis() + 350L,
+                pendingIntent
+              )
+            } else {
+              ctx.startActivity(launchIntent)
+            }
           }
+          appContext.currentActivity?.finishAndRemoveTask()
         } catch (_: Throwable) {
         }
         handler.postDelayed({
           try {
-            Runtime.getRuntime().exit(0)
+            Process.killProcess(Process.myPid())
           } catch (_: Throwable) {
           }
-        }, 250L)
+        }, 200L)
       }
       true
     }
@@ -271,6 +296,56 @@ class BeqTvOtaModule : Module() {
         bundleFile.absolutePath
       } catch (_: Throwable) {
         null
+      }
+    }
+
+    /**
+     * Swaps reactHostDelegate.jsBundleLoader to the newly verified OTA .hbc file
+     * and triggers ReactHost.reload() completely in-process so the app never exits
+     * to the Android launcher.
+     */
+    @JvmStatic
+    fun tryInProcessReactHostReload(context: Context, bundlePath: String): Boolean {
+      return try {
+        val app = context.applicationContext ?: return false
+        val getReactHost = app.javaClass.methods.firstOrNull {
+          it.name == "getReactHost" && it.parameterCount == 0
+        } ?: return false
+        val reactHost = getReactHost.invoke(app) ?: return false
+
+        val delegateField = generateSequence<Class<*>>(reactHost.javaClass) { it.superclass }
+          .mapNotNull { cls ->
+            try {
+              cls.getDeclaredField("reactHostDelegate").apply { isAccessible = true }
+            } catch (_: NoSuchFieldException) {
+              null
+            }
+          }
+          .firstOrNull() ?: return false
+        val delegate = delegateField.get(reactHost) ?: return false
+
+        val loaderClass = Class.forName("com.facebook.react.bridge.JSBundleLoader")
+        val createFileLoader = loaderClass.getMethod("createFileLoader", String::class.java)
+        val newLoader = createFileLoader.invoke(null, bundlePath) ?: return false
+
+        val bundleLoaderField = generateSequence<Class<*>>(delegate.javaClass) { it.superclass }
+          .mapNotNull { cls ->
+            try {
+              cls.getDeclaredField("jsBundleLoader").apply { isAccessible = true }
+            } catch (_: NoSuchFieldException) {
+              null
+            }
+          }
+          .firstOrNull() ?: return false
+        bundleLoaderField.set(delegate, newLoader)
+
+        val reloadMethod = reactHost.javaClass.methods.firstOrNull {
+          it.name == "reload" && it.parameterCount == 1 && it.parameterTypes[0] == String::class.java
+        } ?: return false
+        reloadMethod.invoke(reactHost, "BeqTvOta")
+        true
+      } catch (_: Throwable) {
+        false
       }
     }
   }
