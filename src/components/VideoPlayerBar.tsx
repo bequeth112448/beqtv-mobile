@@ -17,14 +17,14 @@ import {
   View
 } from "react-native";
 import { useEventListener } from "expo";
-import { VideoView, type VideoPlayer, type VideoTrack } from "expo-video";
+import { useVideoPlayer, VideoView, type VideoPlayer, type VideoTrack } from "expo-video";
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
 import type { EpisodeItem } from "../cloudstream/types";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
-import type { StreamContentType } from "../streamHelper";
+import { buildStreamHeaders, type StreamContentType } from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
 import { ChannelLogo } from "./ChannelLogo";
@@ -148,6 +148,122 @@ function formatTrackLabel(track: VideoTrack | null | undefined): string | null {
   if (h > 0) return `${h}p`;
   return null;
 }
+
+const SeekFramePreview = React.memo(function SeekFramePreview({
+  url,
+  contentType,
+  isM3u8,
+  headers,
+  targetTime,
+  posterUrl
+}: {
+  url: string;
+  contentType?: StreamContentType;
+  isM3u8?: boolean;
+  headers?: Record<string, string>;
+  targetTime: number;
+  posterUrl?: string;
+}) {
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const initialTimeRef = useRef(targetTime);
+  const seekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const previewSource = useMemo(
+    () => ({
+      uri: url,
+      contentType: contentType ?? (isM3u8 ? "hls" : "auto"),
+      headers: buildStreamHeaders(url, false, headers)
+    }),
+    [contentType, headers, isM3u8, url]
+  );
+
+  const previewPlayer = useVideoPlayer(previewSource, p => {
+    try {
+      p.muted = true;
+      p.volume = 0;
+      p.loop = false;
+      p.maxResolution = { width: 426, height: 240 };
+      p.bufferOptions = {
+        preferredForwardBufferDuration: 2,
+        minBufferForPlayback: 0.25,
+        maxBufferBytes: 4 * 1024 * 1024
+      };
+      p.pause();
+      if (initialTimeRef.current > 0) {
+        p.currentTime = initialTimeRef.current;
+      }
+    } catch {
+      // Ignore if platform rejects optional preview player properties
+    }
+  });
+
+  useEventListener(previewPlayer, "statusChange", ({ status: nextStatus }) => {
+    if (nextStatus === "readyToPlay") {
+      setStatus("ready");
+      try {
+        previewPlayer.pause();
+      } catch {
+        // ignore
+      }
+    } else if (nextStatus === "error") {
+      setStatus("error");
+    } else if (nextStatus === "loading") {
+      setStatus(prev => (prev === "ready" ? "ready" : "loading"));
+    }
+  });
+
+  useEffect(() => {
+    if (seekTimerRef.current) {
+      clearTimeout(seekTimerRef.current);
+      seekTimerRef.current = null;
+    }
+    const clamped = Math.max(0, targetTime);
+    seekTimerRef.current = setTimeout(() => {
+      try {
+        previewPlayer.pause();
+        previewPlayer.currentTime = clamped;
+      } catch {
+        // Ignore if preview decoder is not ready or failed
+      }
+    }, 140);
+    return () => {
+      if (seekTimerRef.current) {
+        clearTimeout(seekTimerRef.current);
+        seekTimerRef.current = null;
+      }
+    };
+  }, [previewPlayer, targetTime]);
+
+  if (status === "error") {
+    return posterUrl ? (
+      <Image source={{ uri: posterUrl }} resizeMode="cover" style={styles.seekPreviewImage} />
+    ) : null;
+  }
+
+  return (
+    <View style={styles.seekPreviewMedia}>
+      {status !== "ready" && posterUrl && (
+        <Image
+          source={{ uri: posterUrl }}
+          resizeMode="cover"
+          style={[styles.seekPreviewImage, { opacity: 0.28 }]}
+        />
+      )}
+      <VideoView
+        player={previewPlayer}
+        style={[styles.seekPreviewImage, status !== "ready" && { opacity: 0 }]}
+        contentFit="cover"
+        nativeControls={false}
+        surfaceType="textureView"
+      />
+      {status !== "ready" && (
+        <View style={styles.seekPreviewSpinner}>
+          <ActivityIndicator size="small" color="#ffffff" />
+        </View>
+      )}
+    </View>
+  );
+});
 
 function QualityPickerModal({
   visible,
@@ -2131,20 +2247,22 @@ export function VideoPlayerBar({
                   </Text>
                 </View>
               )}
-              <View
-                style={[
-                  styles.progressRow,
-                  (scrubFocused || scrubLocked) && [
-                    styles.progressRowFocused,
-                    {
-                      borderColor: scrubLocked ? theme.accent : theme.borderTint,
-                      backgroundColor: scrubLocked
-                        ? "rgba(12, 13, 17, 0.92)"
-                        : "rgba(12, 13, 17, 0.78)"
-                    }
-                  ]
-                ]}
-              >
+              <View style={styles.bottomBarLine}>
+                <View
+                  style={[
+                    styles.progressRow,
+                    { flex: 1 },
+                    (scrubFocused || scrubLocked) && [
+                      styles.progressRowFocused,
+                      {
+                        borderColor: scrubLocked ? theme.accent : theme.borderTint,
+                        backgroundColor: scrubLocked
+                          ? "rgba(12, 13, 17, 0.92)"
+                          : "rgba(12, 13, 17, 0.78)"
+                      }
+                    ]
+                  ]}
+                >
                 {hasDuration ? (
                   <Text
                     style={[
@@ -2253,7 +2371,8 @@ export function VideoPlayerBar({
                     style={[styles.progressTrackHit, isTvUi && { height: tv.dim(30, 40) }]}
                   >
                     {showScrubPreview && (() => {
-                      const cardW = isTvUi ? tv.dim(176, 220) : 148;
+                      const cardW = isTvUi ? tv.dim(210, 256) : 176;
+                      const frameH = Math.round((cardW * 9) / 16);
                       const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
                       const clampedLeft =
                         trackWidth > 0
@@ -2282,11 +2401,23 @@ export function VideoPlayerBar({
                             }
                           ]}
                         >
+                          {!source.isLive && Boolean(source.url) && (
+                            <View style={[styles.seekPreviewMedia, { height: frameH }]}>
+                              <SeekFramePreview
+                                url={source.url}
+                                contentType={source.contentType}
+                                isM3u8={source.isM3u8}
+                                headers={source.headers}
+                                targetTime={seekPreviewTime}
+                                posterUrl={source.posterUrl}
+                              />
+                            </View>
+                          )}
                           <View style={styles.seekPreviewBody}>
                             <Text
                               style={[
                                 styles.seekPreviewTime,
-                                isTvUi && { fontSize: tv.font(16, 26) }
+                                isTvUi && { fontSize: tv.font(14, 20) }
                               ]}
                             >
                               {formatTime(seekPreviewTime)}
@@ -2301,7 +2432,7 @@ export function VideoPlayerBar({
                                 <Text
                                   style={[
                                     styles.seekDeltaText,
-                                    isTvUi && { fontSize: tv.font(9, 12) },
+                                    isTvUi && { fontSize: tv.font(9, 11) },
                                     { color: theme.accent }
                                   ]}
                                 >
@@ -2311,7 +2442,7 @@ export function VideoPlayerBar({
                               <Text
                                 style={[
                                   styles.seekPctText,
-                                  isTvUi && { fontSize: tv.font(10, 13) }
+                                  isTvUi && { fontSize: tv.font(10, 12) }
                                 ]}
                               >
                                 %{progressPct}
@@ -2419,50 +2550,51 @@ export function VideoPlayerBar({
                 </Text>
               </View>
 
-              {availableSources.length > 1 && onSelectSource && (
-                <View
-                  pointerEvents={scrubLocked ? "none" : "box-none"}
-                  importantForAccessibility={scrubLocked ? "no-hide-descendants" : "auto"}
-                  style={[styles.bottomActionsRow, scrubLocked && { opacity: 0.4 }]}
-                >
-                  <FocusablePressable
-                    focusable={!scrubLocked}
-                    disabled={scrubLocked}
-                    accessibilityLabel="Kaynak değiştir"
-                    onFocus={showHudTemporarily}
-                    onPress={
-                      scrubLocked
-                        ? undefined
-                        : () => {
-                            clearHideTimer();
-                            setSourcePickerVisible(true);
-                          }
-                    }
-                    style={[
-                      styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(30, 34), paddingHorizontal: tv.pad(10, 12) }
-                    ]}
+                {availableSources.length > 1 && onSelectSource && (
+                  <View
+                    pointerEvents={scrubLocked ? "none" : "box-none"}
+                    importantForAccessibility={scrubLocked ? "no-hide-descendants" : "auto"}
+                    style={[styles.inlineSourceWrap, scrubLocked && { opacity: 0.4 }]}
                   >
-                    {({ focused }) => (
-                      <>
-                        <SlidersIcon
-                          size={isTvUi ? tv.dim(12, 14) : 12}
-                          color={focused ? theme.accent : COLORS.text}
-                        />
-                        <Text
-                          style={[
-                            styles.hudActionText,
-                            isTvUi && { fontSize: tv.font(11, 13) },
-                            { color: focused ? theme.accent : COLORS.text }
-                          ]}
-                        >
-                          Kaynak ({availableSources.length})
-                        </Text>
-                      </>
-                    )}
-                  </FocusablePressable>
-                </View>
-              )}
+                    <FocusablePressable
+                      focusable={!scrubLocked}
+                      disabled={scrubLocked}
+                      accessibilityLabel="Kaynak değiştir"
+                      onFocus={showHudTemporarily}
+                      onPress={
+                        scrubLocked
+                          ? undefined
+                          : () => {
+                              clearHideTimer();
+                              setSourcePickerVisible(true);
+                            }
+                      }
+                      style={[
+                        styles.hudActionBtn,
+                        isTvUi && { height: tv.dim(30, 36), paddingHorizontal: tv.pad(10, 12) }
+                      ]}
+                    >
+                      {({ focused }) => (
+                        <>
+                          <SlidersIcon
+                            size={isTvUi ? tv.dim(12, 14) : 12}
+                            color={focused ? theme.accent : COLORS.text}
+                          />
+                          <Text
+                            style={[
+                              styles.hudActionText,
+                              isTvUi && { fontSize: tv.font(11, 13) },
+                              { color: focused ? theme.accent : COLORS.text }
+                            ]}
+                          >
+                            Kaynak ({availableSources.length})
+                          </Text>
+                        </>
+                      )}
+                    </FocusablePressable>
+                  </View>
+                )}
+              </View>
             </View>
           </Animated.View>
         )}
@@ -3355,12 +3487,14 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700"
   },
-  bottomActionsRow: {
+  bottomBarLine: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "flex-end",
-    paddingHorizontal: 10,
-    paddingTop: 2
+    gap: 10
+  },
+  inlineSourceWrap: {
+    flexShrink: 0,
+    justifyContent: "center"
   },
   centerTransportRow: {
     flexDirection: "row",
@@ -3483,15 +3617,17 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 }
   },
   seekPreviewBody: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    flexDirection: "row",
     alignItems: "center",
-    gap: 5
+    justifyContent: "space-between",
+    gap: 6
   },
   seekPreviewMetaRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6
+    gap: 5
   },
   seekPctText: {
     color: COLORS.textSecondary,
@@ -3508,7 +3644,14 @@ const styles = StyleSheet.create({
   },
   seekPreviewMedia: {
     width: "100%",
-    height: 76,
+    height: 98,
+    backgroundColor: "#0a0c10",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden"
+  },
+  seekPreviewSpinner: {
+    position: "absolute",
     alignItems: "center",
     justifyContent: "center"
   },
