@@ -167,46 +167,11 @@ class BeqTvOtaModule : Module() {
 
     Function("reloadApp") {
       val ctx = reactContext
-      val handler = Handler(Looper.getMainLooper())
-      handler.post {
-        val bundlePath = resolveBundleFile(ctx)
-        if (!bundlePath.isNullOrBlank() && tryInProcessReactHostReload(ctx, bundlePath)) {
-          return@post
-        }
-
-        // Safe fallback: schedule relaunch via AlarmManager before terminating old process
-        try {
-          val launchIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
-          if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-              PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            } else {
-              PendingIntent.FLAG_CANCEL_CURRENT
-            }
-            val pendingIntent = PendingIntent.getActivity(ctx, 19451, launchIntent, flags)
-            val alarmManager = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            if (alarmManager != null) {
-              alarmManager.set(
-                AlarmManager.RTC,
-                System.currentTimeMillis() + 350L,
-                pendingIntent
-              )
-            } else {
-              ctx.startActivity(launchIntent)
-            }
-          }
-          appContext.currentActivity?.finishAndRemoveTask()
-        } catch (_: Throwable) {
-        }
-        handler.postDelayed({
-          try {
-            Process.killProcess(Process.myPid())
-          } catch (_: Throwable) {
-          }
-        }, 200L)
+      val bundlePath = resolveBundleFile(ctx)
+      if (bundlePath.isNullOrBlank()) {
+        return@Function false
       }
-      true
+      tryInProcessReactHostReload(ctx, bundlePath)
     }
 
     OnDestroy {
