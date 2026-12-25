@@ -67,7 +67,9 @@ type HubCardConfig = {
   subtitle: string;
 };
 
-const APP_ICON = require("../../assets/icon.png") as ImageSourcePropType;
+import { APP_ICON_DATA_URI } from "../assets/appIconData";
+
+const APP_ICON: ImageSourcePropType = { uri: APP_ICON_DATA_URI };
 
 function HubVectorIcon({
   section,
