@@ -23,7 +23,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   liveFailoverEnabled: true,
   autoResolveLogos: true,
   autoCheckUpdates: true,
-  unifiedSearchEnabled: false,
+  unifiedSearchEnabled: true,
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
   themeColor: "neon-night"

@@ -386,7 +386,7 @@ export function SettingsScreen({
           <View style={styles.settingCopy}>
             <Text style={[styles.settingLabel, labelTvStyle]}>Tüm kaynakları tek bir yerde ara</Text>
             <Text style={[styles.settingSub, subTvStyle]}>
-              Açıkken filmler ve dizilerde tüm repolardaki kurulu ve kurulu olmayan eklentiler taranır; sonuçlar eklenti başlığı olmadan tek liste halinde gösterilir
+              Açıkken repo/eklenti seçimi gizlenir, yüksek IMDb'li güncel vitrin açılır ve tüm repolardaki kurulu/kurulu olmayan eklentilerde tek liste arama yapılır
             </Text>
           </View>
           <Switch

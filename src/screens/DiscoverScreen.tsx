@@ -76,6 +76,12 @@ import {
   collectUninstalledRepoPlugins
 } from "../unifiedSearchLogic";
 import {
+  fetchCuratedCatalog,
+  getCachedCuratedCatalog,
+  type CuratedCatalogItem,
+  type CuratedCatalogPayload
+} from "../curatedCatalog";
+import {
   buildProviderQueryVariants,
   matchesSearchQuery,
   normalizeSearchText,
@@ -175,23 +181,58 @@ const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 12;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
-const GLOBAL_SEARCH_CONCURRENCY = 3;
+const GLOBAL_SEARCH_CONCURRENCY = 4;
+const UNIFIED_EXT_CONCURRENCY = 5;
+const SEARCH_PLUGIN_TIMEOUT_MS = 4500;
+const INSTALL_TEMP_TIMEOUT_MS = 7000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+    promise.then(
+      val => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      err => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 const PosterCard = React.memo(function PosterCard({
   item,
   showPluginBadge,
   isTvLayout = false,
   tv,
+  cardWidth,
+  cardHeight,
   onPress
 }: {
   item: DiscoverCardItem;
   showPluginBadge?: boolean;
   isTvLayout?: boolean;
   tv?: TvScale;
+  cardWidth?: number;
+  cardHeight?: number;
   onPress: (item: DiscoverCardItem) => void;
 }) {
-  const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
-  const cardH = isTvLayout ? (tv ? Math.round(TV_CARD_HEIGHT * tv.k) : TV_CARD_HEIGHT) : 172;
+  const hasCustomSize = typeof cardWidth === "number" && cardWidth > 0;
+  const imgW = hasCustomSize
+    ? Math.max(60, cardWidth - 6)
+    : isTvLayout
+      ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH)
+      : CARD_WIDTH;
+  const imgH =
+    hasCustomSize && typeof cardHeight === "number"
+      ? Math.max(88, cardHeight)
+      : hasCustomSize
+        ? Math.round(imgW * 1.46)
+        : isTvLayout
+          ? (tv ? Math.round(TV_CARD_HEIGHT * tv.k) : TV_CARD_HEIGHT)
+          : 172;
   return (
     <FocusablePressable
       disableFocusScale
@@ -199,13 +240,13 @@ const PosterCard = React.memo(function PosterCard({
       onPress={() => onPress(item)}
       style={[
         styles.posterCard,
-        isTvLayout && { width: cardW + 6 }
+        hasCustomSize ? { width: cardWidth } : isTvLayout && { width: imgW + 6 }
       ]}
     >
       <View
         style={[
           styles.posterImageWrap,
-          isTvLayout ? { width: cardW, height: cardH } : { width: CARD_WIDTH, height: 172 }
+          { width: imgW, height: imgH }
         ]}
       >
         <SmartPosterImage
@@ -960,7 +1001,10 @@ export function DiscoverScreen({
       const nowIso = new Date().toISOString();
       try {
         if (plugin.runtimeType === "cs3-dex") {
-          const installResult = await installNativeCs3(baseId, plugin.url);
+          const installResult = await withTimeout(
+            installNativeCs3(baseId, plugin.url),
+            INSTALL_TEMP_TIMEOUT_MS
+          );
           if (installResult.kind !== "provider" || installResult.hasMainApi === false) {
             skippedTempBaseIdsRef.current.add(baseId);
             return [];
@@ -1018,7 +1062,7 @@ export function DiscoverScreen({
           repoUrl: repo.url,
           hasMainApi: true
         };
-        await getOrLoadProvider(jsEntry);
+        await withTimeout(getOrLoadProvider(jsEntry), INSTALL_TEMP_TIMEOUT_MS);
         tempPluginsRef.current.set(jsEntry.id, jsEntry);
         loadedTempBundlesRef.current.set(baseId, [jsEntry]);
         return [jsEntry];
@@ -1041,7 +1085,36 @@ export function DiscoverScreen({
     cache.set(pluginId, pages);
   }, []);
 
+  const [curatedCatalog, setCuratedCatalog] = useState<CuratedCatalogPayload | null>(
+    () => getCachedCuratedCatalog()
+  );
+  const [loadingCurated, setLoadingCurated] = useState(false);
+
   useEffect(() => {
+    if (!unifiedSearchEnabled) return;
+    const cached = getCachedCuratedCatalog();
+    if (cached) {
+      setCuratedCatalog(cached);
+      return;
+    }
+    let cancelled = false;
+    setLoadingCurated(true);
+    void fetchCuratedCatalog()
+      .then(data => {
+        if (!cancelled) {
+          setCuratedCatalog(data);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCurated(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unifiedSearchEnabled]);
+
+  useEffect(() => {
+    if (unifiedSearchEnabled) return;
     let cancelled = false;
 
     async function initActiveHome() {
@@ -1084,7 +1157,14 @@ export function DiscoverScreen({
     return () => {
       cancelled = true;
     };
-  }, [activePlugin?.id, activePlugin?.url, cacheHomePages, getOrLoadProvider, refreshNonce]);
+  }, [
+    activePlugin?.id,
+    activePlugin?.url,
+    cacheHomePages,
+    getOrLoadProvider,
+    refreshNonce,
+    unifiedSearchEnabled
+  ]);
 
   function handleSelectRepo(repoName: string) {
     setSelectedRepoName(repoName);
@@ -1152,11 +1232,18 @@ export function DiscoverScreen({
           t => !skippedTempBaseIdsRef.current.has(t.plugin.id.split("::")[0])
         )
       : [];
-    if (targets.length === 0 && uninstalledTargets.length === 0) return;
+    if (targets.length === 0 && uninstalledTargets.length === 0) {
+      setSearchResults([]);
+      setSearching(false);
+      setSearchProgress("Taranabilecek repo veya eklenti yok.");
+      return;
+    }
 
     const reqId = ++searchReqIdRef.current;
     const tokens = tokenizeSearchQuery(q);
-    const queryVariants = buildProviderQueryVariants(q);
+    const queryVariants = isUnified
+      ? buildProviderQueryVariants(q).slice(0, 1)
+      : buildProviderQueryVariants(q);
     const totalCount = targets.length + uninstalledTargets.length;
 
     setSearching(true);
@@ -1164,7 +1251,7 @@ export function DiscoverScreen({
     setSearchResults([]);
     setSearchProgress(
       isUnified && uninstalledTargets.length > 0
-        ? `Kurulu: 0/${targets.length} • Diğer: 0/${uninstalledTargets.length}`
+        ? `0 / ${totalCount} kaynak tarandı…`
         : totalCount > 1
           ? `0 / ${totalCount} eklenti tarandı…`
           : "Aranıyor…"
@@ -1172,6 +1259,34 @@ export function DiscoverScreen({
 
     const seenKeys = new Set<string>();
     const accumulated: DiscoverCardItem[] = [];
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let flushedFirst = false;
+
+    const flushResults = (immediate = false) => {
+      if (searchReqIdRef.current !== reqId) return;
+      if (immediate) {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        setSearchResults([...accumulated]);
+        flushedFirst = true;
+        return;
+      }
+      if (!flushedFirst && accumulated.length > 0) {
+        flushedFirst = true;
+        setSearchResults([...accumulated]);
+        return;
+      }
+      if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          if (searchReqIdRef.current === reqId) {
+            setSearchResults([...accumulated]);
+          }
+        }, 120);
+      }
+    };
 
     const pushMatches = (plugin: InstalledPlugin, items: SearchResponseItem[]) => {
       let added = false;
@@ -1189,12 +1304,12 @@ export function DiscoverScreen({
         });
         added = true;
       }
-      if (added && searchReqIdRef.current === reqId) {
-        setSearchResults([...accumulated]);
+      if (added) {
+        flushResults(false);
       }
     };
 
-    // 1. Instant local match across already-cached main pages (case- & Turkish-diacritic-insensitive)
+    // 1. Instant local match across already-cached main pages (0ms)
     for (const plugin of targets) {
       const cachedPages = homeCacheRef.current.get(plugin.id);
       if (cachedPages) {
@@ -1212,19 +1327,17 @@ export function DiscoverScreen({
       }
     }
 
-    // 2. Concurrent worker pool (3 installed plugins at a time) so UI stays 60fps
+    // 2. Concurrent worker pools (installed AND uninstalled overlap so nothing stalls!)
     let completedInstalled = 0;
     let completedUninstalled = 0;
     let cursor = 0;
+    let extCursor = 0;
 
     const updateProgress = () => {
       if (searchReqIdRef.current !== reqId) return;
-      if (isUnified && uninstalledTargets.length > 0) {
-        setSearchProgress(
-          `Kurulu: ${completedInstalled}/${targets.length} • Diğer: ${completedUninstalled}/${uninstalledTargets.length}`
-        );
-      } else if (totalCount > 1) {
-        setSearchProgress(`${completedInstalled} / ${totalCount} eklenti tarandı`);
+      const done = completedInstalled + completedUninstalled;
+      if (totalCount > 1) {
+        setSearchProgress(`${done} / ${totalCount} kaynak tarandı…`);
       }
     };
 
@@ -1236,13 +1349,16 @@ export function DiscoverScreen({
         for (const variant of queryVariants) {
           if (searchReqIdRef.current !== reqId) return;
           try {
-            const res = await prov.search(variant, bridge);
+            const res = await withTimeout(
+              prov.search(variant, bridge),
+              SEARCH_PLUGIN_TIMEOUT_MS
+            );
             if (res && res.length > 0) {
               remoteResults = res;
               break;
             }
           } catch {
-            // Provider may not implement remote search
+            // Provider timed out or does not implement remote search
           }
         }
 
@@ -1258,7 +1374,7 @@ export function DiscoverScreen({
           }
           pushMatches(plugin, [...exactMatches, ...fuzzyMatches]);
         } else if (!skipHomeFallback && !homeCacheRef.current.has(plugin.id)) {
-          const pages = await prov.getMainPage(bridge);
+          const pages = await withTimeout(prov.getMainPage(bridge), SEARCH_PLUGIN_TIMEOUT_MS);
           cacheHomePages(plugin.id, pages);
           const pageHits: SearchResponseItem[] = [];
           for (const cat of pages) {
@@ -1273,7 +1389,7 @@ export function DiscoverScreen({
           }
         }
       } catch {
-        // Ignore individual failing plugin during global search
+        // Ignore individual failing/timed-out plugin during global search
       }
     }
 
@@ -1283,47 +1399,50 @@ export function DiscoverScreen({
         while (cursor < targets.length) {
           if (searchReqIdRef.current !== reqId) return;
           const nextIdx = cursor++;
-          await searchOnePlugin(targets[nextIdx], false);
+          await searchOnePlugin(targets[nextIdx], isUnified);
           completedInstalled += 1;
           updateProgress();
         }
       }
     );
 
-    await Promise.all(installedWorkers);
-
-    // 3. In unified mode, progressively load and search uninstalled repo plugins too
-    if (isUnified && uninstalledTargets.length > 0 && searchReqIdRef.current === reqId) {
-      let extCursor = 0;
-      const extWorkers = Array.from(
-        { length: Math.min(2, uninstalledTargets.length) },
-        async () => {
-          while (extCursor < uninstalledTargets.length) {
-            if (searchReqIdRef.current !== reqId) return;
-            const entry = uninstalledTargets[extCursor++];
-            try {
-              const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
-              for (const sub of loadedSubs) {
+    const extWorkers =
+      isUnified && uninstalledTargets.length > 0
+        ? Array.from(
+            { length: Math.min(UNIFIED_EXT_CONCURRENCY, uninstalledTargets.length) },
+            async () => {
+              while (extCursor < uninstalledTargets.length) {
                 if (searchReqIdRef.current !== reqId) return;
-                await searchOnePlugin(sub, true);
+                const entry = uninstalledTargets[extCursor++];
+                try {
+                  const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
+                  for (const sub of loadedSubs) {
+                    if (searchReqIdRef.current !== reqId) return;
+                    await searchOnePlugin(sub, true);
+                  }
+                } catch {
+                  // Ignore broken uninstalled plugin
+                } finally {
+                  completedUninstalled += 1;
+                  updateProgress();
+                }
               }
-            } catch {
-              // Ignore broken uninstalled plugin
-            } finally {
-              completedUninstalled += 1;
-              updateProgress();
             }
-          }
-        }
-      );
-      await Promise.all(extWorkers);
+          )
+        : [];
+
+    await Promise.all([...installedWorkers, ...extWorkers]);
+
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
     }
 
     if (searchReqIdRef.current === reqId) {
       setSearching(false);
-      setSearchResults([...accumulated]);
+      flushResults(true);
       setSearchProgress(
-        totalCount > 1 ? `${completedInstalled + completedUninstalled} eklenti tarandı` : ""
+        totalCount > 1 ? `${completedInstalled + completedUninstalled} kaynak tarandı` : ""
       );
     }
   }
@@ -2109,13 +2228,27 @@ export function DiscoverScreen({
     return eps.filter(ep => ep.season === selectedSeason);
   }, [availableSeasons.length, detailData?.episodes, selectedSeason]);
 
-  const gridColumns = useMemo(() => {
-    const activeW = isTvLayout ? Math.round(TV_CARD_WIDTH * tv.k) : CARD_WIDTH;
-    return Math.max(
-      2,
-      Math.floor((screenWidth - (isTvLayout ? tv.pad(20, 72) : 20)) / (activeW + 12))
+  const gridHPad = isTvLayout ? tv.pad(14, 34) : 12;
+  const gridGap = isTvLayout ? 10 : 8;
+  const gridMetrics = useMemo(() => {
+    const availW = Math.max(240, screenWidth - gridHPad * 2);
+    const targetW = isTvLayout
+      ? Math.round(130 * tv.k)
+      : screenWidth < 520
+        ? 106
+        : screenWidth < 900
+          ? 116
+          : 130;
+    const columns = Math.max(
+      screenWidth < 330 ? 2 : 3,
+      Math.floor((availW + gridGap) / (targetW + gridGap))
     );
-  }, [isTvLayout, screenWidth, tv]);
+    const cardWidth = Math.floor((availW - gridGap * (columns - 1)) / columns);
+    const imgW = Math.max(60, cardWidth - 6);
+    const cardHeight = Math.round(imgW * 1.46);
+    return { columns, cardWidth, cardHeight };
+  }, [gridGap, gridHPad, isTvLayout, screenWidth, tv]);
+  const gridColumns = gridMetrics.columns;
 
   const searchRepoRows = useMemo<SearchRepoSectionData[]>(() => {
     if (unifiedSearchEnabled || !searchResults || searchResults.length === 0) return [];
@@ -2259,10 +2392,50 @@ export function DiscoverScreen({
         showPluginBadge={false}
         isTvLayout={isTvLayout}
         tv={tv}
+        cardWidth={gridMetrics.cardWidth}
+        cardHeight={gridMetrics.cardHeight}
         onPress={openItemDetail}
       />
     ),
-    [isTvLayout, tv, openItemDetail]
+    [gridMetrics.cardHeight, gridMetrics.cardWidth, isTvLayout, tv, openItemDetail]
+  );
+
+  const handleSearchRef = useRef(handleSearch);
+  handleSearchRef.current = handleSearch;
+
+  const curatedCategoryRows = useMemo<CategoryRowData[]>(() => {
+    if (!unifiedSearchEnabled || !curatedCatalog?.sections?.length) return [];
+    return curatedCatalog.sections.map(sec => ({
+      id: sec.id,
+      name: sec.name,
+      items: sec.items.map((it: CuratedCatalogItem) => ({
+        name: it.name,
+        url: it.id,
+        type: it.type,
+        posterUrl: it.posterUrl,
+        year: it.year,
+        rating: it.rating,
+        pluginId: "__curated__",
+        pluginName: it.type === "Movie" ? "IMDb Film" : "IMDb Dizi",
+        repoName: ""
+      }))
+    }));
+  }, [curatedCatalog, unifiedSearchEnabled]);
+
+  const handlePressCuratedItem = useCallback((item: DiscoverCardItem) => {
+    void handleSearchRef.current(true, item.name);
+  }, []);
+
+  const renderCuratedRow = useCallback(
+    ({ item }: { item: CategoryRowData }) => (
+      <CategoryCarouselRow
+        category={item}
+        isTvLayout={isTvLayout}
+        tv={tv}
+        onPressItem={handlePressCuratedItem}
+      />
+    ),
+    [handlePressCuratedItem, isTvLayout, tv]
   );
 
   const renderSearchRepoRow = useCallback(
@@ -2331,10 +2504,7 @@ export function DiscoverScreen({
     ]
   );
 
-  if (
-    runnablePlugins.length === 0 &&
-    !(unifiedSearchEnabled && uninstalledRepoTargets.length > 0)
-  ) {
+  if (runnablePlugins.length === 0 && !unifiedSearchEnabled) {
     return (
       <View style={styles.emptyState}>
         <View
@@ -2478,8 +2648,9 @@ export function DiscoverScreen({
           )}
         </View>
 
-        {/* Unified Clean Repo / Plugin / Refresh Picker Row */}
-        <View style={useCompactBar ? styles.pickerControlsInline : styles.tvFilterBarCompact}>
+        {/* Unified Clean Repo / Plugin / Refresh Picker Row (hidden when unified search is ON) */}
+        {!unifiedSearchEnabled && (
+          <View style={useCompactBar ? styles.pickerControlsInline : styles.tvFilterBarCompact}>
           <FocusablePressable
             accessibilityLabel={`Repo seç, seçili: ${selectedRepoName || "Seçilmedi"}`}
             containerStyle={styles.pickerPillWrap}
@@ -2574,7 +2745,8 @@ export function DiscoverScreen({
               <RefreshIcon size={isTvLayout ? tv.dim(14, 18) : 14} color={COLORS.text} />
             </FocusablePressable>
           )}
-        </View>
+          </View>
+        )}
       </View>
 
       {searchHistoryOpen && searchResults === null && recentSearches.length > 0 && (
@@ -2737,13 +2909,29 @@ export function DiscoverScreen({
   );
 
   const featuredHeroItem = useMemo<DiscoverCardItem | null>(() => {
-    if (searchResults !== null || loadingHome) return null;
+    if (searchResults !== null) return null;
+    if (unifiedSearchEnabled) {
+      if (loadingCurated || !curatedCatalog?.featured) return null;
+      const f = curatedCatalog.featured;
+      return {
+        name: f.name,
+        url: f.id,
+        type: f.type,
+        posterUrl: f.backgroundPosterUrl || f.posterUrl,
+        year: f.year,
+        rating: f.rating,
+        pluginId: "__curated__",
+        pluginName: f.type === "Movie" ? "IMDb Film" : "IMDb Dizi",
+        repoName: ""
+      };
+    }
+    if (loadingHome) return null;
     for (const row of categoryRows) {
       const candidate = row.items.find(it => Boolean(it.posterUrl));
       if (candidate) return candidate;
     }
     return categoryRows[0]?.items[0] || null;
-  }, [categoryRows, loadingHome, searchResults]);
+  }, [categoryRows, curatedCatalog, loadingCurated, loadingHome, searchResults, unifiedSearchEnabled]);
 
   const heroBannerHeight = isTvLayout
     ? tv.dim(186, 252)
@@ -2752,6 +2940,8 @@ export function DiscoverScreen({
       : screenWidth >= 680
         ? 238
         : 208;
+
+  const isCuratedHero = featuredHeroItem?.pluginId === "__curated__";
 
   const catalogHeroHeader =
     featuredHeroItem ? (
@@ -2764,7 +2954,11 @@ export function DiscoverScreen({
         <FocusablePressable
           disableFocusScale
           focusRadius={RADII.xl}
-          onPress={() => openItemDetail(featuredHeroItem)}
+          onPress={() =>
+            isCuratedHero
+              ? handlePressCuratedItem(featuredHeroItem)
+              : openItemDetail(featuredHeroItem)
+          }
           style={[
             styles.heroBillboardCard,
             {
@@ -2776,7 +2970,7 @@ export function DiscoverScreen({
         >
           <SmartPosterImage
             uri={featuredHeroItem.posterUrl}
-            pageUrl={featuredHeroItem.url}
+            pageUrl={isCuratedHero ? undefined : featuredHeroItem.url}
             headers={featuredHeroItem.posterHeaders}
             title={featuredHeroItem.name}
             contentType={featuredHeroItem.type}
@@ -2821,7 +3015,7 @@ export function DiscoverScreen({
                 ]}
               >
                 <Text style={[styles.heroFeaturedPillText, { color: theme.accent }]}>
-                  ÖNE ÇIKAN
+                  {isCuratedHero ? "YÜKSEK IMDb" : "ÖNE ÇIKAN"}
                 </Text>
               </View>
               {!!featuredHeroItem.quality && (
@@ -2856,9 +3050,9 @@ export function DiscoverScreen({
               ]}
             >
               {[
-                featuredHeroItem.type,
+                featuredHeroItem.type === "Movie" ? "Film" : featuredHeroItem.type === "TvSeries" ? "Dizi" : featuredHeroItem.type,
                 featuredHeroItem.year ? String(featuredHeroItem.year) : "",
-                featuredHeroItem.pluginName
+                isCuratedHero ? "" : featuredHeroItem.pluginName
               ]
                 .filter(Boolean)
                 .join("  •  ")}
@@ -2866,7 +3060,11 @@ export function DiscoverScreen({
 
             <View style={styles.heroBillboardActions}>
               <View style={[styles.heroPlayBtn, { backgroundColor: theme.accent }]}>
-                <PlayIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
+                {isCuratedHero ? (
+                  <SearchIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
+                ) : (
+                  <PlayIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
+                )}
                 <Text
                   style={[
                     styles.heroPlayBtnText,
@@ -2874,19 +3072,21 @@ export function DiscoverScreen({
                     isTvLayout && { fontSize: tv.font(13, 17) }
                   ]}
                 >
-                  Hemen İzle
+                  {isCuratedHero ? "Kaynakları Ara" : "Hemen İzle"}
                 </Text>
               </View>
-              <View style={[styles.heroInfoBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }]}>
-                <Text
-                  style={[
-                    styles.heroInfoBtnText,
-                    isTvLayout && { fontSize: tv.font(12, 16) }
-                  ]}
-                >
-                  Detaylar
-                </Text>
-              </View>
+              {!isCuratedHero && (
+                <View style={[styles.heroInfoBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }]}>
+                  <Text
+                    style={[
+                      styles.heroInfoBtnText,
+                      isTvLayout && { fontSize: tv.font(12, 16) }
+                    ]}
+                  >
+                    Detaylar
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
         </FocusablePressable>
@@ -2901,7 +3101,7 @@ export function DiscoverScreen({
       {searchResults !== null ? (
         unifiedSearchEnabled ? (
           <FlatList
-            key={`unified-grid-${gridColumns}`}
+            key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}`}
             data={unifiedSearchItems}
             numColumns={gridColumns}
             keyExtractor={(item, idx) => `${item.pluginId}-${item.url}-${idx}`}
@@ -2909,8 +3109,8 @@ export function DiscoverScreen({
             columnWrapperStyle={
               gridColumns > 1
                 ? {
-                    gap: 8,
-                    paddingHorizontal: isTvLayout ? tv.pad(14, 34) : 12
+                    gap: gridGap,
+                    paddingHorizontal: gridHPad
                   }
                 : undefined
             }
@@ -2944,7 +3144,7 @@ export function DiscoverScreen({
                 gap: 10
               },
               gridColumns === 1 && {
-                paddingHorizontal: isTvLayout ? tv.pad(14, 34) : 12
+                paddingHorizontal: gridHPad
               }
             ]}
           />
@@ -2982,6 +3182,40 @@ export function DiscoverScreen({
             ]}
           />
         )
+      ) : unifiedSearchEnabled ? (
+        <FlatList
+          key="curated-home-list"
+          data={loadingCurated ? [] : curatedCategoryRows}
+          keyExtractor={item => item.id}
+          renderItem={renderCuratedRow}
+          ListHeaderComponent={catalogHeroHeader ?? undefined}
+          onScrollBeginDrag={() => {
+            Keyboard.dismiss();
+            closeSearchHistory();
+          }}
+          ListEmptyComponent={
+            loadingCurated ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator color={theme.accent} size="large" />
+                <Text style={styles.loadingText}>
+                  IMDb'si yüksek güncel filmler ve diziler yükleniyor…
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.emptySearchText}>
+                Vitrin şu an yüklenemedi. Yukarıdan tüm kaynaklarda arama yapabilirsin.
+              </Text>
+            )
+          }
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.scrollContent,
+            isTvLayout && { paddingTop: 2, paddingBottom: 16 }
+          ]}
+        />
       ) : (
         <FlatList
           key={`home-list-${activePlugin?.id || "none"}`}

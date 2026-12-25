@@ -389,3 +389,29 @@ test("deduplicates unified search list, excludes live streams, and preserves alt
   assert.equal(unified[0].altPosterUrl, "https://img2/arrow.jpg");
   assert.equal(unified[1].url, "https://e/1");
 });
+
+import { buildCuratedPayloadFromMetas } from "../src/curatedCatalog.ts";
+
+test("builds curated high-IMDb recent movie and series sections cleanly", () => {
+  const curYear = new Date().getFullYear();
+  const payload = buildCuratedPayloadFromMetas(
+    [
+      { id: "m1", name: "Old Hit", year: "2010", imdbRating: "8.8", poster: "https://img/old.jpg" },
+      { id: "m2", name: "Fresh Great", year: String(curYear), imdbRating: "8.2", poster: "https://img/fresh.jpg", background: "https://img/fresh-bg.jpg" },
+      { id: "m3", name: "Low Score", year: String(curYear), imdbRating: "5.2", poster: "https://img/low.jpg" }
+    ],
+    [
+      { id: "s1", name: "New Show", year: `${curYear}–`, imdbRating: "8.9", poster: "https://img/s1.jpg" }
+    ],
+    [],
+    []
+  );
+  assert.equal(payload.featured?.name, "Fresh Great");
+  const highMovies = payload.sections.find(s => s.id === "curated-high-movies");
+  assert.ok(highMovies);
+  assert.equal(highMovies.items.length, 2);
+  assert.equal(highMovies.items[0].name, "Fresh Great");
+  assert.equal(highMovies.items[1].name, "Old Hit");
+  const highSeries = payload.sections.find(s => s.id === "curated-high-series");
+  assert.equal(highSeries?.items[0].name, "New Show");
+});
