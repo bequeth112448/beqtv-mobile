@@ -264,7 +264,7 @@ const PosterCard = React.memo(function PosterCard({
         ]}
       >
         <SmartPosterImage
-          key={`${item.pluginId}-${item.url}-${item.posterUrl || ""}-${item.altPosterUrl || ""}`}
+          key={`${item.pluginId}-${item.url}`}
           uri={item.posterUrl}
           pageUrl={item.url}
           headers={item.posterHeaders}
@@ -882,6 +882,7 @@ export function DiscoverScreen({
   const [searchResults, setSearchResults] = useState<DiscoverCardItem[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState("");
+  const [pendingNewCount, setPendingNewCount] = useState(0);
   const [searchFilterVisible, setSearchFilterVisible] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [searchHistoryOpen, setSearchHistoryOpen] = useState(false);
@@ -889,6 +890,7 @@ export function DiscoverScreen({
     () => runnablePlugins.map(p => p.id)
   );
   const searchReqIdRef = useRef(0);
+  const pendingSearchResultsRef = useRef<DiscoverCardItem[] | null>(null);
   const searchFocusCountRef = useRef(0);
   const searchCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1344,6 +1346,8 @@ export function DiscoverScreen({
 
   function clearSearch() {
     searchReqIdRef.current += 1;
+    pendingSearchResultsRef.current = null;
+    setPendingNewCount(0);
     setSearching(false);
     setSearchProgress("");
     setSearchQuery("");
@@ -1411,6 +1415,8 @@ export function DiscoverScreen({
       : [];
 
     if (targets.length === 0 && uninstalledTargets.length === 0) {
+      pendingSearchResultsRef.current = null;
+      setPendingNewCount(0);
       setSearchResults([]);
       setSearching(false);
       setSearchProgress("Taranabilecek repo veya eklenti yok.");
@@ -1419,54 +1425,68 @@ export function DiscoverScreen({
 
     const reqId = ++searchReqIdRef.current;
     const searchStartedAt = Date.now();
+    const maxBudgetMs = isTvLayout ? 7000 : UNIFIED_SEARCH_MAX_MS;
     const isPastUnifiedDeadline = () =>
-      isUnified && Date.now() - searchStartedAt >= UNIFIED_SEARCH_MAX_MS;
+      isUnified && Date.now() - searchStartedAt >= maxBudgetMs;
     const tokens = tokenizeSearchQuery(q);
     const queryVariants = isUnified
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = targets.length + uninstalledTargets.length;
-    const flushDelayMs = isTvLayout ? 300 : 180;
+    const snapshotDelayMs = isTvLayout ? 1400 : 650;
 
+    pendingSearchResultsRef.current = null;
+    setPendingNewCount(0);
     setSearching(true);
     setHomeError("");
     setSearchResults([]);
     setSearchProgress(
-      isUnified && uninstalledTargets.length > 0
-        ? `0 / ${totalCount} kaynak tarandı…`
-        : totalCount > 1
-          ? `0 / ${totalCount} eklenti tarandı…`
-          : "Aranıyor…"
+      isTvLayout
+        ? "Kaynaklar taranıyor…"
+        : isUnified && uninstalledTargets.length > 0
+          ? `0 / ${totalCount} kaynak tarandı…`
+          : totalCount > 1
+            ? `0 / ${totalCount} eklenti tarandı…`
+            : "Aranıyor…"
     );
 
     const seenKeys = new Set<string>();
     const accumulated: DiscoverCardItem[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
-    let flushedFirst = false;
+    let snapshotShown = false;
+    let displayedCount = 0;
 
-    const flushResults = (immediate = false) => {
+    // Show ONE stable sorted batch quickly; keep later background hits queued so the grid NEVER reshuffles or steals TV focus!
+    const flushResults = (finalPass = false) => {
       if (searchReqIdRef.current !== reqId) return;
-      if (immediate) {
+      if (finalPass) {
         if (flushTimer) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
-        setSearchResults([...accumulated]);
-        flushedFirst = true;
+        if (!snapshotShown || displayedCount === 0) {
+          snapshotShown = true;
+          displayedCount = accumulated.length;
+          pendingSearchResultsRef.current = null;
+          setPendingNewCount(0);
+          setSearchResults([...accumulated]);
+        } else if (accumulated.length > displayedCount) {
+          pendingSearchResultsRef.current = [...accumulated];
+          setPendingNewCount(accumulated.length - displayedCount);
+        }
         return;
       }
-      if (!flushedFirst && accumulated.length > 0) {
-        flushedFirst = true;
-        setSearchResults([...accumulated]);
-        return;
-      }
+      if (snapshotShown || accumulated.length === 0) return;
       if (!flushTimer) {
         flushTimer = setTimeout(() => {
           flushTimer = null;
-          if (searchReqIdRef.current === reqId) {
+          if (searchReqIdRef.current !== reqId || snapshotShown) return;
+          if (accumulated.length > 0) {
+            snapshotShown = true;
+            displayedCount = accumulated.length;
             setSearchResults([...accumulated]);
           }
-        }, flushDelayMs);
+        }, snapshotDelayMs);
       }
     };
 
@@ -1518,8 +1538,10 @@ export function DiscoverScreen({
 
     const updateProgress = (force = false) => {
       if (searchReqIdRef.current !== reqId) return;
+      // Avoid dozens of full-screen re-renders on TV while scanning!
+      if (isTvLayout && !force) return;
       const now = Date.now();
-      if (!force && now - lastProgressUpdateAt < 180) return;
+      if (!force && now - lastProgressUpdateAt < 900) return;
       lastProgressUpdateAt = now;
       const done = completedInstalled + completedUninstalled;
       if (totalCount > 1) {
@@ -1644,7 +1666,6 @@ export function DiscoverScreen({
     if (searchReqIdRef.current === reqId) {
       setSearching(false);
       flushResults(true);
-      updateProgress(true);
       const scanned = completedInstalled + completedUninstalled;
       setSearchProgress(
         totalCount > 1
@@ -3516,16 +3537,45 @@ export function DiscoverScreen({
               </View>
             )}
           </View>
-          <FocusablePressable
-            onPress={() => {
-              closeSearchHistory();
-              clearSearch();
-            }}
-          >
-            <Text style={[styles.linkText, { color: theme.accent }]}>
-              Kataloğa Dön
-            </Text>
-          </FocusablePressable>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            {pendingNewCount > 0 && (
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={RADII.pill}
+                onPress={() => {
+                  const latest = pendingSearchResultsRef.current;
+                  pendingSearchResultsRef.current = null;
+                  setPendingNewCount(0);
+                  if (latest && latest.length > 0) {
+                    setSearchResults(latest);
+                  }
+                }}
+                style={[
+                  styles.seasonChip,
+                  {
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    backgroundColor: theme.accent,
+                    borderColor: theme.accent
+                  }
+                ]}
+              >
+                <Text style={[styles.seasonChipText, { color: theme.onAccent, fontWeight: "800" }]}>
+                  +{pendingNewCount} yeni • Yenile
+                </Text>
+              </FocusablePressable>
+            )}
+            <FocusablePressable
+              onPress={() => {
+                closeSearchHistory();
+                clearSearch();
+              }}
+            >
+              <Text style={[styles.linkText, { color: theme.accent }]}>
+                Kataloğa Dön
+              </Text>
+            </FocusablePressable>
+          </View>
         </View>
       )}
 
@@ -3791,8 +3841,9 @@ export function DiscoverScreen({
             key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}-${unifiedCategoryFilter}`}
             data={filteredUnifiedSearchItems}
             numColumns={gridColumns}
-            keyExtractor={(item, idx) => `${item.pluginId}-${item.url}-${idx}`}
+            keyExtractor={item => `${item.pluginId}-${item.url}`}
             renderItem={renderUnifiedPosterCard}
+            removeClippedSubviews={false}
             columnWrapperStyle={
               gridColumns > 1
                 ? {
@@ -3837,9 +3888,9 @@ export function DiscoverScreen({
                 </Text>
               )
             }
-            initialNumToRender={12}
-            maxToRenderPerBatch={12}
-            windowSize={5}
+            initialNumToRender={isTvLayout ? 10 : 12}
+            maxToRenderPerBatch={isTvLayout ? 6 : 10}
+            windowSize={isTvLayout ? 3 : 5}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.scrollContent,
