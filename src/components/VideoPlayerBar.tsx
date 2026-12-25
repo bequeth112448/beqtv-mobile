@@ -597,6 +597,178 @@ function SourcePickerModal({
   );
 }
 
+function EpisodeModalRow({
+  ep,
+  epNum,
+  active,
+  isWatched,
+  progressRatio,
+  titleText,
+  metaText,
+  thumbUri,
+  showTitle,
+  isTvUi,
+  theme,
+  onSelect,
+  onToggleWatched,
+  onClose
+}: {
+  ep: EpisodeItem;
+  epNum: number;
+  active: boolean;
+  isWatched: boolean;
+  progressRatio: number;
+  titleText: string;
+  metaText: string;
+  thumbUri?: string;
+  showTitle?: string;
+  isTvUi: boolean;
+  theme: ReturnType<typeof useTheme>;
+  onSelect: (episode: EpisodeItem) => void;
+  onToggleWatched?: (showTitle: string, episode: EpisodeItem) => void;
+  onClose: () => void;
+}) {
+  const [mainFocused, setMainFocused] = useState(false);
+
+  return (
+    <View
+      style={[
+        styles.nfEpRow,
+        {
+          backgroundColor: mainFocused
+            ? "rgba(255, 255, 255, 0.14)"
+            : active
+              ? "rgba(255, 255, 255, 0.09)"
+              : "rgba(255, 255, 255, 0.04)",
+          borderColor: mainFocused
+            ? "rgba(255, 255, 255, 0.72)"
+            : active
+              ? "rgba(255, 255, 255, 0.14)"
+              : "rgba(255, 255, 255, 0.06)",
+          borderWidth: mainFocused ? 1.5 : 1
+        }
+      ]}
+    >
+      {active && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.nfEpActiveBar,
+            { backgroundColor: theme.accent }
+          ]}
+        />
+      )}
+      <Pressable
+        focusable
+        hasTVPreferredFocus={isTvUi && active}
+        onFocus={() => setMainFocused(true)}
+        onBlur={() => setMainFocused(false)}
+        onPress={() => {
+          onClose();
+          onSelect(ep);
+        }}
+        style={({ pressed }) => [
+          styles.nfEpMainTouch,
+          pressed && { opacity: 0.85 }
+        ]}
+      >
+        <View
+          style={[
+            styles.nfEpThumbWrap,
+            isTvUi && { width: 84, height: 48 }
+          ]}
+        >
+          <SmartPosterImage
+            key={`ep-thumb-${ep.data}-${thumbUri || ""}`}
+            uri={thumbUri}
+            contentType="TvSeries"
+            resizeMode="cover"
+            style={styles.nfEpThumbImg}
+            fallbackStyle={styles.nfEpThumbFallback}
+          >
+            <Text style={styles.nfEpThumbFallbackNum}>{epNum}</Text>
+          </SmartPosterImage>
+          {active ? (
+            <View style={styles.nfEpThumbActiveScrim}>
+              <PlayIcon size={13} color="#FFFFFF" />
+            </View>
+          ) : (
+            <View style={styles.nfEpThumbNumBadge}>
+              <Text style={styles.nfEpThumbNumBadgeText}>{epNum}</Text>
+            </View>
+          )}
+          {progressRatio > 0 && (
+            <View style={styles.nfEpThumbProgressTrack}>
+              <View
+                style={[
+                  styles.nfEpProgressFill,
+                  {
+                    width: `${Math.round(progressRatio * 100)}%`,
+                    backgroundColor: theme.accent
+                  }
+                ]}
+              />
+            </View>
+          )}
+        </View>
+
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            numberOfLines={2}
+            style={[
+              styles.nfEpTitle,
+              active && { color: "#FFFFFF", fontWeight: "700" },
+              !active && isWatched && { color: COLORS.textSecondary }
+            ]}
+          >
+            {titleText}
+          </Text>
+          {!!metaText && (
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.nfEpMetaText,
+                active && { color: theme.accent, fontWeight: "700" },
+                !active && isWatched && { color: COLORS.textSecondary }
+              ]}
+            >
+              {metaText}
+            </Text>
+          )}
+        </View>
+      </Pressable>
+
+      {onToggleWatched && showTitle && (
+        <FocusablePressable
+          disableFocusScale
+          focusRadius={8}
+          focusBorderColor="rgba(255, 255, 255, 0.72)"
+          accessibilityLabel={
+            isWatched ? "İzlenmedi olarak işaretle" : "İzlendi olarak işaretle"
+          }
+          onPress={() => onToggleWatched(showTitle, ep)}
+          style={[
+            styles.nfEpWatchedBtn,
+            {
+              backgroundColor: isWatched
+                ? "rgba(255, 255, 255, 0.12)"
+                : "transparent",
+              borderColor: isWatched
+                ? "rgba(255, 255, 255, 0.22)"
+                : "rgba(255, 255, 255, 0.12)"
+            }
+          ]}
+        >
+          <CheckIcon
+            size={13}
+            color={isWatched ? theme.accent : COLORS.muted}
+          />
+        </FocusablePressable>
+      )}
+    </View>
+  );
+}
+
 function EpisodePickerModal({
   visible,
   isTvUi,
@@ -770,134 +942,22 @@ function EpisodePickerModal({
               const thumbUri = ep.posterUrl || fallbackPosterUrl;
 
               return (
-                <View
-                  style={[
-                    styles.nfEpRow,
-                    {
-                      backgroundColor: active
-                        ? "rgba(255, 255, 255, 0.1)"
-                        : "rgba(255, 255, 255, 0.04)",
-                      borderColor: active
-                        ? "rgba(255, 255, 255, 0.14)"
-                        : "rgba(255, 255, 255, 0.06)"
-                    }
-                  ]}
-                >
-                  {active && (
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.nfEpActiveBar,
-                        { backgroundColor: theme.accent }
-                      ]}
-                    />
-                  )}
-                  <FocusablePressable
-                    containerStyle={{ flex: 1, minWidth: 0 }}
-                    disableFocusScale
-                    focusRadius={9}
-                    focusBorderColor="rgba(255, 255, 255, 0.55)"
-                    hasTVPreferredFocus={isTvUi && active}
-                    onPress={() => {
-                      onClose();
-                      onSelect(ep);
-                    }}
-                    style={styles.nfEpMainTouch}
-                  >
-                    <View
-                      style={[
-                        styles.nfEpThumbWrap,
-                        isTvUi && { width: 84, height: 48 }
-                      ]}
-                    >
-                      <SmartPosterImage
-                        key={`ep-thumb-${ep.data}-${thumbUri || ""}`}
-                        uri={thumbUri}
-                        contentType="TvSeries"
-                        resizeMode="cover"
-                        style={styles.nfEpThumbImg}
-                        fallbackStyle={styles.nfEpThumbFallback}
-                      >
-                        <Text style={styles.nfEpThumbFallbackNum}>{epNum}</Text>
-                      </SmartPosterImage>
-                      {active ? (
-                        <View style={styles.nfEpThumbActiveScrim}>
-                          <PlayIcon size={13} color="#FFFFFF" />
-                        </View>
-                      ) : (
-                        <View style={styles.nfEpThumbNumBadge}>
-                          <Text style={styles.nfEpThumbNumBadgeText}>{epNum}</Text>
-                        </View>
-                      )}
-                      {progressRatio > 0 && (
-                        <View style={styles.nfEpThumbProgressTrack}>
-                          <View
-                            style={[
-                              styles.nfEpProgressFill,
-                              {
-                                width: `${Math.round(progressRatio * 100)}%`,
-                                backgroundColor: theme.accent
-                              }
-                            ]}
-                          />
-                        </View>
-                      )}
-                    </View>
-
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text
-                        numberOfLines={2}
-                        style={[
-                          styles.nfEpTitle,
-                          active && { color: "#FFFFFF", fontWeight: "700" },
-                          !active && isWatched && { color: COLORS.textSecondary }
-                        ]}
-                      >
-                        {titleText}
-                      </Text>
-                      {metaParts.length > 0 && (
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.nfEpMetaText,
-                            active && { color: theme.accent, fontWeight: "700" },
-                            !active && isWatched && { color: COLORS.textSecondary }
-                          ]}
-                        >
-                          {metaParts.join(" • ")}
-                        </Text>
-                      )}
-                    </View>
-                  </FocusablePressable>
-
-                  {onToggleWatched && showTitle && (
-                    <FocusablePressable
-                      disableFocusScale
-                      focusRadius={8}
-                      focusBorderColor="rgba(255, 255, 255, 0.55)"
-                      accessibilityLabel={
-                        isWatched ? "İzlenmedi olarak işaretle" : "İzlendi olarak işaretle"
-                      }
-                      onPress={() => onToggleWatched(showTitle, ep)}
-                      style={[
-                        styles.nfEpWatchedBtn,
-                        {
-                          backgroundColor: isWatched
-                            ? "rgba(255, 255, 255, 0.12)"
-                            : "transparent",
-                          borderColor: isWatched
-                            ? "rgba(255, 255, 255, 0.2)"
-                            : "rgba(255, 255, 255, 0.1)"
-                        }
-                      ]}
-                    >
-                      <CheckIcon
-                        size={13}
-                        color={isWatched ? theme.accent : COLORS.muted}
-                      />
-                    </FocusablePressable>
-                  )}
-                </View>
+                <EpisodeModalRow
+                  ep={ep}
+                  epNum={epNum}
+                  active={active}
+                  isWatched={isWatched}
+                  progressRatio={progressRatio}
+                  titleText={titleText}
+                  metaText={metaParts.join(" • ")}
+                  thumbUri={thumbUri}
+                  showTitle={showTitle}
+                  isTvUi={isTvUi}
+                  theme={theme}
+                  onSelect={onSelect}
+                  onToggleWatched={onToggleWatched}
+                  onClose={onClose}
+                />
               );
             }}
           />
