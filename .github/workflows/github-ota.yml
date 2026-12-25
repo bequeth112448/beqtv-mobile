@@ -5,6 +5,10 @@ on:
     branches:
       - main
       - master
+    paths-ignore:
+      - ".github/**"
+      - "*.md"
+      - "tests/**"
   workflow_dispatch:
     inputs:
       ref:
@@ -48,10 +52,8 @@ jobs:
           mkdir -p ota-dist/bundles
 
           APP_VERSION=$(node -p "require('./app.json').expo.version")
-          COMMIT_SHA=$(git rev-parse --short HEAD)
           COMMIT_MSG=$(git log -1 --pretty=%s)
           CREATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          OTA_ID="${APP_VERSION}-${COMMIT_SHA}"
 
           BUNDLE_FILE=$(find dist-ota/_expo/static/js/android -maxdepth 1 \( -name "*.hbc" -o -name "*.js" \) | head -n 1)
           if [ -z "$BUNDLE_FILE" ] || [ ! -f "$BUNDLE_FILE" ]; then
@@ -61,9 +63,11 @@ jobs:
           fi
 
           EXT="${BUNDLE_FILE##*.}"
+          SHA256=$(sha256sum "$BUNDLE_FILE" | awk '{print $1}')
+          SHORT_HASH="${SHA256:0:12}"
+          OTA_ID="${APP_VERSION}-${SHORT_HASH}"
           TARGET_NAME="${OTA_ID}.${EXT}"
           cp "$BUNDLE_FILE" "ota-dist/bundles/${TARGET_NAME}"
-          SHA256=$(sha256sum "ota-dist/bundles/${TARGET_NAME}" | awk '{print $1}')
           BUNDLE_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ota-updates/bundles/${TARGET_NAME}"
 
           OTA_ID="$OTA_ID" \
