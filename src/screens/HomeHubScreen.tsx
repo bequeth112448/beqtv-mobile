@@ -148,97 +148,18 @@ function AmbientNeonBackground({
     <View pointerEvents="none" style={styles.fillLayer}>
       <Svg width="100%" height="100%" viewBox="0 0 420 900" preserveAspectRatio="xMidYMid slice" fill="none">
         <Defs>
-          <RadialGradient id="bgGlowTop" cx="68%" cy="4%" r="58%">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.38" />
-            <Stop offset="42%" stopColor={primary} stopOpacity="0.14" />
+          <RadialGradient id="bgGlowTop" cx="65%" cy="0%" r="60%">
+            <Stop offset="0%" stopColor={primary} stopOpacity="0.14" />
+            <Stop offset="50%" stopColor={primary} stopOpacity="0.04" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
-          <RadialGradient id="bgGlowLeft" cx="8%" cy="42%" r="50%">
-            <Stop offset="0%" stopColor={secondary} stopOpacity="0.28" />
-            <Stop offset="48%" stopColor={secondary} stopOpacity="0.08" />
+          <RadialGradient id="bgGlowBot" cx="15%" cy="100%" r="55%">
+            <Stop offset="0%" stopColor={secondary} stopOpacity="0.08" />
             <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
           </RadialGradient>
-          <RadialGradient id="bgGlowBot" cx="24%" cy="94%" r="56%">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.34" />
-            <Stop offset="50%" stopColor={secondary} stopOpacity="0.14" />
-            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-          </RadialGradient>
-          <LinearGradient id="waveCoreGrad" x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.95" />
-            <Stop offset="38%" stopColor="#FFFFFF" stopOpacity="0.88" />
-            <Stop offset="68%" stopColor={secondary} stopOpacity="0.82" />
-            <Stop offset="100%" stopColor={primary} stopOpacity="0.15" />
-          </LinearGradient>
-          <LinearGradient id="waveGlowGrad" x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.85" />
-            <Stop offset="55%" stopColor={secondary} stopOpacity="0.72" />
-            <Stop offset="100%" stopColor={primary} stopOpacity="0" />
-          </LinearGradient>
-          <LinearGradient id="playMarkGrad" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor={primary} stopOpacity="0.34" />
-            <Stop offset="100%" stopColor={secondary} stopOpacity="0.08" />
-          </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowTop)" />
-        <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowLeft)" />
         <Rect x="0" y="0" width="420" height="900" fill="url(#bgGlowBot)" />
-
-        {/* Top-right neon sweeping arc (triple-layer glow) */}
-        <Path
-          d="M-30 138 C110 110, 225 42, 360 -16"
-          stroke={primary}
-          strokeWidth="12"
-          opacity="0.16"
-        />
-        <Path
-          d="M-30 138 C110 110, 225 42, 360 -16"
-          stroke={primary}
-          strokeWidth="4.5"
-          opacity="0.42"
-        />
-        <Path
-          d="M-30 138 C110 110, 225 42, 360 -16"
-          stroke="#E0F7FF"
-          strokeWidth="1.4"
-          opacity="0.72"
-        />
-
-        {/* Bottom luminous neon waves (triple-layer tube glow) */}
-        <Path
-          d="M-40 822 C75 760, 155 724, 265 766 C335 792, 395 770, 455 732"
-          stroke="url(#waveGlowGrad)"
-          strokeWidth="16"
-          opacity="0.22"
-        />
-        <Path
-          d="M-40 822 C75 760, 155 724, 265 766 C335 792, 395 770, 455 732"
-          stroke="url(#waveGlowGrad)"
-          strokeWidth="5.5"
-          opacity="0.55"
-        />
-        <Path
-          d="M-40 822 C75 760, 155 724, 265 766 C335 792, 395 770, 455 732"
-          stroke="url(#waveCoreGrad)"
-          strokeWidth="1.8"
-        />
-        <Path
-          d="M-40 854 C92 794, 178 768, 294 810 C360 834, 410 818, 455 796"
-          stroke={secondary}
-          strokeWidth="8"
-          opacity="0.16"
-        />
-        <Path
-          d="M-40 854 C92 794, 178 768, 294 810 C360 834, 410 818, 455 796"
-          stroke={secondary}
-          strokeWidth="1.8"
-          opacity="0.58"
-        />
-
-        {/* Faint glowing play watermark at bottom right */}
-        <Polygon
-          points="302 758 378 802 302 846"
-          fill="url(#playMarkGrad)"
-        />
       </Svg>
     </View>
   );
@@ -279,7 +200,6 @@ function ClapperVectorIcon({ color, size = 22 }: { color: string; size?: number 
 function GradientIconTile({
   id,
   accent,
-  secondary,
   size = 46,
   radius = 14,
   children
@@ -291,7 +211,6 @@ function GradientIconTile({
   radius?: number;
   children: React.ReactNode;
 }) {
-  const endColor = secondary || accent;
   return (
     <View
       style={{
@@ -299,8 +218,9 @@ function GradientIconTile({
         height: size,
         borderRadius: radius,
         overflow: "hidden",
-        borderWidth: 1.2,
-        borderColor: accent,
+        borderWidth: 1,
+        borderColor: "rgba(255, 255, 255, 0.14)",
+        backgroundColor: "rgba(255, 255, 255, 0.06)",
         alignItems: "center",
         justifyContent: "center"
       }}
@@ -309,18 +229,11 @@ function GradientIconTile({
         <Svg width="100%" height="100%" viewBox="0 0 48 48" preserveAspectRatio="none">
           <Defs>
             <LinearGradient id={`icon-tile-${id}`} x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0%" stopColor={accent} stopOpacity="0.62" />
-              <Stop offset="52%" stopColor={endColor} stopOpacity="0.34" />
-              <Stop offset="100%" stopColor="#070C1B" stopOpacity="0.88" />
-            </LinearGradient>
-            <LinearGradient id={`icon-sheen-${id}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.1" />
-              <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.85" />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.1" />
+              <Stop offset="0%" stopColor={accent} stopOpacity="0.24" />
+              <Stop offset="100%" stopColor="#0E131D" stopOpacity="0.80" />
             </LinearGradient>
           </Defs>
           <Rect x="0" y="0" width="48" height="48" fill={`url(#icon-tile-${id})`} />
-          <Line x1="8" y1="1.5" x2="40" y2="1.5" stroke={`url(#icon-sheen-${id})`} strokeWidth="1.6" />
         </Svg>
       </View>
       {children}
@@ -332,7 +245,6 @@ function GradientIconTile({
 function CardVectorArt({
   section,
   accent,
-  secondary,
   compact = false
 }: {
   section: HubSection;
@@ -341,7 +253,6 @@ function CardVectorArt({
   compact?: boolean;
 }) {
   const uid = `${section}-${compact ? "c" : "f"}`;
-  const streakColor = secondary || accent;
   const W = compact ? 200 : 340;
   const H = compact ? 90 : 176;
   const isLive = section === "live";
@@ -358,7 +269,7 @@ function CardVectorArt({
             {
               width: "100%",
               height: "100%",
-              opacity: isLive ? 0.94 : 0.96
+              opacity: 0.90
             }
           ]}
           resizeMode="cover"
@@ -373,33 +284,25 @@ function CardVectorArt({
         >
           <Defs>
             <LinearGradient id={`scrim-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor={isLive ? "#030714" : "#0A0418"} stopOpacity="0.96" />
-              <Stop offset="34%" stopColor={isLive ? "#040A1A" : "#0C051C"} stopOpacity="0.80" />
-              <Stop offset="58%" stopColor={isLive ? "#040A1A" : "#0C051C"} stopOpacity="0.22" />
+              <Stop offset="0%" stopColor="#07090F" stopOpacity="0.96" />
+              <Stop offset="36%" stopColor="#07090F" stopOpacity="0.78" />
+              <Stop offset="62%" stopColor="#07090F" stopOpacity="0.24" />
               <Stop offset="100%" stopColor="#000000" stopOpacity="0.06" />
             </LinearGradient>
-            <RadialGradient id={`tintL-${uid}`} cx="10%" cy="14%" r="58%">
-              <Stop offset="0%" stopColor={accent} stopOpacity="0.30" />
-              <Stop offset="55%" stopColor={accent} stopOpacity="0.08" />
-              <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-            </RadialGradient>
             <LinearGradient id={`botFade-${uid}`} x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor="#000000" stopOpacity="0" />
-              <Stop offset="75%" stopColor="#000000" stopOpacity="0" />
-              <Stop offset="100%" stopColor={isLive ? "#030714" : "#0A0418"} stopOpacity="0.58" />
+              <Stop offset="70%" stopColor="#000000" stopOpacity="0" />
+              <Stop offset="100%" stopColor="#07090F" stopOpacity="0.62" />
             </LinearGradient>
             <LinearGradient id={`topSheen-${uid}`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor={accent} stopOpacity="0.18" />
-              <Stop offset="30%" stopColor={accent} stopOpacity="0.88" />
-              <Stop offset="54%" stopColor="#FFFFFF" stopOpacity="0.92" />
-              <Stop offset="80%" stopColor={streakColor} stopOpacity="0.65" />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.08" />
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.02" />
+              <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.16" />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.02" />
             </LinearGradient>
           </Defs>
           <Rect x="0" y="0" width={W} height={H} fill={`url(#scrim-${uid})`} />
-          <Rect x="0" y="0" width={W} height={H} fill={`url(#tintL-${uid})`} />
           <Rect x="0" y="0" width={W} height={H} fill={`url(#botFade-${uid})`} />
-          <Line x1="14" y1="1" x2={W - 14} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="1.8" />
+          <Line x1="16" y1="1" x2={W - 16} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="1" />
         </Svg>
       </View>
     );
@@ -416,26 +319,18 @@ function CardVectorArt({
       >
         <Defs>
           <LinearGradient id={`base-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor={accent} stopOpacity={compact ? "0.30" : "0.34"} />
-            <Stop offset="48%" stopColor="#070B1A" stopOpacity="0.94" />
-            <Stop offset="100%" stopColor={streakColor} stopOpacity={compact ? "0.18" : "0.24"} />
+            <Stop offset="0%" stopColor={accent} stopOpacity="0.08" />
+            <Stop offset="55%" stopColor="#101520" stopOpacity="0.96" />
+            <Stop offset="100%" stopColor="#0B0F17" stopOpacity="0.98" />
           </LinearGradient>
-          <RadialGradient id={`flareA-${uid}`} cx="16%" cy="50%" r="64%">
-            <Stop offset="0%" stopColor={accent} stopOpacity="0.32" />
-            <Stop offset="52%" stopColor={accent} stopOpacity="0.08" />
-            <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-          </RadialGradient>
           <LinearGradient id={`topSheen-${uid}`} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor={accent} stopOpacity="0.16" />
-            <Stop offset="34%" stopColor={accent} stopOpacity="0.82" />
-            <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.84" />
-            <Stop offset="82%" stopColor={streakColor} stopOpacity="0.45" />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.05" />
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.02" />
+            <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.12" />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.02" />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width={W} height={H} fill={`url(#base-${uid})`} />
-        <Rect x="0" y="0" width={W} height={H} fill={`url(#flareA-${uid})`} />
-        <Line x1="12" y1="1" x2={W - 12} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="1.6" />
+        <Line x1="12" y1="1" x2={W - 12} y2="1" stroke={`url(#topSheen-${uid})`} strokeWidth="1" />
       </Svg>
     </View>
   );
@@ -812,18 +707,7 @@ export function HomeHubScreen({
             /* Luminous Horizontal Row (Landscape Mobile & Android TV) */
             <View style={[styles.singleLandscapeRow, isTvMode && { gap: tv.pad(12, 18) }]}>
               {allCards.map((card, index) => {
-                const cardAccent =
-                  card.key === "discover" || card.key === "settings"
-                    ? theme.accentSecondary
-                    : theme.accent;
-                const cardBorder =
-                  card.key === "discover" || card.key === "settings"
-                    ? theme.secondaryBorder
-                    : theme.accentBorder;
-                const cardSoft =
-                  card.key === "discover" || card.key === "settings"
-                    ? theme.secondarySoft
-                    : theme.accentSoft;
+                const cardAccent = theme.accent;
                 return (
                   <FocusablePressable
                     key={card.key}
@@ -839,16 +723,13 @@ export function HomeHubScreen({
                       {
                         height: isCompactLandscape ? 120 : tv.dim(158, 210),
                         backgroundColor: theme.surfaceElevated,
-                        borderColor: cardBorder
+                        borderColor: theme.borderTint
                       }
                     ]}
                   >
                     <CardVectorArt
                       section={card.key}
                       accent={cardAccent}
-                      secondary={
-                        card.key === "live" ? theme.accentSecondary : theme.accent
-                      }
                     />
 
                     <View
@@ -860,7 +741,6 @@ export function HomeHubScreen({
                       <GradientIconTile
                         id={`tv-${card.key}`}
                         accent={cardAccent}
-                        secondary={card.key === "discover" || card.key === "settings" ? "#6D28D9" : "#2563EB"}
                         size={isTvMode ? tv.dim(40, 54) : 44}
                         radius={isTvMode ? tv.dim(12, 16) : 13}
                       >
@@ -919,52 +799,43 @@ export function HomeHubScreen({
               <View style={styles.heroColumnMobile}>
                 {primaryCards.map((card, index) => {
                   const isLive = card.key === "live";
-                  const cardAccent = isLive ? theme.accent : theme.accentSecondary;
-                  const cardBorder = isLive
-                    ? theme.accentBorder
-                    : theme.secondaryBorder;
-                  const cardSoft = isLive ? theme.accentSoft : theme.secondarySoft;
                   return (
                     <FocusablePressable
                       key={card.key}
                       hasTVPreferredFocus={isTvMode && index === 0}
                       accessibilityRole="button"
                       onPress={() => onSelectSection(card.key)}
-                      focusedStyle={{ borderColor: cardAccent }}
+                      focusedStyle={{ borderColor: theme.accent }}
                       style={[
                         styles.heroCard,
                         styles.heroCardPortrait,
                         {
                           height: 176,
                           backgroundColor: theme.surfaceElevated,
-                          borderColor: cardBorder
+                          borderColor: theme.borderTint
                         }
                       ]}
                     >
                       <CardVectorArt
                         section={card.key}
-                        accent={cardAccent}
-                        secondary={
-                          isLive ? theme.accentSecondary : theme.accent
-                        }
+                        accent={theme.accent}
                       />
 
                       <View style={styles.heroCardInner}>
                         <GradientIconTile
                           id={`hero-${card.key}`}
-                          accent={cardAccent}
-                          secondary={isLive ? "#2563EB" : "#6D28D9"}
-                          size={48}
-                          radius={14}
+                          accent={theme.accent}
+                          size={44}
+                          radius={13}
                         >
                           {isLive ? (
                             <HubVectorIcon
                               section="live"
                               color="#FFFFFF"
-                              size={24}
+                              size={22}
                             />
                           ) : (
-                            <ClapperVectorIcon color="#FFFFFF" size={24} />
+                            <ClapperVectorIcon color="#FFFFFF" size={22} />
                           )}
                         </GradientIconTile>
 
@@ -976,7 +847,7 @@ export function HomeHubScreen({
                             <View
                               style={[
                                 styles.metaDot,
-                                { backgroundColor: cardAccent }
+                                { backgroundColor: isLive ? theme.accent : COLORS.textSecondary }
                               ]}
                             />
                             <Text
@@ -993,41 +864,32 @@ export function HomeHubScreen({
                           <View
                             style={[
                               styles.heroCtaPill,
-                              {
-                                overflow: "hidden",
-                                borderColor: isLive
-                                  ? "#7DD3FC"
-                                  : theme.secondaryBorder
-                              }
+                              isLive
+                                ? {
+                                    backgroundColor: theme.accent,
+                                    borderColor: "transparent"
+                                  }
+                                : {
+                                    backgroundColor: "rgba(255, 255, 255, 0.08)",
+                                    borderColor: "rgba(255, 255, 255, 0.16)"
+                                  }
                             ]}
                           >
-                            <View pointerEvents="none" style={styles.fillLayer}>
-                              <Svg width="100%" height="100%" viewBox="0 0 160 40" preserveAspectRatio="none">
-                                <Defs>
-                                  {isLive ? (
-                                    <LinearGradient id={`ctaGrad-${card.key}`} x1="0" y1="0" x2="1" y2="0">
-                                      <Stop offset="0%" stopColor={theme.accent} />
-                                      <Stop offset="50%" stopColor="#2563EB" />
-                                      <Stop offset="100%" stopColor={theme.accentSecondary} />
-                                    </LinearGradient>
-                                  ) : (
-                                    <LinearGradient id={`ctaGrad-${card.key}`} x1="0" y1="0" x2="1" y2="0">
-                                      <Stop offset="0%" stopColor={theme.accentSecondary} stopOpacity="0.46" />
-                                      <Stop offset="100%" stopColor="#120B2E" stopOpacity="0.92" />
-                                    </LinearGradient>
-                                  )}
-                                </Defs>
-                                <Rect x="0" y="0" width="160" height="40" fill={`url(#ctaGrad-${card.key})`} />
-                                <Line x1="12" y1="1.2" x2="148" y2="1.2" stroke="#FFFFFF" strokeWidth="1.2" opacity={isLive ? "0.65" : "0.35"} />
-                              </Svg>
-                            </View>
                             {isLive && (
-                              <PlayIcon size={12} color="#FFFFFF" />
+                              <PlayIcon size={12} color={theme.onAccent} />
                             )}
-                            <Text style={styles.heroCtaText}>
+                            <Text
+                              style={[
+                                styles.heroCtaText,
+                                isLive && { color: theme.onAccent }
+                              ]}
+                            >
                               {isLive ? "Şimdi İzle" : "Keşfet"}
                             </Text>
-                            <ChevronRightIcon size={13} color="#FFFFFF" />
+                            <ChevronRightIcon
+                              size={13}
+                              color={isLive ? theme.onAccent : "#FFFFFF"}
+                            />
                           </View>
                         </View>
                       </View>
@@ -1037,65 +899,55 @@ export function HomeHubScreen({
               </View>
 
               <View style={styles.secondaryRowMobile}>
-                {secondaryCards.map(card => {
-                  const isSettings = card.key === "settings";
-                  const cardAccent = isSettings
-                    ? theme.accentSecondary
-                    : theme.accent;
-                  const cardBorder = isSettings
-                    ? theme.secondaryBorder
-                    : theme.accentBorder;
-                  return (
-                    <FocusablePressable
-                      key={card.key}
-                      accessibilityRole="button"
-                      containerStyle={{ flex: 1 }}
-                      onPress={() => onSelectSection(card.key)}
-                      focusedStyle={{ borderColor: cardAccent }}
-                      style={[
-                        styles.secondaryCard,
-                        {
-                          backgroundColor: theme.surfaceElevated,
-                          borderColor: cardBorder
-                        }
-                      ]}
+                {secondaryCards.map(card => (
+                  <FocusablePressable
+                    key={card.key}
+                    accessibilityRole="button"
+                    containerStyle={{ flex: 1 }}
+                    onPress={() => onSelectSection(card.key)}
+                    focusedStyle={{ borderColor: theme.accent }}
+                    style={[
+                      styles.secondaryCard,
+                      {
+                        backgroundColor: theme.surfaceElevated,
+                        borderColor: theme.borderTint
+                      }
+                    ]}
+                  >
+                    <CardVectorArt
+                      section={card.key}
+                      accent={theme.accent}
+                      compact
+                    />
+                    <GradientIconTile
+                      id={`sec-${card.key}`}
+                      accent={theme.accent}
+                      size={40}
+                      radius={12}
                     >
-                      <CardVectorArt
+                      <HubVectorIcon
                         section={card.key}
-                        accent={cardAccent}
-                        compact
+                        color="#FFFFFF"
+                        size={19}
                       />
-                      <GradientIconTile
-                        id={`sec-${card.key}`}
-                        accent={cardAccent}
-                        secondary={isSettings ? "#5B21B6" : "#0369A1"}
-                        size={40}
-                        radius={12}
+                    </GradientIconTile>
+                    <View style={styles.secondaryCopy}>
+                      <Text numberOfLines={1} style={styles.secondaryTitle}>
+                        {card.shortTitle || card.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.secondarySub,
+                          { color: theme.textMuted }
+                        ]}
                       >
-                        <HubVectorIcon
-                          section={card.key}
-                          color="#FFFFFF"
-                          size={19}
-                        />
-                      </GradientIconTile>
-                      <View style={styles.secondaryCopy}>
-                        <Text numberOfLines={1} style={styles.secondaryTitle}>
-                          {card.shortTitle || card.title}
-                        </Text>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.secondarySub,
-                            { color: COLORS.textSecondary }
-                          ]}
-                        >
-                          {card.subtitle}
-                        </Text>
-                      </View>
-                      <ChevronRightIcon size={14} color={COLORS.textSecondary} />
-                    </FocusablePressable>
-                  );
-                })}
+                        {card.subtitle}
+                      </Text>
+                    </View>
+                    <ChevronRightIcon size={14} color={theme.textMuted} />
+                  </FocusablePressable>
+                ))}
               </View>
             </>
           )}
@@ -1245,47 +1097,19 @@ export function HomeHubScreen({
                 {
                   overflow: "hidden",
                   backgroundColor: theme.surfaceElevated,
-                  borderColor: theme.tertiaryBorder
+                  borderColor: theme.borderTint
                 }
               ]}
             >
-              <View pointerEvents="none" style={styles.fillLayer}>
-                <Svg width="100%" height="100%" viewBox="0 0 360 96" preserveAspectRatio="none">
-                  <Defs>
-                    <LinearGradient id="devicesBase" x1="0" y1="0" x2="1" y2="1">
-                      <Stop offset="0%" stopColor={theme.accentTertiary} stopOpacity="0.46" />
-                      <Stop offset="48%" stopColor="#051714" stopOpacity="0.88" />
-                      <Stop offset="100%" stopColor={theme.accentTertiary} stopOpacity="0.34" />
-                    </LinearGradient>
-                    <RadialGradient id="devicesGlow" cx="12%" cy="50%" r="68%">
-                      <Stop offset="0%" stopColor={theme.accentTertiary} stopOpacity="0.52" />
-                      <Stop offset="55%" stopColor={theme.accentTertiary} stopOpacity="0.16" />
-                      <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-                    </RadialGradient>
-                    <LinearGradient id="devicesSheen" x1="0" y1="0" x2="1" y2="0">
-                      <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.06" />
-                      <Stop offset="32%" stopColor={theme.accentTertiary} stopOpacity="0.90" />
-                      <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.90" />
-                      <Stop offset="85%" stopColor={theme.accentTertiary} stopOpacity="0.60" />
-                      <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect x="0" y="0" width="360" height="96" fill="url(#devicesBase)" />
-                  <Rect x="0" y="0" width="360" height="96" fill="url(#devicesGlow)" />
-                  <Line x1="16" y1="1" x2="344" y2="1" stroke="url(#devicesSheen)" strokeWidth="2" />
-                </Svg>
-              </View>
-
               <View style={styles.devicesHeader}>
                 <View style={styles.devicesTitleRow}>
                   <GradientIconTile
                     id="devices-wifi"
-                    accent={theme.accentTertiary}
-                    secondary="#0F766E"
-                    size={42}
+                    accent={theme.accent}
+                    size={40}
                     radius={12}
                   >
-                    <WifiIcon size={19} color="#FFFFFF" />
+                    <WifiIcon size={18} color="#FFFFFF" />
                   </GradientIconTile>
                   <View style={{ minWidth: 0, flex: 1 }}>
                     <Text numberOfLines={1} style={styles.devicesTitle}>
@@ -1315,17 +1139,17 @@ export function HomeHubScreen({
                       style={[
                         styles.devicesMiniBtn,
                         {
-                          backgroundColor: "rgba(4, 24, 20, 0.72)",
-                          borderColor: theme.tertiaryBorder,
+                          backgroundColor: "rgba(255, 255, 255, 0.06)",
+                          borderColor: "rgba(255, 255, 255, 0.14)",
                           borderRadius: RADII.pill
                         }
                       ]}
                     >
-                      <RefreshIcon size={13} color={theme.accentTertiary} />
+                      <RefreshIcon size={13} color={COLORS.textSecondary} />
                       <Text
                         style={[
                           styles.devicesMiniBtnText,
-                          { color: "#F5F9FF" }
+                          { color: COLORS.text }
                         ]}
                       >
                         Tara
