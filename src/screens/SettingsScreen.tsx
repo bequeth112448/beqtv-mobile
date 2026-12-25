@@ -372,6 +372,32 @@ export function SettingsScreen({
         </View>
       </View>
 
+      {/* Keşfet & Arama Ayarları */}
+      <View
+        style={[
+          styles.card,
+          cardTvStyle,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
+        <Text style={[styles.cardTitle, titleTvStyle]}>Keşfet & Arama</Text>
+
+        <View style={styles.settingRow}>
+          <View style={styles.settingCopy}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>Tüm kaynakları tek bir yerde ara</Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
+              Açıkken filmler ve dizilerde tüm repolardaki kurulu ve kurulu olmayan eklentiler taranır; sonuçlar eklenti başlığı olmadan tek liste halinde gösterilir
+            </Text>
+          </View>
+          <Switch
+            value={settings.unifiedSearchEnabled}
+            onValueChange={value => onUpdateSettings({ unifiedSearchEnabled: value })}
+            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
+            thumbColor={settings.unifiedSearchEnabled ? theme.accent : COLORS.muted}
+          />
+        </View>
+      </View>
+
       {/* M3U Kanal Listeleri */}
       <View
         style={[

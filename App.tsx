@@ -3754,6 +3754,8 @@ export default function App() {
             {activeScreen === "discover" && (
               <DiscoverScreen
                 isTvLayout={isTvLayout}
+                repos={repos}
+                unifiedSearchEnabled={settings.unifiedSearchEnabled}
                 installedPlugins={installedPlugins}
                 activePluginId={activePluginId}
                 onSelectPlugin={setActivePluginId}

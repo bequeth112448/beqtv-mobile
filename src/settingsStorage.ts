@@ -10,6 +10,7 @@ export type AppSettings = {
   liveFailoverEnabled: boolean;
   autoResolveLogos: boolean;
   autoCheckUpdates: boolean;
+  unifiedSearchEnabled: boolean;
   hudTimeoutSeconds: 3 | 4 | 6;
   bufferDurationSeconds: 10 | 20 | 30 | 60;
   themeColor: ThemePresetKey;
@@ -22,6 +23,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   liveFailoverEnabled: true,
   autoResolveLogos: true,
   autoCheckUpdates: true,
+  unifiedSearchEnabled: false,
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
   themeColor: "neon-night"
@@ -87,6 +89,10 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.autoCheckUpdates === "boolean"
           ? parsed.autoCheckUpdates
           : DEFAULT_APP_SETTINGS.autoCheckUpdates,
+      unifiedSearchEnabled:
+        typeof parsed.unifiedSearchEnabled === "boolean"
+          ? parsed.unifiedSearchEnabled
+          : DEFAULT_APP_SETTINGS.unifiedSearchEnabled,
       hudTimeoutSeconds:
         parsed.hudTimeoutSeconds === 3 ||
         parsed.hudTimeoutSeconds === 4 ||

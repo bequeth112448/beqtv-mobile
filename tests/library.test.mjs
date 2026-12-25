@@ -294,3 +294,98 @@ test("matches poster fallback titles strictly to prevent duplicate wrong posters
   assert.equal(isStrictTitleMatch("Arrow", "Green Lantern"), false);
   assert.equal(isStrictTitleMatch("Arrow", ""), false);
 });
+
+import {
+  buildUnifiedSearchList,
+  collectUninstalledRepoPlugins,
+  isMovieOrSeriesPlugin
+} from "../src/unifiedSearchLogic.ts";
+
+test("collects unique runnable uninstalled movie/series plugins across repos", () => {
+  assert.equal(isMovieOrSeriesPlugin({ name: "MegaWio", internalName: "MegaWio", tvTypes: ["Others"] }), false);
+  assert.equal(isMovieOrSeriesPlugin({ name: "CanliTV", internalName: "CanliTV", tvTypes: ["Live"] }), false);
+  assert.equal(isMovieOrSeriesPlugin({ name: "FilmSite", internalName: "FilmSite", tvTypes: ["Movie", "TvSeries"] }), true);
+
+  const repos = [
+    {
+      id: "r1",
+      url: "https://example.com/r1.json",
+      name: "Repo 1",
+      manifestVersion: 1,
+      pluginLists: [],
+      updatedAt: "",
+      plugins: [
+        {
+          id: "installed-1",
+          name: "Installed",
+          internalName: "Installed",
+          url: "https://example.com/installed.cs3",
+          version: 1,
+          apiVersion: 1,
+          status: 1,
+          authors: [],
+          tvTypes: ["Movie"],
+          repositoryUrl: "",
+          runtimeType: "cs3-dex"
+        },
+        {
+          id: "new-1",
+          name: "New Film",
+          internalName: "NewFilm",
+          url: "https://example.com/new.cs3",
+          version: 1,
+          apiVersion: 1,
+          status: 1,
+          authors: [],
+          tvTypes: ["Movie", "TvSeries"],
+          repositoryUrl: "",
+          runtimeType: "cs3-dex"
+        },
+        {
+          id: "live-only",
+          name: "LiveOnly",
+          internalName: "LiveOnly",
+          url: "https://example.com/live.cs3",
+          version: 1,
+          apiVersion: 1,
+          status: 1,
+          authors: [],
+          tvTypes: ["Live"],
+          repositoryUrl: "",
+          runtimeType: "cs3-dex"
+        }
+      ]
+    }
+  ];
+  const installed = [
+    {
+      ...repos[0].plugins[0],
+      installedAt: "",
+      enabled: true,
+      repoName: "Repo 1"
+    }
+  ];
+  const cs3Targets = collectUninstalledRepoPlugins(repos, installed, true);
+  assert.equal(cs3Targets.length, 1);
+  assert.equal(cs3Targets[0].plugin.id, "new-1");
+  assert.equal(collectUninstalledRepoPlugins(repos, installed, false).length, 0);
+});
+
+test("deduplicates unified search list, excludes live streams, and preserves alt poster", () => {
+  const items = [
+    { name: "Arrow (2012)", url: "https://a/1", type: "TvSeries", posterUrl: "", year: 2012 },
+    { name: "Arrow izle", url: "https://b/1", type: "TvSeries", posterUrl: "https://img/arrow.jpg", year: 2012, rating: "7.5" },
+    { name: "Arrow Türkçe Dublaj", url: "https://c/1", type: "TvSeries", posterUrl: "https://img2/arrow.jpg" },
+    { name: "Arrow Live", url: "https://d/1", type: "Live", posterUrl: "https://img/live.jpg" },
+    { name: "Arrowhead", url: "https://e/1", type: "Movie", posterUrl: "https://img/head.jpg" }
+  ];
+  const unified = buildUnifiedSearchList(
+    items,
+    name => (name.toLowerCase().includes("arrow ") ? 10 : 1),
+    it => Boolean(it.posterUrl)
+  );
+  assert.equal(unified.length, 2);
+  assert.equal(unified[0].url, "https://b/1");
+  assert.equal(unified[0].altPosterUrl, "https://img2/arrow.jpg");
+  assert.equal(unified[1].url, "https://e/1");
+});
