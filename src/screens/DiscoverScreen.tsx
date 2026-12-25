@@ -313,6 +313,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   group,
   sideBySide,
   isTvLayout,
+  isLandscape = false,
   tv,
   theme,
   onPressItem
@@ -320,6 +321,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   group: SearchPluginGroup;
   sideBySide: boolean;
   isTvLayout: boolean;
+  isLandscape?: boolean;
   tv?: TvScale;
   theme: ReturnType<typeof useTheme>;
   onPressItem: (item: DiscoverCardItem) => void;
@@ -354,7 +356,11 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         style={[
           sideBySide ? styles.searchPluginLabelCol : styles.searchPluginLabelTop,
           sideBySide && {
-            width: isTvLayout ? (tv ? tv.dim(126, 152) : 152) : 108,
+            width: isTvLayout
+              ? (tv ? tv.dim(126, 152) : 152)
+              : isLandscape
+                ? 112
+                : 96,
             borderRightColor: theme.borderTint
           }
         ]}
@@ -403,6 +409,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
   section,
   sideBySide,
   isTvLayout,
+  isLandscape = false,
   tv,
   theme,
   onPressItem
@@ -410,6 +417,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
   section: SearchRepoSectionData;
   sideBySide: boolean;
   isTvLayout: boolean;
+  isLandscape?: boolean;
   tv?: TvScale;
   theme: ReturnType<typeof useTheme>;
   onPressItem: (item: DiscoverCardItem) => void;
@@ -455,6 +463,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
             group={group}
             sideBySide={sideBySide}
             isTvLayout={isTvLayout}
+            isLandscape={isLandscape}
             tv={tv}
             theme={theme}
             onPressItem={onPressItem}
@@ -1545,45 +1554,64 @@ export function DiscoverScreen({
     );
   }, [isTvLayout, screenWidth, tv]);
 
-  const searchRepoRows = useMemo<CategoryRowData[]>(() => {
+  const searchRepoRows = useMemo<SearchRepoSectionData[]>(() => {
     if (!searchResults || searchResults.length === 0) return [];
     const normQuery = normalizeSearchText(searchQuery);
     const tokens = tokenizeSearchQuery(searchQuery);
-    const map = new Map<string, DiscoverCardItem[]>();
+    const repoMap = new Map<string, Map<string, { pluginName: string; items: DiscoverCardItem[] }>>();
+
     for (const item of searchResults) {
       const repoKey = item.repoName || "Diğer";
-      const list = map.get(repoKey);
-      if (list) list.push(item);
-      else map.set(repoKey, [item]);
+      let pluginMap = repoMap.get(repoKey);
+      if (!pluginMap) {
+        pluginMap = new Map();
+        repoMap.set(repoKey, pluginMap);
+      }
+      const pluginKey = item.pluginId || item.pluginName || "unknown";
+      let pluginBucket = pluginMap.get(pluginKey);
+      if (!pluginBucket) {
+        pluginBucket = { pluginName: item.pluginName || "Eklenti", items: [] };
+        pluginMap.set(pluginKey, pluginBucket);
+      }
+      pluginBucket.items.push(item);
     }
-    return Array.from(map.entries())
-      .map(([name, rawItems]) => {
-        const items = [...rawItems].sort((a, b) => {
-          const scoreDiff =
-            scoreSearchRelevance(b.name, searchQuery, normQuery, tokens) -
-            scoreSearchRelevance(a.name, searchQuery, normQuery, tokens);
-          if (scoreDiff !== 0) return scoreDiff;
-          return (b.year ?? 0) - (a.year ?? 0);
-        });
-        const bestScore =
-          items.length > 0
-            ? scoreSearchRelevance(items[0].name, searchQuery, normQuery, tokens)
-            : 0;
-        const pluginNames = Array.from(
-          new Set(items.map(i => i.pluginName).filter(Boolean))
-        );
+
+    return Array.from(repoMap.entries())
+      .map(([repoName, pluginMap]) => {
+        const plugins: SearchPluginGroup[] = Array.from(pluginMap.entries())
+          .map(([pluginId, bucket]) => {
+            const items = [...bucket.items].sort((a, b) => {
+              const scoreDiff =
+                scoreSearchRelevance(b.name, searchQuery, normQuery, tokens) -
+                scoreSearchRelevance(a.name, searchQuery, normQuery, tokens);
+              if (scoreDiff !== 0) return scoreDiff;
+              return (b.year ?? 0) - (a.year ?? 0);
+            });
+            const bestScore =
+              items.length > 0
+                ? scoreSearchRelevance(items[0].name, searchQuery, normQuery, tokens)
+                : 0;
+            return {
+              pluginId,
+              pluginName: bucket.pluginName,
+              items,
+              bestScore
+            };
+          })
+          .sort((a, b) => b.bestScore - a.bestScore);
+
+        const totalCount = plugins.reduce((sum, p) => sum + p.items.length, 0);
+        const bestScore = plugins.length > 0 ? plugins[0].bestScore : 0;
+
         return {
-          row: {
-            id: `search-repo-${name}`,
-            name,
-            subtitle: pluginNames.length > 0 ? pluginNames.join(" • ") : undefined,
-            items
-          },
-          bestScore
+          id: `search-repo-${repoName}`,
+          repoName,
+          totalCount,
+          bestScore,
+          plugins
         };
       })
-      .sort((a, b) => b.bestScore - a.bestScore)
-      .map(entry => entry.row);
+      .sort((a, b) => b.bestScore - a.bestScore);
   }, [searchQuery, searchResults]);
 
   const renderCategoryRow = useCallback(
@@ -1599,16 +1627,18 @@ export function DiscoverScreen({
   );
 
   const renderSearchRepoRow = useCallback(
-    ({ item }: { item: CategoryRowData }) => (
-      <CategoryCarouselRow
-        category={item}
-        showPluginBadge={searchGlobal}
+    ({ item }: { item: SearchRepoSectionData }) => (
+      <SearchRepoSection
+        section={item}
+        sideBySide
         isTvLayout={isTvLayout}
+        isLandscape={isLandscape}
         tv={tv}
+        theme={theme}
         onPressItem={openItemDetail}
       />
     ),
-    [isTvLayout, tv, openItemDetail, searchGlobal]
+    [isTvLayout, isLandscape, tv, theme, openItemDetail]
   );
 
   const renderEpisodeItem = useCallback(
