@@ -3349,7 +3349,7 @@ export default function App() {
     setPlaybackSource({ ...playbackSource });
   }
 
-  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["netflix-crimson"];
+  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["liquid-glass"];
 
   if (!settingsReady) {
     return (

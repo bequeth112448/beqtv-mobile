@@ -163,7 +163,7 @@ function LiquidIconOrb({
         height: size,
         borderRadius: radius,
         overflow: "hidden",
-        borderWidth: 1,
+        borderWidth: 1.5,
         borderColor: "rgba(255, 255, 255, 0.20)",
         backgroundColor: "rgba(255, 255, 255, 0.08)",
         alignItems: "center",
@@ -1306,7 +1306,7 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 13,
     overflow: "hidden",
-    borderWidth: 1
+    borderWidth: 1.5
   },
   brandIconFrameCompact: {
     width: 36,
@@ -1335,7 +1335,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: RADII.pill,
-    borderWidth: 1
+    borderWidth: 1.5
   },
   cinemaTagText: {
     fontSize: 8.5,
@@ -1360,7 +1360,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    borderWidth: 1,
+    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1371,7 +1371,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: RADII.pill,
-    borderWidth: 1,
+    borderWidth: 1.5,
     maxWidth: 230
   },
   connectedDot: {
@@ -1392,7 +1392,7 @@ const styles = StyleSheet.create({
   landscapeRowCard: {
     width: "100%",
     borderRadius: 22,
-    borderWidth: 1,
+    borderWidth: 1.5,
     overflow: "hidden"
   },
   landscapeRowInner: {
@@ -1441,7 +1441,7 @@ const styles = StyleSheet.create({
   heroCard: {
     flex: 1,
     borderRadius: 24,
-    borderWidth: 1,
+    borderWidth: 1.5,
     overflow: "hidden"
   },
   heroCardPortrait: {
@@ -1466,7 +1466,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: RADII.pill,
-    borderWidth: 1
+    borderWidth: 1.5
   },
   livePulseDot: {
     width: 5.5,
@@ -1494,7 +1494,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8.5,
     borderRadius: RADII.pill,
-    borderWidth: 1
+    borderWidth: 1.5
   },
   heroCtaText: {
     color: "#FFFFFF",
@@ -1520,7 +1520,7 @@ const styles = StyleSheet.create({
     height: 78,
     paddingHorizontal: 13,
     borderRadius: 20,
-    borderWidth: 1,
+    borderWidth: 1.5,
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
@@ -1583,7 +1583,7 @@ const styles = StyleSheet.create({
     padding: 8,
     paddingRight: 12,
     borderRadius: RADII.md,
-    borderWidth: 1,
+    borderWidth: 1.5,
     gap: 10
   },
   historyCardCompact: {
@@ -1614,7 +1614,7 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 9,
     backgroundColor: "rgba(0, 0, 0, 0.68)",
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: "rgba(255, 255, 255, 0.28)",
     alignItems: "center",
     justifyContent: "center"
@@ -1700,7 +1700,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(255, 90, 103, 0.14)",
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: "rgba(255, 90, 103, 0.28)"
   },
   historyModalRemoveText: {
@@ -1751,7 +1751,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    borderWidth: 1
+    borderWidth: 1.5
   },
   devicesMiniBtnText: {
     color: COLORS.text,

@@ -24,11 +24,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
-  themeColor: "netflix-crimson"
+  themeColor: "liquid-glass"
 };
 
 function migrateThemeKey(raw: unknown): ThemePresetKey {
   switch (raw) {
+    case "liquid-glass":
     case "netflix-crimson":
     case "neon-night":
     case "cyber-violet":
