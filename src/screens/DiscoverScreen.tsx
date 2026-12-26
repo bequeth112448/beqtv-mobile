@@ -2411,7 +2411,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return result.length > 0 ? result : rankLinks(collected);
       }
 
-      const extracted = await prov.loadLinks(dataUrl, bridge);
+      const extracted = await withTimeout(prov.loadLinks(dataUrl, bridge), 10000);
       const rankedExtracted = rankLinks(extracted);
       if (isCancelled()) return [];
       if (!shouldAutoPlay && rankedExtracted.length > 0) {
@@ -2513,7 +2513,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         setLinks([]);
         setLoadingLinks(true);
         try {
-          const prov = await getOrLoadProvider(targetPlugin);
+          const prov = await withTimeout(getOrLoadProvider(targetPlugin), INSTALL_TEMP_TIMEOUT_MS);
           if (detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) {
             return;
           }

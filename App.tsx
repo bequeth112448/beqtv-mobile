@@ -4336,8 +4336,43 @@ export default function App() {
             />
           )}
 
-          {/* Screen Content */}
-          {!isFullscreen && (
+          {/* Keep DiscoverScreen mounted during fullscreen so active live/episode link resolution is not aborted on unmount */}
+          {activeScreen === "discover" && (
+            <View
+              pointerEvents={isFullscreen ? "none" : "auto"}
+              importantForAccessibility={isFullscreen ? "no-hide-descendants" : "auto"}
+              style={isFullscreen ? styles.hiddenScreen : styles.mainContent}
+            >
+              <AnimatedScreenTransition transitionKey="discover" style={styles.mainContent}>
+                <DiscoverScreen
+                  isTvLayout={isTvLayout}
+                  repos={repos}
+                  unifiedSearchEnabled={settings.unifiedSearchEnabled}
+                  detailPreviewEnabled={settings.detailPreviewEnabled}
+                  installedPlugins={installedPlugins}
+                  activePluginId={activePluginId}
+                  onSelectPlugin={setActivePluginId}
+                  watchlist={libraryState.watchlist}
+                  episodeProgress={libraryState.episodeProgress}
+                  watchHistory={watchHistory}
+                  onToggleWatchlist={stableCbs.toggleWatchlist}
+                  onToggleEpisodeWatched={stableCbs.toggleEpisodeWatched}
+                  pendingDetailItem={pendingDetailItem}
+                  onConsumePendingDetail={stableCbs.consumePendingDetail}
+                  onRegisterEpisodeLoader={stableCbs.registerEpisodeLoader}
+                  onRegisterBackHandler={stableCbs.registerDiscoverBackHandler}
+                  onStartResolvingStream={stableCbs.startResolvingStream}
+                  onResolveStreamFailed={stableCbs.resolveStreamFailed}
+                  onPlayStream={stableCbs.playStream}
+                  onAppendSources={stableCbs.appendSources}
+                  onGoToPlugins={stableCbs.goToPlugins}
+                />
+              </AnimatedScreenTransition>
+            </View>
+          )}
+
+          {/* Other Screen Content */}
+          {!isFullscreen && activeScreen !== "discover" && (
           <AnimatedScreenTransition transitionKey={activeScreen} style={styles.mainContent}>
             {activeScreen === "live" && (
               <LiveTvScreen
@@ -4359,32 +4394,6 @@ export default function App() {
                 onChangeSearch={setSearch}
                 onSelectChannel={stableCbs.playChannel}
                 onOpenSourceModal={stableCbs.openSourceModal}
-              />
-            )}
-
-            {activeScreen === "discover" && (
-              <DiscoverScreen
-                isTvLayout={isTvLayout}
-                repos={repos}
-                unifiedSearchEnabled={settings.unifiedSearchEnabled}
-                detailPreviewEnabled={settings.detailPreviewEnabled}
-                installedPlugins={installedPlugins}
-                activePluginId={activePluginId}
-                onSelectPlugin={setActivePluginId}
-                watchlist={libraryState.watchlist}
-                episodeProgress={libraryState.episodeProgress}
-                watchHistory={watchHistory}
-                onToggleWatchlist={stableCbs.toggleWatchlist}
-                onToggleEpisodeWatched={stableCbs.toggleEpisodeWatched}
-                pendingDetailItem={pendingDetailItem}
-                onConsumePendingDetail={stableCbs.consumePendingDetail}
-                onRegisterEpisodeLoader={stableCbs.registerEpisodeLoader}
-                onRegisterBackHandler={stableCbs.registerDiscoverBackHandler}
-                onStartResolvingStream={stableCbs.startResolvingStream}
-                onResolveStreamFailed={stableCbs.resolveStreamFailed}
-                onPlayStream={stableCbs.playStream}
-                onAppendSources={stableCbs.appendSources}
-                onGoToPlugins={stableCbs.goToPlugins}
               />
             )}
 
@@ -4655,6 +4664,9 @@ const styles = StyleSheet.create({
   },
   mainContent: {
     flex: 1
+  },
+  hiddenScreen: {
+    display: "none"
   },
   tabBar: {
     flexDirection: "row",
