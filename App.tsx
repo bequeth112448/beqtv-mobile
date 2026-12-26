@@ -365,7 +365,7 @@ export default function App() {
   }, [availableSources, failedSourceUrls]);
 
   const { width, height } = useWindowDimensions();
-  const isTvLayout = Platform.isTV || (width >= 820 && width > height);
+  const isTvLayout = Platform.isTV || (width >= 820 && height >= 480 && width > height);
   const tv = useTvScale(isTvLayout);
   const isLandscapeMobile = !isTvLayout && width > height;
   const isFullscreen =
@@ -1862,18 +1862,67 @@ export default function App() {
     });
   }
 
-  // Global auto-landscape lock whenever player is open (unless PiP or TV layout)
+  const lockedLandscapeForPlayerRef = React.useRef(false);
+  const enteredPlayerFromPortraitRef = React.useRef(false);
+  const orientationRestoreTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentDimsRef = React.useRef({ width, height });
+  currentDimsRef.current = { width, height };
+  const hasPlaybackSource = Boolean(playbackSource);
+
   useEffect(() => {
-    if (!isTvLayout) {
-      if (playbackSource && !isPip && settings.autoLandscapePlayer) {
+    return () => {
+      if (orientationRestoreTimerRef.current) {
+        clearTimeout(orientationRestoreTimerRef.current);
+        orientationRestoreTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Global auto-landscape lock whenever player is open (unless PiP or native/landscape TV)
+  useEffect(() => {
+    if (Platform.isTV) return;
+    const clearRestoreTimer = () => {
+      if (orientationRestoreTimerRef.current) {
+        clearTimeout(orientationRestoreTimerRef.current);
+        orientationRestoreTimerRef.current = null;
+      }
+    };
+
+    if (hasPlaybackSource && !isPip && settings.autoLandscapePlayer) {
+      if (!lockedLandscapeForPlayerRef.current && !isTvLayout) {
+        enteredPlayerFromPortraitRef.current =
+          currentDimsRef.current.height > currentDimsRef.current.width;
+      }
+      if (!isTvLayout || lockedLandscapeForPlayerRef.current) {
+        clearRestoreTimer();
+        lockedLandscapeForPlayerRef.current = true;
         void ScreenOrientation.lockAsync(
           ScreenOrientation.OrientationLock.LANDSCAPE
         ).catch(() => {});
+      }
+    } else if (lockedLandscapeForPlayerRef.current) {
+      const shouldReturnPortrait = enteredPlayerFromPortraitRef.current;
+      lockedLandscapeForPlayerRef.current = false;
+      enteredPlayerFromPortraitRef.current = false;
+      clearRestoreTimer();
+      if (shouldReturnPortrait) {
+        void ScreenOrientation.lockAsync(
+          ScreenOrientation.OrientationLock.PORTRAIT_UP
+        )
+          .catch(() => {})
+          .finally(() => {
+            orientationRestoreTimerRef.current = setTimeout(() => {
+              orientationRestoreTimerRef.current = null;
+              void ScreenOrientation.unlockAsync().catch(() => {});
+            }, 450);
+          });
       } else {
         void ScreenOrientation.unlockAsync().catch(() => {});
       }
+    } else if (!isTvLayout) {
+      void ScreenOrientation.unlockAsync().catch(() => {});
     }
-  }, [isTvLayout, playbackSource, isPip, settings.autoLandscapePlayer]);
+  }, [isTvLayout, hasPlaybackSource, isPip, settings.autoLandscapePlayer]);
 
   const autoPlayedLiveEntryRef = React.useRef(false);
   useEffect(() => {
