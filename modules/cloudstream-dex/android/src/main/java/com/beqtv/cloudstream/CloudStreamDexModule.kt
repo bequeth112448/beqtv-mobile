@@ -300,8 +300,8 @@ class CloudStreamDexModule : Module() {
             api.search(query)
           }.orEmpty()
           promise.resolve(gson.toJson(results.map { serializeSearchItem(it) }))
-        } catch (_: CancellationException) {
-          promise.reject("CS3_SEARCH_CANCELLED", "Arama iptal edildi")
+        } catch (cancel: CancellationException) {
+          promise.reject("CS3_SEARCH_CANCELLED", "Arama iptal edildi", cancel)
         } catch (err: Throwable) {
           promise.reject("CS3_SEARCH_ERROR", formatThrowableChain(err, "Arama başarısız"), err)
         } finally {
