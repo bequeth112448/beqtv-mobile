@@ -44,6 +44,7 @@ export function MiniPipPlayer({
       style={[
         styles.container,
         isTvLayout && styles.containerTv,
+        isTvLayout && { elevation: 0, shadowOpacity: 0 },
         {
           borderColor: theme.accentBorder,
           backgroundColor: "#000000"
@@ -71,17 +72,24 @@ export function MiniPipPlayer({
           </View>
         )}
 
-        {/* Bottom gradient scrim */}
+        {/* Bottom gradient scrim (zero-SVG on TV) */}
         <View pointerEvents="none" style={styles.bottomScrim}>
-          <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
-            <Defs>
-              <LinearGradient id="pipBotGrad" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#03050a" stopOpacity="0" />
-                <Stop offset="100%" stopColor="#03050a" stopOpacity="0.92" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100" height="100" fill="url(#pipBotGrad)" />
-          </Svg>
+          {isTvLayout ? (
+            <>
+              <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "58%", backgroundColor: "#03050a", opacity: 0.78 }} />
+              <View style={{ position: "absolute", left: 0, right: 0, bottom: "58%", height: "28%", backgroundColor: "#03050a", opacity: 0.34 }} />
+            </>
+          ) : (
+            <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <Defs>
+                <LinearGradient id="pipBotGrad" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#03050a" stopOpacity="0" />
+                  <Stop offset="100%" stopColor="#03050a" stopOpacity="0.92" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100" height="100" fill="url(#pipBotGrad)" />
+            </Svg>
+          )}
         </View>
 
         <View style={styles.bottomBar}>
@@ -108,6 +116,7 @@ export function MiniPipPlayer({
       <View style={styles.topActions}>
         {source.url ? (
           <FocusablePressable
+            disableFocusScale
             accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
             onPress={handleTogglePlay}
             style={styles.actionBtn}
@@ -123,6 +132,7 @@ export function MiniPipPlayer({
         ) : null}
 
         <FocusablePressable
+          disableFocusScale
           accessibilityLabel="Oynatıcıyı yeniden aç"
           onPress={onExpand}
           style={styles.actionBtn}
@@ -131,6 +141,7 @@ export function MiniPipPlayer({
         </FocusablePressable>
 
         <FocusablePressable
+          disableFocusScale
           accessibilityLabel="Oynatıcıyı kapat"
           onPress={onClose}
           style={styles.actionBtn}

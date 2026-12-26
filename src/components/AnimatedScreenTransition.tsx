@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Platform, View, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, View, type StyleProp, type ViewStyle } from "react-native";
+import { useIsTvMode } from "../tvScale";
 
 type AnimatedScreenTransitionProps = {
   transitionKey: string;
@@ -17,11 +18,12 @@ export function AnimatedScreenTransition({
   style,
   children
 }: AnimatedScreenTransitionProps) {
-  const opacity = useRef(new Animated.Value(Platform.isTV ? 1 : 0)).current;
-  const translateY = useRef(new Animated.Value(Platform.isTV ? 0 : 12)).current;
+  const isTv = useIsTvMode();
+  const opacity = useRef(new Animated.Value(isTv ? 1 : 0)).current;
+  const translateY = useRef(new Animated.Value(isTv ? 0 : 12)).current;
 
   useEffect(() => {
-    if (Platform.isTV) return;
+    if (isTv) return;
     opacity.setValue(0);
     translateY.setValue(12);
     const anim = Animated.parallel([
@@ -40,9 +42,9 @@ export function AnimatedScreenTransition({
     ]);
     anim.start();
     return () => anim.stop();
-  }, [opacity, transitionKey, translateY]);
+  }, [isTv, opacity, transitionKey, translateY]);
 
-  if (Platform.isTV) {
+  if (isTv) {
     return <View style={[{ flex: 1 }, style]}>{children}</View>;
   }
 

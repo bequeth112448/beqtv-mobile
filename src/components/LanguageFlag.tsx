@@ -1,7 +1,8 @@
 import React from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Path, Polygon, Rect } from "react-native-svg";
 import { COLORS } from "../theme";
+import { useIsTvMode } from "../tvScale";
 
 type LanguageFlagProps = {
   language?: string;
@@ -300,10 +301,11 @@ function renderSvgFlag(country: string): React.ReactNode | null {
 export const LanguageFlag = React.memo(function LanguageFlag({
   language
 }: LanguageFlagProps) {
+  const isTv = useIsTvMode();
   const country = resolveCountry(language);
   if (!country) return null;
 
-  if (!Platform.isTV) {
+  if (!isTv) {
     const svg = renderSvgFlag(country);
     if (svg) {
       return <View style={styles.flagWrap}>{svg}</View>;

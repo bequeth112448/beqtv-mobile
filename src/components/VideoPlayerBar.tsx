@@ -713,7 +713,6 @@ const EpisodeModalRow = React.memo(function EpisodeModalRow({
           ]}
         >
           <SmartPosterImage
-            key={`ep-thumb-${ep.data}-${thumbUri || ""}`}
             uri={thumbUri}
             contentType="TvSeries"
             resizeMode="cover"
@@ -1037,7 +1036,7 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
             keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
             getItemLayout={getItemLayout}
             removeClippedSubviews={false}
-            initialNumToRender={isTvUi ? 14 : 12}
+            initialNumToRender={isTvUi ? 10 : 12}
             maxToRenderPerBatch={10}
             windowSize={5}
             onScrollToIndexFailed={({ index }) => {
@@ -1327,6 +1326,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
       hudAnimRef.current.stop();
       hudAnimRef.current = null;
     }
+    if (isTvUi) {
+      if (hudVisible && !drawerOpen) {
+        hudOpacity.setValue(1);
+        setHudMounted(true);
+      } else {
+        hudOpacity.setValue(0);
+        setHudMounted(false);
+      }
+      return;
+    }
     if (hudVisible && !drawerOpen) {
       setHudMounted(true);
       const anim = Animated.timing(hudOpacity, {
@@ -1358,7 +1367,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         hudAnimRef.current = null;
       }
     };
-  }, [drawerOpen, hudOpacity, hudVisible]);
+  }, [drawerOpen, hudOpacity, hudVisible, isTvUi]);
 
   useEffect(() => {
     return () => {
@@ -1457,7 +1466,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
   const liveBadgeVisible = Boolean(source?.isLive && appForeground && (!isFullscreen || hudMounted || zapPillText));
   useEffect(() => {
-    if (!liveBadgeVisible) {
+    if (!liveBadgeVisible || isTvUi) {
       livePulse.setValue(1);
       return;
     }
@@ -1479,7 +1488,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     );
     anim.start();
     return () => anim.stop();
-  }, [liveBadgeVisible, livePulse]);
+  }, [isTvUi, liveBadgeVisible, livePulse]);
 
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2214,7 +2223,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 style={styles.blurredBackdropImage}
                 resizeMode="cover"
                 fadeDuration={isTvUi ? 0 : 120}
-                blurRadius={isTvUi ? 8 : 28}
+                blurRadius={isTvUi ? 0 : 28}
               />
             ) : isTvUi ? (
               <View style={[styles.blurredBackdropImage, { backgroundColor: "#060910" }]} />
@@ -3847,7 +3856,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 style={styles.blurredBackdropImage}
                 resizeMode="cover"
                 fadeDuration={isTvUi ? 0 : 120}
-                blurRadius={isTvUi ? 8 : 24}
+                blurRadius={isTvUi ? 0 : 24}
               />
             ) : isTvUi ? (
               <View style={[styles.blurredBackdropImage, { backgroundColor: "#060910" }]} />

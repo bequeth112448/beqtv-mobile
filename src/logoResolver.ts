@@ -51,32 +51,72 @@ const logoCache = new Map<string, string>();
 const pendingLookups = new Map<string, Promise<string>>();
 const lookupQueue: Array<() => void> = [];
 const cacheListeners = new Set<() => void>();
+const keyListeners = new Map<string, Set<() => void>>();
 let activeLookups = 0;
 let rateLimitedUntil = 0;
 let autoResolveEnabled = true;
 
-export function subscribeLogoUpdates(listener: () => void): () => void {
+export function subscribeLogoUpdates(listener: () => void, channelName?: string): () => void {
+  if (channelName) {
+    const key = normalizeChannelName(getLogoSearchName(channelName));
+    if (key) {
+      let bucket = keyListeners.get(key);
+      if (!bucket) {
+        bucket = new Set();
+        keyListeners.set(key, bucket);
+      }
+      bucket.add(listener);
+      return () => {
+        const current = keyListeners.get(key);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) keyListeners.delete(key);
+      };
+    }
+  }
   cacheListeners.add(listener);
   return () => {
     cacheListeners.delete(listener);
   };
 }
 
-function notifyLogoListeners(): void {
+function notifyLogoListeners(updatedKeys?: Iterable<string>): void {
+  if (updatedKeys) {
+    const notified = new Set<() => void>();
+    for (const k of updatedKeys) {
+      const bucket = keyListeners.get(k);
+      if (!bucket) continue;
+      for (const listener of bucket) {
+        if (!notified.has(listener)) {
+          notified.add(listener);
+          listener();
+        }
+      }
+    }
+    for (const listener of cacheListeners) {
+      listener();
+    }
+    return;
+  }
   for (const listener of cacheListeners) {
     listener();
+  }
+  for (const bucket of keyListeners.values()) {
+    for (const listener of bucket) {
+      listener();
+    }
   }
 }
 
 export function hydrateLogoCache(entries: Record<string, string>): void {
-  let changed = false;
+  const updatedKeys: string[] = [];
   for (const [key, value] of Object.entries(entries)) {
     if (typeof value === "string" && value && !logoCache.has(key)) {
       logoCache.set(key, value);
-      changed = true;
+      updatedKeys.push(key);
     }
   }
-  if (changed) notifyLogoListeners();
+  if (updatedKeys.length > 0) notifyLogoListeners(updatedKeys);
 }
 
 export function exportLogoCache(): Record<string, string> {
@@ -399,7 +439,7 @@ export async function preloadChannelLogos(
         redirectMap.set(normalizeChannelName(r.from), normalizeChannelName(r.to));
       }
 
-      let batchChanged = false;
+      const updatedKeys: string[] = [];
       for (const [cacheKey, searchName] of batch) {
         const norm = normalizeChannelName(searchName);
         const normTv = normalizeChannelName(`${searchName} (televizyon kanalı)`);
@@ -410,12 +450,12 @@ export async function preloadChannelLogos(
           titleToThumb.get(normTv);
         if (thumb) {
           logoCache.set(cacheKey, thumb);
-          batchChanged = true;
+          updatedKeys.push(cacheKey);
         }
       }
 
-      if (batchChanged) {
-        notifyLogoListeners();
+      if (updatedKeys.length > 0) {
+        notifyLogoListeners(updatedKeys);
         onUpdated?.(exportLogoCache());
       }
     } catch {

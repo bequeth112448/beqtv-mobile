@@ -106,7 +106,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
         {plugin.iconUrl ? (
           <Image
             source={{ uri: plugin.iconUrl }}
-            fadeDuration={Platform.isTV ? 0 : 120}
+            fadeDuration={tv.isTv ? 0 : 120}
             resizeMethod={Platform.OS === "android" ? "resize" : undefined}
             style={[
               styles.pluginIcon,
@@ -443,7 +443,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
             {effectiveIcon ? (
               <Image
                 source={{ uri: effectiveIcon }}
-                fadeDuration={Platform.isTV ? 0 : 120}
+                fadeDuration={isTvLayout ? 0 : 120}
                 resizeMethod={Platform.OS === "android" ? "resize" : undefined}
                 style={{ width: "100%", height: "100%" }}
                 resizeMode="cover"

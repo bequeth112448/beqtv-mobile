@@ -28,7 +28,7 @@ import {
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
-import { useTvScale } from "../tvScale";
+import { type TvScale, useTvScale } from "../tvScale";
 
 type LiveTvScreenProps = {
   isTvLayout: boolean;
@@ -56,6 +56,7 @@ type ChannelRowProps = {
   selected: boolean;
   isFav: boolean;
   isTvLayout: boolean;
+  tv: TvScale;
   preferredFocus?: boolean;
   onItemFocus?: () => void;
   rowHeight: number;
@@ -70,6 +71,7 @@ const ChannelRow = React.memo(function ChannelRow({
   selected,
   isFav,
   isTvLayout,
+  tv,
   preferredFocus = false,
   onItemFocus,
   rowHeight,
@@ -79,7 +81,6 @@ const ChannelRow = React.memo(function ChannelRow({
   onToggleFavoriteChannel
 }: ChannelRowProps) {
   const theme = useTheme();
-  const tv = useTvScale(isTvLayout);
 
   return (
     <View style={isTvLayout ? { flex: 1, paddingHorizontal: colGapHalf, marginBottom: rowGap } : { marginBottom: rowGap }}>
@@ -242,6 +243,10 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
   const colGapHalf = isTvLayout ? Math.round(tv.pad(10, 14) / 2) : 0;
 
   const favoriteSet = useMemo(() => new Set(favoriteChannelUrls), [favoriteChannelUrls]);
+  const favoriteKey = useMemo(
+    () => (favoriteChannelUrls.length === 0 ? "" : `${favoriteChannelUrls.length}:${favoriteChannelUrls[0] || ""}:${favoriteChannelUrls[favoriteChannelUrls.length - 1] || ""}`),
+    [favoriteChannelUrls]
+  );
 
   const keyExtractor = useCallback((item: Channel) => item.id, []);
   const handleInitialItemFocus = useCallback(() => {
@@ -255,6 +260,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         selected={selectedChannelId === item.id}
         isFav={favoriteSet.has(item.url)}
         isTvLayout={isTvLayout}
+        tv={tv}
         preferredFocus={isTvLayout && index === 0 && !didGrantInitialFocusRef.current}
         onItemFocus={handleInitialItemFocus}
         rowHeight={rowHeight}
@@ -264,7 +270,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         onToggleFavoriteChannel={onToggleFavoriteChannel}
       />
     ),
-    [colGapHalf, favoriteSet, handleInitialItemFocus, isTvLayout, onSelectChannel, onToggleFavoriteChannel, rowGap, rowHeight, selectedChannelId]
+    [colGapHalf, favoriteSet, handleInitialItemFocus, isTvLayout, onSelectChannel, onToggleFavoriteChannel, rowGap, rowHeight, selectedChannelId, tv]
   );
 
   if (playlists.length === 0 && channels.length === 0) {
@@ -560,10 +566,11 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         key={isTvLayout ? "tv-grid-2" : "mobile-list"}
         numColumns={isTvLayout ? 2 : 1}
         data={filteredChannels}
-        extraData={`${selectedChannelId || ""}|${favoriteChannelUrls.length}`}
+        extraData={`${selectedChannelId || ""}|${favoriteKey}`}
         keyExtractor={keyExtractor}
         renderItem={renderChannel}
-        drawDistance={isTvLayout ? 600 : 450}
+        drawDistance={isTvLayout ? 300 : 450}
+        maxItemsInRecyclePool={isTvLayout ? 16 : 24}
         style={styles.channelListContainer}
         contentContainerStyle={[
           styles.channelList,

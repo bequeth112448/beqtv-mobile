@@ -159,10 +159,12 @@ function HubVectorIcon({
  */
 function CinemaCardBackdrop({
   section,
-  surfaceColor
+  surfaceColor,
+  isTvMode = false
 }: {
   section: HubSection;
   surfaceColor: string;
+  isTvMode?: boolean;
 }) {
   const isLive = section === "live";
   const isDiscover = section === "discover";
@@ -172,17 +174,18 @@ function CinemaCardBackdrop({
 
   const gradId = `card-fade-${section}`;
   const botId = `card-bot-${section}`;
+  const useLiteTv = isTvMode || Platform.isTV;
 
   return (
     <View pointerEvents="none" style={styles.fillLayer}>
       <Image
         source={bannerSource}
-        fadeDuration={Platform.isTV ? 0 : 120}
+        fadeDuration={useLiteTv ? 0 : 120}
         resizeMethod={Platform.OS === "android" ? "resize" : undefined}
         style={[styles.fillLayer, styles.bannerImg]}
         resizeMode="cover"
       />
-      {Platform.isTV ? (
+      {useLiteTv ? (
         <>
           <View
             style={{
@@ -362,12 +365,15 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
   const watchlistPosterW = isTvMode ? tv.dim(114, 148) : isTabletPortrait ? 108 : 90;
   const watchlistPosterH = isTvMode ? tv.dim(152, 196) : isTabletPortrait ? 148 : 122;
 
-  const fadeAnim = useRef(new Animated.Value(Platform.isTV ? 1 : 0)).current;
+  const fadeAnim = useRef(new Animated.Value(isTvMode || Platform.isTV ? 1 : 0)).current;
   const [selectedHistoryItem, setSelectedHistoryItem] =
     useState<WatchHistoryItem | null>(null);
 
   useEffect(() => {
-    if (Platform.isTV) return;
+    if (isTvMode || Platform.isTV) {
+      fadeAnim.setValue(1);
+      return;
+    }
     const anim = Animated.timing(fadeAnim, {
       toValue: 1,
       duration: 220,
@@ -376,7 +382,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
     });
     anim.start();
     return () => anim.stop();
-  }, [fadeAnim]);
+  }, [fadeAnim, isTvMode]);
 
   const primaryCards: HubCardConfig[] = [
     {
@@ -450,6 +456,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                 {selectedHistoryItem.posterUrl ? (
                   <Image
                     source={{ uri: selectedHistoryItem.posterUrl }}
+                    fadeDuration={isTvMode ? 0 : 120}
+                    resizeMethod={Platform.OS === "android" ? "resize" : undefined}
                     style={[
                       styles.historyModalPoster,
                       isTvMode && { width: tv.dim(58, 80), height: tv.dim(84, 114) },
@@ -584,7 +592,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
           }
         ]}
       >
-        <CinemaCardBackdrop section={card.key} surfaceColor={theme.surfaceElevated} />
+        <CinemaCardBackdrop section={card.key} surfaceColor={theme.surfaceElevated} isTvMode={isTvMode} />
 
         <View style={[styles.heroCardInner, inRow && { padding: 15 }]}>
           <View style={styles.heroTopRow}>
@@ -720,6 +728,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                   {item.posterUrl ? (
                     <Image
                       source={{ uri: item.posterUrl }}
+                      fadeDuration={isTvMode ? 0 : 120}
+                      resizeMethod={Platform.OS === "android" ? "resize" : undefined}
                       style={{
                         width: historyPosterW,
                         height: historyPosterH,
@@ -844,6 +854,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
               {item.posterUrl ? (
                 <Image
                   source={{ uri: item.posterUrl, headers: item.posterHeaders }}
+                  fadeDuration={isTvMode ? 0 : 120}
+                  resizeMethod={Platform.OS === "android" ? "resize" : undefined}
                   style={{
                     width: historyPosterW,
                     height: historyPosterH,
@@ -907,6 +919,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
               {item.posterUrl ? (
                 <Image
                   source={{ uri: item.posterUrl, headers: item.posterHeaders }}
+                  fadeDuration={isTvMode ? 0 : 120}
+                  resizeMethod={Platform.OS === "android" ? "resize" : undefined}
                   style={{ width: "100%", height: watchlistPosterH }}
                   resizeMode="cover"
                 />
@@ -1337,6 +1351,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                       <CinemaCardBackdrop
                         section={card.key}
                         surfaceColor={theme.surfaceElevated}
+                        isTvMode={isTvMode}
                       />
                     )}
 
@@ -1612,8 +1627,7 @@ const styles = StyleSheet.create({
   },
   bannerImg: {
     width: "100%",
-    height: "100%",
-    opacity: 0.9
+    height: "100%"
   },
   container: {
     flex: 1

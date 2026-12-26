@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
-  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -11,6 +10,7 @@ import {
   type ViewStyle
 } from "react-native";
 import { useTheme } from "../theme";
+import { useIsTvMode } from "../tvScale";
 
 type FocusableState = PressableStateCallbackType & { focused: boolean };
 
@@ -29,6 +29,7 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
  * Crisp TV, Tablet & Mobile focus wrapper with a zero-layout-shift inner focus ring.
  * Switches automatically to a clean white ring on solid accent/white buttons so
  * D-pad focus stays unmistakable across every theme and screen.
+ * On TV mode, scale animations and zIndex invalidations are skipped for 60fps D-pad traversal.
  */
 export const FocusablePressable = React.memo(function FocusablePressable({
   style,
@@ -48,8 +49,10 @@ export const FocusablePressable = React.memo(function FocusablePressable({
 }: FocusablePressableProps) {
   const [focused, setFocused] = useState(false);
   const theme = useTheme();
+  const isTv = useIsTvMode();
+  const skipScale = disableFocusScale || isTv;
   const scaleAnimRef = useRef<Animated.Value | null>(null);
-  if (!disableFocusScale && scaleAnimRef.current === null) {
+  if (!skipScale && scaleAnimRef.current === null) {
     scaleAnimRef.current = new Animated.Value(1);
   }
   const lastScaledFocusedRef = useRef(false);
@@ -69,7 +72,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
         : 0;
 
   const isSolidColorBg = useMemo(() => {
-    if (!showFocused) return false;
+    if (!showFocused || focusBorderColor) return false;
     const bg = flatStyle?.backgroundColor;
     if (typeof bg !== "string") return false;
     const lower = bg.trim().toLowerCase();
@@ -81,10 +84,10 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       lower === "#ef4444" ||
       lower === "#eb4a55"
     );
-  }, [flatStyle?.backgroundColor, showFocused, theme.accent]);
+  }, [flatStyle?.backgroundColor, focusBorderColor, showFocused, theme.accent]);
 
   useEffect(() => {
-    if (disableFocusScale) {
+    if (skipScale) {
       lastScaledFocusedRef.current = false;
       return;
     }
@@ -93,21 +96,41 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     if (lastScaledFocusedRef.current === showFocused) return;
     lastScaledFocusedRef.current = showFocused;
 
-    const anim = Platform.isTV
-      ? Animated.timing(scaleAnim, {
-          toValue: showFocused ? 1.03 : 1,
-          duration: 95,
-          useNativeDriver: true
-        })
-      : Animated.spring(scaleAnim, {
-          toValue: showFocused ? 1.015 : 1,
-          friction: 8,
-          tension: 160,
-          useNativeDriver: true
-        });
+    const anim = Animated.spring(scaleAnim, {
+      toValue: showFocused ? 1.015 : 1,
+      friction: 8,
+      tension: 160,
+      useNativeDriver: true
+    });
     anim.start();
     return () => anim.stop();
-  }, [disableFocusScale, showFocused]);
+  }, [showFocused, skipScale]);
+
+  const handleFocus = useCallback(
+    (event: Parameters<NonNullable<PressableProps["onFocus"]>>[0]) => {
+      if (!canFocus) return;
+      setFocused(true);
+      onFocus?.(event);
+    },
+    [canFocus, onFocus]
+  );
+
+  const handleBlur = useCallback(
+    (event: Parameters<NonNullable<PressableProps["onBlur"]>>[0]) => {
+      setFocused(false);
+      onBlur?.(event);
+    },
+    [onBlur]
+  );
+
+  const pressableStyle = useCallback(
+    ({ pressed }: PressableStateCallbackType) => [
+      style,
+      showFocused && focusedStyle,
+      pressed && [styles.pressedOpacity, pressedStyle]
+    ],
+    [focusedStyle, pressedStyle, showFocused, style]
+  );
 
   const ringBorderColor = focusBorderColor ?? (isSolidColorBg ? "#FFFFFF" : theme.accent);
   const ringWashColor = isSolidColorBg ? "rgba(255, 255, 255, 0.16)" : theme.focusWash;
@@ -118,20 +141,9 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       disabled={disabled}
       focusable={canFocus}
       accessible={accessible ?? canFocus}
-      onFocus={event => {
-        if (!canFocus) return;
-        setFocused(true);
-        onFocus?.(event);
-      }}
-      onBlur={event => {
-        setFocused(false);
-        onBlur?.(event);
-      }}
-      style={({ pressed }) => [
-        style,
-        showFocused && focusedStyle,
-        pressed && [{ opacity: 0.85 }, pressedStyle]
-      ]}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+      style={pressableStyle}
     >
       {state => (
         <>
@@ -143,7 +155,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
               pointerEvents="none"
               style={[
                 styles.focusRing,
-                (isSolidColorBg || Platform.isTV) && styles.focusRingStrong,
+                (isSolidColorBg || isTv) && styles.focusRingStrong,
                 {
                   borderRadius: resolvedRadius,
                   borderColor: ringBorderColor,
@@ -157,19 +169,16 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     </Pressable>
   );
 
-  if (disableFocusScale || !scaleAnimRef.current) {
-    return (
-      <View style={[containerStyle, { zIndex: showFocused ? 20 : 0 }]}>
-        {pressableNode}
-      </View>
-    );
+  if (skipScale || !scaleAnimRef.current) {
+    return containerStyle ? <View style={containerStyle}>{pressableNode}</View> : pressableNode;
   }
 
   return (
     <Animated.View
       style={[
         containerStyle,
-        { transform: [{ scale: scaleAnimRef.current }], zIndex: showFocused ? 20 : 0 }
+        showFocused && styles.scaledFocusZ,
+        { transform: [{ scale: scaleAnimRef.current }] }
       ]}
     >
       {pressableNode}
@@ -178,6 +187,12 @@ export const FocusablePressable = React.memo(function FocusablePressable({
 });
 
 const styles = StyleSheet.create({
+  pressedOpacity: {
+    opacity: 0.85
+  },
+  scaledFocusZ: {
+    zIndex: 20
+  },
   focusRing: {
     position: "absolute",
     top: 0,

@@ -29,8 +29,13 @@ const NON_MEDIA_ONLY_TYPES = new Set([
 const NOISE_TOKENS_RE =
   /(?:^|[\s|•:–—\-/()[\]]+)(?:türkçe|turkce|dublaj|altyazılı|altyazili|altyazı|altyazi|full\s*hd|hd|4k|uhd|1080p|720p|480p|izle|film|dizi|\d+\.\s*sezon|\d+\.\s*bölüm|\d+\.\s*bolum|sezon\s*\d+|bölüm\s*\d+|bolum\s*\d+|season\s*\d+)(?=$|[\s|•:–—\-/()[\]]+)/gi;
 
+const titleKeyCache = new Map<string, string>();
+const MAX_TITLE_KEY_CACHE = 1800;
+
 function normalizeTitleKey(raw?: string): string {
   if (!raw) return "";
+  const cached = titleKeyCache.get(raw);
+  if (cached !== undefined) return cached;
   let out = raw
     .replace(/\([^)]*\)/g, " ")
     .replace(/\[[^\]]*\]/g, " ")
@@ -42,11 +47,16 @@ function normalizeTitleKey(raw?: string): string {
     if (next === out) break;
     out = next;
   }
-  return out
+  const result = out
     .toLocaleLowerCase("tr-TR")
     .replace(/\s+/g, " ")
     .replace(/[^\p{L}\p{N}\s]/gu, "")
     .trim();
+  if (titleKeyCache.size >= MAX_TITLE_KEY_CACHE) {
+    titleKeyCache.clear();
+  }
+  titleKeyCache.set(raw, result);
+  return result;
 }
 
 export type UnifiedCategoryKey =
@@ -108,9 +118,17 @@ export function isInstallerOrMetaPlugin(
   );
 }
 
+const pluginCatsCache = new Map<string, UnifiedCategoryKey[]>();
+const MAX_PLUGIN_CATS_CACHE = 400;
+
 export function classifyPluginCategories(
   entry: Pick<CloudStreamPluginEntry, "internalName" | "name" | "description" | "tvTypes">
 ): UnifiedCategoryKey[] {
+  const typesKey = (entry.tvTypes || []).join(",");
+  const cacheKey = `${entry.name || ""}|${entry.internalName || ""}|${entry.description || ""}|${typesKey}`;
+  const cached = pluginCatsCache.get(cacheKey);
+  if (cached) return cached;
+
   if (isInstallerOrMetaPlugin(entry)) return [];
   const rawText = `${entry.name || ""} ${entry.internalName || ""} ${entry.description || ""}`;
   const types = (entry.tvTypes || []).map(t => t.trim().toLowerCase()).filter(Boolean);
@@ -134,7 +152,12 @@ export function classifyPluginCategories(
   }
 
   if (cats.size === 0) cats.add("other");
-  return UNIFIED_CATEGORY_ORDER.filter(k => k !== "all" && cats.has(k));
+  const result = UNIFIED_CATEGORY_ORDER.filter(k => k !== "all" && cats.has(k));
+  if (pluginCatsCache.size >= MAX_PLUGIN_CATS_CACHE) {
+    pluginCatsCache.clear();
+  }
+  pluginCatsCache.set(cacheKey, result);
+  return result;
 }
 
 export function isMovieOrSeriesPlugin(entry: Pick<CloudStreamPluginEntry, "internalName" | "name" | "tvTypes">): boolean {
@@ -405,7 +428,16 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
   options?: { includeLive?: boolean }
 ): T[] {
   const includeLive = Boolean(options?.includeLive);
-  const dedupMap = new Map<string, T>();
+  const posterValidCache = new Map<T, boolean>();
+  const isValid = (it: T): boolean => {
+    let v = posterValidCache.get(it);
+    if (v === undefined) {
+      v = hasValidPoster(it);
+      posterValidCache.set(it, v);
+    }
+    return v;
+  };
+  const dedupMap = new Map<string, { item: T; richness: number }>();
 
   for (const item of items) {
     if (!item?.name || !item?.url) continue;
@@ -414,59 +446,82 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
     const key = unifiedItemBucketKey(item);
     if (!key) continue;
 
-    const existing = dedupMap.get(key);
-    if (!existing) {
-      dedupMap.set(key, item);
+    const validPoster = isValid(item);
+    const candidateScore =
+      (validPoster ? 100 : 0) +
+      (item.year && item.year > 1900 ? 20 : 0) +
+      (item.rating ? 10 : 0) +
+      (item.quality ? 5 : 0);
+
+    const existingEntry = dedupMap.get(key);
+    if (!existingEntry) {
+      dedupMap.set(key, { item, richness: candidateScore });
       continue;
     }
 
-    const existingScore = itemRichnessScore(existing, hasValidPoster);
-    const candidateScore = itemRichnessScore(item, hasValidPoster);
-
-    if (candidateScore > existingScore) {
+    const existing = existingEntry.item;
+    const existingValid = isValid(existing);
+    if (candidateScore > existingEntry.richness) {
       const altUrl =
-        hasValidPoster(existing) && existing.posterUrl !== item.posterUrl
+        existingValid && existing.posterUrl !== item.posterUrl
           ? existing.posterUrl
           : item.altPosterUrl;
       const altHeaders =
         altUrl === existing.posterUrl ? existing.posterHeaders : item.altPosterHeaders;
-      dedupMap.set(key, {
+      const nextItem = {
         ...item,
         ...(altUrl ? { altPosterUrl: altUrl, altPosterHeaders: altHeaders } : {})
-      });
-    } else if (!existing.altPosterUrl && hasValidPoster(item) && item.posterUrl !== existing.posterUrl) {
-      dedupMap.set(key, {
+      };
+      posterValidCache.set(nextItem, validPoster);
+      dedupMap.set(key, { item: nextItem, richness: candidateScore });
+    } else if (!existing.altPosterUrl && validPoster && item.posterUrl !== existing.posterUrl) {
+      const nextItem = {
         ...existing,
         altPosterUrl: item.posterUrl,
         altPosterHeaders: item.posterHeaders
-      });
+      };
+      posterValidCache.set(nextItem, existingValid);
+      dedupMap.set(key, { item: nextItem, richness: existingEntry.richness });
     }
   }
 
-  return Array.from(dedupMap.values()).sort((a, b) => {
-    const relDiff = scoreRelevance(b.name) - scoreRelevance(a.name);
+  const decorated = Array.from(dedupMap.values(), entry => ({
+    item: entry.item,
+    rel: scoreRelevance(entry.item.name),
+    hasPoster: isValid(entry.item) ? 1 : 0,
+    year: entry.item.year ?? 0
+  }));
+
+  decorated.sort((a, b) => {
+    const relDiff = b.rel - a.rel;
     if (relDiff !== 0) return relDiff;
-    const posterDiff = (hasValidPoster(b) ? 1 : 0) - (hasValidPoster(a) ? 1 : 0);
+    const posterDiff = b.hasPoster - a.hasPoster;
     if (posterDiff !== 0) return posterDiff;
-    return (b.year ?? 0) - (a.year ?? 0);
+    return b.year - a.year;
   });
+
+  return decorated.map(d => d.item);
 }
 
 /**
  * Appends newly discovered unique items to the end while keeping every
  * already-displayed item at its exact index (prevents TV/scroll focus jumps).
+ * Pass a persistent `seenBuckets` Set and only the newly arrived slice of `incoming`
+ * for O(delta) flushes during streaming search.
  */
 export function appendNewUnifiedItems<T extends UnifiedSearchLikeItem>(
   existing: T[],
   incoming: T[],
   scoreRelevance: (name: string) => number,
   hasValidPoster: (item: T) => boolean,
-  options?: { includeLive?: boolean }
+  options?: { includeLive?: boolean; seenBuckets?: Set<string> }
 ): T[] {
-  const seenBuckets = new Set<string>();
-  for (const item of existing) {
-    const key = unifiedItemBucketKey(item);
-    if (key) seenBuckets.add(key);
+  const seenBuckets = options?.seenBuckets ?? new Set<string>();
+  if (!options?.seenBuckets) {
+    for (const item of existing) {
+      const key = unifiedItemBucketKey(item);
+      if (key) seenBuckets.add(key);
+    }
   }
   const fresh: T[] = [];
   for (const item of incoming) {
@@ -479,5 +534,11 @@ export function appendNewUnifiedItems<T extends UnifiedSearchLikeItem>(
   if (fresh.length === 0) return existing;
   const dedupedFresh = buildUnifiedSearchList(fresh, scoreRelevance, hasValidPoster, options);
   if (dedupedFresh.length === 0) return existing;
+  if (options?.seenBuckets) {
+    for (const item of dedupedFresh) {
+      const key = unifiedItemBucketKey(item);
+      if (key) seenBuckets.add(key);
+    }
+  }
   return [...existing, ...dedupedFresh];
 }

@@ -76,6 +76,7 @@ function HeroVideoSurface({
   link,
   isLive,
   muted,
+  tvMode,
   targetOpacity,
   onReadyChange,
   onFail
@@ -83,6 +84,7 @@ function HeroVideoSurface({
   link: ExtractorLink;
   isLive: boolean;
   muted: boolean;
+  tvMode: boolean;
   targetOpacity: number;
   onReadyChange: (ready: boolean) => void;
   onFail: () => void;
@@ -117,11 +119,11 @@ function HeroVideoSurface({
       p.muted = muted;
       p.volume = muted ? 0 : 1;
       p.loop = !isLive;
-      p.maxResolution = Platform.isTV ? { width: 640, height: 360 } : { width: 854, height: 480 };
+      p.maxResolution = tvMode ? { width: 640, height: 360 } : { width: 854, height: 480 };
       p.bufferOptions = {
-        preferredForwardBufferDuration: Platform.isTV ? 4 : 6,
+        preferredForwardBufferDuration: tvMode ? 4 : 6,
         minBufferForPlayback: 0.5,
-        maxBufferBytes: (Platform.isTV ? 4 : 8) * 1024 * 1024
+        maxBufferBytes: (tvMode ? 4 : 8) * 1024 * 1024
       };
       p.play();
     } catch {
@@ -474,7 +476,7 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
       {backdropSource ? (
         <Animated.Image
           source={backdropSource}
-          fadeDuration={Platform.isTV ? 0 : 120}
+          fadeDuration={tvMode ? 0 : 120}
           resizeMethod={Platform.OS === "android" ? "resize" : undefined}
           style={[
             StyleSheet.absoluteFill,
@@ -493,6 +495,7 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
           link={activeCandidate}
           isLive={isLive}
           muted={muted}
+          tvMode={tvMode}
           targetOpacity={hasWideBackdrop ? 0.9 : 0.78}
           onReadyChange={handleReadyChange}
           onFail={handleCandidateFail}

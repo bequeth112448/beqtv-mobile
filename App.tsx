@@ -155,7 +155,7 @@ import {
   THEME_PRESETS,
   ThemeContext
 } from "./src/theme";
-import { useTvScale } from "./src/tvScale";
+import { TvModeContext, useTvScale } from "./src/tvScale";
 import {
   extractReleaseTagFromAtom,
   extractReleaseTagFromUrl,
@@ -393,17 +393,18 @@ export default function App() {
   useEffect(() => {
     try {
       const isLiveStream = Boolean(playbackSource?.isLive);
+      player.timeUpdateEventInterval = isTvLayout ? 1.0 : 0.5;
       player.bufferOptions = isLiveStream
         ? {
             preferredForwardBufferDuration: settings.bufferDurationSeconds || 20,
             minBufferForPlayback: 2.5,
-            maxBufferBytes: (isTvLayout ? 24 : 48) * 1024 * 1024,
+            maxBufferBytes: (isTvLayout ? 16 : 48) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           }
         : {
-            preferredForwardBufferDuration: isTvLayout ? 25 : 45,
+            preferredForwardBufferDuration: isTvLayout ? 20 : 45,
             minBufferForPlayback: 2,
-            maxBufferBytes: (isTvLayout ? 32 : 64) * 1024 * 1024,
+            maxBufferBytes: (isTvLayout ? 24 : 64) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           };
       player.maxResolution = null;
@@ -4140,6 +4141,7 @@ export default function App() {
   if (mandatoryApkUpdate && apkUpdateUrl) {
     return (
       <ErrorBoundary>
+        <TvModeContext.Provider value={isTvLayout}>
         <ThemeContext.Provider value={activeTheme}>
           <MandatoryUpdateScreen
             isTvLayout={isTvLayout}
@@ -4157,6 +4159,7 @@ export default function App() {
             onClose={stableCbs.closeApkModal}
           />
         </ThemeContext.Provider>
+        </TvModeContext.Provider>
       </ErrorBoundary>
     );
   }
@@ -4164,6 +4167,7 @@ export default function App() {
   if (mandatoryOtaUpdate) {
     return (
       <ErrorBoundary>
+        <TvModeContext.Provider value={isTvLayout}>
         <ThemeContext.Provider value={activeTheme}>
           <MandatoryUpdateScreen
             isTvLayout={isTvLayout}
@@ -4174,6 +4178,7 @@ export default function App() {
             onExit={() => BackHandler.exitApp()}
           />
         </ThemeContext.Provider>
+        </TvModeContext.Provider>
       </ErrorBoundary>
     );
   }
@@ -4186,6 +4191,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      <TvModeContext.Provider value={isTvLayout}>
       <ThemeContext.Provider value={activeTheme}>
       <SafeAreaView
         style={[
@@ -4395,6 +4401,7 @@ export default function App() {
               <AnimatedScreenTransition transitionKey="discover" style={styles.mainContent}>
                 <DiscoverScreen
                   isTvLayout={isTvLayout}
+                  isHidden={isFullscreen}
                   repos={repos}
                   unifiedSearchEnabled={settings.unifiedSearchEnabled}
                   detailPreviewEnabled={settings.detailPreviewEnabled}
@@ -4549,6 +4556,7 @@ export default function App() {
       )}
       </SafeAreaView>
     </ThemeContext.Provider>
+    </TvModeContext.Provider>
     </ErrorBoundary>
   );
 }

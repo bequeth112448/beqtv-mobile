@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { savePersistedLogoCache } from "../logoCacheStorage";
 import {
@@ -11,6 +11,7 @@ import {
   subscribeLogoUpdates
 } from "../logoResolver";
 import { COLORS, useTheme } from "../theme";
+import { useIsTvMode } from "../tvScale";
 
 type ChannelLogoProps = {
   uri?: string;
@@ -99,6 +100,7 @@ export const ChannelLogo = React.memo(function ChannelLogo({
   size = 44
 }: ChannelLogoProps) {
   const theme = useTheme();
+  const isTv = useIsTvMode();
   const usableDirectUri = uri && !isSvgUrl(uri) ? uri : undefined;
   const itemKey = `${usableDirectUri || ""}@@${name}`;
 
@@ -146,7 +148,7 @@ export const ChannelLogo = React.memo(function ChannelLogo({
           return { ...base, resolvedUri: cached, resolvedFailed: false };
         });
       }
-    });
+    }, name);
   }, [itemKey, name]);
 
   useEffect(() => {
@@ -264,7 +266,7 @@ export const ChannelLogo = React.memo(function ChannelLogo({
     [activeUri]
   );
 
-  function handleLoadError() {
+  const handleLoadError = useCallback(() => {
     setState(prev => {
       const base =
         prev.itemKey === itemKey
@@ -285,7 +287,7 @@ export const ChannelLogo = React.memo(function ChannelLogo({
       }
       return { ...base, resolvedFailed: true };
     });
-  }
+  }, [itemKey, name, rawActiveUri, usableDirectUri]);
 
   if (showImage && imageSource) {
     return (
@@ -304,7 +306,7 @@ export const ChannelLogo = React.memo(function ChannelLogo({
           contentFit="contain"
           cachePolicy="memory-disk"
           recyclingKey={itemKey}
-          transition={Platform.isTV ? 0 : 120}
+          transition={isTv ? 0 : 120}
           onError={handleLoadError}
           style={styles.logoImage}
         />

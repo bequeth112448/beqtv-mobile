@@ -1,7 +1,8 @@
 import React, { useId } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useTheme } from "../theme";
+import { useIsTvMode } from "../tvScale";
 
 /**
  * Feather-light studio lighting backdrop that gives breathable depth to every screen.
@@ -9,9 +10,10 @@ import { useTheme } from "../theme";
  */
 export const ScreenBackdrop = React.memo(function ScreenBackdrop() {
   const theme = useTheme();
+  const isTv = useIsTvMode();
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, "");
 
-  if (Platform.isTV) {
+  if (isTv) {
     return (
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <View

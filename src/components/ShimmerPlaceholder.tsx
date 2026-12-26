@@ -2,11 +2,11 @@ import React, { useEffect, useRef } from "react";
 import {
   Animated,
   Easing,
-  Platform,
   View,
   type StyleProp,
   type ViewStyle
 } from "react-native";
+import { useIsTvMode } from "../tvScale";
 
 type ShimmerPlaceholderProps = {
   width?: number | `${number}%`;
@@ -24,10 +24,11 @@ export const ShimmerPlaceholder = React.memo(function ShimmerPlaceholder({
   borderRadius = 8,
   style
 }: ShimmerPlaceholderProps) {
+  const isTv = useIsTvMode();
   const opacity = useRef(new Animated.Value(0.32)).current;
 
   useEffect(() => {
-    if (Platform.isTV) return;
+    if (isTv) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, {
@@ -46,9 +47,9 @@ export const ShimmerPlaceholder = React.memo(function ShimmerPlaceholder({
     );
     loop.start();
     return () => loop.stop();
-  }, [opacity]);
+  }, [isTv, opacity]);
 
-  if (Platform.isTV) {
+  if (isTv) {
     return (
       <View
         style={[

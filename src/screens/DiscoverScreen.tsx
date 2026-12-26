@@ -86,6 +86,7 @@ import {
   collectUninstalledRepoPlugins,
   isDirectLiveItem,
   isInstallerOrMetaPlugin,
+  unifiedItemBucketKey,
   type UnifiedCategoryKey
 } from "../unifiedSearchLogic";
 import {
@@ -124,6 +125,7 @@ import type { WatchHistoryItem } from "../watchHistoryStorage";
 
 type DiscoverScreenProps = {
   isTvLayout?: boolean;
+  isHidden?: boolean;
   repos?: CloudStreamRepo[];
   unifiedSearchEnabled?: boolean;
   detailPreviewEnabled?: boolean;
@@ -230,6 +232,8 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   });
 }
 
+const POSTER_FALLBACK_STYLE = [{ flex: 1, width: "100%" as const, height: "100%" as const, borderRadius: RADII.md }, { alignItems: "center" as const, justifyContent: "center" as const, padding: 8, backgroundColor: COLORS.card }];
+
 const PosterCard = React.memo(function PosterCard({
   item,
   showPluginBadge,
@@ -265,12 +269,16 @@ const PosterCard = React.memo(function PosterCard({
         : isTvLayout
           ? (tv ? Math.round(TV_CARD_HEIGHT * tv.k) : TV_CARD_HEIGHT)
           : 172;
+  const handlePress = useCallback(() => {
+    onPress(item);
+  }, [item, onPress]);
+
   return (
     <FocusablePressable
       disableFocusScale
       focusRadius={RADII.md}
       onFocus={onCardFocus}
-      onPress={() => onPress(item)}
+      onPress={handlePress}
       style={[
         styles.posterCard,
         hasCustomSize ? { width: cardWidth } : isTvLayout && { width: imgW + 6 }
@@ -283,7 +291,6 @@ const PosterCard = React.memo(function PosterCard({
         ]}
       >
         <SmartPosterImage
-          key={`${item.pluginId}-${item.url}`}
           uri={item.posterUrl}
           pageUrl={item.url}
           headers={item.posterHeaders}
@@ -294,7 +301,7 @@ const PosterCard = React.memo(function PosterCard({
           resizeMode="cover"
           deferLoad={deferImage}
           style={styles.posterImage}
-          fallbackStyle={[styles.posterImage, styles.posterFallback]}
+          fallbackStyle={POSTER_FALLBACK_STYLE}
           fallbackLabel={item.name}
         />
         {!!item.quality && (
@@ -415,9 +422,9 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isTvLayout ? 9 : 5}
-        maxToRenderPerBatch={isTvLayout ? 8 : 5}
-        windowSize={isTvLayout ? 5 : 3}
+        initialNumToRender={isTvLayout ? 6 : 5}
+        maxToRenderPerBatch={isTvLayout ? 4 : 5}
+        windowSize={3}
         contentContainerStyle={[styles.carousel, isTvLayout && { paddingVertical: 6, paddingHorizontal: 4 }]}
       />
     </View>
@@ -518,9 +525,9 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isTvLayout ? 9 : 5}
-        maxToRenderPerBatch={isTvLayout ? 8 : 5}
-        windowSize={isTvLayout ? 5 : 3}
+        initialNumToRender={isTvLayout ? 6 : 5}
+        maxToRenderPerBatch={isTvLayout ? 4 : 5}
+        windowSize={3}
         style={sideBySide ? styles.searchPluginListFlex : undefined}
         contentContainerStyle={[
           sideBySide ? styles.searchPluginCarouselSide : styles.carousel,
@@ -818,6 +825,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
 
 export const DiscoverScreen = React.memo(function DiscoverScreen({
   isTvLayout = false,
+  isHidden = false,
   repos = [],
   unifiedSearchEnabled = false,
   detailPreviewEnabled = false,
@@ -966,6 +974,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const latestSearchResultCountRef = useRef(0);
   const isSearchingRef = useRef(false);
   isSearchingRef.current = searching;
+  const isHiddenRef = useRef(isHidden);
+  isHiddenRef.current = isHidden;
   const pluginLatencyRef = useRef<Map<string, number>>(new Map());
 
   const stopPosterReveal = useCallback(() => {
@@ -979,35 +989,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
   }, []);
 
+  // Single-shot poster reveal eliminates 260ms FlashList extraData re-render storms on TV.
+  // Glide (expo-image) handles viewport-only image loading natively once unlocked.
   const startPosterReveal = useCallback(
     (reqId: number) => {
       if (searchReqIdRef.current !== reqId) return;
-      if (posterRevealTimerRef.current) return;
-      if (posterRevealSafetyTimerRef.current) {
-        clearTimeout(posterRevealSafetyTimerRef.current);
-        posterRevealSafetyTimerRef.current = null;
-      }
-      const step = isTvLayout ? 3 : 4;
-      const intervalMs = isTvLayout ? 260 : 180;
-      let revealed = step;
-      setPosterRevealCount(revealed);
-      posterRevealTimerRef.current = setInterval(() => {
-        if (searchReqIdRef.current !== reqId) {
-          stopPosterReveal();
-          return;
-        }
-        const target = latestSearchResultCountRef.current;
-        if (!isSearchingRef.current && revealed >= target) {
-          stopPosterReveal();
-          setPosterRevealCount(Number.MAX_SAFE_INTEGER);
-          return;
-        }
-        if (revealed >= target) return;
-        revealed += step;
-        setPosterRevealCount(revealed);
-      }, intervalMs);
+      if (isHiddenRef.current) return;
+      stopPosterReveal();
+      setPosterRevealCount(Number.MAX_SAFE_INTEGER);
     },
-    [isTvLayout, stopPosterReveal]
+    [stopPosterReveal]
   );
 
   const searchFocusCountRef = useRef(0);
@@ -1244,7 +1235,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   );
 
   const loadTempRepoProviders = useCallback(
-    async (plugin: CloudStreamPluginEntry, repo: CloudStreamRepo): Promise<InstalledPlugin[]> => {
+    async (
+      plugin: CloudStreamPluginEntry,
+      repo: CloudStreamRepo,
+      opts?: { timeoutMs?: number }
+    ): Promise<InstalledPlugin[]> => {
       const baseId = plugin.id.split("::")[0];
       const pluginVer = plugin.version || 0;
       const persisted = persistedTempBundlesRef.current[baseId];
@@ -1285,7 +1280,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   .then(() =>
                     withTimeout(
                       installNativeCs3(baseId, plugin.url),
-                      INSTALL_TEMP_TIMEOUT_MS
+                      opts?.timeoutMs ?? INSTALL_TEMP_TIMEOUT_MS
                     ).then(resolve, reject)
                   );
               });
@@ -1800,8 +1795,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = fastTargets.length + sortedColdTargets.length;
-    const firstFlushDelayMs = isTvLayout ? 180 : 120;
-    const updateFlushIntervalMs = isTvLayout ? 600 : 400;
+    const firstFlushDelayMs = isTvLayout ? 150 : 100;
+    const updateFlushIntervalMs = isTvLayout ? 800 : 450;
     const scoreItem = (name: string) => scoreSearchRelevance(name, q, normQuery, tokens);
     const hasValidItemPoster = (item: DiscoverCardItem) => {
       const valid = normalizePosterUrl(item.posterUrl, item.url);
@@ -1826,6 +1821,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     if (searchReqIdRef.current !== reqId) return;
 
     const seenKeys = new Set<string>();
+    const seenBuckets = new Set<string>();
     const accumulated: DiscoverCardItem[] = [];
     let displayedList: DiscoverCardItem[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1833,11 +1829,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     let lastFlushedAccumCount = 0;
 
     // Automatically deliver ALL matching names:
-    // - While user hasn't scrolled or moved focus, sort merged hits so exact matches sit on top.
-    // - Once user scrolls or focuses a result card, strictly append new unique hits to the end so focus NEVER jumps.
+    // - While user hasn't scrolled or moved focus, sort merged hits once on initial flush.
+    // - Subsequent flushes strictly append only newly arrived unique hits in O(delta) so focus NEVER jumps and JS stays silky.
     const commitFlush = () => {
       if (searchReqIdRef.current !== reqId) return;
       if (accumulated.length === lastFlushedAccumCount && flushedFirst) return;
+      if (isHiddenRef.current) return;
+      const newSlice =
+        lastFlushedAccumCount > 0
+          ? accumulated.slice(lastFlushedAccumCount)
+          : accumulated;
+      const hadDisplayed = displayedList.length > 0;
       lastFlushedAccumCount = accumulated.length;
       flushedFirst = true;
 
@@ -1845,33 +1847,41 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         displayedList = [...accumulated];
         latestSearchResultCountRef.current = displayedList.length;
         setSearchResults(displayedList);
-        if (!posterRevealSafetyTimerRef.current && !posterRevealTimerRef.current) {
+        if (!posterRevealSafetyTimerRef.current) {
           posterRevealSafetyTimerRef.current = setTimeout(() => {
             posterRevealSafetyTimerRef.current = null;
             startPosterReveal(reqId);
-          }, 2200);
+          }, 1200);
         }
         return;
       }
 
-      const nextList =
-        userInteractedWithResultsRef.current && displayedList.length > 0
-          ? appendNewUnifiedItems(displayedList, accumulated, scoreItem, hasValidItemPoster, {
-              includeLive: true
-            })
-          : buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
-              includeLive: true
-            });
+      let nextList: DiscoverCardItem[];
+      if (hadDisplayed && userInteractedWithResultsRef.current) {
+        nextList = appendNewUnifiedItems(displayedList, newSlice, scoreItem, hasValidItemPoster, {
+          includeLive: true,
+          seenBuckets
+        });
+      } else {
+        nextList = buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
+          includeLive: true
+        });
+        seenBuckets.clear();
+        for (const it of nextList) {
+          const k = unifiedItemBucketKey(it);
+          if (k) seenBuckets.add(k);
+        }
+      }
 
       if (nextList !== displayedList) {
         displayedList = nextList;
         latestSearchResultCountRef.current = nextList.length;
         setSearchResults(nextList);
-        if (!posterRevealSafetyTimerRef.current && !posterRevealTimerRef.current) {
+        if (!posterRevealSafetyTimerRef.current) {
           posterRevealSafetyTimerRef.current = setTimeout(() => {
             posterRevealSafetyTimerRef.current = null;
             startPosterReveal(reqId);
-          }, 2200);
+          }, 1200);
         }
       }
     };
@@ -1925,6 +1935,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const prov = await withTimeout(getOrLoadProvider(plugin), INSTALL_TEMP_TIMEOUT_MS);
         let remoteResults: SearchResponseItem[] = [];
 
+        const priorLatency = pluginLatencyRef.current.get(plugin.id);
+        const pluginTimeoutMs =
+          isUnified && priorLatency !== undefined && priorLatency >= SEARCH_PLUGIN_TIMEOUT_MS
+            ? 2000
+            : SEARCH_PLUGIN_TIMEOUT_MS;
         for (const variant of queryVariants) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
           try {
@@ -1936,7 +1951,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     `cs-srch-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
                   )
                 : prov.search(variant, bridge),
-              SEARCH_PLUGIN_TIMEOUT_MS
+              pluginTimeoutMs
             );
             pluginLatencyRef.current.set(plugin.id, Date.now() - started);
             if (res && res.length > 0) {
@@ -2004,9 +2019,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       await Promise.all(workers);
     }
 
-    // Bound simultaneous requests on Android TV to stop OkHttp/ART GC/Hermes freezes while still scanning every plugin
-    const fastLimit = isTvLayout ? 6 : 0;
-    const coldLimit = isTvLayout ? 2 : 6;
+    // Balanced concurrency: fast TV scanning without saturating OkHttp/ART GC on 1.5-2GB boxes
+    const fastLimit = isTvLayout ? 8 : 16;
+    const coldLimit = isTvLayout ? 3 : 6;
 
     const fastDone = runWithConcurrency(fastTargets, fastLimit, async plugin => {
       try {
@@ -2028,19 +2043,50 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
     });
 
-    // Cold un-downloaded .cs3 plugins skip stale queue entries cleanly before entering cs3InstallChainRef
+    // Pipeline cold .cs3 extraction and search so downloading never stalls waiting on HTTP searches
+    const coldSearchTasks: Promise<void>[] = [];
+    const coldSearchQueue: InstalledPlugin[] = [];
+    let activeColdSearches = 0;
+    const pumpColdSearches = () => {
+      while (
+        activeColdSearches < (isTvLayout ? 4 : 8) &&
+        coldSearchQueue.length > 0 &&
+        searchReqIdRef.current === reqId &&
+        !isPastUnifiedDeadline()
+      ) {
+        const nextSub = coldSearchQueue.shift()!;
+        activeColdSearches += 1;
+        const p = searchOnePlugin(nextSub, true).finally(() => {
+          activeColdSearches -= 1;
+          pumpColdSearches();
+        });
+        coldSearchTasks.push(p);
+      }
+    };
+
     const coldDone =
       isUnified && sortedColdTargets.length > 0
         ? runWithConcurrency(sortedColdTargets, coldLimit, async entry => {
             try {
               if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-              const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
+              const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
+                timeoutMs: 4500
+              });
               if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-              await runWithConcurrency(loadedSubs, fastLimit, sub => searchOnePlugin(sub, true));
+              for (const sub of loadedSubs) {
+                coldSearchQueue.push(sub);
+              }
+              pumpColdSearches();
             } catch {
               // Ignore broken uninstalled plugin
             } finally {
               completedCold += 1;
+            }
+          }).then(async () => {
+            while (activeColdSearches > 0 || coldSearchQueue.length > 0) {
+              if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) break;
+              pumpColdSearches();
+              await Promise.all(coldSearchTasks.splice(0, coldSearchTasks.length));
             }
           })
         : Promise.resolve();
@@ -3961,6 +4007,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     [handlePressCuratedItem, isTvLayout, tv]
   );
 
+  const deferAllSearchImages = posterRevealCount === 0;
   const renderSearchRepoRow = useCallback(
     ({ item }: { item: SearchRepoSectionData }) => (
       <SearchRepoSection
@@ -3972,10 +4019,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         theme={theme}
         onPressItem={openItemDetail}
         onCardFocus={markSearchInteracted}
-        deferImages={posterRevealCount === 0}
+        deferImages={deferAllSearchImages}
       />
     ),
-    [isTvLayout, isLandscape, posterRevealCount, tv, theme, openItemDetail, markSearchInteracted]
+    [isTvLayout, isLandscape, deferAllSearchImages, tv, theme, openItemDetail, markSearchInteracted]
   );
 
   const renderEpisodeItem = useCallback(
@@ -4755,7 +4802,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             numColumns={gridColumns}
             keyExtractor={item => `${item.pluginId}-${item.url}`}
             renderItem={renderUnifiedPosterCard}
-            drawDistance={isTvLayout ? 600 : 450}
+            drawDistance={isTvLayout ? 300 : 450}
+            maxItemsInRecyclePool={isTvLayout ? 16 : 24}
             onScrollBeginDrag={() => {
               markSearchInteracted();
               Keyboard.dismiss();
@@ -4843,7 +4891,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             }
             initialNumToRender={4}
             maxToRenderPerBatch={4}
-            windowSize={4}
+            windowSize={isTvLayout ? 3 : 4}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.scrollContent,
@@ -4853,7 +4901,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         )
       ) : unifiedSearchEnabled ? (
         <FlatList
-          key={`curated-home-list-${unifiedCategoryFilter}`}
+          key="curated-home-list"
           data={
             (unifiedCategoryFilter === "all" ||
               unifiedCategoryFilter === "movie" ||
@@ -4905,7 +4953,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
           initialNumToRender={3}
           maxToRenderPerBatch={3}
-          windowSize={5}
+          windowSize={isTvLayout ? 3 : 5}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
@@ -4945,7 +4993,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
           initialNumToRender={3}
           maxToRenderPerBatch={3}
-          windowSize={5}
+          windowSize={isTvLayout ? 3 : 5}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,

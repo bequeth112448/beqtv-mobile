@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Platform, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, View, type StyleProp, type ViewStyle } from "react-native";
+import { useIsTvMode } from "../tvScale";
 
 type AnimatedModalCardProps = {
   visible?: boolean;
@@ -9,29 +10,19 @@ type AnimatedModalCardProps = {
 
 /**
  * Smooth spring zoom-in + fade-in entrance wrapper for any popup/modal card.
- * Uses a fast fade-only entrance on Android TV to avoid spring scaling stutter.
+ * Uses an instant native View on Android TV to avoid spring scaling / alpha layer stutter.
  */
 export function AnimatedModalCard({
   visible = true,
   style,
   children
 }: AnimatedModalCardProps) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const scale = useRef(new Animated.Value(Platform.isTV ? 1 : 0.92)).current;
+  const isTv = useIsTvMode();
+  const opacity = useRef(new Animated.Value(isTv ? 1 : 0)).current;
+  const scale = useRef(new Animated.Value(isTv ? 1 : 0.92)).current;
 
   useEffect(() => {
-    if (!visible) return;
-    if (Platform.isTV) {
-      opacity.setValue(0);
-      const anim = Animated.timing(opacity, {
-        toValue: 1,
-        duration: 120,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true
-      });
-      anim.start();
-      return () => anim.stop();
-    }
+    if (!visible || isTv) return;
     opacity.setValue(0);
     scale.setValue(0.92);
     const anim = Animated.parallel([
@@ -50,16 +41,14 @@ export function AnimatedModalCard({
     ]);
     anim.start();
     return () => anim.stop();
-  }, [opacity, scale, visible]);
+  }, [isTv, opacity, scale, visible]);
+
+  if (isTv) {
+    return <View style={style}>{children}</View>;
+  }
 
   return (
-    <Animated.View
-      style={
-        Platform.isTV
-          ? [style, { opacity }]
-          : [style, { opacity, transform: [{ scale }] }]
-      }
-    >
+    <Animated.View style={[style, { opacity, transform: [{ scale }] }]}>
       {children}
     </Animated.View>
   );

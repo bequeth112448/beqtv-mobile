@@ -1,5 +1,11 @@
-import { useMemo } from "react";
-import { useWindowDimensions } from "react-native";
+import { createContext, useContext, useMemo } from "react";
+import { Platform, useWindowDimensions } from "react-native";
+
+export const TvModeContext = createContext<boolean>(Platform.isTV);
+
+export function useIsTvMode(): boolean {
+  return useContext(TvModeContext);
+}
 
 export type TvScale = {
   isTv: boolean;

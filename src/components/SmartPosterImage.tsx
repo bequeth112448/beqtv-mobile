@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Platform, type ImageStyle, type StyleProp, Text, View, type ViewStyle } from "react-native";
+import { type ImageStyle, type StyleProp, Text, View, type ViewStyle } from "react-native";
 import { Image, type ImageContentFit, type ImageLoadEventData } from "expo-image";
 import { extractUrlOrigin, normalizePosterUrl } from "../libraryLogic";
 import { getCachedFallbackPoster, resolveFallbackPosterCancellable } from "../posterFallbackResolver";
+import { useIsTvMode } from "../tvScale";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
@@ -103,6 +104,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
   deferLoad = false,
   children
 }: SmartPosterImageProps) {
+  const isTv = useIsTvMode();
   const normalized = useMemo(
     () => (deferLoad ? "" : normalizePosterUrl(uri, pageUrl)),
     [deferLoad, pageUrl, uri]
@@ -184,7 +186,8 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     fallbackUri: string | null;
     fallbackFailed: boolean;
   }>(() => {
-    const cached = deferLoad ? undefined : getCachedFallbackPoster(title, contentType);
+    const cached =
+      deferLoad || attempts.length > 0 ? undefined : getCachedFallbackPoster(title, contentType);
     return {
       itemKey,
       attemptIdx: 0,
@@ -193,7 +196,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     };
   });
 
-  const needsFallbackInit = !deferLoad && loadState.itemKey !== itemKey;
+  const needsFallbackInit = !deferLoad && attempts.length === 0 && loadState.itemKey !== itemKey;
   const cachedFallback = needsFallbackInit ? getCachedFallbackPoster(title, contentType) : undefined;
   const activeState =
     loadState.itemKey === itemKey
@@ -319,12 +322,11 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
   if (current && currentSource) {
     return (
       <Image
-        key={`${itemKey}::${current.uri}::${activeState.attemptIdx}`}
         source={currentSource}
         contentFit={contentFit}
         cachePolicy="memory-disk"
         recyclingKey={`${itemKey}::${activeState.attemptIdx}`}
-        transition={Platform.isTV ? 0 : 120}
+        transition={isTv ? 0 : 120}
         style={style}
         onLoad={handleLoad}
         onError={advanceAttempt}
@@ -335,12 +337,11 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
   if (!deferLoad && fallbackSource && !activeState.fallbackFailed) {
     return (
       <Image
-        key={`fb::${itemKey}::${fallbackSource.uri}`}
         source={fallbackSource}
         contentFit={contentFit}
         cachePolicy="memory-disk"
         recyclingKey={`fb::${itemKey}`}
-        transition={Platform.isTV ? 0 : 120}
+        transition={isTv ? 0 : 120}
         style={style}
         onError={handleFallbackError}
       />
