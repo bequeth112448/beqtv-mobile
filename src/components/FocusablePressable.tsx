@@ -68,12 +68,19 @@ export const FocusablePressable = React.memo(function FocusablePressable({
         ? flatStyle.borderRadius
         : 0;
 
-  const isSolidAccent = useMemo(() => {
+  const isSolidColorBg = useMemo(() => {
     if (!showFocused) return false;
     const bg = flatStyle?.backgroundColor;
     if (typeof bg !== "string") return false;
     const lower = bg.trim().toLowerCase();
-    return lower === theme.accent.trim().toLowerCase() || lower === "#ffffff";
+    return (
+      lower === theme.accent.trim().toLowerCase() ||
+      lower === "#ffffff" ||
+      lower === "#34d399" ||
+      lower === "#32c997" ||
+      lower === "#ef4444" ||
+      lower === "#eb4a55"
+    );
   }, [flatStyle?.backgroundColor, showFocused, theme.accent]);
 
   useEffect(() => {
@@ -102,8 +109,8 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     return () => anim.stop();
   }, [disableFocusScale, showFocused]);
 
-  const ringBorderColor = focusBorderColor ?? (isSolidAccent ? "#FFFFFF" : theme.accent);
-  const ringWashColor = isSolidAccent ? "rgba(255, 255, 255, 0.14)" : theme.focusWash;
+  const ringBorderColor = focusBorderColor ?? (isSolidColorBg ? "#FFFFFF" : theme.accent);
+  const ringWashColor = isSolidColorBg ? "rgba(255, 255, 255, 0.16)" : theme.focusWash;
 
   const pressableNode = (
     <Pressable
@@ -136,7 +143,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
               pointerEvents="none"
               style={[
                 styles.focusRing,
-                isSolidAccent && styles.focusRingSolidAccent,
+                (isSolidColorBg || Platform.isTV) && styles.focusRingStrong,
                 {
                   borderRadius: resolvedRadius,
                   borderColor: ringBorderColor,
@@ -180,7 +187,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     zIndex: 99
   },
-  focusRingSolidAccent: {
-    borderWidth: 2.5
+  focusRingStrong: {
+    borderWidth: 3
   }
 });

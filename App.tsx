@@ -200,6 +200,13 @@ const SECTION_TITLES: Record<HubSection, string> = {
   settings: "Ayarlar"
 };
 
+const TV_NAV_LABELS: Record<HubSection, string> = {
+  live: "Canlı TV",
+  discover: "Film & Dizi",
+  plugins: "Eklentiler",
+  settings: "Ayarlar"
+};
+
 export default function App() {
   const [activeScreen, setActiveScreen] = useState<AppScreen>("home");
 
@@ -358,12 +365,14 @@ export default function App() {
   }, [availableSources, failedSourceUrls]);
 
   const { width, height } = useWindowDimensions();
-  const isTvLayout = Platform.isTV || (width >= 880 && width > height);
+  const isTvLayout = Platform.isTV || (width >= 820 && width > height);
   const tv = useTvScale(isTvLayout);
-  const isLandscapeMobile = !Platform.isTV && width > height;
+  const isLandscapeMobile = !isTvLayout && width > height;
   const isFullscreen =
     Boolean(playbackSource) && !isPip && (manualFullscreen || isLandscapeMobile);
   const prevLandscapeRef = React.useRef(width > height);
+  const playerBackHandlerRef = React.useRef<(() => boolean) | null>(null);
+  const discoverBackHandlerRef = React.useRef<(() => boolean) | null>(null);
 
   useEffect(() => {
     const isNowLandscape = width > height;
@@ -371,10 +380,10 @@ export default function App() {
     prevLandscapeRef.current = isNowLandscape;
 
     // When rotating back from landscape to portrait on mobile, exit fullscreen to normal view
-    if (!Platform.isTV && wasLandscape && !isNowLandscape && activeScreen !== "live") {
+    if (!isTvLayout && wasLandscape && !isNowLandscape && activeScreen !== "live") {
       setManualFullscreen(false);
     }
-  }, [width, height, activeScreen]);
+  }, [width, height, activeScreen, isTvLayout]);
 
   const player = useVideoPlayer(null, videoPlayer => {
     videoPlayer.loop = false;
@@ -388,20 +397,20 @@ export default function App() {
         ? {
             preferredForwardBufferDuration: settings.bufferDurationSeconds || 20,
             minBufferForPlayback: 2.5,
-            maxBufferBytes: (Platform.isTV ? 24 : 48) * 1024 * 1024,
+            maxBufferBytes: (isTvLayout ? 24 : 48) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           }
         : {
-            preferredForwardBufferDuration: Platform.isTV ? 25 : 45,
+            preferredForwardBufferDuration: isTvLayout ? 25 : 45,
             minBufferForPlayback: 2,
-            maxBufferBytes: (Platform.isTV ? 32 : 64) * 1024 * 1024,
+            maxBufferBytes: (isTvLayout ? 32 : 64) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           };
       player.maxResolution = null;
     } catch {
       // Ignore on unsupported platforms
     }
-  }, [player, playbackSource?.isLive, settings.bufferDurationSeconds]);
+  }, [isTvLayout, player, playbackSource?.isLive, settings.bufferDurationSeconds]);
 
   const persistProgressForSource = React.useCallback(
     (src: PlaybackSource | null, pos: number, dur: number, commitState = true) => {
@@ -1853,9 +1862,9 @@ export default function App() {
     });
   }
 
-  // Global auto-landscape lock whenever player is open (unless PiP)
+  // Global auto-landscape lock whenever player is open (unless PiP or TV layout)
   useEffect(() => {
-    if (!Platform.isTV) {
+    if (!isTvLayout) {
       if (playbackSource && !isPip && settings.autoLandscapePlayer) {
         void ScreenOrientation.lockAsync(
           ScreenOrientation.OrientationLock.LANDSCAPE
@@ -1864,7 +1873,7 @@ export default function App() {
         void ScreenOrientation.unlockAsync().catch(() => {});
       }
     }
-  }, [playbackSource, isPip, settings.autoLandscapePlayer]);
+  }, [isTvLayout, playbackSource, isPip, settings.autoLandscapePlayer]);
 
   const autoPlayedLiveEntryRef = React.useRef(false);
   useEffect(() => {
@@ -1891,11 +1900,14 @@ export default function App() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (isFullscreen) {
-        if (activeScreen === "live") {
-          if (!drawerOpen && channels.length > 0) {
-            setDrawerOpen(true);
-            return true;
-          }
+        if (playerBackHandlerRef.current?.()) {
+          return true;
+        }
+        if (drawerOpen) {
+          setDrawerOpen(false);
+          return true;
+        }
+        if (playbackSource?.isLive && activeScreen === "live") {
           goHome();
           return true;
         }
@@ -1906,6 +1918,9 @@ export default function App() {
         closePlayerCompletely();
         return true;
       }
+      if (activeScreen === "discover" && discoverBackHandlerRef.current?.()) {
+        return true;
+      }
       if (activeScreen !== "home") {
         goHome();
         return true;
@@ -1913,7 +1928,7 @@ export default function App() {
       return false;
     });
     return () => subscription.remove();
-  }, [isFullscreen, drawerOpen, channels.length, activeScreen, playbackSource]);
+  }, [isFullscreen, drawerOpen, activeScreen, playbackSource]);
 
   useEffect(() => {
     let mounted = true;
@@ -4050,15 +4065,24 @@ export default function App() {
         setEditError("");
       },
       sendPeerCommand: (cmd: RemoteCommand) => appHandlersRef.current.handleSendPeerCommand(cmd),
-      closeApkModal: () => setApkModalVisible(false)
+      closeApkModal: () => setApkModalVisible(false),
+      registerPlayerBackHandler: (fn: (() => boolean) | null) => {
+        playerBackHandlerRef.current = fn;
+      },
+      registerDiscoverBackHandler: (fn: (() => boolean) | null) => {
+        discoverBackHandlerRef.current = fn;
+      }
     }),
     []
   );
 
   if (!settingsReady) {
     return (
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#101722" }]}>
-        <StatusBar barStyle="light-content" />
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#101722", alignItems: "center", justifyContent: "center" }]}>
+        <StatusBar barStyle="light-content" hidden={isTvLayout} />
+        <Text style={{ color: "#94A3B8", fontSize: isTvLayout ? 18 : 14, fontWeight: "700" }}>
+          BeqTV yükleniyor…
+        </Text>
       </SafeAreaView>
     );
   }
@@ -4069,6 +4093,7 @@ export default function App() {
       <ErrorBoundary>
         <ThemeContext.Provider value={activeTheme}>
           <MandatoryUpdateScreen
+            isTvLayout={isTvLayout}
             mode="apk"
             versionLabel={apkUpdateVersion}
             updating={apkModalVisible}
@@ -4076,6 +4101,7 @@ export default function App() {
             onExit={() => BackHandler.exitApp()}
           />
           <ApkUpdateModal
+            isTvLayout={isTvLayout}
             visible={apkModalVisible}
             version={apkUpdateVersion}
             apkUrl={apkUpdateUrl}
@@ -4091,6 +4117,7 @@ export default function App() {
       <ErrorBoundary>
         <ThemeContext.Provider value={activeTheme}>
           <MandatoryUpdateScreen
+            isTvLayout={isTvLayout}
             mode="ota"
             updating={isUpdating}
             error={mandatoryUpdateError}
@@ -4102,6 +4129,10 @@ export default function App() {
     );
   }
 
+  const isM3uLivePlayback = Boolean(
+    playbackSource?.isLive &&
+      (activeScreen === "live" || channels.some(c => c.id === playbackSource.id))
+  );
   const showPlayerBar = Boolean(playbackSource && !isPip && (isFullscreen || activeScreen !== "home"));
 
   return (
@@ -4110,13 +4141,17 @@ export default function App() {
       <SafeAreaView
         style={[
           styles.safeArea,
-          isFullscreen ? styles.fullscreenSafeArea : { backgroundColor: activeTheme.background }
+          isFullscreen || isTvLayout
+            ? styles.fullscreenSafeArea
+            : { backgroundColor: activeTheme.background },
+          !isFullscreen && { backgroundColor: activeTheme.background }
         ]}
       >
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle="light-content" hidden={isTvLayout || isFullscreen} />
 
       {!isFullscreen && (
         <UpdateBanner
+          isTvLayout={isTvLayout}
           visible={updateAvailable && !updateDismissed}
           updating={isUpdating}
           onPressUpdate={stableCbs.applyUpdate}
@@ -4152,7 +4187,7 @@ export default function App() {
         </AnimatedScreenTransition>
       ) : (
         <View style={styles.workspace}>
-          {/* Clean Section Header with HomeIcon + Ana Sayfa */}
+          {/* Clean Section Header with HomeIcon + TV Section Pills */}
           {!isFullscreen && (
           <View
             style={[
@@ -4162,20 +4197,21 @@ export default function App() {
                 borderBottomWidth: 1,
                 borderBottomColor: activeTheme.borderTint
               },
-              isTvLayout && { paddingHorizontal: tv.pad(14, 36), height: tv.dim(52, 68) },
-              width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
+              isTvLayout && { paddingHorizontal: tv.pad(16, 40), height: tv.dim(52, 64) },
+              width > height && height < 520 && !isTvLayout && { height: 42, paddingHorizontal: 12 }
             ]}
           >
             <FocusablePressable
               disableFocusScale
+              focusRadius={12}
               accessibilityLabel="Ana sayfaya dön"
               onPress={stableCbs.goHome}
               style={[
                 styles.backHomeBtn,
                 isTvLayout && {
-                  height: tv.dim(34, 46),
-                  paddingHorizontal: tv.pad(10, 16),
-                  gap: 8
+                  height: tv.dim(34, 42),
+                  paddingHorizontal: tv.pad(10, 14),
+                  gap: 7
                 },
                 {
                   backgroundColor: activeTheme.surfaceElevated,
@@ -4183,27 +4219,70 @@ export default function App() {
                 }
               ]}
             >
-              <HomeIcon size={isTvLayout ? tv.dim(15, 20) : 15} color={activeTheme.accent} />
-              <Text style={[styles.backHomeText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
+              <HomeIcon size={isTvLayout ? tv.dim(15, 18) : 15} color={activeTheme.accent} />
+              <Text style={[styles.backHomeText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
                 Ana Sayfa
               </Text>
             </FocusablePressable>
 
-            <Text style={[styles.headerSectionTitle, isTvLayout && { fontSize: tv.font(15, 22) }]}>
-              {activeScreen === "home" ? "" : SECTION_TITLES[activeScreen]}
-            </Text>
+            {isTvLayout ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: tv.pad(6, 8) }}>
+                {(["live", "discover", "plugins", "settings"] as const).map(sec => {
+                  const active = activeScreen === sec;
+                  return (
+                    <FocusablePressable
+                      key={`tv-top-${sec}`}
+                      disableFocusScale
+                      focusRadius={999}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => stableCbs.selectSection(sec)}
+                      style={[
+                        {
+                          height: tv.dim(34, 40),
+                          paddingHorizontal: tv.pad(12, 16),
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: active ? activeTheme.active : activeTheme.surfaceElevated,
+                          borderColor: active ? activeTheme.accentBorder : activeTheme.borderTint
+                        }
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: active ? activeTheme.accent : COLORS.textSecondary,
+                          fontSize: tv.font(12, 14.5),
+                          fontWeight: active ? "800" : "600"
+                        }}
+                      >
+                        {TV_NAV_LABELS[sec]}
+                      </Text>
+                    </FocusablePressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text style={styles.headerSectionTitle}>
+                {activeScreen === "home" ? "" : SECTION_TITLES[activeScreen]}
+              </Text>
+            )}
 
             {activeScreen === "live" ? (
               <FocusablePressable
                 disableFocusScale
+                focusRadius={12}
                 accessibilityRole="button"
+                accessibilityLabel="M3U listesi ekle"
                 onPress={stableCbs.openSourceModal}
                 style={[
                   styles.headerButton,
                   isTvLayout && {
-                    height: tv.dim(34, 46),
-                    paddingHorizontal: tv.pad(12, 18),
-                    gap: 8
+                    height: tv.dim(34, 42),
+                    paddingHorizontal: tv.pad(12, 16),
+                    gap: 7
                   },
                   {
                     backgroundColor: activeTheme.surfaceElevated,
@@ -4211,13 +4290,13 @@ export default function App() {
                   }
                 ]}
               >
-                <PlusIcon size={isTvLayout ? tv.dim(14, 19) : 14} color={activeTheme.accent} />
-                <Text style={[styles.headerButtonText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
-                  M3U
+                <PlusIcon size={isTvLayout ? tv.dim(14, 18) : 14} color={activeTheme.accent} />
+                <Text style={[styles.headerButtonText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+                  {isTvLayout ? "Liste Ekle" : "M3U"}
                 </Text>
               </FocusablePressable>
             ) : (
-              <View style={styles.headerSpacer} />
+              <View style={isTvLayout ? { width: tv.dim(86, 98) } : styles.headerSpacer} />
             )}
           </View>
           )}
@@ -4227,14 +4306,14 @@ export default function App() {
             <VideoPlayerBar
               player={player}
               source={playbackSource}
-              availableSources={activeScreen === "live" ? stableEmpty.sources : visibleAvailableSources}
-              episodes={activeScreen === "live" ? stableEmpty.episodes : activeEpisodes}
+              availableSources={isM3uLivePlayback ? stableEmpty.sources : visibleAvailableSources}
+              episodes={isM3uLivePlayback ? stableEmpty.episodes : activeEpisodes}
               episodeProgress={libraryState.episodeProgress}
-              playlists={activeScreen === "live" ? playlists : stableEmpty.playlists}
-              channels={activeScreen === "live" ? channels : stableEmpty.channels}
+              playlists={isM3uLivePlayback ? playlists : stableEmpty.playlists}
+              channels={isM3uLivePlayback ? channels : stableEmpty.channels}
               isFullscreen={isFullscreen}
               isTvLayout={isTvLayout}
-              drawerOpen={isFullscreen && activeScreen === "live" ? drawerOpen : false}
+              drawerOpen={isFullscreen && isM3uLivePlayback ? drawerOpen : false}
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
@@ -4253,6 +4332,7 @@ export default function App() {
               onGoHome={stableCbs.goHome}
               onRetry={stableCbs.retryPlayback}
               onClose={stableCbs.closePlayer}
+              onRegisterBackHandler={stableCbs.registerPlayerBackHandler}
             />
           )}
 
@@ -4299,6 +4379,7 @@ export default function App() {
                 pendingDetailItem={pendingDetailItem}
                 onConsumePendingDetail={stableCbs.consumePendingDetail}
                 onRegisterEpisodeLoader={stableCbs.registerEpisodeLoader}
+                onRegisterBackHandler={stableCbs.registerDiscoverBackHandler}
                 onStartResolvingStream={stableCbs.startResolvingStream}
                 onResolveStreamFailed={stableCbs.resolveStreamFailed}
                 onPlayStream={stableCbs.playStream}
@@ -4360,7 +4441,8 @@ export default function App() {
       {!isFullscreen && (
         <>
           <SourceModal
-            visible={showPlaylistForm}
+            isTvLayout={isTvLayout}
+            visible={showPlaylistForm && !editingPlaylist}
             playlistName={playlistName}
             playlistUrl={playlistUrl}
             playlists={playlists}
@@ -4378,6 +4460,7 @@ export default function App() {
           />
 
           <EditPlaylistModal
+            isTvLayout={isTvLayout}
             playlist={editingPlaylist}
             saving={editSaving}
             error={editError}
@@ -4387,6 +4470,7 @@ export default function App() {
 
           {connectedPeer && (
             <RemoteControlBar
+              isTvLayout={isTvLayout}
               peer={connectedPeer}
               status={remoteStatus}
               castMode={castToRemote}
@@ -4397,6 +4481,7 @@ export default function App() {
           )}
 
           <ApkUpdateModal
+            isTvLayout={isTvLayout}
             visible={apkModalVisible}
             version={apkUpdateVersion}
             apkUrl={apkUpdateUrl}

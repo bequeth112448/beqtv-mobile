@@ -4,7 +4,10 @@ import { COLORS, RADII, useTheme } from "../theme";
 import { FocusablePressable } from "./FocusablePressable";
 import { CloseIcon } from "./PlayerIcons";
 
+import { useTvScale } from "../tvScale";
+
 type UpdateBannerProps = {
+  isTvLayout?: boolean;
   visible: boolean;
   updating: boolean;
   onPressUpdate: () => void;
@@ -12,18 +15,21 @@ type UpdateBannerProps = {
 };
 
 export const UpdateBanner = React.memo(function UpdateBanner({
+  isTvLayout = false,
   visible,
   updating,
   onPressUpdate,
   onDismiss
 }: UpdateBannerProps) {
   const theme = useTheme();
+  const tv = useTvScale(isTvLayout);
   if (!visible) return null;
 
   return (
     <View
       style={[
         styles.banner,
+        isTvLayout && { marginHorizontal: tv.pad(14, 40), paddingVertical: tv.pad(10, 12) },
         {
           backgroundColor: theme.surfaceElevated,
           borderColor: theme.accentBorder
@@ -32,10 +38,10 @@ export const UpdateBanner = React.memo(function UpdateBanner({
     >
       <View style={[styles.dot, { backgroundColor: theme.accent }]} />
       <View style={styles.copy}>
-        <Text numberOfLines={1} style={styles.title}>
+        <Text numberOfLines={1} style={[styles.title, isTvLayout && { fontSize: tv.font(12, 16) }]}>
           Yeni Güncelleme Hazır
         </Text>
-        <Text numberOfLines={1} style={styles.sub}>
+        <Text numberOfLines={1} style={[styles.sub, isTvLayout && { fontSize: tv.font(10, 13) }]}>
           {updating
             ? "İndiriliyor ve yeniden başlatılıyor…"
             : "En son iyileştirmeleri hemen yükle"}
@@ -45,9 +51,11 @@ export const UpdateBanner = React.memo(function UpdateBanner({
       <FocusablePressable
         disableFocusScale
         disabled={updating}
+        focusRadius={RADII.sm}
         onPress={onPressUpdate}
         style={[
           styles.updateBtn,
+          isTvLayout && { paddingHorizontal: tv.pad(14, 18), paddingVertical: tv.pad(7, 10) },
           { backgroundColor: theme.accent },
           updating && styles.disabled
         ]}
@@ -55,20 +63,21 @@ export const UpdateBanner = React.memo(function UpdateBanner({
         {updating ? (
           <ActivityIndicator size="small" color={theme.onAccent} />
         ) : (
-          <Text style={[styles.updateBtnText, { color: theme.onAccent }]}>Güncelle</Text>
+          <Text style={[styles.updateBtnText, isTvLayout && { fontSize: tv.font(11, 14) }, { color: theme.onAccent }]}>
+            Güncelle
+          </Text>
         )}
       </FocusablePressable>
 
-      {!updating && (
-        <FocusablePressable
-          disableFocusScale
-          accessibilityLabel="Güncelleme uyarısını gizle"
-          onPress={onDismiss}
-          style={styles.closeBtn}
-        >
-          <CloseIcon size={14} color={COLORS.textSecondary} />
-        </FocusablePressable>
-      )}
+      <FocusablePressable
+        disableFocusScale
+        focusRadius={8}
+        accessibilityLabel="Güncelleme uyarısını gizle"
+        onPress={onDismiss}
+        style={[styles.closeBtn, isTvLayout && { width: tv.dim(28, 38), height: tv.dim(28, 38) }]}
+      >
+        <CloseIcon size={isTvLayout ? 18 : 14} color={COLORS.textSecondary} />
+      </FocusablePressable>
     </View>
   );
 });

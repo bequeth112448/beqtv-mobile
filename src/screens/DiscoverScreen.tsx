@@ -41,6 +41,7 @@ import type {
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
+import { TvTextInput } from "../components/TvTextInput";
 import {
   HeroPreviewPlayer,
   VolumeOffIcon,
@@ -159,6 +160,7 @@ type DiscoverScreenProps = {
   ) => void;
   onAppendSources?: (extraSources: PlaybackSource[]) => void;
   onRegisterEpisodeLoader?: (loader: (episode: EpisodeItem) => void) => void;
+  onRegisterBackHandler?: (fn: (() => boolean) | null) => void;
   onGoToPlugins: () => void;
 };
 
@@ -413,10 +415,10 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={5}
-        maxToRenderPerBatch={5}
-        windowSize={3}
-        contentContainerStyle={[styles.carousel, isTvLayout && { paddingVertical: 2 }]}
+        initialNumToRender={isTvLayout ? 9 : 5}
+        maxToRenderPerBatch={isTvLayout ? 8 : 5}
+        windowSize={isTvLayout ? 5 : 3}
+        contentContainerStyle={[styles.carousel, isTvLayout && { paddingVertical: 6, paddingHorizontal: 4 }]}
       />
     </View>
   );
@@ -430,6 +432,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   tv,
   theme,
   onPressItem,
+  onCardFocus,
   deferImages = false
 }: {
   group: SearchPluginGroup;
@@ -439,6 +442,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   tv?: TvScale;
   theme: ReturnType<typeof useTheme>;
   onPressItem: (item: DiscoverCardItem) => void;
+  onCardFocus?: () => void;
   deferImages?: boolean;
 }) {
   const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
@@ -451,10 +455,11 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         isTvLayout={isTvLayout}
         tv={tv}
         onPress={onPressItem}
+        onCardFocus={onCardFocus}
         deferImage={deferImages}
       />
     ),
-    [deferImages, isTvLayout, tv, onPressItem]
+    [deferImages, isTvLayout, tv, onPressItem, onCardFocus]
   );
 
   const keyExtractor = useCallback(
@@ -513,13 +518,13 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={5}
-        maxToRenderPerBatch={5}
-        windowSize={3}
+        initialNumToRender={isTvLayout ? 9 : 5}
+        maxToRenderPerBatch={isTvLayout ? 8 : 5}
+        windowSize={isTvLayout ? 5 : 3}
         style={sideBySide ? styles.searchPluginListFlex : undefined}
         contentContainerStyle={[
           sideBySide ? styles.searchPluginCarouselSide : styles.carousel,
-          isTvLayout && { paddingVertical: 2 }
+          isTvLayout && { paddingVertical: 6, paddingHorizontal: 4 }
         ]}
       />
     </View>
@@ -534,6 +539,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
   tv,
   theme,
   onPressItem,
+  onCardFocus,
   deferImages = false
 }: {
   section: SearchRepoSectionData;
@@ -543,6 +549,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
   tv?: TvScale;
   theme: ReturnType<typeof useTheme>;
   onPressItem: (item: DiscoverCardItem) => void;
+  onCardFocus?: () => void;
   deferImages?: boolean;
 }) {
   return (
@@ -590,6 +597,7 @@ const SearchRepoSection = React.memo(function SearchRepoSection({
             tv={tv}
             theme={theme}
             onPressItem={onPressItem}
+            onCardFocus={onCardFocus}
             deferImages={deferImages}
           />
         </View>
@@ -671,6 +679,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
       ]}
     >
       <FocusablePressable
+        disableFocusScale
         containerStyle={{ flex: 1, minWidth: 0 }}
         focusRadius={RADII.md}
         onPress={() => onSelect(episode)}
@@ -746,7 +755,10 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
           <Text
             style={[
               styles.episodeTitle,
-              tv?.isTv && { fontSize: tv.font(13, 18) },
+              tv?.isTv && {
+                fontSize: tv.font(13, 18),
+                lineHeight: Math.round(tv.font(13, 18) * 1.32)
+              },
               active && { color: theme.accent }
             ]}
             numberOfLines={2}
@@ -757,7 +769,10 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
             <Text
               style={[
                 styles.episodeDesc,
-                tv?.isTv && { fontSize: tv.font(11, 15), lineHeight: 20 }
+                tv?.isTv && {
+                  fontSize: tv.font(11, 15),
+                  lineHeight: Math.round(tv.font(11, 15) * 1.38)
+                }
               ]}
               numberOfLines={2}
             >
@@ -821,6 +836,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   onPlayStream,
   onAppendSources,
   onRegisterEpisodeLoader,
+  onRegisterBackHandler,
   onGoToPlugins
 }: DiscoverScreenProps) {
   const episodeProgressRef = useRef(episodeProgress);
@@ -938,6 +954,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   );
   const searchReqIdRef = useRef(0);
   const userInteractedWithResultsRef = useRef(false);
+  const lockedRepoOrderRef = useRef<string[]>([]);
+  const lockedPluginOrderRef = useRef<Map<string, string[]>>(new Map());
+  const lockedItemOrderRef = useRef<Map<string, string[]>>(new Map());
   const markSearchInteracted = useCallback(() => {
     userInteractedWithResultsRef.current = true;
   }, []);
@@ -1632,9 +1651,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     searchReqIdRef.current += 1;
     cancelNativeRequestsByPrefix("cs-srch-");
     userInteractedWithResultsRef.current = false;
+    lockedRepoOrderRef.current = [];
+    lockedPluginOrderRef.current = new Map();
+    lockedItemOrderRef.current = new Map();
     stopPosterReveal();
     latestSearchResultCountRef.current = 0;
     setPosterRevealCount(Number.MAX_SAFE_INTEGER);
+    setUnifiedCategoryFilter("all");
     setSearching(false);
     setSearchProgress("");
     setSearchQuery("");
@@ -1763,6 +1786,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const reqId = ++searchReqIdRef.current;
     cancelNativeRequestsByPrefix("cs-srch-");
     userInteractedWithResultsRef.current = false;
+    lockedRepoOrderRef.current = [];
+    lockedPluginOrderRef.current = new Map();
+    lockedItemOrderRef.current = new Map();
+    setUnifiedCategoryFilter("all");
     stopPosterReveal();
     const normQuery = normalizeSearchText(q);
     const searchStartedAt = Date.now();
@@ -3439,6 +3466,31 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     });
   }, [handleSelectEpisode, onRegisterEpisodeLoader]);
 
+  const searchHistoryOpenRef = useRef(searchHistoryOpen);
+  searchHistoryOpenRef.current = searchHistoryOpen;
+  const searchResultsRef = useRef(searchResults);
+  searchResultsRef.current = searchResults;
+  const clearSearchRef = useRef(clearSearch);
+  clearSearchRef.current = clearSearch;
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      if (searchHistoryOpenRef.current) {
+        closeSearchHistory();
+        return true;
+      }
+      if (searchResultsRef.current !== null) {
+        clearSearchRef.current();
+        return true;
+      }
+      return false;
+    });
+    return () => {
+      onRegisterBackHandler(null);
+    };
+  }, [closeSearchHistory, onRegisterBackHandler]);
+
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;
     const matchedEp =
@@ -3702,27 +3754,62 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       pluginBucket.items.push(item);
     }
 
-    return Array.from(repoMap.entries())
-      .map(([repoName, pluginMap]) => {
-        const plugins: SearchPluginGroup[] = Array.from(pluginMap.entries())
-          .map(([pluginId, bucket]) => {
-            const items = [...bucket.items].sort((a, b) => {
-              const scoreDiff = getScore(b.name) - getScore(a.name);
-              if (scoreDiff !== 0) return scoreDiff;
-              return (b.year ?? 0) - (a.year ?? 0);
-            });
-            const bestScore = items.length > 0 ? getScore(items[0].name) : 0;
+    const lockOrder = userInteractedWithResultsRef.current;
+    const orderByLocked = <T,>(items: T[], getKey: (x: T) => string, locked: string[], fallbackSort: (a: T, b: T) => number): T[] => {
+      if (!lockOrder || locked.length === 0) {
+        return items.sort(fallbackSort);
+      }
+      const pos = new Map<string, number>();
+      locked.forEach((k, i) => pos.set(k, i));
+      return items.sort((a, b) => {
+        const pa = pos.get(getKey(a));
+        const pb = pos.get(getKey(b));
+        if (pa !== undefined && pb !== undefined) return pa - pb;
+        if (pa !== undefined) return -1;
+        if (pb !== undefined) return 1;
+        return fallbackSort(a, b);
+      });
+    };
+
+    const sections = orderByLocked(
+      Array.from(repoMap.entries()).map(([repoName, pluginMap]) => {
+        const lockedPlugins = lockedPluginOrderRef.current.get(repoName) || [];
+        const plugins: SearchPluginGroup[] = orderByLocked(
+          Array.from(pluginMap.entries()).map(([pluginId, bucket]) => {
+            const lockedItems = lockedItemOrderRef.current.get(pluginId) || [];
+            const items = orderByLocked(
+              [...bucket.items],
+              it => it.url,
+              lockedItems,
+              (a, b) => {
+                const scoreDiff = getScore(b.name) - getScore(a.name);
+                if (scoreDiff !== 0) return scoreDiff;
+                return (b.year ?? 0) - (a.year ?? 0);
+              }
+            );
+            lockedItemOrderRef.current.set(
+              pluginId,
+              items.map(it => it.url)
+            );
+            const bestScore = items.length > 0 ? Math.max(...items.map(it => getScore(it.name))) : 0;
             return {
               pluginId,
               pluginName: bucket.pluginName,
               items,
               bestScore
             };
-          })
-          .sort((a, b) => b.bestScore - a.bestScore);
+          }),
+          p => p.pluginId,
+          lockedPlugins,
+          (a, b) => b.bestScore - a.bestScore
+        );
+        lockedPluginOrderRef.current.set(
+          repoName,
+          plugins.map(p => p.pluginId)
+        );
 
         const totalCount = plugins.reduce((sum, p) => sum + p.items.length, 0);
-        const bestScore = plugins.length > 0 ? plugins[0].bestScore : 0;
+        const bestScore = plugins.length > 0 ? Math.max(...plugins.map(p => p.bestScore)) : 0;
 
         return {
           id: `search-repo-${repoName}`,
@@ -3731,8 +3818,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           bestScore,
           plugins
         };
-      })
-      .sort((a, b) => b.bestScore - a.bestScore);
+      }),
+      s => s.repoName,
+      lockedRepoOrderRef.current,
+      (a, b) => b.bestScore - a.bestScore
+    );
+    lockedRepoOrderRef.current = sections.map(s => s.repoName);
+    return sections;
   }, [submittedSearchQuery, searchResults, unifiedSearchEnabled]);
 
   const renderCategoryRow = useCallback(
@@ -3879,10 +3971,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         tv={tv}
         theme={theme}
         onPressItem={openItemDetail}
+        onCardFocus={markSearchInteracted}
         deferImages={posterRevealCount === 0}
       />
     ),
-    [isTvLayout, isLandscape, posterRevealCount, tv, theme, openItemDetail]
+    [isTvLayout, isLandscape, posterRevealCount, tv, theme, openItemDetail, markSearchInteracted]
   );
 
   const renderEpisodeItem = useCallback(
@@ -3953,7 +4046,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         <Text style={[styles.emptyTitle, isTvLayout && { fontSize: tv.font(18, 26) }]}>
           Yüklü içerik eklentisi yok
         </Text>
-        <Text style={[styles.emptyDesc, isTvLayout && { fontSize: tv.font(12, 17), maxWidth: 520, lineHeight: 24 }]}>
+        <Text style={[styles.emptyDesc, isTvLayout && { fontSize: tv.font(12, 17), maxWidth: 520, lineHeight: Math.round(tv.font(12, 17) * 1.42) }]}>
           CloudStream repo ve eklentilerini (.cs3 veya JS/JSON) yükleyerek film, dizi ve canlı yayınları doğrudan buradan izleyebilirsin.
         </Text>
         <FocusablePressable
@@ -4002,7 +4095,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             <View style={styles.searchIconWrap}>
               <SearchIcon size={isTvLayout ? tv.dim(15, 19) : 15} color={searchHistoryOpen ? theme.accent : COLORS.muted} />
             </View>
-            <TextInput
+            <TvTextInput
+              isTvLayout={isTvLayout}
+              accessibilityLabel="Film veya dizi ara"
               onFocus={handleSearchAreaFocus}
               onBlur={handleSearchAreaBlur}
               onChangeText={text => {
@@ -4025,7 +4120,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               value={searchQuery}
             />
             {!!searchQuery && (
-              <FocusablePressable onPress={clearSearch} style={styles.clearTouch}>
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={8}
+                accessibilityLabel="Aramayı temizle"
+                onPress={clearSearch}
+                style={[
+                  styles.clearTouch,
+                  isTvLayout && { width: 32, height: 32, alignItems: "center", justifyContent: "center" }
+                ]}
+              >
                 <CloseIcon size={isTvLayout ? 18 : 14} color={COLORS.muted} />
               </FocusablePressable>
             )}
@@ -4103,7 +4207,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 numberOfLines={1}
                 style={[
                   styles.pickerPillLabel,
-                  isTvLayout && { fontSize: tv.font(9, 11), lineHeight: 12 }
+                  isTvLayout && { fontSize: tv.font(10, 12), lineHeight: Math.round(tv.font(10, 12) * 1.25) }
                 ]}
               >
                 Repo
@@ -4112,7 +4216,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 numberOfLines={1}
                 style={[
                   styles.pickerPillText,
-                  isTvLayout && { fontSize: tv.font(12, 15), lineHeight: 18 }
+                  isTvLayout && { fontSize: tv.font(12, 15), lineHeight: Math.round(tv.font(12, 15) * 1.28) }
                 ]}
               >
                 {selectedRepoName || "Seçilmedi"}
@@ -4141,7 +4245,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 numberOfLines={1}
                 style={[
                   styles.pickerPillLabel,
-                  isTvLayout && { fontSize: tv.font(9, 11), lineHeight: 12 }
+                  isTvLayout && { fontSize: tv.font(10, 12), lineHeight: Math.round(tv.font(10, 12) * 1.25) }
                 ]}
               >
                 Eklenti
@@ -4150,7 +4254,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 numberOfLines={1}
                 style={[
                   styles.pickerPillText,
-                  isTvLayout && { fontSize: tv.font(12, 15), lineHeight: 18 }
+                  isTvLayout && { fontSize: tv.font(12, 15), lineHeight: Math.round(tv.font(12, 15) * 1.28) }
                 ]}
               >
                 {activePlugin?.name || "Seçilmedi"}
@@ -4206,6 +4310,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <FocusablePressable
                 disableFocusScale
+                focusRadius={8}
                 onFocus={handleSearchAreaFocus}
                 onBlur={handleSearchAreaBlur}
                 onPress={() => {
@@ -4227,6 +4332,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               <FocusablePressable
                 accessibilityLabel="Son aramaları kapat"
                 disableFocusScale
+                focusRadius={8}
                 onFocus={handleSearchAreaFocus}
                 onBlur={handleSearchAreaBlur}
                 onPress={() => {
@@ -4244,7 +4350,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           </View>
           {recentSearches.slice(0, 5).map((term, idx) => (
             <View
-              key={`recent-${term}-${idx}`}
+              key={`recent-${term}`}
               style={[
                 styles.recentListRow,
                 isTvLayout && { paddingHorizontal: tv.pad(12, 18), minHeight: tv.dim(46, 54) },
@@ -4254,6 +4360,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               <FocusablePressable
                 containerStyle={styles.recentRowWrap}
                 disableFocusScale
+                focusRadius={8}
                 onFocus={handleSearchAreaFocus}
                 onBlur={handleSearchAreaBlur}
                 onPress={() => void handleSearch(true, term)}
@@ -4276,6 +4383,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               <FocusablePressable
                 accessibilityLabel={`${term} aramasını sil`}
                 disableFocusScale
+                focusRadius={8}
                 onFocus={handleSearchAreaFocus}
                 onBlur={handleSearchAreaBlur}
                 onPress={() => {
@@ -4328,6 +4436,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             )}
           </View>
           <FocusablePressable
+            disableFocusScale
+            focusRadius={8}
             onPress={() => {
               closeSearchHistory();
               clearSearch();
@@ -4472,6 +4582,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             }
           ]}
         >
+          <View style={styles.heroBillboardClip}>
           <SmartPosterImage
             uri={featuredHeroItem.backgroundPosterUrl || featuredHeroItem.posterUrl}
             pageUrl={isCuratedHero ? undefined : featuredHeroItem.url}
@@ -4625,6 +4736,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </View>
             </View>
           </View>
+          </View>
         </FocusablePressable>
       </View>
     ) : null;
@@ -4702,9 +4814,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             keyExtractor={item => item.id}
             renderItem={renderSearchRepoRow}
             onScrollBeginDrag={() => {
+              markSearchInteracted();
               Keyboard.dismiss();
               closeSearchHistory();
             }}
+            onScroll={e => {
+              if (!userInteractedWithResultsRef.current && e.nativeEvent.contentOffset.y > 24) {
+                userInteractedWithResultsRef.current = true;
+              }
+              if (searchHistoryOpenRef.current && e.nativeEvent.contentOffset.y > 10) {
+                closeSearchHistory();
+              }
+            }}
+            scrollEventThrottle={120}
             ListEmptyComponent={
               searching ? (
                 <View style={styles.loadingBox}>
@@ -4755,6 +4877,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             Keyboard.dismiss();
             closeSearchHistory();
           }}
+          onScroll={e => {
+            if (searchHistoryOpenRef.current && e.nativeEvent.contentOffset.y > 10) {
+              closeSearchHistory();
+            }
+          }}
+          scrollEventThrottle={120}
           ListEmptyComponent={
             loadingCurated || loadingSourceCategory ? (
               <View style={styles.loadingBox}>
@@ -4795,6 +4923,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             Keyboard.dismiss();
             closeSearchHistory();
           }}
+          onScroll={e => {
+            if (searchHistoryOpenRef.current && e.nativeEvent.contentOffset.y > 10) {
+              closeSearchHistory();
+            }
+          }}
+          scrollEventThrottle={120}
           ListEmptyComponent={
             loadingHome ? (
               <View style={styles.loadingBox}>
@@ -5187,7 +5321,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                               numberOfLines={3}
                               style={[
                                 styles.detailHeroTitle,
-                                isTvLayout && { fontSize: tv.font(24, 36), lineHeight: 42 }
+                                isTvLayout && { fontSize: tv.font(24, 36), lineHeight: Math.round(tv.font(24, 36) * 1.24) }
                               ]}
                             >
                               {detailData.name}
@@ -5266,7 +5400,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           >
                             <FocusablePressable
                               disableFocusScale
-                              hasTVPreferredFocus={isTvLayout && !primaryDisabled}
+                              hasTVPreferredFocus={isTvLayout}
                               disabled={primaryDisabled}
                               onPress={() =>
                                 handlePlayDetailPrimary(
@@ -5382,7 +5516,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                               numberOfLines={plotExpanded || !showPlotToggle ? undefined : 4}
                               style={[
                                 styles.plotText,
-                                isTvLayout && { fontSize: tv.font(14, 18), lineHeight: 26 }
+                                isTvLayout && { fontSize: tv.font(14, 18), lineHeight: Math.round(tv.font(14, 18) * 1.42) }
                               ]}
                             >
                               {plotText}
@@ -5453,6 +5587,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                               links.map((link, idx) => (
                                 <FocusablePressable
                                   key={`${link.url}-${idx}`}
+                                  disableFocusScale
                                   onPress={() => playExtractorLink(link)}
                                   style={[
                                     styles.linkCard,
@@ -5661,41 +5796,77 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         onRequestClose={() => setSearchFilterVisible(false)}
       >
         <View style={styles.tvPickerBackdrop}>
+          <Pressable
+            focusable={false}
+            accessible={false}
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSearchFilterVisible(false)}
+          />
           <AnimatedModalCard
             visible={searchFilterVisible}
             style={[
               styles.tvPickerCard,
+              isTvLayout && { maxWidth: 680, padding: tv.pad(18, 26), gap: tv.pad(12, 16) },
               { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
             <View style={styles.tvPickerHeader}>
-              <Text style={styles.tvPickerTitle}>
+              <Text style={[styles.tvPickerTitle, isTvLayout && { fontSize: tv.font(17, 22) }]}>
                 Arama Filtresi ({selectedSearchPluginIds.length}/{runnablePlugins.length})
               </Text>
               <FocusablePressable
                 disableFocusScale
-                hasTVPreferredFocus={isTvLayout}
+                accessibilityLabel="Kapat"
                 onPress={() => setSearchFilterVisible(false)}
-                style={[styles.tvPickerClose, { backgroundColor: theme.card }]}
+                style={[
+                  styles.tvPickerClose,
+                  isTvLayout && { width: tv.dim(38, 46), height: tv.dim(38, 46) },
+                  { backgroundColor: theme.card }
+                ]}
               >
-                <CloseIcon size={16} color={COLORS.text} />
+                <CloseIcon size={isTvLayout ? tv.dim(18, 22) : 16} color={COLORS.text} />
               </FocusablePressable>
             </View>
 
             <View style={{ flexDirection: "row", gap: 8 }}>
               <FocusablePressable
                 disableFocusScale
+                hasTVPreferredFocus={isTvLayout}
                 onPress={() => setSelectedSearchPluginIds(runnablePlugins.map(p => p.id))}
-                style={[styles.refreshMiniBtn, { backgroundColor: theme.card, paddingVertical: 7, paddingHorizontal: 12 }]}
+                style={[
+                  styles.refreshMiniBtn,
+                  {
+                    backgroundColor: theme.card,
+                    paddingVertical: isTvLayout ? tv.pad(9, 12) : 7,
+                    paddingHorizontal: isTvLayout ? tv.pad(14, 18) : 12
+                  }
+                ]}
               >
-                <Text style={[styles.refreshMiniText, { color: theme.accent }]}>Tümünü Seç</Text>
+                <Text
+                  style={[
+                    styles.refreshMiniText,
+                    isTvLayout && { fontSize: tv.font(12, 15) },
+                    { color: theme.accent }
+                  ]}
+                >
+                  Tümünü Seç
+                </Text>
               </FocusablePressable>
               <FocusablePressable
                 disableFocusScale
                 onPress={() => setSelectedSearchPluginIds([])}
-                style={[styles.refreshMiniBtn, { backgroundColor: theme.card, paddingVertical: 7, paddingHorizontal: 12 }]}
+                style={[
+                  styles.refreshMiniBtn,
+                  {
+                    backgroundColor: theme.card,
+                    paddingVertical: isTvLayout ? tv.pad(9, 12) : 7,
+                    paddingHorizontal: isTvLayout ? tv.pad(14, 18) : 12
+                  }
+                ]}
               >
-                <Text style={styles.refreshMiniText}>Temizle</Text>
+                <Text style={[styles.refreshMiniText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+                  Temizle
+                </Text>
               </FocusablePressable>
             </View>
 
@@ -5735,7 +5906,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                             }
                           ]}
                         >
-                          {allGroupChecked && <CheckIcon size={11} color="#050506" />}
+                          {allGroupChecked && <CheckIcon size={isTvLayout ? 13 : 11} color={theme.onAccent} />}
                         </View>
                         <Text
                           style={[
@@ -5781,7 +5952,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                 }
                               ]}
                             >
-                              {checked && <CheckIcon size={11} color="#050506" />}
+                              {checked && <CheckIcon size={isTvLayout ? 13 : 11} color={theme.onAccent} />}
                             </View>
                             {!!plugin.language && <LanguageFlag language={plugin.language} />}
                             <Text
@@ -5812,10 +5983,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               }}
               style={[
                 styles.searchBtn,
-                { backgroundColor: theme.accent, width: "100%", height: 44 }
+                { backgroundColor: theme.accent, width: "100%", height: isTvLayout ? tv.dim(46, 54) : 44 }
               ]}
             >
-              <Text style={styles.searchBtnText}>
+              <Text style={[styles.searchBtnText, isTvLayout && { fontSize: tv.font(14, 17) }, { color: theme.onAccent }]}>
                 {searchQuery.trim() ? "Filtreyi Uygula ve Ara" : "Tamam"}
               </Text>
             </FocusablePressable>
@@ -5841,32 +6012,39 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             visible={tvPickerMode !== "none"}
             style={[
               styles.tvPickerCard,
+              isTvLayout && { maxWidth: 640, padding: tv.pad(18, 26), gap: tv.pad(12, 16) },
               { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
             <View style={styles.tvPickerHeader}>
-              <Text style={styles.tvPickerTitle}>
+              <Text style={[styles.tvPickerTitle, isTvLayout && { fontSize: tv.font(17, 22) }]}>
                 {tvPickerMode === "repo"
                   ? "Repo Seç"
                   : `${selectedRepoName} Eklentileri`}
               </Text>
               <FocusablePressable
                 disableFocusScale
+                accessibilityLabel="Kapat"
                 onPress={() => setTvPickerMode("none")}
-                style={[styles.tvPickerClose, { backgroundColor: theme.card }]}
+                style={[
+                  styles.tvPickerClose,
+                  isTvLayout && { width: tv.dim(38, 46), height: tv.dim(38, 46) },
+                  { backgroundColor: theme.card }
+                ]}
               >
-                <CloseIcon size={16} color={COLORS.text} />
+                <CloseIcon size={isTvLayout ? tv.dim(18, 22) : 16} color={COLORS.text} />
               </FocusablePressable>
             </View>
-            <ScrollView contentContainerStyle={styles.tvPickerList}>
+            <ScrollView contentContainerStyle={[styles.tvPickerList, { paddingHorizontal: 4, paddingTop: 4 }]}>
               {tvPickerMode === "repo"
-                ? repoGroups.map(group => {
+                ? repoGroups.map((group, idx) => {
+                    const hasActive = repoGroups.some(g => g.repoName === selectedRepoName);
                     const active = group.repoName === selectedRepoName;
                     return (
                       <FocusablePressable
                         key={group.repoName}
                         disableFocusScale
-                        hasTVPreferredFocus={isTvLayout && active}
+                        hasTVPreferredFocus={isTvLayout && (active || (!hasActive && idx === 0))}
                         onPress={() => {
                           handleSelectRepo(group.repoName);
                           setTvPickerMode("none");
@@ -5894,13 +6072,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       </FocusablePressable>
                     );
                   })
-                : pluginsInSelectedRepo.map(plugin => {
+                : pluginsInSelectedRepo.map((plugin, idx) => {
+                    const hasActive = pluginsInSelectedRepo.some(p => p.id === activePlugin?.id);
                     const active = activePlugin?.id === plugin.id;
                     return (
                       <FocusablePressable
                         key={plugin.id}
                         disableFocusScale
-                        hasTVPreferredFocus={isTvLayout && active}
+                        hasTVPreferredFocus={isTvLayout && (active || (!hasActive && idx === 0))}
                         onPress={() => {
                           handleSelectProviderChip(plugin.id);
                           setTvPickerMode("none");
@@ -6653,7 +6832,9 @@ const styles = StyleSheet.create({
   },
   detailPlotWrap: {
     marginTop: 2,
-    marginBottom: 6
+    marginBottom: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 4
   },
   plotText: {
     color: COLORS.textSecondary,
@@ -7087,7 +7268,11 @@ const styles = StyleSheet.create({
   heroBillboardCard: {
     width: "100%",
     borderRadius: RADII.xl,
-    borderWidth: 1,
+    borderWidth: 1
+  },
+  heroBillboardClip: {
+    flex: 1,
+    borderRadius: RADII.xl,
     overflow: "hidden",
     justifyContent: "flex-end"
   },

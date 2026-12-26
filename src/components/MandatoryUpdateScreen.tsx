@@ -3,7 +3,10 @@ import { ActivityIndicator, Platform, SafeAreaView, StatusBar, StyleSheet, Text,
 import { COLORS, RADII, useTheme } from "../theme";
 import { FocusablePressable } from "./FocusablePressable";
 
+import { useTvScale } from "../tvScale";
+
 type MandatoryUpdateScreenProps = {
+  isTvLayout?: boolean;
   mode: "apk" | "ota";
   versionLabel?: string;
   updating: boolean;
@@ -13,6 +16,7 @@ type MandatoryUpdateScreenProps = {
 };
 
 export function MandatoryUpdateScreen({
+  isTvLayout = false,
   mode,
   versionLabel,
   updating,
@@ -21,15 +25,18 @@ export function MandatoryUpdateScreen({
   onExit
 }: MandatoryUpdateScreenProps) {
   const theme = useTheme();
+  const tvUi = Boolean(Platform.isTV || isTvLayout);
+  const tv = useTvScale(tvUi);
   const isApk = mode === "apk";
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle="light-content" hidden={tvUi} />
       <View style={styles.center}>
         <View
           style={[
             styles.card,
+            tvUi && { maxWidth: 540, padding: tv.pad(24, 30) },
             {
               backgroundColor: theme.surfaceElevated,
               borderColor: theme.borderTint
@@ -37,14 +44,14 @@ export function MandatoryUpdateScreen({
           ]}
         >
           <View style={[styles.brandMark, { backgroundColor: theme.accent }]}>
-            <Text style={styles.brandMarkText}>B</Text>
+            <Text style={[styles.brandMarkText, { color: theme.onAccent }]}>B</Text>
           </View>
 
-          <Text style={styles.title}>
+          <Text style={[styles.title, tvUi && { fontSize: tv.font(20, 26) }]}>
             {isApk ? "Yeni APK Güncellemesi" : "Yeni Güncelleme Hazır"}
           </Text>
 
-          <Text style={styles.desc}>
+          <Text style={[styles.desc, tvUi && { fontSize: tv.font(13, 17), lineHeight: Math.round(tv.font(13, 17) * 1.45) }]}>
             {isApk
               ? `BeqTV ${versionLabel || "yeni sürüm"} mevcut. Güncellemeyi yapmak ister misin?`
               : updating
@@ -58,30 +65,30 @@ export function MandatoryUpdateScreen({
             </View>
           )}
 
-          {!!error && <Text style={styles.errorText}>{error}</Text>}
+          {!!error && <Text style={[styles.errorText, tvUi && { fontSize: tv.font(11, 14) }]}>{error}</Text>}
 
           <View style={styles.actions}>
             <FocusablePressable
-              hasTVPreferredFocus={Platform.isTV}
+              hasTVPreferredFocus={tvUi}
               disabled={updating && !isApk}
               onPress={onUpdate}
               style={[
                 styles.actionBtn,
+                tvUi && { height: tv.dim(46, 54) },
                 { backgroundColor: theme.accent },
                 updating && !isApk && styles.disabled
               ]}
             >
-              <Text style={styles.actionText}>
+              <Text style={[styles.actionText, tvUi && { fontSize: tv.font(14, 17) }, { color: theme.onAccent }]}>
                 {updating && !isApk ? "Güncelleniyor…" : "Güncelle"}
               </Text>
             </FocusablePressable>
 
             <FocusablePressable
-              disabled={updating && !isApk}
               onPress={onExit}
-              style={[styles.exitBtn, { backgroundColor: theme.card }]}
+              style={[styles.exitBtn, tvUi && { height: tv.dim(44, 52) }, { backgroundColor: theme.card }]}
             >
-              <Text style={styles.exitText}>Çıkış</Text>
+              <Text style={[styles.exitText, tvUi && { fontSize: tv.font(13, 16) }]}>Çıkış</Text>
             </FocusablePressable>
           </View>
         </View>

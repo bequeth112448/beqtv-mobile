@@ -24,6 +24,7 @@ import type {
 } from "../cloudstream/types";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
 import { FocusablePressable } from "../components/FocusablePressable";
+import { TvTextInput } from "../components/TvTextInput";
 import { LanguageFlag } from "../components/LanguageFlag";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CloseIcon, RefreshIcon, SearchIcon } from "../components/PlayerIcons";
@@ -168,7 +169,10 @@ const PluginModalRow = React.memo(function PluginModalRow({
           numberOfLines={2}
           style={[
             styles.pluginDesc,
-            tv.isTv && { fontSize: tv.font(11, 15), lineHeight: 20 }
+            tv.isTv && {
+              fontSize: tv.font(11, 15),
+              lineHeight: Math.round(tv.font(11, 15) * 1.42)
+            }
           ]}
         >
           {plugin.description}
@@ -189,6 +193,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
               <>
                 {canRunInDiscover ? (
                   <FocusablePressable
+                    disableFocusScale
                     onPress={() => onOpenInDiscover(runTargetId)}
                     style={[
                       styles.runBtn,
@@ -201,6 +206,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
                   </FocusablePressable>
                 ) : (
                   <FocusablePressable
+                    disableFocusScale
                     disabled={!tv.isTv && busy}
                     onPress={() => {
                       if (busy) return;
@@ -218,6 +224,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
                   </FocusablePressable>
                 )}
                 <FocusablePressable
+                  disableFocusScale
                   disabled={!tv.isTv && busy}
                   onPress={() => {
                     if (busy) return;
@@ -236,6 +243,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
               </>
             ) : (
               <FocusablePressable
+                disableFocusScale
                 disabled={!tv.isTv && busy}
                 onPress={() => {
                   if (busy) return;
@@ -261,10 +269,16 @@ const PluginModalRow = React.memo(function PluginModalRow({
             )
           ) : (
             <FocusablePressable
+              disableFocusScale
               onPress={() => onShowDexNotice(plugin.name)}
-              style={styles.dexInfoBtn}
+              style={[
+                styles.dexInfoBtn,
+                tv.isTv && { paddingHorizontal: tv.pad(14, 18), paddingVertical: tv.pad(7, 10) }
+              ]}
             >
-              <Text style={styles.dexInfoBtnText}>Bilgi</Text>
+              <Text style={[styles.dexInfoBtnText, tv.isTv && { fontSize: tv.font(11, 15) }]}>
+                Bilgi
+              </Text>
             </FocusablePressable>
           )}
         </View>
@@ -367,6 +381,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
     (pluginId: string) => {
       setActiveRepoId(null);
       setModalSearch("");
+      setDexNotice("");
       onOpenInDiscover(pluginId);
     },
     [onOpenInDiscover]
@@ -385,6 +400,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
         repo.iconUrl || repo.plugins.find(p => Boolean(p.iconUrl))?.iconUrl;
       return (
         <FocusablePressable
+          disableFocusScale
           hasTVPreferredFocus={
             isTvLayout && index === 0 && !showAddForm && !didGrantInitialFocusRef.current
           }
@@ -566,6 +582,9 @@ export const PluginsScreen = React.memo(function PluginsScreen({
             </Text>
           </View>
           <FocusablePressable
+            disableFocusScale
+            focusRadius={RADII.pill}
+            hasTVPreferredFocus={isTvLayout && repos.length === 0}
             onPress={() => setShowAddForm(prev => !prev)}
             style={[
               styles.addToggleBtn,
@@ -590,26 +609,38 @@ export const PluginsScreen = React.memo(function PluginsScreen({
 
         {showAddForm && (
           <View style={styles.addForm}>
-            <TextInput
+            <TvTextInput
+              isTvLayout={isTvLayout}
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
+              returnKeyType="go"
+              onSubmitEditing={() => void handleSubmitRepo()}
               onChangeText={setInputUrl}
               placeholder="repo.json, GitHub URL, cloudstreamrepo:// veya !kısakod"
               placeholderTextColor={COLORS.muted}
+              containerStyle={[
+                styles.input,
+                isTvLayout && { height: tv.dim(44, 52), justifyContent: "center" },
+                { backgroundColor: theme.surface, borderColor: theme.borderTint, flex: 0 }
+              ]}
               style={[
                 styles.input,
+                isTvLayout && { height: tv.dim(44, 52), fontSize: tv.font(12, 16) },
                 { backgroundColor: theme.surface, borderColor: theme.borderTint }
               ]}
               value={inputUrl}
             />
             <View style={styles.actionRow}>
               <FocusablePressable
+                disableFocusScale
+                focusRadius={RADII.md}
                 containerStyle={styles.actionBtnWrap}
                 disabled={busy}
                 onPress={() => void handleSubmitRepo()}
                 style={[
                   styles.primaryBtn,
+                  isTvLayout && { height: tv.dim(42, 50) },
                   { backgroundColor: theme.accent },
                   busy && styles.disabled
                 ]}
@@ -617,22 +648,25 @@ export const PluginsScreen = React.memo(function PluginsScreen({
                 {busy ? (
                   <ActivityIndicator color={theme.onAccent} size="small" />
                 ) : (
-                  <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                  <Text style={[styles.primaryBtnText, isTvLayout && { fontSize: tv.font(12, 16) }, { color: theme.onAccent }]}>
                     Repo Ekle
                   </Text>
                 )}
               </FocusablePressable>
               <FocusablePressable
+                disableFocusScale
+                focusRadius={RADII.md}
                 containerStyle={styles.actionBtnWrap}
                 disabled={busy}
                 onPress={() => void handleSubmitJsProvider()}
                 style={[
                   styles.secondaryBtn,
+                  isTvLayout && { height: tv.dim(42, 50) },
                   { backgroundColor: theme.card, borderColor: theme.accentBorder },
                   busy && styles.disabled
                 ]}
               >
-                <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+                <Text style={[styles.secondaryBtnText, isTvLayout && { fontSize: tv.font(12, 16) }, { color: theme.accent }]}>
                   JS Sağlayıcı Ekle
                 </Text>
               </FocusablePressable>
@@ -640,8 +674,8 @@ export const PluginsScreen = React.memo(function PluginsScreen({
           </View>
         )}
 
-        {!!notice && <Text style={styles.noticeText}>{notice}</Text>}
-        {!!error && <Text style={styles.errorText}>{error}</Text>}
+        {!!notice && <Text style={[styles.noticeText, isTvLayout && { fontSize: tv.font(11, 14) }]}>{notice}</Text>}
+        {!!error && <Text style={[styles.errorText, isTvLayout && { fontSize: tv.font(11, 14) }]}>{error}</Text>}
       </View>
     </View>
   );
@@ -683,6 +717,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
         onRequestClose={() => {
           setActiveRepoId(null);
           setModalSearch("");
+          setDexNotice("");
         }}
       >
         <View style={styles.modalBackdrop}>
@@ -690,6 +725,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
             visible={Boolean(activeRepo)}
             style={[
               styles.modalCard,
+              isTvLayout && { maxWidth: 940, padding: tv.pad(18, 26), gap: tv.pad(12, 16) },
               {
                 backgroundColor: theme.surfaceElevated,
                 borderColor: theme.borderTint
@@ -710,77 +746,132 @@ export const PluginsScreen = React.memo(function PluginsScreen({
                   </View>
 
                   <FocusablePressable
+                    disableFocusScale
+                    hasTVPreferredFocus={isTvLayout}
                     disabled={!isTvLayout && busy}
                     onPress={() => {
                       if (busy) return;
                       void onRefreshRepo(activeRepo);
                     }}
-                    style={[styles.modalActionBtn, { backgroundColor: theme.card }, busy && styles.disabled]}
+                    style={[
+                      styles.modalActionBtn,
+                      isTvLayout && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(9, 12) },
+                      { backgroundColor: theme.card },
+                      busy && styles.disabled
+                    ]}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                      <RefreshIcon size={13} color={theme.accent} />
-                      <Text style={[styles.modalActionText, { color: theme.accent }]}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <RefreshIcon size={isTvLayout ? tv.dim(14, 18) : 13} color={theme.accent} />
+                      <Text
+                        style={[
+                          styles.modalActionText,
+                          isTvLayout && { fontSize: tv.font(12, 15) },
+                          { color: theme.accent }
+                        ]}
+                      >
                         Yenile
                       </Text>
                     </View>
                   </FocusablePressable>
 
                   <FocusablePressable
+                    disableFocusScale
                     disabled={!isTvLayout && busy}
                     onPress={() => {
                       if (busy) return;
                       const removeId = activeRepo.id;
                       setActiveRepoId(null);
                       setModalSearch("");
+                      setDexNotice("");
                       onRemoveRepo(removeId);
                     }}
-                    style={[styles.modalActionBtn, styles.deleteBtn, busy && styles.disabled]}
+                    style={[
+                      styles.modalActionBtn,
+                      styles.deleteBtn,
+                      isTvLayout && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(9, 12) },
+                      busy && styles.disabled
+                    ]}
                   >
-                    <Text style={styles.deleteBtnText}>Sil</Text>
+                    <Text style={[styles.deleteBtnText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+                      Sil
+                    </Text>
                   </FocusablePressable>
 
                   <FocusablePressable
-                    hasTVPreferredFocus={isTvLayout}
+                    disableFocusScale
                     accessibilityLabel="Kapat"
                     onPress={() => {
                       setActiveRepoId(null);
                       setModalSearch("");
+                      setDexNotice("");
                     }}
-                    style={[styles.closeBtn, { backgroundColor: theme.card }]}
+                    style={[
+                      styles.closeBtn,
+                      isTvLayout && { width: tv.dim(40, 48), height: tv.dim(40, 48) },
+                      { backgroundColor: theme.card }
+                    ]}
                   >
-                    <CloseIcon size={16} color={COLORS.text} />
+                    <CloseIcon size={isTvLayout ? tv.dim(18, 22) : 16} color={COLORS.text} />
                   </FocusablePressable>
                 </View>
 
                 <View
                   style={[
                     styles.searchBox,
+                    isTvLayout && { height: tv.dim(46, 56), paddingHorizontal: tv.pad(14, 18), gap: 8 },
                     { backgroundColor: theme.surface, borderColor: theme.borderTint }
                   ]}
                 >
-                  <SearchIcon size={15} color={COLORS.muted} />
-                  <TextInput
+                  <SearchIcon size={isTvLayout ? tv.dim(16, 20) : 15} color={COLORS.muted} />
+                  <TvTextInput
+                    isTvLayout={isTvLayout}
+                    accessibilityLabel={`${activeRepo.name} içinde eklenti ara`}
                     onChangeText={setModalSearch}
                     placeholder={`${activeRepo.name} içinde eklenti ara…`}
                     placeholderTextColor={COLORS.muted}
+                    returnKeyType="search"
                     style={[styles.searchInput, isTvLayout && { fontSize: tv.font(13, 17) }]}
                     value={modalSearch}
                   />
                   {!!modalSearch && (
                     <FocusablePressable
+                      disableFocusScale
+                      focusRadius={8}
+                      accessibilityLabel="Aramayı temizle"
                       onPress={() => setModalSearch("")}
-                      style={styles.clearBtn}
+                      style={[
+                        styles.clearBtn,
+                        isTvLayout && { width: 34, height: 34, alignItems: "center", justifyContent: "center" }
+                      ]}
                     >
-                      <CloseIcon size={14} color={COLORS.muted} />
+                      <CloseIcon size={isTvLayout ? 18 : 14} color={COLORS.muted} />
                     </FocusablePressable>
                   )}
                 </View>
 
-                {!!notice && <Text style={styles.modalNotice}>{notice}</Text>}
-                {!!error && <Text style={styles.modalError}>{error}</Text>}
+                {!!notice && (
+                  <Text style={[styles.modalNotice, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+                    {notice}
+                  </Text>
+                )}
+                {!!error && (
+                  <Text style={[styles.modalError, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+                    {error}
+                  </Text>
+                )}
                 {!!dexNotice && (
                   <View style={styles.warnBanner}>
-                    <Text style={styles.warnBannerText}>{dexNotice}</Text>
+                    <Text
+                      style={[
+                        styles.warnBannerText,
+                        isTvLayout && {
+                          fontSize: tv.font(12, 15),
+                          lineHeight: Math.round(tv.font(12, 15) * 1.42)
+                        }
+                      ]}
+                    >
+                      {dexNotice}
+                    </Text>
                   </View>
                 )}
 
@@ -1108,6 +1199,8 @@ const styles = StyleSheet.create({
   },
   modalList: {
     gap: 8,
+    paddingHorizontal: 4,
+    paddingTop: 4,
     paddingBottom: 6
   },
   modalEmptyText: {

@@ -107,6 +107,7 @@ type VideoPlayerBarProps = {
   onGoHome: () => void;
   onRetry: () => void;
   onClose: () => void;
+  onRegisterBackHandler?: (fn: (() => boolean) | null) => void;
 };
 
 function formatTime(seconds: number): string {
@@ -674,11 +675,11 @@ const EpisodeModalRow = React.memo(function EpisodeModalRow({
               ? "rgba(255, 255, 255, 0.09)"
               : "rgba(255, 255, 255, 0.04)",
           borderColor: rowFocused
-            ? "rgba(255, 255, 255, 0.78)"
+            ? "rgba(255, 255, 255, 0.85)"
             : active
               ? "rgba(255, 255, 255, 0.16)"
               : "rgba(255, 255, 255, 0.06)",
-          borderWidth: rowFocused ? 1.5 : 1
+          borderWidth: 1.5
         }
       ]}
     >
@@ -903,7 +904,7 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
 
   const initialFocusIdx = seasonInteractedRef.current
     ? -1
-    : activeIdx >= 0 && activeIdx < (isTvUi ? 14 : 12)
+    : activeIdx >= 0
       ? activeIdx
       : 0;
 
@@ -969,6 +970,7 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
                 focusBorderColor="#FFFFFF"
                 onPress={() => {
                   seasonInteractedRef.current = true;
+                  listRef.current?.scrollToOffset({ offset: 0, animated: false });
                   onChangeSeason("all");
                 }}
                 style={[
@@ -1001,6 +1003,7 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
                     focusBorderColor="#FFFFFF"
                     onPress={() => {
                       seasonInteractedRef.current = true;
+                      listRef.current?.scrollToOffset({ offset: 0, animated: false });
                       onChangeSeason(s);
                     }}
                     style={[
@@ -1142,7 +1145,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   onToggleFullscreen,
   onGoHome,
   onRetry,
-  onClose
+  onClose,
+  onRegisterBackHandler
 }: VideoPlayerBarProps) {
   const theme = useTheme();
   const isTvUi = Boolean(Platform.isTV || isTvLayout);
@@ -1774,7 +1778,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
   function handleCenterPress(locationX?: number) {
     const now = Date.now();
-    const isTouchTap = typeof locationX === "number" && centerWidth > 0;
+    const isTouchTap = typeof locationX === "number" && locationX > 0 && centerWidth > 0;
     const side: "left" | "right" =
       isTouchTap && locationX < centerWidth / 2 ? "left" : "right";
 
@@ -1900,6 +1904,27 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
       // Ignore if seek/play unsupported
     }
     showHudTemporarily();
+  }
+
+  function cancelScrubLock() {
+    setScrubLocked(false);
+    setScrubCenterPreferFocus(false);
+    setDpadScrubActive(false);
+    rapidScrubCountRef.current = 0;
+    try {
+      if (wasPlayingBeforeScrubRef.current) {
+        player.play();
+        setIsPaused(false);
+      }
+    } catch {
+      // Ignore if play unsupported
+    }
+    showHudTemporarily();
+  }
+
+  function hideHud() {
+    clearHideTimer();
+    setHudVisible(false);
   }
 
   function commitPendingDpadSeek() {
@@ -2075,6 +2100,48 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     [player]
   );
 
+  const backStateRef = useRef({
+    scrubLocked,
+    drawerOpen,
+    hudVisible,
+    cancelScrubLock,
+    closeDrawer,
+    hideHud,
+    scheduleHudHide
+  });
+  backStateRef.current = {
+    scrubLocked,
+    drawerOpen,
+    hudVisible,
+    cancelScrubLock,
+    closeDrawer,
+    hideHud,
+    scheduleHudHide
+  };
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      const s = backStateRef.current;
+      if (s.scrubLocked) {
+        s.cancelScrubLock();
+        return true;
+      }
+      if (s.drawerOpen) {
+        s.closeDrawer();
+        return true;
+      }
+      if (s.hudVisible) {
+        s.hideHud();
+        return true;
+      }
+      return false;
+    });
+    return () => {
+      onRegisterBackHandler(null);
+    };
+  }, [onRegisterBackHandler]);
+
   if (!source) {
     return null;
   }
@@ -2099,7 +2166,10 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             // Ignore on unsupported platforms
           }
         }}
-        onClose={() => setQualityPickerVisible(false)}
+        onClose={() => {
+          setQualityPickerVisible(false);
+          scheduleHudHide();
+        }}
       />
       <SourcePickerModal
         visible={sourcePickerVisible}
@@ -2107,7 +2177,10 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         sources={availableSources}
         activeUrl={source.url}
         onSelect={item => onSelectSource?.(item)}
-        onClose={() => setSourcePickerVisible(false)}
+        onClose={() => {
+          setSourcePickerVisible(false);
+          scheduleHudHide();
+        }}
       />
       <EpisodePickerModal
         visible={episodePickerVisible}
@@ -2122,7 +2195,10 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         onChangeSeason={setEpisodeSeasonFilter}
         onSelect={ep => onSelectEpisode?.(ep)}
         onToggleWatched={onToggleEpisodeWatched}
-        onClose={() => setEpisodePickerVisible(false)}
+        onClose={() => {
+          setEpisodePickerVisible(false);
+          scheduleHudHide();
+        }}
       />
     </>
   );
@@ -2185,7 +2261,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 />
               </>
             )}
-            {hasDuration && (
+            {hasDuration && !source.isLive && (
               <>
                 <Pressable
                   focusable
@@ -2204,11 +2280,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           </>
         )}
 
-        {/* Center tap / TV OK layer (disabled for focus while HUD or error overlay is open) */}
+        {/* Center tap / TV OK layer (disabled for focus while HUD or error overlay is open/fading) */}
         {!drawerOpen && !error && (
           <Pressable
-            focusable={!hudVisible && !drawerOpen && !error}
-            hasTVPreferredFocus={isTvUi && !hudVisible && !drawerOpen && !error}
+            focusable={!hudMounted && !drawerOpen && !error}
+            hasTVPreferredFocus={isTvUi && !hudMounted && !drawerOpen && !error}
             accessibilityLabel="Oynatıcı kontrollerini göster veya gizle"
             onLayout={e => setCenterWidth(e.nativeEvent.layout.width)}
             onPress={e => handleCenterPress(e.nativeEvent?.locationX)}
@@ -2408,7 +2484,14 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         {hudMounted && !drawerOpen && (
           <Animated.View
             pointerEvents="box-none"
-            style={[styles.fullscreenOverlay, { opacity: hudOpacity }]}
+            style={[
+              styles.fullscreenOverlay,
+              isTvUi && {
+                paddingHorizontal: tv.pad(28, 42),
+                paddingVertical: tv.pad(22, 30)
+              },
+              { opacity: hudOpacity }
+            ]}
           >
             {/* Top Gradient Scrim (zero-SVG layered fade on TV for silky HUD transitions) */}
             <View pointerEvents="none" style={styles.topGradientScrim}>
@@ -3378,6 +3461,9 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     autoFocus
                     value={drawerSearchQuery}
                     onChangeText={setDrawerSearchQuery}
+                    onSubmitEditing={() => {
+                      if (!drawerSearchQuery.trim()) setDrawerSearchVisible(false);
+                    }}
                     placeholder="Kanal ara…"
                     placeholderTextColor={COLORS.muted}
                     returnKeyType="search"
@@ -3387,9 +3473,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     ]}
                   />
                   {!!drawerSearchQuery && (
-                    <Pressable onPress={() => setDrawerSearchQuery("")} hitSlop={8}>
-                      <CloseIcon size={14} color={COLORS.muted} />
-                    </Pressable>
+                    <FocusablePressable
+                      disableFocusScale
+                      focusRadius={8}
+                      accessibilityLabel="Aramayı temizle"
+                      onPress={() => setDrawerSearchQuery("")}
+                      style={{ padding: 6 }}
+                    >
+                      <CloseIcon size={isTvUi ? 18 : 14} color={COLORS.muted} />
+                    </FocusablePressable>
                   )}
                 </View>
               )}
@@ -3398,11 +3490,13 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               <View style={styles.drawerFilterBar}>
                 {playlists.length > 0 && (
                   <FocusablePressable
+                    disableFocusScale
+                    focusRadius={10}
                     containerStyle={styles.drawerFilterWrap}
                     onPress={() => setPickerMode("playlist")}
                     style={[
                       styles.drawerFilterBtn,
-                      isTvUi && { height: tv.dim(38, 48) },
+                      isTvUi && { height: tv.dim(38, 46) },
                       { backgroundColor: theme.card, borderColor: theme.borderTint }
                     ]}
                   >
@@ -3411,7 +3505,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       numberOfLines={1}
                       style={[
                         styles.drawerFilterText,
-                        isTvUi && { fontSize: tv.font(12, 16) }
+                        isTvUi && { fontSize: tv.font(12, 15) }
                       ]}
                     >
                       {enabledPlaylistsCount === 1
@@ -3424,11 +3518,13 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
                 {drawerCategories.length > 1 && (
                   <FocusablePressable
+                    disableFocusScale
+                    focusRadius={10}
                     containerStyle={styles.drawerFilterWrap}
                     onPress={() => setPickerMode("category")}
                     style={[
                       styles.drawerFilterBtn,
-                      isTvUi && { height: tv.dim(38, 48) },
+                      isTvUi && { height: tv.dim(38, 46) },
                       { backgroundColor: theme.card, borderColor: theme.borderTint }
                     ]}
                   >
@@ -3436,7 +3532,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       numberOfLines={1}
                       style={[
                         styles.drawerFilterText,
-                        isTvUi && { fontSize: tv.font(12, 16) }
+                        isTvUi && { fontSize: tv.font(12, 15) }
                       ]}
                     >
                       {getCategoryIcon(drawerCategory)} {drawerCategory}
@@ -3464,11 +3560,13 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   };
                 }}
                 onScrollToIndexFailed={() => {}}
-                contentContainerStyle={styles.drawerList}
+                contentContainerStyle={[styles.drawerList, isTvUi && { paddingHorizontal: 4 }]}
                 renderItem={({ item }) => {
                   const active = item.id === source.id;
                   return (
                     <FocusablePressable
+                      disableFocusScale
+                      focusRadius={10}
                       hasTVPreferredFocus={isTvUi && active}
                       onPress={() => {
                         onSelectChannel(item);
@@ -3500,7 +3598,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                               numberOfLines={1}
                               style={[
                                 styles.drawerChannelName,
-                                isTvUi && { fontSize: tv.font(13, 19) },
+                                isTvUi && { fontSize: tv.font(13, 18) },
                                 (active || focused) && { color: theme.accent }
                               ]}
                             >
@@ -3510,7 +3608,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                               numberOfLines={1}
                               style={[
                                 styles.drawerChannelCat,
-                                isTvUi && { fontSize: tv.font(10, 14) }
+                                isTvUi && { fontSize: tv.font(10, 13.5) }
                               ]}
                             >
                               {item.category}
@@ -3528,7 +3626,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </View>
 
             <Pressable
-              focusable={drawerChannels.length > 0 && !drawerSearchVisible}
+              focusable={!isTvUi && drawerChannels.length > 0 && !drawerSearchVisible}
+              accessible={!isTvUi}
               accessibilityLabel="Kanal listesini kapat"
               onPress={closeDrawer}
               style={styles.drawerDismissArea}
@@ -3555,14 +3654,21 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   ]}
                 >
                   <View style={styles.pickerHeader}>
-                    <Text style={styles.pickerTitle}>
+                    <Text style={[styles.pickerTitle, isTvUi && { fontSize: tv.font(16, 20) }]}>
                       {pickerMode === "playlist" ? "M3U Listeleri" : "Kategoriler"}
                     </Text>
                     <FocusablePressable
+                      disableFocusScale
+                      focusRadius={10}
+                      accessibilityLabel="Kapat"
                       onPress={() => setPickerMode("none")}
-                      style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
+                      style={[
+                        styles.modalIconBtn,
+                        isTvUi && { width: 42, height: 42 },
+                        { backgroundColor: theme.card }
+                      ]}
                     >
-                      <CloseIcon size={16} color={COLORS.text} />
+                      <CloseIcon size={isTvUi ? 20 : 16} color={COLORS.text} />
                     </FocusablePressable>
                   </View>
 
@@ -3661,12 +3767,13 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               </Text>
               <View style={styles.errorActionRow}>
                 <FocusablePressable
+                  disableFocusScale
                   hasTVPreferredFocus={isTvUi}
                   onPress={onRetry}
                   style={[styles.retryBtn, { backgroundColor: theme.accent }]}
                 >
-                  <RefreshIcon size={14} color={COLORS.background} />
-                  <Text style={styles.retryBtnText}>Tekrar Dene</Text>
+                  <RefreshIcon size={14} color={theme.onAccent} />
+                  <Text style={[styles.retryBtnText, { color: theme.onAccent }]}>Tekrar Dene</Text>
                 </FocusablePressable>
                 {availableSources.length > 1 && onSelectSource && (
                   <FocusablePressable
@@ -3725,6 +3832,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         ) : (
           <>
             <Pressable
+              focusable={!isTvUi}
+              accessible={!isTvUi}
               accessibilityLabel="Tam ekran yap"
               onPress={onToggleFullscreen}
               style={StyleSheet.absoluteFill}
@@ -3819,14 +3928,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </Text>
             <View style={styles.errorActionRow}>
               <FocusablePressable
+                disableFocusScale
                 onPress={onRetry}
                 style={[styles.retryBtn, { backgroundColor: theme.accent }]}
               >
-                <RefreshIcon size={12} color={COLORS.background} />
-                <Text style={styles.retryBtnText}>Tekrar Dene</Text>
+                <RefreshIcon size={12} color={theme.onAccent} />
+                <Text style={[styles.retryBtnText, { color: theme.onAccent }]}>Tekrar Dene</Text>
               </FocusablePressable>
               {availableSources.length > 1 && onSelectSource && (
                 <FocusablePressable
+                  disableFocusScale
                   onPress={() => setSourcePickerVisible(true)}
                   style={[
                     styles.retryBtn,
@@ -3867,35 +3978,47 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
       {/* Polished Control Strip */}
       <View style={[styles.controlStrip, { backgroundColor: theme.surfaceElevated }]}>
-        <Pressable onPress={onToggleFullscreen} style={styles.stripInfo}>
+        <FocusablePressable
+          disableFocusScale
+          focusRadius={8}
+          accessibilityLabel="Tam ekran yap"
+          onPress={onToggleFullscreen}
+          containerStyle={{ flex: 1, minWidth: 0 }}
+          style={styles.stripInfo}
+        >
           <View style={styles.stripTextCol}>
-            <Text numberOfLines={1} style={styles.stripTitle}>
+            <Text numberOfLines={1} style={[styles.stripTitle, isTvUi && { fontSize: tv.font(13, 17) }]}>
               {source.title}
             </Text>
             {!!subtitleText && (
-              <Text numberOfLines={1} style={styles.stripSubtitle}>
+              <Text numberOfLines={1} style={[styles.stripSubtitle, isTvUi && { fontSize: tv.font(11, 14) }]}>
                 {subtitleText}
               </Text>
             )}
           </View>
-        </Pressable>
+        </FocusablePressable>
 
         <View style={styles.stripControls}>
           {nextEpisode && onSelectEpisode && (
             <FocusablePressable
+              disableFocusScale
               accessibilityLabel="Sonraki bölüm"
               onPress={() => onSelectEpisode(nextEpisode)}
               style={[
                 styles.stripPillBtn,
+                isTvUi && { height: tv.dim(32, 38), paddingHorizontal: 12 },
                 { backgroundColor: theme.accent, borderColor: theme.accent }
               ]}
             >
-              <SkipForwardIcon size={13} color={COLORS.background} />
-              <Text style={[styles.stripPillText, { color: COLORS.background }]}>Sonraki</Text>
+              <SkipForwardIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
+              <Text style={[styles.stripPillText, isTvUi && { fontSize: tv.font(11, 14) }, { color: theme.onAccent }]}>
+                Sonraki
+              </Text>
             </FocusablePressable>
           )}
           {episodes.length > 0 && onSelectEpisode && (
             <FocusablePressable
+              disableFocusScale
               accessibilityLabel="Bölüm seç"
               onPress={() => {
                 setEpisodeSeasonFilter(
@@ -3903,40 +4026,57 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 );
                 setEpisodePickerVisible(true);
               }}
-              style={[styles.stripPillBtn, { borderColor: theme.accentBorder, backgroundColor: theme.card }]}
+              style={[
+                styles.stripPillBtn,
+                isTvUi && { height: tv.dim(32, 38), paddingHorizontal: 12 },
+                { borderColor: theme.accentBorder, backgroundColor: theme.card }
+              ]}
             >
-              <EpisodesIcon size={13} color={theme.accent} />
-              <Text style={[styles.stripPillText, { color: theme.accent }]}>{episodes.length}</Text>
+              <EpisodesIcon size={isTvUi ? 15 : 13} color={theme.accent} />
+              <Text style={[styles.stripPillText, isTvUi && { fontSize: tv.font(11, 14) }, { color: theme.accent }]}>
+                {episodes.length}
+              </Text>
             </FocusablePressable>
           )}
           {availableSources.length > 1 && onSelectSource && (
             <FocusablePressable
+              disableFocusScale
               accessibilityLabel="Kaynak değiştir"
               onPress={() => setSourcePickerVisible(true)}
-              style={[styles.stripPillBtn, { borderColor: theme.accentBorder, backgroundColor: theme.card }]}
+              style={[
+                styles.stripPillBtn,
+                isTvUi && { height: tv.dim(32, 38), paddingHorizontal: 12 },
+                { borderColor: theme.accentBorder, backgroundColor: theme.card }
+              ]}
             >
-              <SlidersIcon size={13} color={theme.accent} />
-              <Text style={[styles.stripPillText, { color: theme.accent }]}>
+              <SlidersIcon size={isTvUi ? 15 : 13} color={theme.accent} />
+              <Text style={[styles.stripPillText, isTvUi && { fontSize: tv.font(11, 14) }, { color: theme.accent }]}>
                 {availableSources.length}
               </Text>
             </FocusablePressable>
           )}
 
           <FocusablePressable
+            disableFocusScale
             accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
             onPress={handleTogglePlay}
-            style={[styles.stripBtn, styles.stripPlayBtn, { backgroundColor: theme.accent }]}
+            style={[
+              styles.stripBtn,
+              styles.stripPlayBtn,
+              isTvUi && { width: tv.dim(36, 44), height: tv.dim(36, 44) },
+              { backgroundColor: theme.accent }
+            ]}
           >
             {isPaused ? (
               <View style={{ marginLeft: 1 }}>
-                <PlayIcon size={13} color={COLORS.background} />
+                <PlayIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
               </View>
             ) : (
-              <PauseIcon size={13} color={COLORS.background} />
+              <PauseIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
             )}
           </FocusablePressable>
 
-          {source.url ? (
+          {source.url && !isTvUi ? (
             <FocusablePressable
               accessibilityLabel="Sistem PiP moduna geç"
               onPress={() => void handleTriggerPip()}
@@ -3947,11 +4087,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           ) : null}
 
           <FocusablePressable
+            disableFocusScale
             accessibilityLabel="Tam ekran"
             onPress={onToggleFullscreen}
-            style={[styles.stripBtn, { backgroundColor: theme.card }]}
+            style={[
+              styles.stripBtn,
+              isTvUi && { width: tv.dim(36, 44), height: tv.dim(36, 44) },
+              { backgroundColor: theme.card }
+            ]}
           >
-            <ExpandIcon size={14} color={COLORS.text} />
+            <ExpandIcon size={isTvUi ? 16 : 14} color={COLORS.text} />
           </FocusablePressable>
 
           <FocusablePressable
@@ -4836,6 +4981,8 @@ const styles = StyleSheet.create({
   },
   pickerList: {
     gap: 8,
+    paddingHorizontal: 4,
+    paddingTop: 4,
     paddingBottom: 6
   },
   pickerRow: {

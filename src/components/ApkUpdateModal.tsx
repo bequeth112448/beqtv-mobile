@@ -20,7 +20,10 @@ import { COLORS, RADII, useTheme } from "../theme";
 import { AnimatedModalCard } from "./AnimatedModalCard";
 import { FocusablePressable } from "./FocusablePressable";
 
+import { useTvScale } from "../tvScale";
+
 type ApkUpdateModalProps = {
+  isTvLayout?: boolean;
   visible: boolean;
   version: string;
   apkUrl: string | null;
@@ -35,12 +38,15 @@ function formatMb(bytes: number): string {
 }
 
 export function ApkUpdateModal({
+  isTvLayout = false,
   visible,
   version,
   apkUrl,
   onClose
 }: ApkUpdateModalProps) {
   const theme = useTheme();
+  const tvUi = Boolean(Platform.isTV || isTvLayout);
+  const tv = useTvScale(tvUi);
   const [phase, setPhase] = useState<DownloadPhase>("idle");
   const [progress, setProgress] = useState(0);
   const [writtenBytes, setWrittenBytes] = useState(0);
@@ -320,52 +326,66 @@ export function ApkUpdateModal({
             {phase === "permission" && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus={Platform.isTV}
+                hasTVPreferredFocus={tvUi}
+                focusRadius={RADII.md}
                 onPress={() => void handleOpenPermissionSettings()}
-                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                style={[styles.primaryBtn, tvUi && { height: tv.dim(44, 52) }, { backgroundColor: theme.accent }]}
               >
-                <Text style={styles.primaryBtnText}>İzin Ayarlarını Aç</Text>
+                <Text style={[styles.primaryBtnText, tvUi && { fontSize: tv.font(13, 16) }, { color: theme.onAccent }]}>
+                  İzin Ayarlarını Aç
+                </Text>
               </FocusablePressable>
             )}
 
             {phase === "ready" && downloadedUri && !needsBrowserFallback && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus={Platform.isTV}
+                hasTVPreferredFocus={tvUi}
+                focusRadius={RADII.md}
                 onPress={() => void launchInstaller(downloadedUri)}
-                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                style={[styles.primaryBtn, tvUi && { height: tv.dim(44, 52) }, { backgroundColor: theme.accent }]}
               >
-                <Text style={styles.primaryBtnText}>Kurulumu Başlat</Text>
+                <Text style={[styles.primaryBtnText, tvUi && { fontSize: tv.font(13, 16) }, { color: theme.onAccent }]}>
+                  Kurulumu Başlat
+                </Text>
               </FocusablePressable>
             )}
 
             {phase === "ready" && needsBrowserFallback && apkUrl && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus={Platform.isTV}
+                hasTVPreferredFocus={tvUi}
+                focusRadius={RADII.md}
                 onPress={() => void openInBrowser()}
-                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                style={[styles.primaryBtn, tvUi && { height: tv.dim(44, 52) }, { backgroundColor: theme.accent }]}
               >
-                <Text style={styles.primaryBtnText}>Tarayıcıdan İndir</Text>
+                <Text style={[styles.primaryBtnText, tvUi && { fontSize: tv.font(13, 16) }, { color: theme.onAccent }]}>
+                  Tarayıcıdan İndir
+                </Text>
               </FocusablePressable>
             )}
 
             {phase === "error" && (
               <FocusablePressable
                 containerStyle={styles.primaryBtnWrap}
-                hasTVPreferredFocus={Platform.isTV}
+                hasTVPreferredFocus={tvUi}
+                focusRadius={RADII.md}
                 onPress={() => void startDownload()}
-                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                style={[styles.primaryBtn, tvUi && { height: tv.dim(44, 52) }, { backgroundColor: theme.accent }]}
               >
-                <Text style={styles.primaryBtnText}>Tekrar Dene</Text>
+                <Text style={[styles.primaryBtnText, tvUi && { fontSize: tv.font(13, 16) }, { color: theme.onAccent }]}>
+                  Tekrar Dene
+                </Text>
               </FocusablePressable>
             )}
 
             <FocusablePressable
+              hasTVPreferredFocus={tvUi && (phase === "idle" || phase === "downloading")}
+              focusRadius={RADII.md}
               onPress={handleCancelOrClose}
-              style={[styles.secondaryBtn, { backgroundColor: theme.card }]}
+              style={[styles.secondaryBtn, tvUi && { height: tv.dim(42, 50) }, { backgroundColor: theme.card }]}
             >
-              <Text style={styles.secondaryBtnText}>
+              <Text style={[styles.secondaryBtnText, tvUi && { fontSize: tv.font(13, 16) }]}>
                 {phase === "downloading" ? "İptal" : "Kapat"}
               </Text>
             </FocusablePressable>

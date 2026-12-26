@@ -272,8 +272,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
-  const isCompactLandscape = isLandscape && height < 520;
-  const isTvMode = isTvLayout && !isCompactLandscape;
+  const isCompactLandscape = !isTvLayout && isLandscape && height < 520;
+  const isTvMode = isTvLayout;
   const isTabletPortrait = !isLandscape && width >= 680;
   const tv = useTvScale(isTvMode);
 
@@ -877,7 +877,13 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                   {item.name}
                 </Text>
                 {!!item.year && (
-                  <Text style={[styles.historySub, { color: theme.textMuted }]}>
+                  <Text
+                    style={[
+                      styles.historySub,
+                      isTvMode && { fontSize: tv.font(10, 13.5) },
+                      { color: theme.textMuted }
+                    ]}
+                  >
                     {item.year}
                   </Text>
                 )}
@@ -1300,7 +1306,11 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                   flex: 1,
                   minHeight: isTvMode ? tv.dim(128, 176) : 112
                 },
-                isTvMode && { gap: tv.pad(14, 20) }
+                isTvMode && {
+                  gap: tv.pad(14, 20),
+                  paddingVertical: 6,
+                  paddingHorizontal: 6
+                }
               ]}
             >
               {allCards.map((card, index) => {
@@ -1310,6 +1320,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                   <FocusablePressable
                     key={card.key}
                     hasTVPreferredFocus={isTvMode && index === 0}
+                    focusRadius={RADII.xl}
                     accessibilityRole="button"
                     containerStyle={{ flex: 1 }}
                     onPress={() => onSelectSection(card.key)}
@@ -1562,12 +1573,16 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                     {onDismissIncomingPeer && (
                       <FocusablePressable
                         disableFocusScale
+                        focusRadius={16}
                         accessibilityLabel={`${peer.name} bildirimini kapat`}
                         onPress={() => onDismissIncomingPeer(peer.id)}
                         hitSlop={8}
-                        style={styles.peerPillDisconnect}
+                        style={[
+                          styles.peerPillDisconnect,
+                          isTvMode && { width: 28, height: 28, borderRadius: 14 }
+                        ]}
                       >
-                        <UnlinkIcon size={11} color={COLORS.error} />
+                        <UnlinkIcon size={isTvMode ? 13 : 11} color={COLORS.error} />
                       </FocusablePressable>
                     )}
                   </View>

@@ -111,6 +111,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
   const mountedRef = React.useRef(true);
+  const didGrantInitialFocusRef = React.useRef(false);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -148,9 +149,13 @@ export const SettingsScreen = React.memo(function SettingsScreen({
     ? { padding: tv.pad(16, 24), borderRadius: tv.dim(16, 18) }
     : undefined;
   const titleTvStyle = isTvLayout ? { fontSize: tv.font(15, 22) } : undefined;
-  const descTvStyle = isTvLayout ? { fontSize: tv.font(12, 16), lineHeight: 22 } : undefined;
+  const descTvStyle = isTvLayout
+    ? { fontSize: tv.font(12, 16), lineHeight: Math.round(tv.font(12, 16) * 1.42) }
+    : undefined;
   const labelTvStyle = isTvLayout ? { fontSize: tv.font(13, 18) } : undefined;
-  const subTvStyle = isTvLayout ? { fontSize: tv.font(11, 15) } : undefined;
+  const subTvStyle = isTvLayout
+    ? { fontSize: tv.font(11, 15), lineHeight: Math.round(tv.font(11, 15) * 1.42) }
+    : undefined;
   const pillTvStyle = isTvLayout
     ? { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(8, 12) }
     : undefined;
@@ -167,7 +172,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         style={styles.container}
         contentContainerStyle={[
           styles.content,
-          isTvLayout && { maxWidth: 1280, padding: tv.pad(16, 32), gap: tv.pad(12, 16) }
+          isTvLayout && { maxWidth: 1280, paddingHorizontal: tv.pad(24, 48), paddingVertical: tv.pad(16, 26), gap: tv.pad(12, 16) }
         ]}
       >
         {/* Renk Temaları */}
@@ -183,12 +188,16 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           Vurgu ve odak rengini seç
         </Text>
         <View style={[styles.pillRow, isTvLayout && { gap: tv.pad(8, 12) }]}>
-          {(Object.keys(THEME_PRESETS) as ThemePresetKey[]).map(key => {
+          {(Object.keys(THEME_PRESETS) as ThemePresetKey[]).map((key, idx) => {
             const preset = THEME_PRESETS[key];
             const active = settings.themeColor === key;
             return (
               <FocusablePressable
                 key={key}
+                hasTVPreferredFocus={isTvLayout && idx === 0 && !didGrantInitialFocusRef.current}
+                onFocus={() => {
+                  didGrantInitialFocusRef.current = true;
+                }}
                 disableFocusScale
                 onPress={() => onUpdateSettings({ themeColor: key })}
                 style={[
@@ -467,6 +476,8 @@ export const SettingsScreen = React.memo(function SettingsScreen({
                 ]}
               >
                 <FocusablePressable
+                  disableFocusScale
+                  focusRadius={10}
                   containerStyle={styles.playlistToggleWrap}
                   onPress={() => onTogglePlaylist(pl.id)}
                   style={styles.playlistToggleTouch}
@@ -611,10 +622,14 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           Aktif düzen: {isTvLayout ? "Android TV / Kumanda (D-Pad)" : "Mobil"}
         </Text>
         <Text style={[styles.cardHint, subTvStyle]}>
-          Tam ekranda: Geri tuşu kanal listesini açar, Sağ/Sol tuşlar (veya mobilde sağ/sol çift dokunma) 15 sn sarar, Yukarı/Aşağı kanalları değiştirir.
+          {isTvLayout
+            ? "Kumanda ipucu: Oynatıcıda OK kontrolleri açar, Geri önce panel/kontrolleri kapatır, Sağ/Sol 15 sn sarar, Yukarı/Aşağı kanalları değiştirir."
+            : "Tam ekranda: Geri önce panel/kontrolleri kapatır, Sağ/Sol çift dokunma 15 sn sarar, Yukarı/Aşağı kanalları değiştirir."}
         </Text>
         <View style={styles.btnRow}>
           <FocusablePressable
+            disableFocusScale
+            focusRadius={RADII.md}
             onPress={onGoToPlugins}
             style={[styles.secondaryBtn, btnTvStyle, { backgroundColor: theme.card, borderColor: theme.accentBorder }]}
           >
@@ -669,8 +684,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    marginTop: 14,
+    marginTop: 12,
     paddingTop: 12,
+    paddingBottom: 10,
+    paddingHorizontal: 10,
+    borderRadius: 10,
     borderTopWidth: 1,
     borderTopColor: COLORS.border
   },

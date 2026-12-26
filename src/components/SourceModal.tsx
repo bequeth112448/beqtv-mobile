@@ -13,7 +13,9 @@ import {
 } from "react-native";
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
+import { useTvScale } from "../tvScale";
 import { FocusablePressable } from "./FocusablePressable";
+import { TvTextInput } from "./TvTextInput";
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -24,6 +26,7 @@ import {
 } from "./PlayerIcons";
 
 type SourceModalProps = {
+  isTvLayout?: boolean;
   visible: boolean;
   playlistName: string;
   playlistUrl: string;
@@ -42,6 +45,7 @@ type SourceModalProps = {
 };
 
 export const SourceModal = React.memo(function SourceModal({
+  isTvLayout = false,
   visible,
   playlistName,
   playlistUrl,
@@ -59,11 +63,13 @@ export const SourceModal = React.memo(function SourceModal({
   onClose
 }: SourceModalProps) {
   const theme = useTheme();
+  const tvUi = Boolean(Platform.isTV || isTvLayout);
+  const tv = useTvScale(tvUi);
   if (!visible) return null;
 
   return (
-    <Modal animationType={Platform.isTV ? "fade" : "slide"} onRequestClose={onClose} transparent visible={visible}>
-      <View style={[styles.modalBackdrop, Platform.isTV && styles.modalBackdropTv]}>
+    <Modal animationType={tvUi ? "fade" : "slide"} onRequestClose={onClose} transparent visible={visible}>
+      <View style={[styles.modalBackdrop, tvUi && styles.modalBackdropTv]}>
         <Pressable
           accessible={false}
           focusable={false}
@@ -73,51 +79,66 @@ export const SourceModal = React.memo(function SourceModal({
         />
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={[styles.modalKeyboard, Platform.isTV && styles.modalKeyboardTv]}
+          style={[styles.modalKeyboard, tvUi && styles.modalKeyboardTv]}
         >
           <ScrollView
             bounces={false}
             keyboardShouldPersistTaps="handled"
-            style={[styles.sourcePanelScroll, Platform.isTV && styles.sourcePanelScrollTv]}
+            style={[styles.sourcePanelScroll, tvUi && styles.sourcePanelScrollTv]}
             contentContainerStyle={[
               styles.sourcePanel,
-              Platform.isTV && styles.sourcePanelTv,
+              tvUi && styles.sourcePanelTv,
               { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
-            {!Platform.isTV && <View style={styles.modalHandle} />}
+            {!tvUi && <View style={styles.modalHandle} />}
             <View style={styles.modalHeading}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.modalTitle}>M3U Kanal Listeleri</Text>
-                <Text style={styles.modalSubtitle}>
+                <Text style={[styles.modalTitle, tvUi && { fontSize: tv.font(18, 24) }]}>
+                  M3U Kanal Listeleri
+                </Text>
+                <Text style={[styles.modalSubtitle, tvUi && { fontSize: tv.font(12, 15) }]}>
                   Birden fazla liste ekleyip istediklerini işaretleyebilirsin
                 </Text>
               </View>
               <FocusablePressable
                 accessibilityLabel="Kapat"
                 disableFocusScale
+                focusRadius={12}
                 onPress={onClose}
-                style={styles.modalClose}
+                style={[styles.modalClose, tvUi && { width: tv.dim(34, 44), height: tv.dim(34, 44) }]}
               >
-                <CloseIcon size={16} color={COLORS.text} />
+                <CloseIcon size={tvUi ? 20 : 16} color={COLORS.text} />
               </FocusablePressable>
             </View>
 
-            <Text style={styles.fieldLabel}>LİSTE ADI (İSTEĞE BAĞLI)</Text>
-            <TextInput
+            <Text style={[styles.fieldLabel, tvUi && { fontSize: tv.font(10, 13) }]}>
+              LİSTE ADI (İSTEĞE BAĞLI)
+            </Text>
+            <TvTextInput
+              isTvLayout={tvUi}
+              hasTVPreferredFocus={tvUi}
               autoCapitalize="words"
+              returnKeyType="next"
               onChangeText={onChangeName}
               placeholder="Örn: Ulusal Kanallar, Spor Listem"
               placeholderTextColor={COLORS.muted}
+              containerStyle={[
+                styles.urlInput,
+                tvUi && { height: tv.dim(44, 52), justifyContent: "center" },
+                { backgroundColor: theme.surface, borderColor: theme.borderTint, marginBottom: 14, flex: 0 }
+              ]}
               style={[
                 styles.urlInput,
+                tvUi && { height: tv.dim(44, 52), fontSize: tv.font(13, 17) },
                 { backgroundColor: theme.surface, borderColor: theme.borderTint, marginBottom: 14 }
               ]}
               value={playlistName}
             />
 
-            <Text style={styles.fieldLabel}>M3U LİNKİ</Text>
-            <TextInput
+            <Text style={[styles.fieldLabel, tvUi && { fontSize: tv.font(10, 13) }]}>M3U LİNKİ</Text>
+            <TvTextInput
+              isTvLayout={tvUi}
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
@@ -126,31 +147,43 @@ export const SourceModal = React.memo(function SourceModal({
               placeholder="https://ornek.com/kanallar.m3u"
               placeholderTextColor={COLORS.muted}
               returnKeyType="go"
-              style={[styles.urlInput, { backgroundColor: theme.surface, borderColor: theme.borderTint }]}
+              containerStyle={[
+                styles.urlInput,
+                tvUi && { height: tv.dim(44, 52), justifyContent: "center" },
+                { backgroundColor: theme.surface, borderColor: theme.borderTint, flex: 0 }
+              ]}
+              style={[
+                styles.urlInput,
+                tvUi && { height: tv.dim(44, 52), fontSize: tv.font(13, 17) },
+                { backgroundColor: theme.surface, borderColor: theme.borderTint }
+              ]}
               value={playlistUrl}
             />
             <FocusablePressable
               accessibilityRole="button"
               disableFocusScale
               disabled={loading}
-              hasTVPreferredFocus={Platform.isTV && playlists.length === 0}
+              focusRadius={RADII.md}
               onPress={onLoadUrl}
               style={[
                 styles.loadButton,
+                tvUi && { height: tv.dim(46, 52) },
                 { backgroundColor: theme.accent },
                 loading && styles.disabled
               ]}
             >
               {loading ? (
-                <ActivityIndicator color={COLORS.background} size="small" />
+                <ActivityIndicator color={theme.onAccent} size="small" />
               ) : (
-                <Text style={styles.loadButtonText}>Bağlantıdan Ekle</Text>
+                <Text style={[styles.loadButtonText, tvUi && { fontSize: tv.font(13, 16) }, { color: theme.onAccent }]}>
+                  Bağlantıdan Ekle
+                </Text>
               )}
             </FocusablePressable>
 
             <View style={styles.orDivider}>
               <View style={styles.dividerLine} />
-              <Text style={styles.orText}>VEYA</Text>
+              <Text style={[styles.orText, tvUi && { fontSize: tv.font(10, 13) }]}>VEYA</Text>
               <View style={styles.dividerLine} />
             </View>
 
@@ -158,6 +191,7 @@ export const SourceModal = React.memo(function SourceModal({
               accessibilityRole="button"
               disableFocusScale
               disabled={loading}
+              focusRadius={RADII.md}
               onPress={onChooseFile}
               style={[
                 styles.fileButton,
@@ -166,18 +200,22 @@ export const SourceModal = React.memo(function SourceModal({
               ]}
             >
               <View style={[styles.fileIcon, { backgroundColor: theme.accentSoft }]}>
-                <UploadIcon size={18} color={theme.accent} />
+                <UploadIcon size={tvUi ? 22 : 18} color={theme.accent} />
               </View>
               <View style={styles.fileButtonCopy}>
-                <Text style={styles.fileButtonText}>Cihazdan dosya seç</Text>
-                <Text style={styles.fileButtonHint}>.m3u veya .m3u8 (Maks. 10 MB)</Text>
+                <Text style={[styles.fileButtonText, tvUi && { fontSize: tv.font(13, 16) }]}>
+                  Cihazdan dosya seç
+                </Text>
+                <Text style={[styles.fileButtonHint, tvUi && { fontSize: tv.font(11, 14) }]}>
+                  .m3u veya .m3u8 (Maks. 10 MB)
+                </Text>
               </View>
-              <ChevronRightIcon size={18} color={COLORS.muted} />
+              <ChevronRightIcon size={tvUi ? 22 : 18} color={COLORS.muted} />
             </FocusablePressable>
 
-            {!!notice && <Text style={styles.notice}>{notice}</Text>}
+            {!!notice && <Text style={[styles.notice, tvUi && { fontSize: tv.font(11, 14) }]}>{notice}</Text>}
             {!!error && (
-              <Text accessibilityRole="alert" style={styles.error}>
+              <Text accessibilityRole="alert" style={[styles.error, tvUi && { fontSize: tv.font(11, 14) }]}>
                 {error}
               </Text>
             )}
@@ -185,8 +223,10 @@ export const SourceModal = React.memo(function SourceModal({
             {/* Saved playlists list with checkboxes */}
             {playlists.length > 0 && (
               <View style={styles.savedSection}>
-                <Text style={styles.fieldLabel}>KAYITLI LİSTELER ({playlists.length})</Text>
-                {playlists.map((pl, idx) => (
+                <Text style={[styles.fieldLabel, tvUi && { fontSize: tv.font(10, 13) }]}>
+                  KAYITLI LİSTELER ({playlists.length})
+                </Text>
+                {playlists.map(pl => (
                   <View
                     key={pl.id}
                     style={[
@@ -199,7 +239,6 @@ export const SourceModal = React.memo(function SourceModal({
                       containerStyle={{ flex: 1, minWidth: 0 }}
                       disableFocusScale
                       focusRadius={RADII.sm}
-                      hasTVPreferredFocus={Platform.isTV && idx === 0}
                       onPress={() => onTogglePlaylist(pl.id)}
                       style={styles.savedCheckTouch}
                     >
@@ -212,13 +251,13 @@ export const SourceModal = React.memo(function SourceModal({
                           }
                         ]}
                       >
-                        {pl.enabled && <CheckIcon size={12} color="#050506" />}
+                        {pl.enabled && <CheckIcon size={12} color={theme.onAccent} />}
                       </View>
                       <View style={styles.savedInfo}>
-                        <Text numberOfLines={1} style={styles.savedName}>
+                        <Text numberOfLines={1} style={[styles.savedName, tvUi && { fontSize: tv.font(13, 16) }]}>
                           {pl.name}
                         </Text>
-                        <Text style={styles.savedMeta}>
+                        <Text style={[styles.savedMeta, tvUi && { fontSize: tv.font(11, 13) }]}>
                           {pl.channels.length} kanal •{" "}
                           {pl.sourceType === "local" ? "Yerel Dosya" : "İnternet"}
                         </Text>

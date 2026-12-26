@@ -36,6 +36,7 @@ import {
 } from "./PlayerIcons";
 
 type RemoteControlBarProps = {
+  isTvLayout?: boolean;
   peer: RemotePeer;
   status: RemotePlaybackStatus | null;
   castMode: boolean;
@@ -55,6 +56,7 @@ function formatClock(sec: number): string {
 }
 
 export const RemoteControlBar = React.memo(function RemoteControlBar({
+  isTvLayout = false,
   peer,
   status,
   castMode,
@@ -63,6 +65,7 @@ export const RemoteControlBar = React.memo(function RemoteControlBar({
   onDisconnect
 }: RemoteControlBarProps) {
   const theme = useTheme();
+  const tvUi = Boolean(Platform.isTV || isTvLayout);
   const { width, height } = useWindowDimensions();
   const isPortrait = height > width;
   const screenHeight = Dimensions.get("screen").height;
@@ -246,10 +249,10 @@ export const RemoteControlBar = React.memo(function RemoteControlBar({
             >
               {isPaused ? (
                 <View style={{ marginLeft: 1.5 }}>
-                  <PlayIcon size={14} color={COLORS.background} />
+                  <PlayIcon size={14} color={theme.onAccent} />
                 </View>
               ) : (
-                <PauseIcon size={14} color={COLORS.background} />
+                <PauseIcon size={14} color={theme.onAccent} />
               )}
             </FocusablePressable>
           )}
@@ -270,7 +273,10 @@ export const RemoteControlBar = React.memo(function RemoteControlBar({
           animationType="fade"
           visible={expanded}
           onRequestClose={() => {
-            setShowSources(false);
+            if (showSources) {
+              setShowSources(false);
+              return;
+            }
             setExpanded(false);
           }}
         >
@@ -289,6 +295,7 @@ export const RemoteControlBar = React.memo(function RemoteControlBar({
             style={[
               styles.modalCard,
               {
+                maxHeight: "90%",
                 backgroundColor: theme.surfaceElevated,
                 borderColor: theme.borderTint
               }
@@ -521,16 +528,16 @@ export const RemoteControlBar = React.memo(function RemoteControlBar({
                     <FocusablePressable
                       accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
                       disableFocusScale
-                      hasTVPreferredFocus={Platform.isTV}
+                      hasTVPreferredFocus={tvUi}
                       onPress={() => onSendCommand({ action: "toggle_play" })}
                       style={[styles.playBtn, { backgroundColor: theme.accent }]}
                     >
                       {isPaused ? (
                         <View style={{ marginLeft: 2 }}>
-                          <PlayIcon size={24} color={COLORS.background} />
+                          <PlayIcon size={24} color={theme.onAccent} />
                         </View>
                       ) : (
-                        <PauseIcon size={24} color={COLORS.background} />
+                        <PauseIcon size={24} color={theme.onAccent} />
                       )}
                     </FocusablePressable>
 
