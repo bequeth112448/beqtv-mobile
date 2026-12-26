@@ -148,14 +148,14 @@ jobs:
           NOTES=$(cat <<EOF
           BeqTV Android APK ($TAG) — telefon ve Android TV uyumlu güncel sürüm.
 
-          ### Öne çıkan yenilikler
-          - Hafif native 32×18 sabit kare & siyah ekran algılayıcı (BeqTvFrameMonitor): süre ilerliyormuş gibi donan canlı yayınları 5 saniyede otomatik algılayıp yeni kaynağa geçer
-          - onFirstFrameRender gerçek siyah ekran koruması ve tüm yayınlarda 5 sn donma/takılma kontrolü
-          - Canlı TV ve eklenti canlı yayınlarında kaynak kesilince 3 saniye sonra yedek kaynağa geçiş / yeniden bağlanma
-          - Hızlı Range GET format tespiti, bellek içi format önbelleği, tam kapsayıcı geri dönüş zinciri (HLS/MP4/TS/DASH/Smooth) ve 403/401 için otomatik User-Agent değişimi
-          - Android TV Ana Ekran / Uygulamalar desteği (LEANBACK_LAUNCHER + 16:9 BeqTV TV afişi)
-          - Aynı ağdaki cihazları IP girmeden otomatik bulma (UDP + Android NSD/mDNS) ve telefondan TV kontrolü
-          - Sonraki bölüm 15 sn otomatik geçiş sayacı, yalnızca canlı yayınlara özel önbellek ayarı ve film/dizide 90 sn ileri önbellek
+          ### Öne çıkan yenilikler ($TAG)
+          - **expo-image (Glide) bellek + disk önbelleği:** Posterler ve kanal logoları downsampling ile çok daha hızlı yükleniyor ve tekrar açılışlarda anında geliyor
+          - **FlashList v2 gerçek görünüm geri dönüşümü:** Canlı TV listesi ve birleşik arama ızgarasında Android TV ve telefonda yağ gibi kaydırma ve daha düşük RAM tüketimi
+          - **İptal edilebilir native `.cs3` arama (CloudStreamDex):** Zaman aşımına uğrayan veya yenilenen aramalarda eski Kotlin coroutine işleri anında iptal ediliyor
+          - **PixelCopy off-UI-thread sabit kare monitörü (BeqTvFrameMonitor):** TextureView ve SurfaceView için API 26+ cihazlarda ana ekranı yormadan arka planda kare kontrolü
+          - **Sessiz uzak kontrol güncellemesi (BeqTvRemote):** Oynatma süresi güncellenirken gereksiz LAN UDP yayınları kesildi (`updateStatusQuiet`)
+          - **Kesintisiz tek-ağaç oynatıcı (VideoPlayerBar):** Tam ekran geçişlerinde ve döndürmede `VideoView` / ExoPlayer yeniden oluşturulmuyor; parça ve HUD durumu korunuyor
+          - **TV D-pad ve JS hız iyileştirmeleri:** `PlayerIcons` `React.memo`, iptal edilebilir poster yedek kuyruğu, `DiscoverScreen` `React.memo`, precomputed arama sıralama skorları ve R8'in `.cs3` uyumluluğu için bilerek kapalı bırakılması
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then

@@ -34,8 +34,10 @@ import dalvik.system.PathClassLoader
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -65,6 +67,7 @@ class CloudStreamDexModule : Module() {
   private val loadMutex = Mutex()
   private val gson = Gson()
   private val loadedBundles = ConcurrentHashMap<String, LoadedPluginBundle>()
+  private val activeJobs = ConcurrentHashMap<String, Job>()
   private val httpClient = OkHttpClient.Builder()
     .connectTimeout(8, TimeUnit.SECONDS)
     .readTimeout(12, TimeUnit.SECONDS)
@@ -279,6 +282,44 @@ class CloudStreamDexModule : Module() {
           promise.resolve(gson.toJson(results.map { serializeSearchItem(it) }))
         } catch (err: Throwable) {
           promise.reject("CS3_SEARCH_ERROR", formatThrowableChain(err, "Arama başarısız"), err)
+        }
+      }
+    }
+
+    AsyncFunction("searchCancellable") { pluginKey: String, query: String, requestId: String, promise: Promise ->
+      val job = scope.launch {
+        try {
+          val api = resolveMainApi(pluginKey)
+          val results = try {
+            api.search(query, 1)?.items
+          } catch (cancel: CancellationException) {
+            throw cancel
+          } catch (_: NotImplementedError) {
+            api.search(query)
+          } catch (_: Throwable) {
+            api.search(query)
+          }.orEmpty()
+          promise.resolve(gson.toJson(results.map { serializeSearchItem(it) }))
+        } catch (_: CancellationException) {
+          promise.reject("CS3_SEARCH_CANCELLED", "Arama iptal edildi")
+        } catch (err: Throwable) {
+          promise.reject("CS3_SEARCH_ERROR", formatThrowableChain(err, "Arama başarısız"), err)
+        } finally {
+          activeJobs.remove(requestId)
+        }
+      }
+      activeJobs[requestId] = job
+    }
+
+    Function("cancelRequest") { requestId: String ->
+      activeJobs.remove(requestId)?.cancel()
+    }
+
+    Function("cancelRequestsByPrefix") { prefix: String ->
+      if (prefix.isNotEmpty()) {
+        val keys = activeJobs.keys.filter { it.startsWith(prefix) }
+        for (k in keys) {
+          activeJobs.remove(k)?.cancel()
         }
       }
     }

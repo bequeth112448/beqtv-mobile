@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
   Platform,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   TextInput,
   View
 } from "react-native";
+import { FlashList } from "@shopify/flash-list";
 import { getCategoryIcon } from "../categoryIcons";
 import { ChannelLogo } from "../components/ChannelLogo";
 import { FocusablePressable } from "../components/FocusablePressable";
@@ -57,6 +57,7 @@ type ChannelRowProps = {
   isTvLayout: boolean;
   rowHeight: number;
   rowGap: number;
+  colGapHalf: number;
   onSelectChannel: (channel: Channel) => void;
   onToggleFavoriteChannel?: (channel: Channel) => void;
 };
@@ -68,6 +69,7 @@ const ChannelRow = React.memo(function ChannelRow({
   isTvLayout,
   rowHeight,
   rowGap,
+  colGapHalf,
   onSelectChannel,
   onToggleFavoriteChannel
 }: ChannelRowProps) {
@@ -75,18 +77,18 @@ const ChannelRow = React.memo(function ChannelRow({
   const tv = useTvScale(isTvLayout);
 
   return (
+    <View style={isTvLayout ? { flex: 1, paddingHorizontal: colGapHalf, marginBottom: rowGap } : { marginBottom: rowGap }}>
     <View
       style={[
         styles.channelRow,
         {
           height: rowHeight,
-          marginBottom: rowGap,
+          marginBottom: 0,
           paddingHorizontal: 0,
           paddingVertical: 0,
           backgroundColor: theme.surfaceElevated,
           borderColor: theme.borderTint
         },
-        isTvLayout && { flex: 1 },
         selected && {
           borderColor: theme.activeBorder,
           backgroundColor: theme.active
@@ -199,6 +201,7 @@ const ChannelRow = React.memo(function ChannelRow({
         </FocusablePressable>
       )}
     </View>
+    </View>
   );
 });
 
@@ -228,20 +231,11 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
 
   const rowHeight = isTvLayout ? tv.dim(66, 98) : 64;
   const rowGap = isTvLayout ? tv.pad(8, 12) : 8;
-  const itemStride = rowHeight + rowGap;
+  const colGapHalf = isTvLayout ? Math.round(tv.pad(10, 14) / 2) : 0;
 
   const favoriteSet = useMemo(() => new Set(favoriteChannelUrls), [favoriteChannelUrls]);
 
   const keyExtractor = useCallback((item: Channel) => item.id, []);
-
-  const getItemLayout = useCallback(
-    (_data: ArrayLike<Channel> | null | undefined, index: number) => ({
-      length: itemStride,
-      offset: itemStride * index,
-      index
-    }),
-    [itemStride]
-  );
 
   const renderChannel = useCallback(
     ({ item }: { item: Channel }) => (
@@ -252,11 +246,12 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         isTvLayout={isTvLayout}
         rowHeight={rowHeight}
         rowGap={rowGap}
+        colGapHalf={colGapHalf}
         onSelectChannel={onSelectChannel}
         onToggleFavoriteChannel={onToggleFavoriteChannel}
       />
     ),
-    [favoriteSet, isTvLayout, onSelectChannel, onToggleFavoriteChannel, rowGap, rowHeight, selectedChannelId]
+    [colGapHalf, favoriteSet, isTvLayout, onSelectChannel, onToggleFavoriteChannel, rowGap, rowHeight, selectedChannelId]
   );
 
   if (playlists.length === 0 && channels.length === 0) {
@@ -534,22 +529,21 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         )}
       </View>
 
-      <FlatList
+      <FlashList
         key={isTvLayout ? "tv-grid-2" : "mobile-list"}
         numColumns={isTvLayout ? 2 : 1}
-        columnWrapperStyle={isTvLayout ? [styles.tvGridRow, { gap: tv.pad(10, 14) }] : undefined}
         data={filteredChannels}
+        extraData={`${selectedChannelId || ""}|${favoriteChannelUrls.length}`}
         keyExtractor={keyExtractor}
-        getItemLayout={getItemLayout}
         renderItem={renderChannel}
-        initialNumToRender={10}
-        maxToRenderPerBatch={10}
-        windowSize={5}
-        removeClippedSubviews={Platform.OS === "android" && !isTvLayout}
+        drawDistance={isTvLayout ? 600 : 450}
         style={styles.channelListContainer}
         contentContainerStyle={[
           styles.channelList,
-          isTvLayout && { paddingHorizontal: tv.pad(16, 36), paddingTop: tv.pad(6, 12) }
+          isTvLayout && {
+            paddingHorizontal: Math.max(0, tv.pad(16, 36) - colGapHalf),
+            paddingTop: tv.pad(6, 12)
+          }
         ]}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={

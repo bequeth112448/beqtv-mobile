@@ -2127,25 +2127,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     </>
   );
 
-  if (isFullscreen) {
-    return (
-      <View style={styles.fullscreenRoot} {...panResponder.panHandlers}>
-        <StatusBar barStyle="light-content" hidden />
-
-        {source.url ? (
-          <VideoView
-            ref={videoViewRef}
-            player={player}
-            style={styles.fullscreenVideo}
-            contentFit="contain"
-            nativeControls={false}
-            allowsPictureInPicture
-            startsPictureInPictureAutomatically
-            fullscreenOptions={{ enable: false }}
-            onFirstFrameRender={onFirstFrameRender}
-          />
-        ) : null}
-
+  const fullscreenOverlays = isFullscreen ? (
+    <>
         {/* Blurred Atmospheric Backdrop only while resolving initial source URL */}
         {!source.url && !error && (
           <View pointerEvents="none" style={styles.blurredBackdropWrap}>
@@ -3708,20 +3691,26 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           </View>
         )}
 
-        {sharedModals}
-      </View>
-    );
-  }
+    </>
+  ) : null;
 
   /* INLINE PLAYER CARD */
   return (
-    <View style={[styles.inlineContainer, { backgroundColor: theme.surface }]}>
-      <Pressable onPress={onToggleFullscreen} style={styles.inlineVideoBox}>
+    <View
+      style={
+        isFullscreen
+          ? styles.fullscreenRoot
+          : [styles.inlineContainer, { backgroundColor: theme.surface }]
+      }
+      {...(isFullscreen ? panResponder.panHandlers : undefined)}
+    >
+      <StatusBar barStyle="light-content" hidden={isFullscreen} />
+      <View style={isFullscreen ? styles.fullscreenVideoLayer : styles.inlineVideoBox}>
         {source.url ? (
           <VideoView
             ref={videoViewRef}
             player={player}
-            style={styles.inlineVideo}
+            style={isFullscreen ? styles.fullscreenVideo : styles.inlineVideo}
             contentFit="contain"
             nativeControls={false}
             allowsPictureInPicture
@@ -3730,6 +3719,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             onFirstFrameRender={onFirstFrameRender}
           />
         ) : null}
+
+        {isFullscreen ? (
+          fullscreenOverlays
+        ) : (
+          <>
+            <Pressable
+              accessibilityLabel="Tam ekran yap"
+              onPress={onToggleFullscreen}
+              style={StyleSheet.absoluteFill}
+            />
 
         {!source.url && !error && (
           <View pointerEvents="none" style={styles.blurredBackdropWrap}>
@@ -3847,8 +3846,12 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </View>
           </View>
         )}
-      </Pressable>
+          </>
+        )}
+      </View>
 
+      {!isFullscreen && (
+        <>
       {/* Progress Line */}
       <View style={styles.inlineProgressTrack}>
         <View
@@ -3960,6 +3963,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           </FocusablePressable>
         </View>
       </View>
+        </>
+      )}
 
       {sharedModals}
     </View>
@@ -3970,6 +3975,10 @@ const styles = StyleSheet.create({
   fullscreenRoot: {
     flex: 1,
     backgroundColor: "#000000"
+  },
+  fullscreenVideoLayer: {
+    flex: 1,
+    position: "relative"
   },
   fullscreenVideo: {
     width: "100%",

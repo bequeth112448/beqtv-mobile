@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Image, Platform, StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
 import { savePersistedLogoCache } from "../logoCacheStorage";
 import {
   exportLogoCache,
@@ -177,15 +178,30 @@ export const ChannelLogo = React.memo(function ChannelLogo({
     };
   }, [activeState.directFailed, activeState.resolvedUri, itemKey, name, usableDirectUri]);
 
-  // If a Wikimedia URL is resolved, pre-fetch as data URI so Android Fresco never fails on headers/redirects
+  // Only fetch Wikimedia URL as data URI if Glide direct load fails (saves RAM/FileReader overhead)
   useEffect(() => {
     let cancelled = false;
-    const target = !activeState.directFailed && usableDirectUri ? usableDirectUri : activeState.resolvedUri;
-    if (!target || target.startsWith("data:") || !target.includes("wikimedia.org")) {
+    const failedDirectWiki =
+      usableDirectUri &&
+      !usableDirectUri.startsWith("data:") &&
+      usableDirectUri.includes("wikimedia.org") &&
+      activeState.directFailed &&
+      !activeState.resolvedUri
+        ? usableDirectUri
+        : undefined;
+    const failedResolvedWiki =
+      activeState.resolvedUri &&
+      !activeState.resolvedUri.startsWith("data:") &&
+      activeState.resolvedUri.includes("wikimedia.org") &&
+      activeState.resolvedFailed
+        ? activeState.resolvedUri
+        : undefined;
+    const rawTarget = failedResolvedWiki || failedDirectWiki;
+    if (!rawTarget || activeState.fallbackDataUri) {
       return;
     }
 
-    void fetchAsDataUri(target)
+    void fetchAsDataUri(rawTarget)
       .then(dataUri => {
         if (!cancelled) {
           setState(prev => {
@@ -203,13 +219,21 @@ export const ChannelLogo = React.memo(function ChannelLogo({
         }
       })
       .catch(() => {
-        // Ignore and let Image try directly
+        // Ignore; initials fallback will show
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeState.directFailed, activeState.resolvedUri, itemKey, name, usableDirectUri]);
+  }, [
+    activeState.directFailed,
+    activeState.fallbackDataUri,
+    activeState.resolvedFailed,
+    activeState.resolvedUri,
+    itemKey,
+    name,
+    usableDirectUri
+  ]);
 
   const rawActiveUri =
     !activeState.directFailed && usableDirectUri ? usableDirectUri : activeState.resolvedUri;
@@ -277,9 +301,10 @@ export const ChannelLogo = React.memo(function ChannelLogo({
       >
         <Image
           source={imageSource}
-          resizeMode="contain"
-          resizeMethod={Platform.OS === "android" ? "resize" : undefined}
-          fadeDuration={Platform.isTV ? 0 : 120}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          recyclingKey={itemKey}
+          transition={Platform.isTV ? 0 : 120}
           onError={handleLoadError}
           style={styles.logoImage}
         />

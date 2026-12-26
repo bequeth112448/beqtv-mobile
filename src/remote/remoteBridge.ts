@@ -78,6 +78,7 @@ type NativeBeqTvRemoteModule = {
   stopService(): Promise<boolean>;
   discoverNow(): Promise<string>;
   updateStatus(statusJson: string, title: string): void;
+  updateStatusQuiet?: (statusJson: string, title: string) => void;
   canInstallPackages?: () => boolean;
   openInstallPermissionSettings?: () => Promise<boolean>;
   installApk?: (fileUriOrPath: string) => Promise<boolean>;
@@ -181,6 +182,16 @@ export function updateLocalRemoteStatus(status: RemotePlaybackStatus): void {
   if (!mod) return;
   try {
     mod.updateStatus(JSON.stringify(status), status.title || "");
+  } catch {
+    // ignore
+  }
+}
+
+export function updateLocalRemoteStatusQuiet(status: RemotePlaybackStatus): void {
+  const mod = getNativeRemote();
+  if (!mod || typeof mod.updateStatusQuiet !== "function") return;
+  try {
+    mod.updateStatusQuiet(JSON.stringify(status), status.title || "");
   } catch {
     // ignore
   }

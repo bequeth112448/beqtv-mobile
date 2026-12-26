@@ -83,6 +83,7 @@ import {
   subscribeRemoteCommands,
   subscribeRemotePeers,
   updateLocalRemoteStatus,
+  updateLocalRemoteStatusQuiet,
   type LocalDeviceInfo,
   type RemoteCommand,
   type RemotePeer,
@@ -527,7 +528,7 @@ export default function App() {
         !src.isLive && epList.length > 1 && src.episodeData
           ? epList.findIndex(ep => ep.data === src.episodeData)
           : -1;
-      updateLocalRemoteStatus({
+      updateLocalRemoteStatusQuiet({
         title: src.title || "",
         subtitle: src.subtitle || "",
         url: src.url || "",
@@ -3729,6 +3730,330 @@ export default function App() {
   }
 
   const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["neon-night"];
+  const settingsPlaylists = useMemo(
+    () => playlists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID),
+    [playlists]
+  );
+  const stableEmpty = useMemo(
+    () => ({
+      sources: [] as PlaybackSource[],
+      episodes: [] as EpisodeItem[],
+      playlists: [] as SavedPlaylist[],
+      channels: [] as Channel[]
+    }),
+    []
+  );
+
+  const appHandlersRef = React.useRef({
+    closePlayerCompletely,
+    goHome,
+    enterPip,
+    handleTogglePlaylist,
+    handlePlayChannel,
+    loadEpisodeDirectly,
+    requestNextEpisodeFromCurrent,
+    handleToggleEpisodeWatched,
+    resetNativeFrameMonitor,
+    handleRetryPlayback,
+    handleApplyUpdate,
+    handleResumeHistory,
+    handleRemoveHistory,
+    handleOpenWatchlistItem,
+    handlePlayFavoriteChannel,
+    handleToggleFavoriteChannel,
+    handleToggleWatchlist,
+    handleSendPeerCommand,
+    handleAddRepo,
+    handleRefreshRepo,
+    handleRemoveRepo,
+    handleAddJsProviderUrl,
+    handleInstallPlugin,
+    handleUninstallPlugin,
+    handleUpdateSettings,
+    handleClearCloudStreamCache,
+    handleRemovePlaylist,
+    removeAllPlaylists,
+    handleCheckForUpdatesManually,
+    handleDownloadApkUpdate,
+    loadPlaylist,
+    chooseLocalPlaylist,
+    handleSavePlaylistEdit
+  });
+  appHandlersRef.current = {
+    closePlayerCompletely,
+    goHome,
+    enterPip,
+    handleTogglePlaylist,
+    handlePlayChannel,
+    loadEpisodeDirectly,
+    requestNextEpisodeFromCurrent,
+    handleToggleEpisodeWatched,
+    resetNativeFrameMonitor,
+    handleRetryPlayback,
+    handleApplyUpdate,
+    handleResumeHistory,
+    handleRemoveHistory,
+    handleOpenWatchlistItem,
+    handlePlayFavoriteChannel,
+    handleToggleFavoriteChannel,
+    handleToggleWatchlist,
+    handleSendPeerCommand,
+    handleAddRepo,
+    handleRefreshRepo,
+    handleRemoveRepo,
+    handleAddJsProviderUrl,
+    handleInstallPlugin,
+    handleUninstallPlugin,
+    handleUpdateSettings,
+    handleClearCloudStreamCache,
+    handleRemovePlaylist,
+    removeAllPlaylists,
+    handleCheckForUpdatesManually,
+    handleDownloadApkUpdate,
+    loadPlaylist,
+    chooseLocalPlaylist,
+    handleSavePlaylistEdit
+  };
+
+  const stableCbs = useMemo(
+    () => ({
+      closePlayer: () => appHandlersRef.current.closePlayerCompletely(),
+      goHome: () => appHandlersRef.current.goHome(),
+      enterPip: () => appHandlersRef.current.enterPip(),
+      togglePlaylist: (playlistId: string) => appHandlersRef.current.handleTogglePlaylist(playlistId),
+      setDrawerOpenIfLive: (open: boolean) => {
+        if (activeScreenRef.current === "live") setDrawerOpen(open);
+      },
+      playChannel: (channel: Channel) => appHandlersRef.current.handlePlayChannel(channel),
+      selectSource: (nextSrc: PlaybackSource) => {
+        triedSourceUrlsRef.current.clear();
+        setPlaybackSource({ ...nextSrc });
+      },
+      selectEpisode: (ep: EpisodeItem) => {
+        cancelledAutoNextEpisodeRef.current = null;
+        void appHandlersRef.current.loadEpisodeDirectly(ep, false);
+      },
+      autoNextEpisode: (fromEpData: string, nextEp: EpisodeItem) => {
+        appHandlersRef.current.requestNextEpisodeFromCurrent(fromEpData, nextEp);
+      },
+      cancelAutoNextEpisode: (epData: string) => {
+        cancelledAutoNextEpisodeRef.current = epData;
+      },
+      toggleEpisodeWatched: (showTitle: string, ep: EpisodeItem) =>
+        appHandlersRef.current.handleToggleEpisodeWatched(showTitle, ep),
+      firstFrameRender: () => {
+        firstFrameRenderedRef.current = true;
+        firstFrameWaitStartedAtRef.current = 0;
+        lastPlaybackProgressAtRef.current = Date.now();
+        appHandlersRef.current.resetNativeFrameMonitor();
+      },
+      toggleFullscreen: () => setManualFullscreen(prev => !prev),
+      retryPlayback: () => appHandlersRef.current.handleRetryPlayback(),
+      applyUpdate: () => {
+        void appHandlersRef.current.handleApplyUpdate();
+      },
+      dismissUpdate: () => setUpdateDismissed(true),
+      dismissIncomingPeer: (peerId: string) =>
+        setIncomingPeers(prev => prev.filter(p => p.id !== peerId)),
+      refreshPeers: () => {
+        void discoverRemotePeers().then(list => setRemotePeers(list));
+      },
+      connectPeer: (peer: RemotePeer) => {
+        setConnectedPeer(peer);
+        setCastToRemote(true);
+      },
+      disconnectPeer: () => {
+        setConnectedPeer(null);
+        setRemoteStatus(null);
+      },
+      toggleCastMode: () => setCastToRemote(prev => !prev),
+      resumeHistory: (item: WatchHistoryItem) => appHandlersRef.current.handleResumeHistory(item),
+      removeHistory: (id: string) => appHandlersRef.current.handleRemoveHistory(id),
+      openWatchlistItem: (item: WatchlistItem) => appHandlersRef.current.handleOpenWatchlistItem(item),
+      playFavoriteChannel: (fav: FavoriteChannelItem) =>
+        appHandlersRef.current.handlePlayFavoriteChannel(fav),
+      selectSection: (section: AppScreen) => setActiveScreen(section),
+      toggleFavoriteChannel: (channel: Channel) =>
+        appHandlersRef.current.handleToggleFavoriteChannel(channel),
+      openSourceModal: () => setShowPlaylistForm(true),
+      closeSourceModal: () => setShowPlaylistForm(false),
+      goToPlugins: () => setActiveScreen("plugins"),
+      consumePendingDetail: () => setPendingDetailItem(null),
+      registerEpisodeLoader: (fn: (ep: EpisodeItem) => void) => {
+        episodeLoaderRef.current = fn;
+      },
+      toggleWatchlist: (item: Omit<WatchlistItem, "id" | "addedAt">) =>
+        appHandlersRef.current.handleToggleWatchlist(item),
+      startResolvingStream: (meta: {
+        id: string;
+        title: string;
+        subtitle: string;
+        isLive: boolean;
+        statusHint?: string;
+        posterUrl?: string;
+        showTitle?: string;
+        season?: number;
+        episode?: number;
+        episodeName?: string;
+        episodeData?: string;
+        resumeAtSeconds?: number;
+        episodes?: EpisodeItem[];
+      }) => {
+        if (connectedPeerRef.current && castToRemoteRef.current) {
+          return;
+        }
+        triedSourceUrlsRef.current.clear();
+        loadedEpisodeDataForPlayerRef.current = null;
+        lastAutoNextFromEpisodeRef.current = null;
+        episodeTransitionLockUntilRef.current = Date.now() + 4000;
+        currentTimeRef.current = 0;
+        durationRef.current = 0;
+        setFailedSourceUrls([]);
+        setIsPip(false);
+        setDrawerOpen(false);
+        setAvailableSources([]);
+        setActiveEpisodes(meta.episodes ? meta.episodes : []);
+        setPlayerError("");
+        setPlayerStatusHint(meta.statusHint || "Kaynak aranıyor…");
+        setIsBuffering(true);
+        setPlaybackSource({
+          id: meta.id,
+          title: meta.title,
+          subtitle: meta.subtitle,
+          url: "",
+          isLive: meta.isLive,
+          posterUrl: meta.posterUrl,
+          showTitle: meta.showTitle,
+          season: meta.season,
+          episode: meta.episode,
+          episodeName: meta.episodeName,
+          episodeData: meta.episodeData,
+          resumeAtSeconds: meta.resumeAtSeconds
+        });
+        if (Platform.isTV || isTvLayoutRef.current || settingsRef.current.autoLandscapePlayer) {
+          setManualFullscreen(true);
+        }
+      },
+      resolveStreamFailed: (message: string) => {
+        if (!message) {
+          setPlaybackSource(null);
+          setAvailableSources([]);
+          setActiveEpisodes([]);
+          setFailedSourceUrls([]);
+          setPlayerStatusHint("");
+          setPlayerError("");
+          setIsBuffering(false);
+          return;
+        }
+        setIsBuffering(false);
+        setPlayerStatusHint("");
+        setPlayerError(message);
+      },
+      appendSources: (extraSources: PlaybackSource[]) => {
+        if (!extraSources || extraSources.length === 0) return;
+        setAvailableSources(prev => {
+          const seen = new Set(prev.map(s => s.url));
+          const additions = extraSources.filter(s => s.url && !seen.has(s.url));
+          return additions.length > 0
+            ? rankSourcesForPlayback([...prev, ...additions])
+            : prev;
+        });
+      },
+      playStream: (
+        source: PlaybackSource,
+        allSources?: PlaybackSource[],
+        episodesList?: EpisodeItem[]
+      ) => {
+        const candidates =
+          allSources && allSources.length > 0 ? allSources : [source];
+        if (connectedPeerRef.current && castToRemoteRef.current) {
+          appHandlersRef.current.handleSendPeerCommand({
+            action: "play_source",
+            source,
+            availableSources: candidates,
+            episodes: episodesList
+          });
+          return;
+        }
+        sourceRaceIdRef.current += 1;
+        clearStartupWatchdog();
+        clearLiveFailoverTimer();
+        liveHadPlayedRef.current = false;
+        liveReconnectCountRef.current = 0;
+        freezeTriggeredForUrlRef.current = null;
+        detectedLiveStreamRef.current = Boolean(source.isLive);
+        triedSourceUrlsRef.current.clear();
+        triedUaFlipUrlsRef.current.clear();
+        loadedEpisodeDataForPlayerRef.current = null;
+        lastAutoNextFromEpisodeRef.current = null;
+        episodeTransitionLockUntilRef.current = Date.now() + 4000;
+        currentTimeRef.current = 0;
+        durationRef.current = 0;
+        setFailedSourceUrls([]);
+        setIsPip(false);
+        lastSavedAtRef.current = 0;
+        setDrawerOpen(false);
+        setAvailableSources(candidates);
+        if (episodesList) {
+          setActiveEpisodes(episodesList);
+        }
+        if (Platform.isTV || isTvLayoutRef.current || settingsRef.current.autoLandscapePlayer) {
+          setManualFullscreen(true);
+        }
+        setPlayerError("");
+        setPlayerStatusHint("");
+        setIsBuffering(true);
+        setPlaybackSource(source);
+      },
+      addRepo: (rawUrl: string) => appHandlersRef.current.handleAddRepo(rawUrl),
+      refreshRepo: (repo: CloudStreamRepo) => appHandlersRef.current.handleRefreshRepo(repo),
+      removeRepo: (repoId: string) => appHandlersRef.current.handleRemoveRepo(repoId),
+      addJsProviderUrl: (rawUrl: string) => appHandlersRef.current.handleAddJsProviderUrl(rawUrl),
+      installPlugin: (
+        plugin: CloudStreamPluginEntry,
+        repoName: string,
+        parentRepo?: CloudStreamRepo
+      ) => {
+        void appHandlersRef.current.handleInstallPlugin(plugin, repoName, parentRepo);
+      },
+      uninstallPlugin: (pluginId: string, pluginUrl?: string) =>
+        appHandlersRef.current.handleUninstallPlugin(pluginId, pluginUrl),
+      openInDiscover: (pluginId: string) => {
+        setActivePluginId(pluginId);
+        setActiveScreen("discover");
+      },
+      updateSettings: (patch: Partial<AppSettings>) =>
+        appHandlersRef.current.handleUpdateSettings(patch),
+      clearCloudStreamCache: () => appHandlersRef.current.handleClearCloudStreamCache(),
+      editPlaylist: (pl: SavedPlaylist) => {
+        setEditError("");
+        setEditingPlaylist(pl);
+      },
+      removeSinglePlaylist: (playlistId: string) =>
+        appHandlersRef.current.handleRemovePlaylist(playlistId),
+      removeAllPlaylists: () => {
+        void appHandlersRef.current.removeAllPlaylists();
+      },
+      checkForUpdatesManually: () => appHandlersRef.current.handleCheckForUpdatesManually(),
+      downloadApkUpdate: () => appHandlersRef.current.handleDownloadApkUpdate(),
+      loadUrl: () => {
+        void appHandlersRef.current.loadPlaylist();
+      },
+      chooseFile: () => {
+        void appHandlersRef.current.chooseLocalPlaylist();
+      },
+      savePlaylistEdit: (id: string, name: string, url?: string) => {
+        void appHandlersRef.current.handleSavePlaylistEdit(id, name, url);
+      },
+      closePlaylistEdit: () => {
+        setEditingPlaylist(null);
+        setEditError("");
+      },
+      sendPeerCommand: (cmd: RemoteCommand) => appHandlersRef.current.handleSendPeerCommand(cmd),
+      closeApkModal: () => setApkModalVisible(false)
+    }),
+    []
+  );
 
   if (!settingsReady) {
     return (
@@ -3754,7 +4079,7 @@ export default function App() {
             visible={apkModalVisible}
             version={apkUpdateVersion}
             apkUrl={apkUpdateUrl}
-            onClose={() => setApkModalVisible(false)}
+            onClose={stableCbs.closeApkModal}
           />
         </ThemeContext.Provider>
       </ErrorBoundary>
@@ -3769,7 +4094,7 @@ export default function App() {
             mode="ota"
             updating={isUpdating}
             error={mandatoryUpdateError}
-            onUpdate={() => void handleApplyUpdate()}
+            onUpdate={stableCbs.applyUpdate}
             onExit={() => BackHandler.exitApp()}
           />
         </ThemeContext.Provider>
@@ -3777,78 +4102,29 @@ export default function App() {
     );
   }
 
-  if (isFullscreen) {
-    return (
-      <ErrorBoundary>
-        <ThemeContext.Provider value={activeTheme}>
-          <SafeAreaView style={[styles.safeArea, styles.fullscreenSafeArea]}>
-            <VideoPlayerBar
-              player={player}
-              source={playbackSource}
-              availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
-              episodes={activeScreen === "live" ? [] : activeEpisodes}
-              episodeProgress={libraryState.episodeProgress}
-              playlists={activeScreen === "live" ? playlists : []}
-              channels={activeScreen === "live" ? channels : []}
-              isFullscreen
-              isTvLayout={isTvLayout}
-              drawerOpen={activeScreen === "live" ? drawerOpen : false}
-              isBuffering={isBuffering}
-              statusHint={playerStatusHint}
-              hudTimeoutSeconds={settings.hudTimeoutSeconds}
-              error={playerError}
-              onTogglePlaylist={handleTogglePlaylist}
-              onSetDrawerOpen={open => {
-                if (activeScreen === "live") setDrawerOpen(open);
-              }}
-              onSelectChannel={handlePlayChannel}
-              onSelectSource={nextSrc => {
-                triedSourceUrlsRef.current.clear();
-                setPlaybackSource({ ...nextSrc });
-              }}
-              onSelectEpisode={ep => {
-                cancelledAutoNextEpisodeRef.current = null;
-                void loadEpisodeDirectly(ep, false);
-              }}
-              onAutoNextEpisode={(fromEpData, nextEp) => {
-                requestNextEpisodeFromCurrent(fromEpData, nextEp);
-              }}
-              onToggleEpisodeWatched={handleToggleEpisodeWatched}
-              onCancelAutoNextEpisode={epData => {
-                cancelledAutoNextEpisodeRef.current = epData;
-              }}
-              onFirstFrameRender={() => {
-                firstFrameRenderedRef.current = true;
-                firstFrameWaitStartedAtRef.current = 0;
-                lastPlaybackProgressAtRef.current = Date.now();
-                resetNativeFrameMonitor();
-              }}
-              onEnterPip={enterPip}
-              onToggleFullscreen={() => setManualFullscreen(false)}
-              onGoHome={goHome}
-              onRetry={handleRetryPlayback}
-              onClose={closePlayerCompletely}
-            />
-          </SafeAreaView>
-        </ThemeContext.Provider>
-      </ErrorBoundary>
-    );
-  }
+  const showPlayerBar = Boolean(playbackSource && !isPip && (isFullscreen || activeScreen !== "home"));
 
   return (
     <ErrorBoundary>
       <ThemeContext.Provider value={activeTheme}>
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: activeTheme.background }]}>
+      <SafeAreaView
+        style={[
+          styles.safeArea,
+          isFullscreen ? styles.fullscreenSafeArea : { backgroundColor: activeTheme.background }
+        ]}
+      >
       <StatusBar barStyle="light-content" />
 
-      <UpdateBanner
-        visible={updateAvailable && !updateDismissed}
-        updating={isUpdating}
-        onPressUpdate={() => void handleApplyUpdate()}
-        onDismiss={() => setUpdateDismissed(true)}
-      />
+      {!isFullscreen && (
+        <UpdateBanner
+          visible={updateAvailable && !updateDismissed}
+          updating={isUpdating}
+          onPressUpdate={stableCbs.applyUpdate}
+          onDismiss={stableCbs.dismissUpdate}
+        />
+      )}
 
-      {activeScreen === "home" ? (
+      {!isFullscreen && activeScreen === "home" ? (
         <AnimatedScreenTransition transitionKey="home" style={styles.workspace}>
           <HomeHubScreen
             isTvLayout={isTvLayout}
@@ -3863,30 +4139,21 @@ export default function App() {
             connectedPeer={connectedPeer}
             incomingPeers={incomingPeers}
             remoteSupported={remoteSupported}
-            onDismissIncomingPeer={peerId =>
-              setIncomingPeers(prev => prev.filter(p => p.id !== peerId))
-            }
-            onRefreshPeers={() => {
-              void discoverRemotePeers().then(list => setRemotePeers(list));
-            }}
-            onConnectPeer={peer => {
-              setConnectedPeer(peer);
-              setCastToRemote(true);
-            }}
-            onDisconnectPeer={() => {
-              setConnectedPeer(null);
-              setRemoteStatus(null);
-            }}
-            onResumeHistory={handleResumeHistory}
-            onRemoveHistory={handleRemoveHistory}
-            onOpenWatchlistItem={handleOpenWatchlistItem}
-            onPlayFavoriteChannel={handlePlayFavoriteChannel}
-            onSelectSection={section => setActiveScreen(section)}
+            onDismissIncomingPeer={stableCbs.dismissIncomingPeer}
+            onRefreshPeers={stableCbs.refreshPeers}
+            onConnectPeer={stableCbs.connectPeer}
+            onDisconnectPeer={stableCbs.disconnectPeer}
+            onResumeHistory={stableCbs.resumeHistory}
+            onRemoveHistory={stableCbs.removeHistory}
+            onOpenWatchlistItem={stableCbs.openWatchlistItem}
+            onPlayFavoriteChannel={stableCbs.playFavoriteChannel}
+            onSelectSection={stableCbs.selectSection}
           />
         </AnimatedScreenTransition>
       ) : (
         <View style={styles.workspace}>
           {/* Clean Section Header with HomeIcon + Ana Sayfa */}
+          {!isFullscreen && (
           <View
             style={[
               styles.header,
@@ -3902,7 +4169,7 @@ export default function App() {
             <FocusablePressable
               disableFocusScale
               accessibilityLabel="Ana sayfaya dön"
-              onPress={goHome}
+              onPress={stableCbs.goHome}
               style={[
                 styles.backHomeBtn,
                 isTvLayout && {
@@ -3923,14 +4190,14 @@ export default function App() {
             </FocusablePressable>
 
             <Text style={[styles.headerSectionTitle, isTvLayout && { fontSize: tv.font(15, 22) }]}>
-              {SECTION_TITLES[activeScreen]}
+              {activeScreen === "home" ? "" : SECTION_TITLES[activeScreen]}
             </Text>
 
             {activeScreen === "live" ? (
               <FocusablePressable
                 disableFocusScale
                 accessibilityRole="button"
-                onPress={() => setShowPlaylistForm(true)}
+                onPress={stableCbs.openSourceModal}
                 style={[
                   styles.headerButton,
                   isTvLayout && {
@@ -3953,59 +4220,44 @@ export default function App() {
               <View style={styles.headerSpacer} />
             )}
           </View>
+          )}
 
-          {/* Compact Inline Player (hidden on Home where floating PiP is used) */}
-          {playbackSource && !isPip && (
+          {/* Single persistent VideoPlayerBar mount tree across inline and fullscreen */}
+          {showPlayerBar && (
             <VideoPlayerBar
               player={player}
               source={playbackSource}
-              availableSources={activeScreen === "live" ? [] : visibleAvailableSources}
-              episodes={activeScreen === "live" ? [] : activeEpisodes}
+              availableSources={activeScreen === "live" ? stableEmpty.sources : visibleAvailableSources}
+              episodes={activeScreen === "live" ? stableEmpty.episodes : activeEpisodes}
               episodeProgress={libraryState.episodeProgress}
-              playlists={activeScreen === "live" ? playlists : []}
-              channels={activeScreen === "live" ? channels : []}
-              isFullscreen={false}
+              playlists={activeScreen === "live" ? playlists : stableEmpty.playlists}
+              channels={activeScreen === "live" ? channels : stableEmpty.channels}
+              isFullscreen={isFullscreen}
               isTvLayout={isTvLayout}
-              drawerOpen={false}
+              drawerOpen={isFullscreen && activeScreen === "live" ? drawerOpen : false}
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
               error={playerError}
-              onTogglePlaylist={handleTogglePlaylist}
-              onSetDrawerOpen={open => {
-                if (activeScreen === "live") setDrawerOpen(open);
-              }}
-              onSelectChannel={handlePlayChannel}
-              onSelectSource={nextSrc => {
-                triedSourceUrlsRef.current.clear();
-                setPlaybackSource({ ...nextSrc });
-              }}
-              onSelectEpisode={ep => {
-                cancelledAutoNextEpisodeRef.current = null;
-                void loadEpisodeDirectly(ep, false);
-              }}
-              onAutoNextEpisode={(fromEpData, nextEp) => {
-                requestNextEpisodeFromCurrent(fromEpData, nextEp);
-              }}
-              onCancelAutoNextEpisode={epData => {
-                cancelledAutoNextEpisodeRef.current = epData;
-              }}
-              onToggleEpisodeWatched={handleToggleEpisodeWatched}
-              onFirstFrameRender={() => {
-                firstFrameRenderedRef.current = true;
-                firstFrameWaitStartedAtRef.current = 0;
-                lastPlaybackProgressAtRef.current = Date.now();
-                resetNativeFrameMonitor();
-              }}
-              onEnterPip={enterPip}
-              onToggleFullscreen={() => setManualFullscreen(true)}
-              onGoHome={goHome}
-              onRetry={handleRetryPlayback}
-              onClose={closePlayerCompletely}
+              onTogglePlaylist={stableCbs.togglePlaylist}
+              onSetDrawerOpen={stableCbs.setDrawerOpenIfLive}
+              onSelectChannel={stableCbs.playChannel}
+              onSelectSource={stableCbs.selectSource}
+              onSelectEpisode={stableCbs.selectEpisode}
+              onAutoNextEpisode={stableCbs.autoNextEpisode}
+              onCancelAutoNextEpisode={stableCbs.cancelAutoNextEpisode}
+              onToggleEpisodeWatched={stableCbs.toggleEpisodeWatched}
+              onFirstFrameRender={stableCbs.firstFrameRender}
+              onEnterPip={stableCbs.enterPip}
+              onToggleFullscreen={stableCbs.toggleFullscreen}
+              onGoHome={stableCbs.goHome}
+              onRetry={stableCbs.retryPlayback}
+              onClose={stableCbs.closePlayer}
             />
           )}
 
           {/* Screen Content */}
+          {!isFullscreen && (
           <AnimatedScreenTransition transitionKey={activeScreen} style={styles.mainContent}>
             {activeScreen === "live" && (
               <LiveTvScreen
@@ -4021,12 +4273,12 @@ export default function App() {
                 loadingSavedPlaylist={loadingSavedPlaylist}
                 notice={liveNotice}
                 error={liveError}
-                onTogglePlaylist={handleTogglePlaylist}
-                onToggleFavoriteChannel={handleToggleFavoriteChannel}
+                onTogglePlaylist={stableCbs.togglePlaylist}
+                onToggleFavoriteChannel={stableCbs.toggleFavoriteChannel}
                 onSelectCategory={setSelectedCategory}
                 onChangeSearch={setSearch}
-                onSelectChannel={handlePlayChannel}
-                onOpenSourceModal={() => setShowPlaylistForm(true)}
+                onSelectChannel={stableCbs.playChannel}
+                onOpenSourceModal={stableCbs.openSourceModal}
               />
             )}
 
@@ -4042,122 +4294,16 @@ export default function App() {
                 watchlist={libraryState.watchlist}
                 episodeProgress={libraryState.episodeProgress}
                 watchHistory={watchHistory}
-                onToggleWatchlist={handleToggleWatchlist}
-                onToggleEpisodeWatched={handleToggleEpisodeWatched}
+                onToggleWatchlist={stableCbs.toggleWatchlist}
+                onToggleEpisodeWatched={stableCbs.toggleEpisodeWatched}
                 pendingDetailItem={pendingDetailItem}
-                onConsumePendingDetail={() => setPendingDetailItem(null)}
-                onRegisterEpisodeLoader={fn => {
-                  episodeLoaderRef.current = fn;
-                }}
-                onStartResolvingStream={meta => {
-                  if (connectedPeerRef.current && castToRemoteRef.current) {
-                    return;
-                  }
-                  triedSourceUrlsRef.current.clear();
-                  loadedEpisodeDataForPlayerRef.current = null;
-                  lastAutoNextFromEpisodeRef.current = null;
-                  episodeTransitionLockUntilRef.current = Date.now() + 4000;
-                  currentTimeRef.current = 0;
-                  durationRef.current = 0;
-                  setFailedSourceUrls([]);
-                  setIsPip(false);
-                  setDrawerOpen(false);
-                  setAvailableSources([]);
-                  if (meta.episodes) {
-                    setActiveEpisodes(meta.episodes);
-                  } else {
-                    setActiveEpisodes([]);
-                  }
-                  setPlayerError("");
-                  setPlayerStatusHint(meta.statusHint || "Kaynak aranıyor…");
-                  setIsBuffering(true);
-                  setPlaybackSource({
-                    id: meta.id,
-                    title: meta.title,
-                    subtitle: meta.subtitle,
-                    url: "",
-                    isLive: meta.isLive,
-                    posterUrl: meta.posterUrl,
-                    showTitle: meta.showTitle,
-                    season: meta.season,
-                    episode: meta.episode,
-                    episodeName: meta.episodeName,
-                    episodeData: meta.episodeData,
-                    resumeAtSeconds: meta.resumeAtSeconds
-                  });
-                  if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
-                    setManualFullscreen(true);
-                  }
-                }}
-                onResolveStreamFailed={message => {
-                  if (!message) {
-                    setPlaybackSource(null);
-                    setAvailableSources([]);
-                    setActiveEpisodes([]);
-                    setFailedSourceUrls([]);
-                    setPlayerStatusHint("");
-                    setPlayerError("");
-                    setIsBuffering(false);
-                    return;
-                  }
-                  setIsBuffering(false);
-                  setPlayerStatusHint("");
-                  setPlayerError(message);
-                }}
-                onAppendSources={extraSources => {
-                  if (!extraSources || extraSources.length === 0) return;
-                  setAvailableSources(prev => {
-                    const seen = new Set(prev.map(s => s.url));
-                    const additions = extraSources.filter(s => s.url && !seen.has(s.url));
-                    return additions.length > 0
-                      ? rankSourcesForPlayback([...prev, ...additions])
-                      : prev;
-                  });
-                }}
-                onPlayStream={(source, allSources, episodesList) => {
-                  const candidates =
-                    allSources && allSources.length > 0 ? allSources : [source];
-                  if (connectedPeerRef.current && castToRemoteRef.current) {
-                    handleSendPeerCommand({
-                      action: "play_source",
-                      source,
-                      availableSources: candidates,
-                      episodes: episodesList
-                    });
-                    return;
-                  }
-                  sourceRaceIdRef.current += 1;
-                  clearStartupWatchdog();
-                  clearLiveFailoverTimer();
-                  liveHadPlayedRef.current = false;
-                  liveReconnectCountRef.current = 0;
-                  freezeTriggeredForUrlRef.current = null;
-                  detectedLiveStreamRef.current = Boolean(source.isLive);
-                  triedSourceUrlsRef.current.clear();
-                  triedUaFlipUrlsRef.current.clear();
-                  loadedEpisodeDataForPlayerRef.current = null;
-                  lastAutoNextFromEpisodeRef.current = null;
-                  episodeTransitionLockUntilRef.current = Date.now() + 4000;
-                  currentTimeRef.current = 0;
-                  durationRef.current = 0;
-                  setFailedSourceUrls([]);
-                  setIsPip(false);
-                  lastSavedAtRef.current = 0;
-                  setDrawerOpen(false);
-                  setAvailableSources(candidates);
-                  if (episodesList) {
-                    setActiveEpisodes(episodesList);
-                  }
-                  if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
-                    setManualFullscreen(true);
-                  }
-                  // Hand the top-ranked source directly to ExoPlayer with zero extra JS roundtrip!
-                  setPlayerError("");
-                  setPlayerStatusHint("");
-                  setIsBuffering(true);
-                  setPlaybackSource(source);
-                }}
-                onGoToPlugins={() => setActiveScreen("plugins")}
+                onConsumePendingDetail={stableCbs.consumePendingDetail}
+                onRegisterEpisodeLoader={stableCbs.registerEpisodeLoader}
+                onStartResolvingStream={stableCbs.startResolvingStream}
+                onResolveStreamFailed={stableCbs.resolveStreamFailed}
+                onPlayStream={stableCbs.playStream}
+                onAppendSources={stableCbs.appendSources}
+                onGoToPlugins={stableCbs.goToPlugins}
               />
             )}
 
@@ -4170,20 +4316,13 @@ export default function App() {
                 busy={pluginBusy}
                 error={pluginError}
                 notice={pluginNotice}
-                onAddRepo={handleAddRepo}
-                onRefreshRepo={handleRefreshRepo}
-                onRemoveRepo={handleRemoveRepo}
-                onAddJsProviderUrl={handleAddJsProviderUrl}
-                onInstallPlugin={(plugin, repoName, parentRepo) =>
-                  void handleInstallPlugin(plugin, repoName, parentRepo)
-                }
-                onUninstallPlugin={(pluginId, pluginUrl) =>
-                  handleUninstallPlugin(pluginId, pluginUrl)
-                }
-                onOpenInDiscover={pluginId => {
-                  setActivePluginId(pluginId);
-                  setActiveScreen("discover");
-                }}
+                onAddRepo={stableCbs.addRepo}
+                onRefreshRepo={stableCbs.refreshRepo}
+                onRemoveRepo={stableCbs.removeRepo}
+                onAddJsProviderUrl={stableCbs.addJsProviderUrl}
+                onInstallPlugin={stableCbs.installPlugin}
+                onUninstallPlugin={stableCbs.uninstallPlugin}
+                onOpenInDiscover={stableCbs.openInDiscover}
               />
             )}
 
@@ -4191,87 +4330,80 @@ export default function App() {
               <SettingsScreen
                 isTvLayout={isTvLayout}
                 settings={settings}
-                playlists={playlists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID)}
+                playlists={settingsPlaylists}
                 sourceLabel={sourceLabel}
                 channelCount={channels.length}
                 repoCount={repos.length}
                 pluginCount={installedPlugins.length}
-                onUpdateSettings={handleUpdateSettings}
-                onClearCloudStreamCache={handleClearCloudStreamCache}
-                onTogglePlaylist={handleTogglePlaylist}
-                onEditPlaylist={pl => {
-                  setEditError("");
-                  setEditingPlaylist(pl);
-                }}
-                onRemoveSinglePlaylist={handleRemovePlaylist}
-                onOpenSourceModal={() => setShowPlaylistForm(true)}
-                onRemovePlaylist={() => void removeAllPlaylists()}
-                onGoToPlugins={() => setActiveScreen("plugins")}
+                onUpdateSettings={stableCbs.updateSettings}
+                onClearCloudStreamCache={stableCbs.clearCloudStreamCache}
+                onTogglePlaylist={stableCbs.togglePlaylist}
+                onEditPlaylist={stableCbs.editPlaylist}
+                onRemoveSinglePlaylist={stableCbs.removeSinglePlaylist}
+                onOpenSourceModal={stableCbs.openSourceModal}
+                onRemovePlaylist={stableCbs.removeAllPlaylists}
+                onGoToPlugins={stableCbs.goToPlugins}
                 updateAvailable={updateAvailable}
                 isUpdating={isUpdating}
-                onCheckForUpdate={handleCheckForUpdatesManually}
-                onApplyUpdate={() => void handleApplyUpdate()}
+                onCheckForUpdate={stableCbs.checkForUpdatesManually}
+                onApplyUpdate={stableCbs.applyUpdate}
                 apkUpdateUrl={apkUpdateUrl}
                 apkUpdateVersion={apkUpdateVersion}
-                onDownloadApkUpdate={handleDownloadApkUpdate}
+                onDownloadApkUpdate={stableCbs.downloadApkUpdate}
               />
             )}
           </AnimatedScreenTransition>
+          )}
         </View>
       )}
 
-      <SourceModal
-        visible={showPlaylistForm}
-        playlistName={playlistName}
-        playlistUrl={playlistUrl}
-        playlists={playlists}
-        loading={loading}
-        notice={liveNotice}
-        error={liveError}
-        onChangeName={setPlaylistName}
-        onChangeUrl={setPlaylistUrl}
-        onLoadUrl={() => void loadPlaylist()}
-        onChooseFile={() => void chooseLocalPlaylist()}
-        onTogglePlaylist={handleTogglePlaylist}
-        onEditPlaylist={pl => {
-          setEditError("");
-          setEditingPlaylist(pl);
-        }}
-        onRemovePlaylist={handleRemovePlaylist}
-        onClose={() => setShowPlaylistForm(false)}
-      />
+      {!isFullscreen && (
+        <>
+          <SourceModal
+            visible={showPlaylistForm}
+            playlistName={playlistName}
+            playlistUrl={playlistUrl}
+            playlists={playlists}
+            loading={loading}
+            notice={liveNotice}
+            error={liveError}
+            onChangeName={setPlaylistName}
+            onChangeUrl={setPlaylistUrl}
+            onLoadUrl={stableCbs.loadUrl}
+            onChooseFile={stableCbs.chooseFile}
+            onTogglePlaylist={stableCbs.togglePlaylist}
+            onEditPlaylist={stableCbs.editPlaylist}
+            onRemovePlaylist={stableCbs.removeSinglePlaylist}
+            onClose={stableCbs.closeSourceModal}
+          />
 
-      <EditPlaylistModal
-        playlist={editingPlaylist}
-        saving={editSaving}
-        error={editError}
-        onSave={(id, name, url) => void handleSavePlaylistEdit(id, name, url)}
-        onClose={() => {
-          setEditingPlaylist(null);
-          setEditError("");
-        }}
-      />
+          <EditPlaylistModal
+            playlist={editingPlaylist}
+            saving={editSaving}
+            error={editError}
+            onSave={stableCbs.savePlaylistEdit}
+            onClose={stableCbs.closePlaylistEdit}
+          />
 
-      {connectedPeer && (
-        <RemoteControlBar
-          peer={connectedPeer}
-          status={remoteStatus}
-          castMode={castToRemote}
-          onToggleCastMode={() => setCastToRemote(prev => !prev)}
-          onSendCommand={handleSendPeerCommand}
-          onDisconnect={() => {
-            setConnectedPeer(null);
-            setRemoteStatus(null);
-          }}
-        />
+          {connectedPeer && (
+            <RemoteControlBar
+              peer={connectedPeer}
+              status={remoteStatus}
+              castMode={castToRemote}
+              onToggleCastMode={stableCbs.toggleCastMode}
+              onSendCommand={stableCbs.sendPeerCommand}
+              onDisconnect={stableCbs.disconnectPeer}
+            />
+          )}
+
+          <ApkUpdateModal
+            visible={apkModalVisible}
+            version={apkUpdateVersion}
+            apkUrl={apkUpdateUrl}
+            onClose={stableCbs.closeApkModal}
+          />
+        </>
       )}
-
-      <ApkUpdateModal
-        visible={apkModalVisible}
-        version={apkUpdateVersion}
-        apkUrl={apkUpdateUrl}
-        onClose={() => setApkModalVisible(false)}
-      />
       </SafeAreaView>
     </ThemeContext.Provider>
     </ErrorBoundary>

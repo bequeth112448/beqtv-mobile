@@ -32,6 +32,9 @@ type NativeCloudStreamDexModule = {
   installCs3(pluginId: string, cs3Url: string): Promise<string>;
   getMainPage(pluginId: string): Promise<string>;
   search(pluginId: string, query: string): Promise<string>;
+  searchCancellable?: (pluginId: string, query: string, requestId: string) => Promise<string>;
+  cancelRequest?: (requestId: string) => void;
+  cancelRequestsByPrefix?: (prefix: string) => void;
   load(pluginId: string, url: string): Promise<string>;
   loadLinks(pluginId: string, data: string): Promise<string>;
   loadLinksStream?: (pluginId: string, data: string, requestId: string) => Promise<string>;
@@ -135,6 +138,41 @@ export async function loadNativeLinksStream(
     } catch {
       // ignore
     }
+  }
+}
+
+export function hasNativeCancellableSearch(): boolean {
+  const mod = getNativeModule();
+  return Boolean(
+    mod &&
+      typeof mod.searchCancellable === "function" &&
+      typeof mod.cancelRequestsByPrefix === "function"
+  );
+}
+
+export async function searchNativeCancellable(
+  pluginId: string,
+  query: string,
+  requestId: string
+): Promise<SearchResponseItem[]> {
+  const mod = getNativeModule();
+  if (!mod) {
+    throw new Error("Native .cs3 DEX modülü bu ortamda aktif değil.");
+  }
+  const json =
+    typeof mod.searchCancellable === "function"
+      ? await mod.searchCancellable(pluginId, query, requestId)
+      : await mod.search(pluginId, query);
+  return JSON.parse(json) as SearchResponseItem[];
+}
+
+export function cancelNativeRequestsByPrefix(prefix: string): void {
+  const mod = getNativeModule();
+  if (!mod || !prefix || typeof mod.cancelRequestsByPrefix !== "function") return;
+  try {
+    mod.cancelRequestsByPrefix(prefix);
+  } catch {
+    // ignore
   }
 }
 

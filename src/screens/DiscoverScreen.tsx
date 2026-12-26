@@ -15,12 +15,16 @@ import {
   View,
   useWindowDimensions
 } from "react-native";
+import { FlashList } from "@shopify/flash-list";
 import {
+  cancelNativeRequestsByPrefix,
   createNativeCs3Provider,
+  hasNativeCancellableSearch,
   hasNativeLinkStreaming,
   installNativeCs3,
   isNativeCs3Supported,
-  loadNativeLinksStream
+  loadNativeLinksStream,
+  searchNativeCancellable
 } from "../cloudstream/nativeBridge";
 import { createCloudStreamBridge, loadProviderFromPlugin } from "../cloudstream/runtime";
 import type {
@@ -797,7 +801,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
   );
 });
 
-export function DiscoverScreen({
+export const DiscoverScreen = React.memo(function DiscoverScreen({
   isTvLayout = false,
   repos = [],
   unifiedSearchEnabled = false,
@@ -819,6 +823,18 @@ export function DiscoverScreen({
   onRegisterEpisodeLoader,
   onGoToPlugins
 }: DiscoverScreenProps) {
+  const episodeProgressRef = useRef(episodeProgress);
+  episodeProgressRef.current = episodeProgress;
+  const onStartResolvingStreamRef = useRef(onStartResolvingStream);
+  onStartResolvingStreamRef.current = onStartResolvingStream;
+  const onResolveStreamFailedRef = useRef(onResolveStreamFailed);
+  onResolveStreamFailedRef.current = onResolveStreamFailed;
+  const onPlayStreamRef = useRef(onPlayStream);
+  onPlayStreamRef.current = onPlayStream;
+  const onAppendSourcesRef = useRef(onAppendSources);
+  onAppendSourcesRef.current = onAppendSources;
+  const onRegisterEpisodeLoaderRef = useRef(onRegisterEpisodeLoader);
+  onRegisterEpisodeLoaderRef.current = onRegisterEpisodeLoader;
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -1118,6 +1134,7 @@ export function DiscoverScreen({
     return () => {
       flushTempBundleIndex();
       searchReqIdRef.current += 1;
+      cancelNativeRequestsByPrefix("cs-srch-");
       detailReqIdRef.current += 1;
       linksReqIdRef.current += 1;
       sourceCatReqIdRef.current += 1;
@@ -1359,6 +1376,10 @@ export function DiscoverScreen({
     [evictTempBundle, getOrLoadProvider]
   );
 
+  const homePosterIndexRef = useRef<
+    Map<string, { posterUrl: string; posterHeaders?: Record<string, string> }>
+  >(new Map());
+
   const cacheHomePages = useCallback((pluginId: string, pages: HomePageList[]) => {
     const cache = homeCacheRef.current;
     if (cache.has(pluginId)) {
@@ -1368,6 +1389,19 @@ export function DiscoverScreen({
       if (oldestKey) cache.delete(oldestKey);
     }
     cache.set(pluginId, pages);
+    const idx = homePosterIndexRef.current;
+    for (const cat of pages) {
+      for (const it of cat.list) {
+        if (idx.size >= 800) break;
+        const cleaned = cleanTitleForPosterLookup(it.name) || it.name;
+        const key = normalizeSearchText(cleaned);
+        if (!key || idx.has(key)) continue;
+        const valid = normalizePosterUrl(it.posterUrl, it.url);
+        if (valid && !isKnownFailedPosterUrl(valid)) {
+          idx.set(key, { posterUrl: valid, posterHeaders: it.posterHeaders });
+        }
+      }
+    }
   }, []);
 
   const [curatedCatalog, setCuratedCatalog] = useState<CuratedCatalogPayload | null>(
@@ -1725,6 +1759,7 @@ export function DiscoverScreen({
     }
 
     const reqId = ++searchReqIdRef.current;
+    cancelNativeRequestsByPrefix("cs-srch-");
     userInteractedWithResultsRef.current = false;
     stopPosterReveal();
     const normQuery = normalizeSearchText(q);
@@ -1865,7 +1900,13 @@ export function DiscoverScreen({
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
           try {
             const res = await withTimeout(
-              prov.search(variant, bridge),
+              plugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
+                ? searchNativeCancellable(
+                    plugin.id,
+                    variant,
+                    `cs-srch-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
+                  )
+                : prov.search(variant, bridge),
               SEARCH_PLUGIN_TIMEOUT_MS
             );
             pluginLatencyRef.current.set(plugin.id, Date.now() - started);
@@ -1874,8 +1915,12 @@ export function DiscoverScreen({
               break;
             }
           } catch (err) {
-            pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
             const msg = err instanceof Error ? err.message : "";
+            const code = (err as { code?: string })?.code || "";
+            if (code === "CS3_SEARCH_CANCELLED" || /iptal edildi/i.test(msg)) {
+              return;
+            }
+            pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
             if (/dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
             }
@@ -2863,12 +2908,11 @@ export function DiscoverScreen({
                 tags: prev?.tags?.length ? prev.tags : loaded.tags
               };
 
-              detailPluginIdRef.current = next.plugin.id;
-              detailProviderRef.current = prov;
-              setDetailPluginName(next.plugin.name);
-              setDetailData(merged);
-
               if (hasEpisodes) {
+                detailPluginIdRef.current = next.plugin.id;
+                detailProviderRef.current = prov;
+                setDetailPluginName(next.plugin.name);
+                setDetailData(merged);
                 resolvedSuccess = true;
                 setCuratedResolvingSource(false);
                 setCuratedSourceMessage("");
@@ -2880,8 +2924,7 @@ export function DiscoverScreen({
                     if (cachedEp && cachedEp.length > 0) {
                       setSeriesPreviewLinks(cachedEp);
                     } else {
-                      void prov
-                        .loadLinks(previewEp.data, bridge)
+                      void withTimeout(prov.loadLinks(previewEp.data, bridge), 6000)
                         .then(raw => {
                           if (detailReqIdRef.current === reqId && raw.length > 0) {
                             const ranked = rankSourcesForPlayback(
@@ -2898,10 +2941,14 @@ export function DiscoverScreen({
                 return true;
               }
 
-              // Movie: check links right away; if this plugin has 0 links, keep trying next candidate!
+              // Movie: check links right away; only commit detailProviderRef/detailData after links > 0!
               const linksKey = `${next.plugin.id}@@${loaded.dataUrl}`;
               const existingLinks = linksCacheRef.current.get(linksKey);
               if (existingLinks && existingLinks.length > 0) {
+                detailPluginIdRef.current = next.plugin.id;
+                detailProviderRef.current = prov;
+                setDetailPluginName(next.plugin.name);
+                setDetailData(merged);
                 resolvedSuccess = true;
                 setLinks(existingLinks);
                 setLoadingLinks(false);
@@ -2921,6 +2968,10 @@ export function DiscoverScreen({
               if (detailReqIdRef.current !== reqId) return false;
               if (extracted.length > 0) {
                 cacheLinks(linksKey, extracted);
+                detailPluginIdRef.current = next.plugin.id;
+                detailProviderRef.current = prov;
+                setDetailPluginName(next.plugin.name);
+                setDetailData(merged);
                 resolvedSuccess = true;
                 setLinks(extracted);
                 setLoadingLinks(false);
@@ -3402,13 +3453,21 @@ export function DiscoverScreen({
     for (const item of searchResults) {
       registerPoster(item.name, item.posterUrl, item.url, item.posterHeaders);
     }
-    for (const pages of homeCacheRef.current.values()) {
-      for (const cat of pages) {
-        for (const it of cat.list) {
-          registerPoster(it.name, it.posterUrl, it.url, it.posterHeaders);
-        }
+    for (const [key, val] of homePosterIndexRef.current.entries()) {
+      if (!posterByTitle.has(key)) {
+        posterByTitle.set(key, val);
       }
     }
+
+    const scoreByName = new Map<string, number>();
+    const getScore = (name: string) => {
+      let s = scoreByName.get(name);
+      if (s === undefined) {
+        s = scoreSearchRelevance(name, submittedSearchQuery, normQuery, tokens);
+        scoreByName.set(name, s);
+      }
+      return s;
+    };
 
     const repoMap = new Map<string, Map<string, { pluginName: string; items: DiscoverCardItem[] }>>();
 
@@ -3453,16 +3512,11 @@ export function DiscoverScreen({
         const plugins: SearchPluginGroup[] = Array.from(pluginMap.entries())
           .map(([pluginId, bucket]) => {
             const items = [...bucket.items].sort((a, b) => {
-              const scoreDiff =
-                scoreSearchRelevance(b.name, submittedSearchQuery, normQuery, tokens) -
-                scoreSearchRelevance(a.name, submittedSearchQuery, normQuery, tokens);
+              const scoreDiff = getScore(b.name) - getScore(a.name);
               if (scoreDiff !== 0) return scoreDiff;
               return (b.year ?? 0) - (a.year ?? 0);
             });
-            const bestScore =
-              items.length > 0
-                ? scoreSearchRelevance(items[0].name, submittedSearchQuery, normQuery, tokens)
-                : 0;
+            const bestScore = items.length > 0 ? getScore(items[0].name) : 0;
             return {
               pluginId,
               pluginName: bucket.pluginName,
@@ -3516,19 +3570,28 @@ export function DiscoverScreen({
     );
   }, [unifiedCategoryFilter, unifiedSearchEnabled, unifiedSearchItems]);
 
+  const unifiedSlotPadHalf = gridColumns > 1 ? Math.round(gridGap / 2) : 0;
+
   const renderUnifiedPosterCard = useCallback(
     ({ item, index }: { item: DiscoverCardItem; index: number }) => (
-      <PosterCard
-        item={item}
-        showPluginBadge={false}
-        isTvLayout={isTvLayout}
-        tv={tv}
-        cardWidth={gridMetrics.cardWidth}
-        cardHeight={gridMetrics.cardHeight}
-        onPress={openItemDetail}
-        onCardFocus={markSearchInteracted}
-        deferImage={index >= posterRevealCount}
-      />
+      <View
+        style={{
+          paddingHorizontal: unifiedSlotPadHalf,
+          marginBottom: 10
+        }}
+      >
+        <PosterCard
+          item={item}
+          showPluginBadge={false}
+          isTvLayout={isTvLayout}
+          tv={tv}
+          cardWidth={gridMetrics.cardWidth}
+          cardHeight={gridMetrics.cardHeight}
+          onPress={openItemDetail}
+          onCardFocus={markSearchInteracted}
+          deferImage={index >= posterRevealCount}
+        />
+      </View>
     ),
     [
       gridMetrics.cardHeight,
@@ -3537,6 +3600,7 @@ export function DiscoverScreen({
       markSearchInteracted,
       posterRevealCount,
       tv,
+      unifiedSlotPadHalf,
       openItemDetail
     ]
   );
@@ -4377,22 +4441,14 @@ export function DiscoverScreen({
 
       {searchResults !== null ? (
         unifiedSearchEnabled ? (
-          <FlatList
+          <FlashList
             key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}`}
             data={filteredUnifiedSearchItems}
-            extraData={posterRevealCount}
+            extraData={`${posterRevealCount}|${gridMetrics.cardWidth}`}
             numColumns={gridColumns}
             keyExtractor={item => `${item.pluginId}-${item.url}`}
             renderItem={renderUnifiedPosterCard}
-            removeClippedSubviews={Platform.OS === "android" && !isTvLayout}
-            columnWrapperStyle={
-              gridColumns > 1
-                ? {
-                    gap: gridGap,
-                    paddingHorizontal: gridHPad
-                  }
-                : undefined
-            }
+            drawDistance={isTvLayout ? 600 : 450}
             onScrollBeginDrag={() => {
               markSearchInteracted();
               Keyboard.dismiss();
@@ -4436,22 +4492,12 @@ export function DiscoverScreen({
                 </Text>
               )
             }
-            initialNumToRender={isTvLayout ? 8 : 9}
-            maxToRenderPerBatch={isTvLayout ? 4 : 6}
-            windowSize={isTvLayout ? 3 : 4}
-            updateCellsBatchingPeriod={50}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[
-              styles.scrollContent,
-              {
-                paddingTop: 8,
-                paddingBottom: 24,
-                gap: 10
-              },
-              gridColumns === 1 && {
-                paddingHorizontal: gridHPad
-              }
-            ]}
+            contentContainerStyle={{
+              paddingTop: 8,
+              paddingBottom: 24,
+              paddingHorizontal: Math.max(0, gridHPad - unifiedSlotPadHalf)
+            }}
           />
         ) : (
           <FlatList
@@ -4685,12 +4731,14 @@ export function DiscoverScreen({
                 <ArrowLeftIcon size={isTvLayout ? 22 : 19} color="#FFFFFF" />
               </FocusablePressable>
 
-              {/* Subtle Preview Badge + Mute Toggle (shown only while video highlight plays) */}
-              {detailPreviewEnabled && heroPreviewPlaying && (
+              {/* Subtle Preview Badge + Mute Toggle (kept mounted stably to prevent TV focus jump) */}
+              {detailPreviewEnabled && (
                 <View
+                  pointerEvents={heroPreviewPlaying ? "auto" : "none"}
+                  importantForAccessibility={heroPreviewPlaying ? "auto" : "no-hide-descendants"}
                   style={[
                     styles.detailTopRightControls,
-                    { top: topPad, right: hPad }
+                    { top: topPad, right: hPad, opacity: heroPreviewPlaying ? 1 : 0 }
                   ]}
                 >
                   <View
@@ -4709,6 +4757,8 @@ export function DiscoverScreen({
                   </View>
                   <FocusablePressable
                     disableFocusScale
+                    focusable={heroPreviewPlaying}
+                    accessible={heroPreviewPlaying}
                     accessibilityLabel={heroPreviewMuted ? "Sesi aç" : "Sesi kapat"}
                     onPress={() => setHeroPreviewMuted(prev => !prev)}
                     style={[
@@ -5124,7 +5174,10 @@ export function DiscoverScreen({
 
                         {/* Synopsis */}
                         {plotText ? (
-                          <Pressable
+                          <FocusablePressable
+                            disableFocusScale
+                            focusable={showPlotToggle}
+                            focusRadius={8}
                             onPress={
                               showPlotToggle ? () => setPlotExpanded(prev => !prev) : undefined
                             }
@@ -5149,7 +5202,7 @@ export function DiscoverScreen({
                                 {plotExpanded ? "Daha az göster" : "Devamını oku"}
                               </Text>
                             )}
-                          </Pressable>
+                          </FocusablePressable>
                         ) : loadingDetail ? (
                           <View style={styles.shimmerPlotWrap}>
                             <ShimmerPlaceholder height={13} width="96%" borderRadius={6} />
@@ -5426,6 +5479,7 @@ export function DiscoverScreen({
               </Text>
               <FocusablePressable
                 disableFocusScale
+                hasTVPreferredFocus={isTvLayout}
                 onPress={() => setSearchFilterVisible(false)}
                 style={[styles.tvPickerClose, { backgroundColor: theme.card }]}
               >
@@ -5686,7 +5740,7 @@ export function DiscoverScreen({
       </Modal>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   tvFilterBar: {

@@ -8,42 +8,42 @@ type IconProps = {
   strokeWidth?: number;
 };
 
-export function PlayIcon({ size = 20, color = COLORS.text }: IconProps) {
+export const PlayIcon = React.memo(function PlayIcon({ size = 20, color = COLORS.text }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polygon points="6.5 4.5 19.5 12 6.5 19.5" fill={color} />
     </Svg>
   );
-}
+});
 
-export function PauseIcon({ size = 20, color = COLORS.text }: IconProps) {
+export const PauseIcon = React.memo(function PauseIcon({ size = 20, color = COLORS.text }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Rect x="6" y="4.5" width="4.2" height="15" rx="1.4" fill={color} />
       <Rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4" fill={color} />
     </Svg>
   );
-}
+});
 
-export function SkipBackIcon({ size = 20, color = COLORS.text }: IconProps) {
+export const SkipBackIcon = React.memo(function SkipBackIcon({ size = 20, color = COLORS.text }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polygon points="19 20 9 12 19 4" fill={color} />
       <Rect x="5" y="4.5" width="2.4" height="15" rx="1.2" fill={color} />
     </Svg>
   );
-}
+});
 
-export function SkipForwardIcon({ size = 20, color = COLORS.text }: IconProps) {
+export const SkipForwardIcon = React.memo(function SkipForwardIcon({ size = 20, color = COLORS.text }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polygon points="5 4 15 12 5 20" fill={color} />
       <Rect x="16.6" y="4.5" width="2.4" height="15" rx="1.2" fill={color} />
     </Svg>
   );
-}
+});
 
-export function Replay15Icon({ size = 24, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const Replay15Icon = React.memo(function Replay15Icon({ size = 24, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -72,9 +72,9 @@ export function Replay15Icon({ size = 24, color = COLORS.text, strokeWidth = 2 }
       </SvgText>
     </Svg>
   );
-}
+});
 
-export function Forward15Icon({ size = 24, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const Forward15Icon = React.memo(function Forward15Icon({ size = 24, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -103,9 +103,9 @@ export function Forward15Icon({ size = 24, color = COLORS.text, strokeWidth = 2 
       </SvgText>
     </Svg>
   );
-}
+});
 
-export function PipIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const PipIcon = React.memo(function PipIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -118,9 +118,9 @@ export function PipIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: Ico
       <Rect x="12" y="12.5" width="9.5" height="7.5" rx="1.6" fill={color} />
     </Svg>
   );
-}
+});
 
-export function ExpandIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const ExpandIcon = React.memo(function ExpandIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polyline points="15 3 21 3 21 9" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
@@ -129,18 +129,18 @@ export function ExpandIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: 
       <Line x1="3" y1="21" x2="10" y2="14" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function ArrowUpRightIcon({ size = 16, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
+export const ArrowUpRightIcon = React.memo(function ArrowUpRightIcon({ size = 16, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="7" y1="17" x2="17" y2="7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
       <Polyline points="8 7 17 7 17 16" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
-}
+});
 
-export function ChannelsIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const ChannelsIcon = React.memo(function ChannelsIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="4" y1="7" x2="20" y2="7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
@@ -148,9 +148,9 @@ export function ChannelsIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }
       <Line x1="4" y1="17" x2="20" y2="17" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function EpisodesIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const EpisodesIcon = React.memo(function EpisodesIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Rect x="3" y="4" width="18" height="14" rx="2.5" stroke={color} strokeWidth={strokeWidth} />
@@ -158,9 +158,9 @@ export function EpisodesIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }
       <Polygon points="10 8.5 15.5 11 10 13.5" fill={color} />
     </Svg>
   );
-}
+});
 
-export function SlidersIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const SlidersIcon = React.memo(function SlidersIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="4" y1="7" x2="20" y2="7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
@@ -171,51 +171,51 @@ export function SlidersIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }:
       <Circle cx="11" cy="17" r="2.2" fill={color} />
     </Svg>
   );
-}
+});
 
-export function SearchIcon({ size = 16, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
+export const SearchIcon = React.memo(function SearchIcon({ size = 16, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx="11" cy="11" r="6.8" stroke={color} strokeWidth={strokeWidth} />
       <Line x1="16.2" y1="16.2" x2="21" y2="21" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function CloseIcon({ size = 18, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
+export const CloseIcon = React.memo(function CloseIcon({ size = 18, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="6" y1="6" x2="18" y2="18" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
       <Line x1="18" y1="6" x2="6" y2="18" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function CheckIcon({ size = 14, color = "#050506", strokeWidth = 3 }: IconProps) {
+export const CheckIcon = React.memo(function CheckIcon({ size = 14, color = "#050506", strokeWidth = 3 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polyline points="4.5 12.5 9.8 18 19.5 6.5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
-}
+});
 
-export function ChevronDownIcon({ size = 14, color = COLORS.text, strokeWidth = 2.3 }: IconProps) {
+export const ChevronDownIcon = React.memo(function ChevronDownIcon({ size = 14, color = COLORS.text, strokeWidth = 2.3 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polyline points="6 9 12 15 18 9" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
-}
+});
 
-export function ChevronRightIcon({ size = 16, color = COLORS.text, strokeWidth = 2.3 }: IconProps) {
+export const ChevronRightIcon = React.memo(function ChevronRightIcon({ size = 16, color = COLORS.text, strokeWidth = 2.3 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polyline points="9 6 15 12 9 18" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
-}
+});
 
-export function FolderIcon({ size = 15, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const FolderIcon = React.memo(function FolderIcon({ size = 15, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -226,9 +226,9 @@ export function FolderIcon({ size = 15, color = COLORS.text, strokeWidth = 2 }: 
       />
     </Svg>
   );
-}
+});
 
-export function AlertCircleIcon({ size = 22, color = COLORS.error, strokeWidth = 2 }: IconProps) {
+export const AlertCircleIcon = React.memo(function AlertCircleIcon({ size = 22, color = COLORS.error, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={strokeWidth} />
@@ -236,9 +236,9 @@ export function AlertCircleIcon({ size = 22, color = COLORS.error, strokeWidth =
       <Circle cx="12" cy="16.2" r="1" fill={color} />
     </Svg>
   );
-}
+});
 
-export function RefreshIcon({ size = 16, color = COLORS.background, strokeWidth = 2.2 }: IconProps) {
+export const RefreshIcon = React.memo(function RefreshIcon({ size = 16, color = COLORS.background, strokeWidth = 2.2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -251,9 +251,9 @@ export function RefreshIcon({ size = 16, color = COLORS.background, strokeWidth 
       <Polyline points="20 3.5 20 8.5 15 8.5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
-}
+});
 
-export function TvIcon({ size = 28, color = COLORS.accent, strokeWidth = 2 }: IconProps) {
+export const TvIcon = React.memo(function TvIcon({ size = 28, color = COLORS.accent, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Rect x="2.5" y="7" width="19" height="14" rx="2.5" stroke={color} strokeWidth={strokeWidth} />
@@ -261,9 +261,9 @@ export function TvIcon({ size = 28, color = COLORS.accent, strokeWidth = 2 }: Ic
       <Polygon points="10 11 15.5 14 10 17" fill={color} />
     </Svg>
   );
-}
+});
 
-export function UploadIcon({ size = 18, color = COLORS.accent, strokeWidth = 2.1 }: IconProps) {
+export const UploadIcon = React.memo(function UploadIcon({ size = 18, color = COLORS.accent, strokeWidth = 2.1 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -277,9 +277,9 @@ export function UploadIcon({ size = 18, color = COLORS.accent, strokeWidth = 2.1
       <Line x1="12" y1="3.5" x2="12" y2="15" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function EditIcon({ size = 14, color = COLORS.accent, strokeWidth = 2 }: IconProps) {
+export const EditIcon = React.memo(function EditIcon({ size = 14, color = COLORS.accent, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -296,9 +296,9 @@ export function EditIcon({ size = 14, color = COLORS.accent, strokeWidth = 2 }: 
       />
     </Svg>
   );
-}
+});
 
-export function TrashIcon({ size = 14, color = COLORS.error, strokeWidth = 2 }: IconProps) {
+export const TrashIcon = React.memo(function TrashIcon({ size = 14, color = COLORS.error, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="4" y1="7" x2="20" y2="7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
@@ -306,9 +306,9 @@ export function TrashIcon({ size = 14, color = COLORS.error, strokeWidth = 2 }: 
       <Path d="M6.5 7l.9 12a2 2 0 0 0 2 1.8h5.2a2 2 0 0 0 2-1.8L17.5 7" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
     </Svg>
   );
-}
+});
 
-export function CastIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const CastIcon = React.memo(function CastIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -321,18 +321,18 @@ export function CastIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: Ic
       <Circle cx="2.5" cy="19.5" r="1.2" fill={color} />
     </Svg>
   );
-}
+});
 
-export function PhoneDeviceIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const PhoneDeviceIcon = React.memo(function PhoneDeviceIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Rect x="6.5" y="2.5" width="11" height="19" rx="2.2" stroke={color} strokeWidth={strokeWidth} />
       <Line x1="10.5" y1="18.2" x2="13.5" y2="18.2" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function WifiIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const WifiIcon = React.memo(function WifiIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d="M5 12.55a11 11 0 0 1 14.08 0" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
@@ -341,26 +341,26 @@ export function WifiIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: Ic
       <Circle cx="12" cy="19.8" r="1.3" fill={color} />
     </Svg>
   );
-}
+});
 
-export function PlusIcon({ size = 16, color = COLORS.text, strokeWidth = 2.4 }: IconProps) {
+export const PlusIcon = React.memo(function PlusIcon({ size = 16, color = COLORS.text, strokeWidth = 2.4 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="12" y1="5" x2="12" y2="19" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
       <Line x1="5" y1="12" x2="19" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function StopIcon({ size = 16, color = COLORS.text }: IconProps) {
+export const StopIcon = React.memo(function StopIcon({ size = 16, color = COLORS.text }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Rect x="6" y="6" width="12" height="12" rx="2" fill={color} />
     </Svg>
   );
-}
+});
 
-export function RemoteIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const RemoteIcon = React.memo(function RemoteIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Rect x="7" y="2.5" width="10" height="19" rx="3" stroke={color} strokeWidth={strokeWidth} />
@@ -371,9 +371,9 @@ export function RemoteIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: 
       <Circle cx="13.8" cy="17.2" r="0.9" fill={color} />
     </Svg>
   );
-}
+});
 
-export function UnlinkIcon({ size = 16, color = COLORS.error, strokeWidth = 2.1 }: IconProps) {
+export const UnlinkIcon = React.memo(function UnlinkIcon({ size = 16, color = COLORS.error, strokeWidth = 2.1 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d="M18.84 12.25l1.72-1.71a4.5 4.5 0 0 0-6.36-6.36l-1.72 1.71" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
@@ -381,9 +381,9 @@ export function UnlinkIcon({ size = 16, color = COLORS.error, strokeWidth = 2.1 
       <Line x1="4" y1="4" x2="20" y2="20" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function ArrowLeftIcon({ size = 20, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
+export const ArrowLeftIcon = React.memo(function ArrowLeftIcon({ size = 20, color = COLORS.text, strokeWidth = 2.2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="19" y1="12" x2="5" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
@@ -396,9 +396,9 @@ export function ArrowLeftIcon({ size = 20, color = COLORS.text, strokeWidth = 2.
       />
     </Svg>
   );
-}
+});
 
-export function BookmarkIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
+export const BookmarkIcon = React.memo(function BookmarkIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -410,9 +410,9 @@ export function BookmarkIcon({ size = 18, color = COLORS.text, strokeWidth = 2 }
       />
     </Svg>
   );
-}
+});
 
-export function BookmarkFilledIcon({ size = 18, color = COLORS.accent }: IconProps) {
+export const BookmarkFilledIcon = React.memo(function BookmarkFilledIcon({ size = 18, color = COLORS.accent }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -424,9 +424,9 @@ export function BookmarkFilledIcon({ size = 18, color = COLORS.accent }: IconPro
       />
     </Svg>
   );
-}
+});
 
-export function StarIcon({ size = 18, color = COLORS.muted, strokeWidth = 2 }: IconProps) {
+export const StarIcon = React.memo(function StarIcon({ size = 18, color = COLORS.muted, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -438,9 +438,9 @@ export function StarIcon({ size = 18, color = COLORS.muted, strokeWidth = 2 }: I
       />
     </Svg>
   );
-}
+});
 
-export function StarFilledIcon({ size = 18, color = COLORS.amber }: IconProps) {
+export const StarFilledIcon = React.memo(function StarFilledIcon({ size = 18, color = COLORS.amber }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -452,4 +452,4 @@ export function StarFilledIcon({ size = 18, color = COLORS.amber }: IconProps) {
       />
     </Svg>
   );
-}
+});

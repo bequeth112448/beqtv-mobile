@@ -139,6 +139,46 @@ class BeqTvFrameMonitorModule : Module() {
             captureInFlight.set(false)
             return
           }
+          val surfaceTexture = videoView.surfaceTexture
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && surfaceTexture != null) {
+            val tempSurface = try {
+              android.view.Surface(surfaceTexture)
+            } catch (_: Throwable) {
+              null
+            }
+            if (tempSurface != null && tempSurface.isValid) {
+              val handler = ensureWorker()
+              try {
+                PixelCopy.request(
+                  tempSurface,
+                  bitmap,
+                  { copyResult ->
+                    try {
+                      if (copyResult == PixelCopy.SUCCESS) {
+                        analyzeBitmap(bitmap)
+                      }
+                    } finally {
+                      try {
+                        tempSurface.release()
+                      } catch (_: Throwable) {}
+                      captureInFlight.set(false)
+                    }
+                  },
+                  handler
+                )
+                return
+              } catch (_: Throwable) {
+                try {
+                  tempSurface.release()
+                } catch (_: Throwable) {}
+                // Fall through to getBitmap fallback
+              }
+            } else {
+              try {
+                tempSurface?.release()
+              } catch (_: Throwable) {}
+            }
+          }
           val captured = videoView.getBitmap(bitmap)
           if (captured == null) {
             captureInFlight.set(false)

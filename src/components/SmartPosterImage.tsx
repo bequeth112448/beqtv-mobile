@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Image, type ImageStyle, Platform, type StyleProp, Text, View, type ViewStyle } from "react-native";
+import { Platform, type ImageStyle, type StyleProp, Text, View, type ViewStyle } from "react-native";
+import { Image, type ImageContentFit, type ImageLoadEventData } from "expo-image";
 import { extractUrlOrigin, normalizePosterUrl } from "../libraryLogic";
-import { getCachedFallbackPoster, resolveFallbackPoster } from "../posterFallbackResolver";
+import { getCachedFallbackPoster, resolveFallbackPosterCancellable } from "../posterFallbackResolver";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
@@ -144,28 +145,26 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
       if (!targetUrl || isKnownFailedPosterUrl(targetUrl)) return;
       const pageOrigin = extractUrlOrigin(refPageUrl);
 
-      // 1. Explicit plugin posterHeaders (sanitized + Chrome UA + non-AVIF Accept)
+      // 1. Primary attempt: explicit plugin posterHeaders OR page origin Referer (else bare Chrome UA)
       if (targetHeadersClean) {
         push(targetUrl, targetUrl, "custom", buildHeadersWithDefaults(targetHeadersClean));
-      }
-
-      // 2. Chrome UA + non-AVIF Accept with page origin Referer (passes most hotlink checks)
-      if (pageOrigin) {
+      } else if (pageOrigin) {
         push(
           targetUrl,
           targetUrl,
           `ref:${pageOrigin}`,
           buildHeadersWithDefaults(undefined, `${pageOrigin}/`)
         );
+      } else {
+        push(targetUrl, targetUrl, "noref", buildHeadersWithDefaults());
       }
 
-      // 3. Chrome UA + non-AVIF Accept with NO Referer
-      push(targetUrl, targetUrl, "noref", buildHeadersWithDefaults());
-
-      // 4. Upgrade http:// -> https:// once (cleartext/TLS-only CDN edge)
+      // 2. Single resilient retry: upgrade http:// -> https:// if cleartext, otherwise bare no-referer
       if (/^http:\/\//i.test(targetUrl)) {
         const upgraded = targetUrl.replace(/^http:\/\//i, "https://");
         push(upgraded, targetUrl, "https", buildHeadersWithDefaults());
+      } else if (targetHeadersClean || pageOrigin) {
+        push(targetUrl, targetUrl, "noref", buildHeadersWithDefaults());
       }
     };
 
@@ -228,7 +227,8 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     const cached = getCachedFallbackPoster(title, contentType);
     if (cached === null) return;
     let cancelled = false;
-    void resolveFallbackPoster(title, contentType).then(found => {
+    const req = resolveFallbackPosterCancellable(title, contentType);
+    void req.promise.then(found => {
       if (!cancelled && found) {
         setLoadState(prev =>
           prev.itemKey === itemKey
@@ -239,6 +239,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     });
     return () => {
       cancelled = true;
+      req.cancel();
     };
   }, [
     activeState.fallbackUri,
@@ -270,9 +271,9 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
   }, [attempts.length, itemKey]);
 
   const handleLoad = React.useCallback(
-    (e: { nativeEvent?: { source?: { width?: number; height?: number } } }) => {
-      const w = e?.nativeEvent?.source?.width ?? 0;
-      const h = e?.nativeEvent?.source?.height ?? 0;
+    (e: ImageLoadEventData) => {
+      const w = e?.source?.width ?? 0;
+      const h = e?.source?.height ?? 0;
       if ((w > 0 && w <= 16) || (h > 0 && h <= 16)) {
         advanceAttempt();
       }
@@ -292,6 +293,13 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
           }
     );
   }, [activeState.fallbackUri, attempts.length, itemKey]);
+
+  const contentFit: ImageContentFit =
+    resizeMode === "stretch"
+      ? "fill"
+      : resizeMode === "center"
+        ? "scale-down"
+        : resizeMode;
 
   const current = deferLoad ? undefined : attempts[activeState.attemptIdx];
   const currentSource = useMemo(
@@ -313,9 +321,10 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
       <Image
         key={`${itemKey}::${current.uri}::${activeState.attemptIdx}`}
         source={currentSource}
-        resizeMode={resizeMode}
-        resizeMethod={Platform.OS === "android" ? "resize" : undefined}
-        fadeDuration={Platform.isTV ? 0 : 120}
+        contentFit={contentFit}
+        cachePolicy="memory-disk"
+        recyclingKey={`${itemKey}::${activeState.attemptIdx}`}
+        transition={Platform.isTV ? 0 : 120}
         style={style}
         onLoad={handleLoad}
         onError={advanceAttempt}
@@ -328,9 +337,10 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
       <Image
         key={`fb::${itemKey}::${fallbackSource.uri}`}
         source={fallbackSource}
-        resizeMode={resizeMode}
-        resizeMethod={Platform.OS === "android" ? "resize" : undefined}
-        fadeDuration={Platform.isTV ? 0 : 120}
+        contentFit={contentFit}
+        cachePolicy="memory-disk"
+        recyclingKey={`fb::${itemKey}`}
+        transition={Platform.isTV ? 0 : 120}
         style={style}
         onError={handleFallbackError}
       />

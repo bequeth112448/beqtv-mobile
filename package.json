@@ -11,8 +11,10 @@
     "test": "node --experimental-strip-types --test tests/playlist.test.mjs tests/cloudstream.test.mjs tests/library.test.mjs"
   },
   "dependencies": {
+    "@shopify/flash-list": "~2.3.2",
     "expo": "~58.1.5",
     "expo-file-system": "~58.0.18",
+    "expo-image": "~58.0.19",
     "expo-screen-orientation": "~58.0.4",
     "expo-secure-store": "~58.0.4",
     "expo-updates": "^58.0.25",

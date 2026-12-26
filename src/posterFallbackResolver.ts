@@ -28,27 +28,63 @@ const MAX_CONCURRENT = 3;
 const posterCache = new Map<string, string | null>();
 const inflightMap = new Map<string, Promise<string | null>>();
 
-let activeRequests = 0;
-const queue: Array<() => void> = [];
+type QueuedTask = {
+  start: () => void;
+  cancelWaiter: () => boolean;
+};
 
-function runWithLimit<T>(fn: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const start = () => {
+let activeRequests = 0;
+const queue: QueuedTask[] = [];
+
+function runWithLimit<T>(
+  fn: () => Promise<T>,
+  onRemovedFromQueue?: () => void
+): { promise: Promise<T>; task: QueuedTask | null } {
+  let removed = false;
+  let started = false;
+  let resolveRef!: (value: T) => void;
+  let rejectRef!: (err: unknown) => void;
+
+  const task: QueuedTask = {
+    start: () => {
+      if (removed) return;
+      started = true;
       activeRequests += 1;
       fn()
-        .then(resolve, reject)
+        .then(resolveRef, rejectRef)
         .finally(() => {
           activeRequests -= 1;
-          const next = queue.shift();
-          if (next) next();
+          while (queue.length > 0) {
+            const next = queue.shift();
+            if (next) {
+              next.start();
+              break;
+            }
+          }
         });
-    };
+    },
+    cancelWaiter: () => {
+      if (started || removed) return false;
+      removed = true;
+      const idx = queue.indexOf(task);
+      if (idx !== -1) queue.splice(idx, 1);
+      onRemovedFromQueue?.();
+      resolveRef(null as T);
+      return true;
+    }
+  };
+
+  const promise = new Promise<T>((resolve, reject) => {
+    resolveRef = resolve;
+    rejectRef = reject;
     if (activeRequests < MAX_CONCURRENT) {
-      start();
+      task.start();
     } else {
-      queue.push(start);
+      queue.push(task);
     }
   });
+
+  return { promise, task: started ? null : task };
 }
 
 function setCached(key: string, value: string | null) {
@@ -197,65 +233,117 @@ export function getCachedFallbackPoster(
   return posterCache.has(key) ? posterCache.get(key) : undefined;
 }
 
+const queuedTasks = new Map<string, QueuedTask>();
+const waiterCounts = new Map<string, number>();
+
+export type CancellablePosterRequest = {
+  promise: Promise<string | null>;
+  cancel: () => void;
+};
+
+export function resolveFallbackPosterCancellable(
+  title?: string,
+  contentType?: string
+): CancellablePosterRequest {
+  const candidates = extractTitleCandidates(title || "");
+  if (candidates.length === 0) return { promise: Promise.resolve(null), cancel: () => {} };
+  const key = `${contentType || "any"}::${normalizeLibraryTitle(candidates[0])}`;
+  if (posterCache.has(key)) {
+    return { promise: Promise.resolve(posterCache.get(key) ?? null), cancel: () => {} };
+  }
+
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const prev = waiterCounts.get(key) ?? 0;
+    if (prev <= 1) {
+      waiterCounts.delete(key);
+      const qTask = queuedTasks.get(key);
+      if (qTask) {
+        qTask.cancelWaiter();
+      }
+    } else {
+      waiterCounts.set(key, prev - 1);
+    }
+  };
+
+  const existing = inflightMap.get(key);
+  if (existing) {
+    waiterCounts.set(key, (waiterCounts.get(key) ?? 0) + 1);
+    return {
+      promise: existing,
+      cancel: release
+    };
+  }
+
+  const isSeriesLike = contentType === "TvSeries" || contentType === "Anime";
+  const { promise, task } = runWithLimit(
+    async () => {
+      queuedTasks.delete(key);
+      try {
+        let found: string | null = null;
+        let allOk = true;
+        for (const candidate of candidates) {
+          if (isSeriesLike) {
+            const tv = await fetchTvMazePoster(candidate);
+            if (!tv.ok) allOk = false;
+            if (tv.poster) {
+              found = tv.poster;
+              break;
+            }
+            const it = await fetchItunesPoster(candidate, "tvSeason");
+            if (!it.ok) allOk = false;
+            if (it.poster) {
+              found = it.poster;
+              break;
+            }
+          } else {
+            const it = await fetchItunesPoster(candidate, "movie");
+            if (!it.ok) allOk = false;
+            if (it.poster) {
+              found = it.poster;
+              break;
+            }
+            const tv = await fetchTvMazePoster(candidate);
+            if (!tv.ok) allOk = false;
+            if (tv.poster) {
+              found = tv.poster;
+              break;
+            }
+          }
+        }
+        // Only cache null when every fallback API answered OK (never poison cache on 429/timeout)
+        if (found || allOk) {
+          setCached(key, found);
+        }
+        return found;
+      } catch {
+        return null;
+      } finally {
+        inflightMap.delete(key);
+        queuedTasks.delete(key);
+        waiterCounts.delete(key);
+      }
+    },
+    () => {
+      inflightMap.delete(key);
+      queuedTasks.delete(key);
+      waiterCounts.delete(key);
+    }
+  );
+
+  inflightMap.set(key, promise);
+  waiterCounts.set(key, 1);
+  if (task) {
+    queuedTasks.set(key, task);
+  }
+  return { promise, cancel: release };
+}
+
 export function resolveFallbackPoster(
   title?: string,
   contentType?: string
 ): Promise<string | null> {
-  const candidates = extractTitleCandidates(title || "");
-  if (candidates.length === 0) return Promise.resolve(null);
-  const key = `${contentType || "any"}::${normalizeLibraryTitle(candidates[0])}`;
-  if (posterCache.has(key)) {
-    return Promise.resolve(posterCache.get(key) ?? null);
-  }
-  const existing = inflightMap.get(key);
-  if (existing) return existing;
-
-  const isSeriesLike = contentType === "TvSeries" || contentType === "Anime";
-  const task = runWithLimit(async () => {
-    try {
-      let found: string | null = null;
-      let allOk = true;
-      for (const candidate of candidates) {
-        if (isSeriesLike) {
-          const tv = await fetchTvMazePoster(candidate);
-          if (!tv.ok) allOk = false;
-          if (tv.poster) {
-            found = tv.poster;
-            break;
-          }
-          const it = await fetchItunesPoster(candidate, "tvSeason");
-          if (!it.ok) allOk = false;
-          if (it.poster) {
-            found = it.poster;
-            break;
-          }
-        } else {
-          const it = await fetchItunesPoster(candidate, "movie");
-          if (!it.ok) allOk = false;
-          if (it.poster) {
-            found = it.poster;
-            break;
-          }
-          const tv = await fetchTvMazePoster(candidate);
-          if (!tv.ok) allOk = false;
-          if (tv.poster) {
-            found = tv.poster;
-            break;
-          }
-        }
-      }
-      // Only cache null when every fallback API answered OK (never poison cache on 429/timeout)
-      if (found || allOk) {
-        setCached(key, found);
-      }
-      return found;
-    } catch {
-      return null;
-    } finally {
-      inflightMap.delete(key);
-    }
-  });
-
-  inflightMap.set(key, task);
-  return task;
+  return resolveFallbackPosterCancellable(title, contentType).promise;
 }

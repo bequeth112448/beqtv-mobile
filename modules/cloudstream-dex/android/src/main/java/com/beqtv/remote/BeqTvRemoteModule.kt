@@ -579,6 +579,11 @@ class BeqTvRemoteModule : Module() {
       }
     }
 
+    Function("updateStatusQuiet") { statusJson: String, title: String ->
+      currentStatusJson = statusJson
+      nowPlayingTitle = title
+    }
+
     Function("canInstallPackages") {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         try {
