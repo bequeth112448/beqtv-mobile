@@ -7,7 +7,7 @@ import { useTheme } from "../theme";
  * Feather-light studio lighting backdrop that gives breathable depth to every screen.
  * Uses a zero-SVG native translucent glow on Android TV to eliminate GPU overdraw lag.
  */
-export function ScreenBackdrop() {
+export const ScreenBackdrop = React.memo(function ScreenBackdrop() {
   const theme = useTheme();
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, "");
 
@@ -49,7 +49,7 @@ export function ScreenBackdrop() {
       </Svg>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   topBand: {

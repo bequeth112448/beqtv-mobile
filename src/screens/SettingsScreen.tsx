@@ -35,7 +35,52 @@ type SettingsScreenProps = {
   onDownloadApkUpdate?: () => void;
 };
 
-export function SettingsScreen({
+const SettingToggleRow = React.memo(function SettingToggleRow({
+  label,
+  sub,
+  value,
+  onToggle,
+  labelStyle,
+  subStyle,
+  accent,
+  accentSoft
+}: {
+  label: string;
+  sub: string;
+  value: boolean;
+  onToggle: (next: boolean) => void;
+  labelStyle?: object;
+  subStyle?: object;
+  accent: string;
+  accentSoft: string;
+}) {
+  return (
+    <FocusablePressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      disableFocusScale
+      focusRadius={RADII.md}
+      onPress={() => onToggle(!value)}
+      style={styles.settingRow}
+    >
+      <View style={styles.settingCopy}>
+        <Text style={[styles.settingLabel, labelStyle]}>{label}</Text>
+        <Text style={[styles.settingSub, subStyle]}>{sub}</Text>
+      </View>
+      <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
+        <Switch
+          focusable={false}
+          value={value}
+          onValueChange={onToggle}
+          trackColor={{ false: COLORS.card, true: accentSoft }}
+          thumbColor={value ? accent : COLORS.muted}
+        />
+      </View>
+    </FocusablePressable>
+  );
+});
+
+export const SettingsScreen = React.memo(function SettingsScreen({
   isTvLayout,
   settings,
   playlists,
@@ -65,6 +110,15 @@ export function SettingsScreen({
   const [updateNotice, setUpdateNotice] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    setLogoCount(getLogoCacheSize());
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function handleManualUpdateCheck() {
     if (!onCheckForUpdate || checkingUpdate) return;
@@ -72,9 +126,9 @@ export function SettingsScreen({
     setUpdateNotice("Kontrol ediliyor…");
     try {
       const msg = await onCheckForUpdate();
-      setUpdateNotice(msg);
+      if (mountedRef.current) setUpdateNotice(msg);
     } finally {
-      setCheckingUpdate(false);
+      if (mountedRef.current) setCheckingUpdate(false);
     }
   }
 
@@ -197,20 +251,16 @@ export function SettingsScreen({
           Logo önbelleği: {logoCount} öğe • Repo: {repoCount} • Eklenti: {pluginCount}
         </Text>
 
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={[styles.settingLabel, labelTvStyle]}>Otomatik Logo Bulma</Text>
-            <Text style={[styles.settingSub, subTvStyle]}>
-              M3U içinde logosu olmayan kanallar için internetten logo arar
-            </Text>
-          </View>
-          <Switch
-            value={settings.autoResolveLogos}
-            onValueChange={value => onUpdateSettings({ autoResolveLogos: value })}
-            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.autoResolveLogos ? theme.accent : COLORS.muted}
-          />
-        </View>
+        <SettingToggleRow
+          label="Otomatik Logo Bulma"
+          sub="M3U içinde logosu olmayan kanallar için internetten logo arar"
+          value={settings.autoResolveLogos}
+          onToggle={value => onUpdateSettings({ autoResolveLogos: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
 
         <View style={styles.btnRow}>
           <FocusablePressable
@@ -246,65 +296,49 @@ export function SettingsScreen({
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Yayın & Oynatıcı Ayarları</Text>
 
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={[styles.settingLabel, labelTvStyle]}>Oynatıcı Yatay Modda Otomatik Başlatılsın</Text>
-            <Text style={[styles.settingSub, subTvStyle]}>
-              Oynatıcı nereden açılırsa açılsın (Canlı TV, Film, Dizi) otomatik yatay tam ekrana geçer
-            </Text>
-          </View>
-          <Switch
-            value={settings.autoLandscapePlayer}
-            onValueChange={value => onUpdateSettings({ autoLandscapePlayer: value })}
-            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.autoLandscapePlayer ? theme.accent : COLORS.muted}
-          />
-        </View>
+        <SettingToggleRow
+          label="Oynatıcı Yatay Modda Otomatik Başlatılsın"
+          sub="Oynatıcı nereden açılırsa açılsın (Canlı TV, Film, Dizi) otomatik yatay tam ekrana geçer"
+          value={settings.autoLandscapePlayer}
+          onToggle={value => onUpdateSettings({ autoLandscapePlayer: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
 
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={[styles.settingLabel, labelTvStyle]}>İlk Kanalı Otomatik Başlat</Text>
-            <Text style={[styles.settingSub, subTvStyle]}>
-              Canlı TV'ye girildiğinde ilk kanalı otomatik oynatır
-            </Text>
-          </View>
-          <Switch
-            value={settings.autoPlayFirstChannel}
-            onValueChange={value => onUpdateSettings({ autoPlayFirstChannel: value })}
-            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.autoPlayFirstChannel ? theme.accent : COLORS.muted}
-          />
-        </View>
+        <SettingToggleRow
+          label="İlk Kanalı Otomatik Başlat"
+          sub="Canlı TV'ye girildiğinde ilk kanalı otomatik oynatır"
+          value={settings.autoPlayFirstChannel}
+          onToggle={value => onUpdateSettings({ autoPlayFirstChannel: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
 
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={[styles.settingLabel, labelTvStyle]}>Otomatik Kaynak Arama ve Geçiş</Text>
-            <Text style={[styles.settingSub, subTvStyle]}>
-              Bir kaynak açılmazsa veya hata verirse sıradaki çalışan kaynağı otomatik dener
-            </Text>
-          </View>
-          <Switch
-            value={settings.autoSourceSwitch}
-            onValueChange={value => onUpdateSettings({ autoSourceSwitch: value })}
-            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.autoSourceSwitch ? theme.accent : COLORS.muted}
-          />
-        </View>
+        <SettingToggleRow
+          label="Otomatik Kaynak Arama ve Geçiş"
+          sub="Bir kaynak açılmazsa veya hata verirse sıradaki çalışan kaynağı otomatik dener"
+          value={settings.autoSourceSwitch}
+          onToggle={value => onUpdateSettings({ autoSourceSwitch: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
 
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={[styles.settingLabel, labelTvStyle]}>Canlı Yayında Donma & Kesilme Koruması</Text>
-            <Text style={[styles.settingSub, subTvStyle]}>
-              Yayın koparsa 3 sn, donarsa veya siyah ekran olursa 5 sn sonra yedek kaynağa geçer
-            </Text>
-          </View>
-          <Switch
-            value={settings.liveFailoverEnabled}
-            onValueChange={value => onUpdateSettings({ liveFailoverEnabled: value })}
-            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.liveFailoverEnabled ? theme.accent : COLORS.muted}
-          />
-        </View>
+        <SettingToggleRow
+          label="Canlı Yayında Donma & Kesilme Koruması"
+          sub="Yayın koparsa veya uzun süre donarsa yedek kaynağa otomatik geçer"
+          value={settings.liveFailoverEnabled}
+          onToggle={value => onUpdateSettings({ liveFailoverEnabled: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
 
         <View style={styles.timeoutBlock}>
           <Text style={[styles.settingLabel, labelTvStyle]}>Canlı Yayın Önbellek Süresi</Text>
@@ -382,35 +416,27 @@ export function SettingsScreen({
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Keşfet & Arama</Text>
 
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={[styles.settingLabel, labelTvStyle]}>Tüm kaynakları tek bir yerde ara</Text>
-            <Text style={[styles.settingSub, subTvStyle]}>
-              Açıkken repo/eklenti seçimi gizlenir, yüksek IMDb'li güncel vitrin açılır ve tüm repolardaki kurulu/kurulu olmayan eklentilerde tek liste arama yapılır
-            </Text>
-          </View>
-          <Switch
-            value={settings.unifiedSearchEnabled}
-            onValueChange={value => onUpdateSettings({ unifiedSearchEnabled: value })}
-            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.unifiedSearchEnabled ? theme.accent : COLORS.muted}
-          />
-        </View>
+        <SettingToggleRow
+          label="Tüm kaynakları tek bir yerde ara"
+          sub="Açıkken repo/eklenti seçimi gizlenir, yüksek IMDb'li güncel vitrin açılır ve tüm repolardaki kurulu/kurulu olmayan eklentilerde tek liste arama yapılır"
+          value={settings.unifiedSearchEnabled}
+          onToggle={value => onUpdateSettings({ unifiedSearchEnabled: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
 
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={[styles.settingLabel, labelTvStyle]}>Detay ekranında video önizleme</Text>
-            <Text style={[styles.settingSub, subTvStyle]}>
-              Film ve dizi detayları açıldığında üst kısımda sessiz video kesiti oynatır (kapalıyken daha hızlı açılır ve daha az veri harcar)
-            </Text>
-          </View>
-          <Switch
-            value={settings.detailPreviewEnabled}
-            onValueChange={value => onUpdateSettings({ detailPreviewEnabled: value })}
-            trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-            thumbColor={settings.detailPreviewEnabled ? theme.accent : COLORS.muted}
-          />
-        </View>
+        <SettingToggleRow
+          label="Detay ekranında video önizleme"
+          sub="Film ve dizi detayları açıldığında üst kısımda sessiz video kesiti oynatır (kapalıyken daha hızlı açılır ve daha az veri harcar)"
+          value={settings.detailPreviewEnabled}
+          onToggle={value => onUpdateSettings({ detailPreviewEnabled: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
       </View>
 
       {/* M3U Kanal Listeleri */}
@@ -515,20 +541,16 @@ export function SettingsScreen({
             Yeni özellikler ve düzeltmeler için güncellemeleri kontrol et
           </Text>
 
-          <View style={styles.settingRow}>
-            <View style={styles.settingCopy}>
-              <Text style={[styles.settingLabel, labelTvStyle]}>Otomatik Güncelleme Kontrolü</Text>
-              <Text style={[styles.settingSub, subTvStyle]}>
-                Uygulama açıkken yeni GitHub OTA ve APK güncellemelerini otomatik kontrol eder
-              </Text>
-            </View>
-            <Switch
-              value={settings.autoCheckUpdates}
-              onValueChange={value => onUpdateSettings({ autoCheckUpdates: value })}
-              trackColor={{ false: COLORS.card, true: theme.accentSoft }}
-              thumbColor={settings.autoCheckUpdates ? theme.accent : COLORS.muted}
-            />
-          </View>
+          <SettingToggleRow
+            label="Otomatik Güncelleme Kontrolü"
+            sub="Uygulama açıkken yeni GitHub OTA ve APK güncellemelerini otomatik kontrol eder"
+            value={settings.autoCheckUpdates}
+            onToggle={value => onUpdateSettings({ autoCheckUpdates: value })}
+            labelStyle={labelTvStyle}
+            subStyle={subTvStyle}
+            accent={theme.accent}
+            accentSoft={theme.accentSoft}
+          />
           <View style={styles.btnRow}>
             <FocusablePressable
               disabled={checkingUpdate || isUpdating}
@@ -568,11 +590,11 @@ export function SettingsScreen({
             )}
           </View>
           {!!apkUpdateUrl && (
-            <Text style={styles.cardHint}>
+            <Text style={[styles.cardHint, subTvStyle]}>
               GitHub üzerinde yeni BeqTV.apk sürümü hazır. İndirip doğrudan kurabilirsin.
             </Text>
           )}
-          {!!updateNotice && <Text style={styles.noticeText}>{updateNotice}</Text>}
+          {!!updateNotice && <Text style={[styles.noticeText, subTvStyle]}>{updateNotice}</Text>}
         </View>
       )}
 
@@ -588,15 +610,15 @@ export function SettingsScreen({
         <Text style={[styles.cardDesc, descTvStyle]}>
           Aktif düzen: {isTvLayout ? "Android TV / Kumanda (D-Pad)" : "Mobil"}
         </Text>
-        <Text style={styles.cardHint}>
+        <Text style={[styles.cardHint, subTvStyle]}>
           Tam ekranda: Geri tuşu kanal listesini açar, Sağ/Sol tuşlar (veya mobilde sağ/sol çift dokunma) 15 sn sarar, Yukarı/Aşağı kanalları değiştirir.
         </Text>
         <View style={styles.btnRow}>
           <FocusablePressable
             onPress={onGoToPlugins}
-            style={[styles.secondaryBtn, { backgroundColor: theme.card, borderColor: theme.accentBorder }]}
+            style={[styles.secondaryBtn, btnTvStyle, { backgroundColor: theme.card, borderColor: theme.accentBorder }]}
           >
-            <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+            <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
               Eklentileri Yönet
             </Text>
           </FocusablePressable>
@@ -605,7 +627,7 @@ export function SettingsScreen({
       </ScrollView>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

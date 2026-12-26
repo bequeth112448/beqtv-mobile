@@ -23,7 +23,7 @@ type EditPlaylistModalProps = {
   onClose: () => void;
 };
 
-export function EditPlaylistModal({
+export const EditPlaylistModal = React.memo(function EditPlaylistModal({
   playlist,
   saving,
   error,
@@ -39,16 +39,21 @@ export function EditPlaylistModal({
       setName(playlist.name);
       setUrl(playlist.url || "");
     }
-  }, [playlist?.id]);
+  }, [playlist?.id, playlist?.name, playlist?.url]);
 
   if (!playlist) return null;
 
   return (
     <Modal animationType="fade" transparent visible onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <Pressable onPress={onClose} style={StyleSheet.absoluteFill} />
+        <Pressable
+          accessible={false}
+          focusable={false}
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={styles.keyboardWrap}
         >
           <View
@@ -59,7 +64,7 @@ export function EditPlaylistModal({
           >
             <View style={styles.header}>
               <Text style={styles.title}>M3U Listesini Düzenle</Text>
-              <FocusablePressable accessibilityLabel="Kapat" onPress={onClose} style={styles.closeBtn}>
+              <FocusablePressable accessibilityLabel="Kapat" disableFocusScale onPress={onClose} style={styles.closeBtn}>
                 <CloseIcon size={16} color={COLORS.text} />
               </FocusablePressable>
             </View>
@@ -94,6 +99,7 @@ export function EditPlaylistModal({
             <View style={styles.actions}>
               <FocusablePressable
                 containerStyle={styles.actionBtnWrap}
+                disableFocusScale
                 onPress={onClose}
                 style={[styles.cancelBtn, { backgroundColor: theme.card }]}
               >
@@ -101,7 +107,9 @@ export function EditPlaylistModal({
               </FocusablePressable>
               <FocusablePressable
                 containerStyle={styles.actionBtnWrap}
+                disableFocusScale
                 disabled={saving}
+                hasTVPreferredFocus={Platform.isTV}
                 onPress={() =>
                   onSave(
                     playlist.id,
@@ -123,7 +131,7 @@ export function EditPlaylistModal({
       </View>
     </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   backdrop: {

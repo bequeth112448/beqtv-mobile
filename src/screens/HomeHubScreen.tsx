@@ -5,6 +5,7 @@ import {
   Image,
   type ImageSourcePropType,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -176,37 +177,77 @@ function CinemaCardBackdrop({
     <View pointerEvents="none" style={styles.fillLayer}>
       <Image
         source={bannerSource}
+        fadeDuration={Platform.isTV ? 0 : 120}
+        resizeMethod={Platform.OS === "android" ? "resize" : undefined}
         style={[styles.fillLayer, styles.bannerImg]}
         resizeMode="cover"
       />
-      <Svg
-        width="100%"
-        height="100%"
-        viewBox="0 0 380 190"
-        preserveAspectRatio="none"
-        style={styles.fillLayer}
-      >
-        <Defs>
-          <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0.96" />
-            <Stop offset="36%" stopColor={surfaceColor} stopOpacity="0.72" />
-            <Stop offset="66%" stopColor={surfaceColor} stopOpacity="0.16" />
-            <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.02" />
-          </LinearGradient>
-          <LinearGradient id={botId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0" />
-            <Stop offset="65%" stopColor={surfaceColor} stopOpacity="0.08" />
-            <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.62" />
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="380" height="190" fill={`url(#${gradId})`} />
-        <Rect x="0" y="0" width="380" height="190" fill={`url(#${botId})`} />
-      </Svg>
+      {Platform.isTV ? (
+        <>
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: "44%",
+              backgroundColor: surfaceColor,
+              opacity: 0.9
+            }}
+          />
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: "44%",
+              width: "26%",
+              backgroundColor: surfaceColor,
+              opacity: 0.45
+            }}
+          />
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: "42%",
+              backgroundColor: surfaceColor,
+              opacity: 0.52
+            }}
+          />
+        </>
+      ) : (
+        <Svg
+          width="100%"
+          height="100%"
+          viewBox="0 0 380 190"
+          preserveAspectRatio="none"
+          style={styles.fillLayer}
+        >
+          <Defs>
+            <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0.96" />
+              <Stop offset="36%" stopColor={surfaceColor} stopOpacity="0.72" />
+              <Stop offset="66%" stopColor={surfaceColor} stopOpacity="0.16" />
+              <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.02" />
+            </LinearGradient>
+            <LinearGradient id={botId} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0" />
+              <Stop offset="65%" stopColor={surfaceColor} stopOpacity="0.08" />
+              <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.62" />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="380" height="190" fill={`url(#${gradId})`} />
+          <Rect x="0" y="0" width="380" height="190" fill={`url(#${botId})`} />
+        </Svg>
+      )}
     </View>
   );
 }
 
-export function HomeHubScreen({
+export const HomeHubScreen = React.memo(function HomeHubScreen({
   isTvLayout,
   channelCount,
   repoCount,
@@ -321,17 +362,20 @@ export function HomeHubScreen({
   const watchlistPosterW = isTvMode ? tv.dim(114, 148) : isTabletPortrait ? 108 : 90;
   const watchlistPosterH = isTvMode ? tv.dim(152, 196) : isTabletPortrait ? 148 : 122;
 
-  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const fadeAnim = useRef(new Animated.Value(Platform.isTV ? 1 : 0)).current;
   const [selectedHistoryItem, setSelectedHistoryItem] =
     useState<WatchHistoryItem | null>(null);
 
   useEffect(() => {
-    Animated.timing(fadeAnim, {
+    if (Platform.isTV) return;
+    const anim = Animated.timing(fadeAnim, {
       toValue: 1,
       duration: 220,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true
-    }).start();
+    });
+    anim.start();
+    return () => anim.stop();
   }, [fadeAnim]);
 
   const primaryCards: HubCardConfig[] = [
@@ -383,6 +427,8 @@ export function HomeHubScreen({
     >
       <View style={styles.historyModalBackdrop}>
         <Pressable
+          accessible={false}
+          focusable={false}
           accessibilityLabel="Kapat"
           onPress={() => setSelectedHistoryItem(null)}
           style={StyleSheet.absoluteFill}
@@ -1077,6 +1123,7 @@ export function HomeHubScreen({
               {onDisconnectPeer && (
                 <FocusablePressable
                   disableFocusScale
+                  hitSlop={8}
                   accessibilityLabel="Bağlantıyı kes"
                   onPress={onDisconnectPeer}
                   style={styles.peerPillDisconnect}
@@ -1234,12 +1281,16 @@ export function HomeHubScreen({
         <Animated.View
           style={[
             styles.bodyNoScroll,
-            {
-              gap: bodyGap,
-              opacity: fadeAnim
-            }
+            { opacity: fadeAnim }
           ]}
         >
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            scrollEnabled={isTvMode}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ flexGrow: 1, gap: bodyGap }}
+          >
           {isLandscape ? (
             /* Android TV, Landscape Tablet & Landscape Phone: Bold Full-Height 4-Card Row */
             <View
@@ -1247,7 +1298,7 @@ export function HomeHubScreen({
                 styles.landscapeRow,
                 {
                   flex: 1,
-                  minHeight: isTvMode ? tv.dim(148, 210) : 112
+                  minHeight: isTvMode ? tv.dim(128, 176) : 112
                 },
                 isTvMode && { gap: tv.pad(14, 20) }
               ]}
@@ -1513,6 +1564,7 @@ export function HomeHubScreen({
                         disableFocusScale
                         accessibilityLabel={`${peer.name} bildirimini kapat`}
                         onPress={() => onDismissIncomingPeer(peer.id)}
+                        hitSlop={8}
                         style={styles.peerPillDisconnect}
                       >
                         <UnlinkIcon size={11} color={COLORS.error} />
@@ -1523,13 +1575,14 @@ export function HomeHubScreen({
               </ScrollView>
             </View>
           )}
+          </ScrollView>
         </Animated.View>
 
         {historyActionModal}
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {

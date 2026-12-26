@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dimensions,
   Modal,
@@ -54,7 +54,7 @@ function formatClock(sec: number): string {
   return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
 }
 
-export function RemoteControlBar({
+export const RemoteControlBar = React.memo(function RemoteControlBar({
   peer,
   status,
   castMode,
@@ -84,6 +84,9 @@ export function RemoteControlBar({
   const [showSources, setShowSources] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dragTime, setDragTime] = useState(0);
+  const isMountedRef = useRef(true);
+  const isGrantActiveRef = useRef(false);
+  const dragRafRef = useRef<number | null>(null);
   const trackRef = useRef<any>(null);
   const trackWidthRef = useRef(0);
   const trackPageXRef = useRef(0);
@@ -91,6 +94,18 @@ export function RemoteControlBar({
   const dragTimeRef = useRef(0);
   const onSendCommandRef = useRef(onSendCommand);
   onSendCommandRef.current = onSendCommand;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      isGrantActiveRef.current = false;
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+    };
+  }, []);
 
   const hasMedia = Boolean(status?.title && status?.url);
   const isLive = Boolean(status?.isLive);
@@ -104,10 +119,10 @@ export function RemoteControlBar({
   const pct =
     dur > 0 ? Math.min(100, Math.max(0, (displayedTime / dur) * 100)) : 0;
 
-  const computeSeekTime = (pageX: number): number => {
+  const computeSeekTime = (pageX: number): number | null => {
     const w = trackWidthRef.current;
     const d = durationRef.current;
-    if (w <= 0 || d <= 0) return 0;
+    if (w <= 0 || d <= 0) return null;
     const ratio = Math.max(0, Math.min(1, (pageX - trackPageXRef.current) / w));
     return ratio * d;
   };
@@ -119,15 +134,19 @@ export function RemoteControlBar({
         onMoveShouldSetPanResponder: () => durationRef.current > 0,
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: evt => {
+          isGrantActiveRef.current = true;
           const pageX = evt.nativeEvent.pageX;
           const update = () => {
+            if (!isMountedRef.current || !isGrantActiveRef.current) return;
             const target = computeSeekTime(pageX);
+            if (target === null) return;
             dragTimeRef.current = target;
             setDragTime(target);
             setIsDragging(true);
           };
           if (trackRef.current?.measureInWindow) {
             trackRef.current.measureInWindow((originX: number, _y: number, measuredW: number) => {
+              if (!isMountedRef.current) return;
               trackPageXRef.current = originX;
               if (measuredW > 0) trackWidthRef.current = measuredW;
               update();
@@ -138,16 +157,35 @@ export function RemoteControlBar({
         },
         onPanResponderMove: evt => {
           const target = computeSeekTime(evt.nativeEvent.pageX);
+          if (target === null) return;
           dragTimeRef.current = target;
-          setDragTime(target);
+          if (dragRafRef.current === null) {
+            dragRafRef.current = requestAnimationFrame(() => {
+              dragRafRef.current = null;
+              if (isMountedRef.current && isGrantActiveRef.current) {
+                setDragTime(dragTimeRef.current);
+              }
+            });
+          }
         },
         onPanResponderRelease: evt => {
+          isGrantActiveRef.current = false;
+          if (dragRafRef.current !== null) {
+            cancelAnimationFrame(dragRafRef.current);
+            dragRafRef.current = null;
+          }
           const target = computeSeekTime(evt.nativeEvent.pageX);
-          dragTimeRef.current = target;
           setIsDragging(false);
+          if (target === null) return;
+          dragTimeRef.current = target;
           onSendCommandRef.current({ action: "seek_to", seconds: target });
         },
         onPanResponderTerminate: () => {
+          isGrantActiveRef.current = false;
+          if (dragRafRef.current !== null) {
+            cancelAnimationFrame(dragRafRef.current);
+            dragRafRef.current = null;
+          }
           setIsDragging(false);
         }
       }),
@@ -226,23 +264,26 @@ export function RemoteControlBar({
         </View>
       </View>
 
-      <Modal
-        transparent
-        animationType="fade"
-        visible={expanded}
-        onRequestClose={() => {
-          setShowSources(false);
-          setExpanded(false);
-        }}
-      >
-        <View style={styles.backdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => {
-              setShowSources(false);
-              setExpanded(false);
-            }}
-          />
+      {expanded && (
+        <Modal
+          transparent
+          animationType="fade"
+          visible={expanded}
+          onRequestClose={() => {
+            setShowSources(false);
+            setExpanded(false);
+          }}
+        >
+          <View style={styles.backdrop}>
+            <Pressable
+              accessible={false}
+              focusable={false}
+              style={StyleSheet.absoluteFill}
+              onPress={() => {
+                setShowSources(false);
+                setExpanded(false);
+              }}
+            />
           <AnimatedModalCard
             visible={expanded}
             style={[
@@ -480,6 +521,7 @@ export function RemoteControlBar({
                     <FocusablePressable
                       accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
                       disableFocusScale
+                      hasTVPreferredFocus={Platform.isTV}
                       onPress={() => onSendCommand({ action: "toggle_play" })}
                       style={[styles.playBtn, { backgroundColor: theme.accent }]}
                     >
@@ -558,9 +600,10 @@ export function RemoteControlBar({
           </AnimatedModalCard>
         </View>
       </Modal>
+      )}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   bar: {

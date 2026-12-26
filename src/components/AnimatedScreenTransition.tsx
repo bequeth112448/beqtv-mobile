@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, Platform, View, type StyleProp, type ViewStyle } from "react-native";
 
 type AnimatedScreenTransitionProps = {
   transitionKey: string;
@@ -10,19 +10,21 @@ type AnimatedScreenTransitionProps = {
 /**
  * Smooth fade + subtle lift transition applied whenever the user
  * switches between Home, Live TV, Discover, Plugins, and Settings.
+ * Bypassed on Android TV to avoid full-screen hardware alpha compositing stutter.
  */
 export function AnimatedScreenTransition({
   transitionKey,
   style,
   children
 }: AnimatedScreenTransitionProps) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(12)).current;
+  const opacity = useRef(new Animated.Value(Platform.isTV ? 1 : 0)).current;
+  const translateY = useRef(new Animated.Value(Platform.isTV ? 0 : 12)).current;
 
   useEffect(() => {
+    if (Platform.isTV) return;
     opacity.setValue(0);
     translateY.setValue(12);
-    Animated.parallel([
+    const anim = Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
         duration: 240,
@@ -35,8 +37,14 @@ export function AnimatedScreenTransition({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       })
-    ]).start();
+    ]);
+    anim.start();
+    return () => anim.stop();
   }, [opacity, transitionKey, translateY]);
+
+  if (Platform.isTV) {
+    return <View style={[{ flex: 1 }, style]}>{children}</View>;
+  }
 
   return (
     <Animated.View

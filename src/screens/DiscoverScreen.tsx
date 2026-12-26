@@ -206,6 +206,7 @@ const SEARCH_PLUGIN_TIMEOUT_MS = 3500;
 const INSTALL_TEMP_TIMEOUT_MS = 7000;
 const UNIFIED_SEARCH_MAX_MS = 90000;
 const CURATED_MATCH_MAX_MS = 20000;
+const EMPTY_PREVIEW_LINKS: ExtractorLink[] = [];
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -960,16 +961,15 @@ export function DiscoverScreen({
           stopPosterReveal();
           return;
         }
-        revealed += step;
         const target = latestSearchResultCountRef.current;
         if (!isSearchingRef.current && revealed >= target) {
           stopPosterReveal();
           setPosterRevealCount(Number.MAX_SAFE_INTEGER);
           return;
         }
-        if (revealed <= target + step) {
-          setPosterRevealCount(revealed);
-        }
+        if (revealed >= target) return;
+        revealed += step;
+        setPosterRevealCount(revealed);
       }, intervalMs);
     },
     [isTvLayout, stopPosterReveal]
@@ -1052,7 +1052,11 @@ export function DiscoverScreen({
       if (prev.length === 0) return validIds;
       const validSet = new Set(validIds);
       const kept = prev.filter(id => validSet.has(id));
-      return kept.length > 0 ? kept : validIds;
+      const sameLen = kept.length === prev.length;
+      if (sameLen && kept.every((id, i) => id === prev[i])) return prev;
+      if (kept.length > 0) return kept;
+      if (validIds.length === prev.length && validIds.every((id, i) => id === prev[i])) return prev;
+      return validIds;
     });
   }, [runnablePlugins]);
 
@@ -1086,6 +1090,40 @@ export function DiscoverScreen({
   const [loadingSourceCategory, setLoadingSourceCategory] = useState(false);
   const sourceCatCacheRef = useRef<Map<UnifiedCategoryKey, CategoryRowData[]>>(new Map());
   const sourceCatReqIdRef = useRef(0);
+  const tempBundleSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tempBundleDirtyRef = useRef(false);
+
+  const flushTempBundleIndex = useCallback(() => {
+    if (tempBundleSaveTimerRef.current) {
+      clearTimeout(tempBundleSaveTimerRef.current);
+      tempBundleSaveTimerRef.current = null;
+    }
+    if (!tempBundleDirtyRef.current) return;
+    tempBundleDirtyRef.current = false;
+    void saveTempBundleIndex(persistedTempBundlesRef.current);
+  }, []);
+
+  const scheduleSaveTempBundleIndex = useCallback(() => {
+    tempBundleDirtyRef.current = true;
+    if (tempBundleSaveTimerRef.current) return;
+    tempBundleSaveTimerRef.current = setTimeout(() => {
+      tempBundleSaveTimerRef.current = null;
+      if (!tempBundleDirtyRef.current) return;
+      tempBundleDirtyRef.current = false;
+      void saveTempBundleIndex(persistedTempBundlesRef.current);
+    }, 1200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushTempBundleIndex();
+      searchReqIdRef.current += 1;
+      detailReqIdRef.current += 1;
+      linksReqIdRef.current += 1;
+      sourceCatReqIdRef.current += 1;
+      stopPosterReveal();
+    };
+  }, [flushTempBundleIndex, stopPosterReveal]);
 
   const evictTempBundle = useCallback((baseId: string) => {
     const existingEntries = loadedTempBundlesRef.current.get(baseId);
@@ -1100,15 +1138,19 @@ export function DiscoverScreen({
       const next = { ...persistedTempBundlesRef.current };
       delete next[baseId];
       persistedTempBundlesRef.current = next;
-      void saveTempBundleIndex(next);
+      scheduleSaveTempBundleIndex();
     }
-  }, []);
+  }, [scheduleSaveTempBundleIndex]);
 
   const getOrLoadProvider = useCallback(
     async (plugin: InstalledPlugin): Promise<CloudStreamJsProvider> => {
       const cacheKey = `${plugin.id}@@${plugin.url}`;
       const existing = providerCacheRef.current.get(cacheKey);
-      if (existing) return existing;
+      if (existing) {
+        providerCacheRef.current.delete(cacheKey);
+        providerCacheRef.current.set(cacheKey, existing);
+        return existing;
+      }
 
       const inflight = inflightProviderLoadsRef.current.get(cacheKey);
       if (inflight) return inflight;
@@ -1118,6 +1160,10 @@ export function DiscoverScreen({
           plugin.runtimeType === "cs3-dex"
             ? createNativeCs3Provider(plugin)
             : await loadProviderFromPlugin(plugin);
+        if (providerCacheRef.current.size >= 48) {
+          const oldestKey = providerCacheRef.current.keys().next().value;
+          if (oldestKey) providerCacheRef.current.delete(oldestKey);
+        }
         providerCacheRef.current.set(cacheKey, compiled);
         return compiled;
       })().finally(() => {
@@ -1220,7 +1266,7 @@ export function DiscoverScreen({
                 }
               };
               persistedTempBundlesRef.current = nextMap;
-              void saveTempBundleIndex(nextMap);
+              scheduleSaveTempBundleIndex();
               return [];
             }
             const allProviders = installResult.providers || [];
@@ -1275,7 +1321,7 @@ export function DiscoverScreen({
               }
             };
             persistedTempBundlesRef.current = nextMap;
-            void saveTempBundleIndex(nextMap);
+            scheduleSaveTempBundleIndex();
             return entries;
           }
 
@@ -1830,7 +1876,7 @@ export function DiscoverScreen({
           } catch (err) {
             pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
             const msg = err instanceof Error ? err.message : "";
-            if (/dosyası bulunamadı|not found|yeniden yükle/i.test(msg)) {
+            if (/dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
             }
           }
@@ -1862,16 +1908,40 @@ export function DiscoverScreen({
       }
     }
 
-    // Fire ALL ready plugins simultaneously with zero throttling or cache skipping!
-    const fastDone = Promise.all(
-      fastTargets.map(async plugin => {
-        try {
-          await searchOnePlugin(plugin, isUnified);
-        } finally {
-          completedFast += 1;
+    async function runWithConcurrency<T>(
+      items: T[],
+      limit: number,
+      worker: (item: T) => Promise<void>
+    ) {
+      if (items.length === 0) return;
+      if (limit <= 0 || items.length <= limit) {
+        await Promise.all(items.map(worker));
+        return;
+      }
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (cursor < items.length) {
+          if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+          const idx = cursor;
+          cursor += 1;
+          await worker(items[idx]);
         }
-      })
-    ).then(() => {
+      });
+      await Promise.all(workers);
+    }
+
+    // Bound simultaneous requests on Android TV to stop OkHttp/ART GC/Hermes freezes while still scanning every plugin
+    const fastLimit = isTvLayout ? 6 : 0;
+    const coldLimit = isTvLayout ? 2 : 6;
+
+    const fastDone = runWithConcurrency(fastTargets, fastLimit, async plugin => {
+      try {
+        if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+        await searchOnePlugin(plugin, isUnified);
+      } finally {
+        completedFast += 1;
+      }
+    }).then(() => {
       if (searchReqIdRef.current !== reqId) return;
       scheduleFlush(true);
       if (accumulated.length > 0) {
@@ -1884,26 +1954,25 @@ export function DiscoverScreen({
       }
     });
 
-    // Cold un-downloaded .cs3 plugins run concurrently; installNativeCs3 remains serialized inside loadTempRepoProviders
-    // so Kotlin loadMutex / directory writes never race each other.
+    // Cold un-downloaded .cs3 plugins skip stale queue entries cleanly before entering cs3InstallChainRef
     const coldDone =
       isUnified && sortedColdTargets.length > 0
-        ? Promise.all(
-            sortedColdTargets.map(async entry => {
-              try {
-                const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
-                if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-                await Promise.all(loadedSubs.map(sub => searchOnePlugin(sub, true)));
-              } catch {
-                // Ignore broken uninstalled plugin
-              } finally {
-                completedCold += 1;
-              }
-            })
-          )
+        ? runWithConcurrency(sortedColdTargets, coldLimit, async entry => {
+            try {
+              if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+              const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo);
+              if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+              await runWithConcurrency(loadedSubs, fastLimit, sub => searchOnePlugin(sub, true));
+            } catch {
+              // Ignore broken uninstalled plugin
+            } finally {
+              completedCold += 1;
+            }
+          })
         : Promise.resolve();
 
     await Promise.all([fastDone, coldDone]);
+    flushTempBundleIndex();
 
     if (flushTimer) {
       clearTimeout(flushTimer);
@@ -2073,7 +2142,12 @@ export function DiscoverScreen({
           }))
         );
 
-      const syncDetailLinks = () => {
+      let syncTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushDetailLinks = () => {
+        if (syncTimer) {
+          clearTimeout(syncTimer);
+          syncTimer = null;
+        }
         if (shouldAutoPlay || linksReqIdRef.current !== reqId) return;
         const rankedWorking = rankLinks(workingLinks);
         const workingUrlSet = new Set(rankedWorking.map(l => l.url));
@@ -2084,10 +2158,74 @@ export function DiscoverScreen({
         setLinks(nextList.length > 0 ? nextList : rankLinks(collected));
       };
 
+      const syncDetailLinks = () => {
+        if (shouldAutoPlay || linksReqIdRef.current !== reqId) return;
+        if (syncTimer) return;
+        syncTimer = setTimeout(() => {
+          syncTimer = null;
+          flushDetailLinks();
+        }, 140);
+      };
+
       const clearFallbackTimer = () => {
         if (fallbackTimer) {
           clearTimeout(fallbackTimer);
           fallbackTimer = null;
+        }
+        if (syncTimer) {
+          clearTimeout(syncTimer);
+          syncTimer = null;
+        }
+      };
+
+      const probeQueue: Array<() => void> = [];
+      let activeProbes = 0;
+      const MAX_CONCURRENT_PROBES = 4;
+      const scheduleProbe = (link: ExtractorLink, mapped: PlaybackSource) => {
+        const run = () => {
+          if (linksReqIdRef.current !== reqId) {
+            const next = probeQueue.shift();
+            if (next) next();
+            return;
+          }
+          activeProbes += 1;
+          void probeStreamReachable(mapped.url, mapped.headers, 1500)
+            .then(status => {
+              if (linksReqIdRef.current !== reqId) return;
+              if (status === "dead") {
+                deadUrls.add(link.url);
+                if (!shouldAutoPlay) {
+                  syncDetailLinks();
+                }
+                return;
+              }
+              if (status === "working") {
+                workingLinks.push(link);
+                workingSources.push(mapped);
+                if (!shouldAutoPlay) {
+                  syncDetailLinks();
+                }
+              }
+              if (shouldAutoPlay) {
+                if (!startedPlayback) {
+                  if (status === "working") {
+                    startWithList([mapped]);
+                  }
+                } else {
+                  onAppendSources?.([mapped]);
+                }
+              }
+            })
+            .finally(() => {
+              activeProbes -= 1;
+              const next = probeQueue.shift();
+              if (next) next();
+            });
+        };
+        if (activeProbes < MAX_CONCURRENT_PROBES) {
+          run();
+        } else {
+          probeQueue.push(run);
         }
       };
 
@@ -2131,33 +2269,7 @@ export function DiscoverScreen({
           }, 1200);
         }
 
-        // Probe in parallel so working sources surface first without dead 404/5xx links
-        void probeStreamReachable(mapped.url, mapped.headers, 1500).then(status => {
-          if (linksReqIdRef.current !== reqId) return;
-          if (status === "dead") {
-            deadUrls.add(link.url);
-            if (!shouldAutoPlay) {
-              syncDetailLinks();
-            }
-            return;
-          }
-          if (status === "working") {
-            workingLinks.push(link);
-            workingSources.push(mapped);
-            if (!shouldAutoPlay) {
-              syncDetailLinks();
-            }
-          }
-          if (shouldAutoPlay) {
-            if (!startedPlayback) {
-              if (status === "working") {
-                startWithList([mapped]);
-              }
-            } else {
-              onAppendSources?.([mapped]);
-            }
-          }
-        });
+        scheduleProbe(link, mapped);
       };
 
       if (plugin?.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
@@ -2302,12 +2414,11 @@ export function DiscoverScreen({
         setLinks([]);
         setLoadingLinks(true);
         try {
-          const prov =
-            detailProviderRef.current || (await getOrLoadProvider(targetPlugin));
-          detailProviderRef.current = prov;
+          const prov = await getOrLoadProvider(targetPlugin);
           if (detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) {
             return;
           }
+          detailProviderRef.current = prov;
           const extracted = await loadLinksFast(
             targetPlugin,
             prov,
@@ -2414,6 +2525,7 @@ export function DiscoverScreen({
 
       try {
         const prov = await getOrLoadProvider(targetPlugin);
+        if (detailReqIdRef.current !== reqId) return;
         detailProviderRef.current = prov;
 
         const loaded = cachedDetail || (await prov.load(item.url, bridge));
@@ -4113,22 +4225,60 @@ export function DiscoverScreen({
           />
 
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <Svg width="100%" height="100%" viewBox="0 0 400 220" preserveAspectRatio="none">
-              <Defs>
-                <LinearGradient id="discHeroScrimX" x1="0" y1="0" x2="1" y2="0">
-                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.96" />
-                  <Stop offset="48%" stopColor={theme.background} stopOpacity="0.68" />
-                  <Stop offset="100%" stopColor={theme.background} stopOpacity="0.14" />
-                </LinearGradient>
-                <LinearGradient id="discHeroScrimY" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.06" />
-                  <Stop offset="62%" stopColor={theme.background} stopOpacity="0.34" />
-                  <Stop offset="100%" stopColor={theme.background} stopOpacity="0.95" />
-                </LinearGradient>
-              </Defs>
-              <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimX)" />
-              <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimY)" />
-            </Svg>
+            {isTvLayout || Platform.isTV ? (
+              <>
+                <View
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    left: 0,
+                    width: "54%",
+                    backgroundColor: theme.background,
+                    opacity: 0.86
+                  }}
+                />
+                <View
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    left: "54%",
+                    width: "24%",
+                    backgroundColor: theme.background,
+                    opacity: 0.36
+                  }}
+                />
+                <View
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: "38%",
+                    backgroundColor: theme.background,
+                    opacity: 0.72
+                  }}
+                />
+              </>
+            ) : (
+              <Svg width="100%" height="100%" viewBox="0 0 400 220" preserveAspectRatio="none">
+                <Defs>
+                  <LinearGradient id="discHeroScrimX" x1="0" y1="0" x2="1" y2="0">
+                    <Stop offset="0%" stopColor={theme.background} stopOpacity="0.96" />
+                    <Stop offset="48%" stopColor={theme.background} stopOpacity="0.68" />
+                    <Stop offset="100%" stopColor={theme.background} stopOpacity="0.14" />
+                  </LinearGradient>
+                  <LinearGradient id="discHeroScrimY" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor={theme.background} stopOpacity="0.06" />
+                    <Stop offset="62%" stopColor={theme.background} stopOpacity="0.34" />
+                    <Stop offset="100%" stopColor={theme.background} stopOpacity="0.95" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimX)" />
+                <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimY)" />
+              </Svg>
+            )}
           </View>
 
           <View
@@ -4228,7 +4378,7 @@ export function DiscoverScreen({
       {searchResults !== null ? (
         unifiedSearchEnabled ? (
           <FlatList
-            key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}-${unifiedCategoryFilter}`}
+            key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}`}
             data={filteredUnifiedSearchItems}
             extraData={posterRevealCount}
             numColumns={gridColumns}
@@ -4436,7 +4586,7 @@ export function DiscoverScreen({
         visible={detailVisible}
         onRequestClose={closeDetailModal}
       >
-        {(() => {
+        {detailVisible && (() => {
           const isSeries = Boolean(detailData?.episodes && detailData.episodes.length > 0);
           const hasWideBackdrop = Boolean(detailData?.backgroundPosterUrl);
           const heroBackdropUri = detailData?.backgroundPosterUrl || detailData?.posterUrl;
@@ -4595,9 +4745,9 @@ export function DiscoverScreen({
                   data={isSeries ? filteredEpisodes : []}
                   keyExtractor={(ep, idx) => `${ep.data}-${idx}`}
                   renderItem={renderEpisodeItem}
-                  initialNumToRender={16}
-                  maxToRenderPerBatch={16}
-                  windowSize={5}
+                  initialNumToRender={isTvLayout ? 8 : 10}
+                  maxToRenderPerBatch={isTvLayout ? 6 : 8}
+                  windowSize={isTvLayout ? 3 : 5}
                   removeClippedSubviews={Platform.OS === "android" && !isTvLayout}
                   contentContainerStyle={[
                     styles.detailFullScroll,
@@ -4616,37 +4766,88 @@ export function DiscoverScreen({
                           backdropUri={heroBackdropUri}
                           backdropHeaders={detailData.posterHeaders}
                           hasWideBackdrop={hasWideBackdrop}
-                          links={detailPreviewEnabled ? previewCandidates : []}
+                          links={detailPreviewEnabled ? previewCandidates : EMPTY_PREVIEW_LINKS}
                           isLive={detailData.type === "Live"}
                           active={detailVisible && detailPreviewEnabled}
                           muted={heroPreviewMuted}
+                          isTvLayout={isTvLayout}
+                          sessionKey={detailData.url}
                           onVideoActiveChange={setHeroPreviewPlaying}
                         />
 
-                        {/* Smooth Top + Left + Bottom Fade into theme.background */}
+                        {/* Smooth Top + Left + Bottom Fade into theme.background (zero-SVG on TV over video) */}
                         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                          <Svg width="100%" height="100%" viewBox="0 0 400 320" preserveAspectRatio="none">
-                            <Defs>
-                              <LinearGradient id="nfDetailTop" x1="0" y1="0" x2="0" y2="1">
-                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0.62" />
-                                <Stop offset="28%" stopColor={theme.background} stopOpacity="0" />
-                              </LinearGradient>
-                              <LinearGradient id="nfDetailSide" x1="0" y1="0" x2="1" y2="0">
-                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0.88" />
-                                <Stop offset="58%" stopColor={theme.background} stopOpacity="0.34" />
-                                <Stop offset="100%" stopColor={theme.background} stopOpacity="0.06" />
-                              </LinearGradient>
-                              <LinearGradient id="nfDetailBottom" x1="0" y1="0" x2="0" y2="1">
-                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0" />
-                                <Stop offset="52%" stopColor={theme.background} stopOpacity="0.46" />
-                                <Stop offset="86%" stopColor={theme.background} stopOpacity="0.90" />
-                                <Stop offset="100%" stopColor={theme.background} stopOpacity="1" />
-                              </LinearGradient>
-                            </Defs>
-                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailTop)" />
-                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailSide)" />
-                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailBottom)" />
-                          </Svg>
+                          {isTvLayout || Platform.isTV ? (
+                            <>
+                              <View
+                                style={{
+                                  position: "absolute",
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  height: "24%",
+                                  backgroundColor: theme.background,
+                                  opacity: 0.45
+                                }}
+                              />
+                              <View
+                                style={{
+                                  position: "absolute",
+                                  top: 0,
+                                  bottom: 0,
+                                  left: 0,
+                                  width: "52%",
+                                  backgroundColor: theme.background,
+                                  opacity: 0.62
+                                }}
+                              />
+                              <View
+                                style={{
+                                  position: "absolute",
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: "44%",
+                                  backgroundColor: theme.background,
+                                  opacity: 0.52
+                                }}
+                              />
+                              <View
+                                style={{
+                                  position: "absolute",
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: "20%",
+                                  backgroundColor: theme.background,
+                                  opacity: 0.92
+                                }}
+                              />
+                            </>
+                          ) : (
+                            <Svg width="100%" height="100%" viewBox="0 0 400 320" preserveAspectRatio="none">
+                              <Defs>
+                                <LinearGradient id="nfDetailTop" x1="0" y1="0" x2="0" y2="1">
+                                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.62" />
+                                  <Stop offset="28%" stopColor={theme.background} stopOpacity="0" />
+                                </LinearGradient>
+                                <LinearGradient id="nfDetailSide" x1="0" y1="0" x2="1" y2="0">
+                                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.88" />
+                                  <Stop offset="58%" stopColor={theme.background} stopOpacity="0.34" />
+                                  <Stop offset="100%" stopColor={theme.background} stopOpacity="0.06" />
+                                </LinearGradient>
+                                <LinearGradient id="nfDetailBottom" x1="0" y1="0" x2="0" y2="1">
+                                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0" />
+                                  <Stop offset="52%" stopColor={theme.background} stopOpacity="0.46" />
+                                  <Stop offset="86%" stopColor={theme.background} stopOpacity="0.90" />
+                                  <Stop offset="100%" stopColor={theme.background} stopOpacity="1" />
+                                </LinearGradient>
+                              </Defs>
+                              <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailTop)" />
+                              <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailSide)" />
+                              <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailBottom)" />
+                            </Svg>
+                          )}
                         </View>
 
                         <View
@@ -4820,7 +5021,7 @@ export function DiscoverScreen({
                           >
                             <FocusablePressable
                               disableFocusScale
-                              hasTVPreferredFocus={isTvLayout}
+                              hasTVPreferredFocus={isTvLayout && !primaryDisabled}
                               disabled={primaryDisabled}
                               onPress={() =>
                                 handlePlayDetailPrimary(

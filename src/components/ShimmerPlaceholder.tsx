@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from "react";
 import {
   Animated,
   Easing,
+  Platform,
+  View,
   type StyleProp,
   type ViewStyle
 } from "react-native";
@@ -25,6 +27,7 @@ export const ShimmerPlaceholder = React.memo(function ShimmerPlaceholder({
   const opacity = useRef(new Animated.Value(0.32)).current;
 
   useEffect(() => {
+    if (Platform.isTV) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, {
@@ -44,6 +47,23 @@ export const ShimmerPlaceholder = React.memo(function ShimmerPlaceholder({
     loop.start();
     return () => loop.stop();
   }, [opacity]);
+
+  if (Platform.isTV) {
+    return (
+      <View
+        style={[
+          {
+            width,
+            height,
+            borderRadius,
+            backgroundColor: "rgba(255, 255, 255, 0.14)",
+            opacity: 0.45
+          },
+          style
+        ]}
+      />
+    );
+  }
 
   return (
     <Animated.View

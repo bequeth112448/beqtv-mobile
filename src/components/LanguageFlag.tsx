@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Path, Polygon, Rect } from "react-native-svg";
 import { COLORS } from "../theme";
 
@@ -303,14 +303,18 @@ export const LanguageFlag = React.memo(function LanguageFlag({
   const country = resolveCountry(language);
   if (!country) return null;
 
-  const svg = renderSvgFlag(country);
-  if (svg) {
-    return <View style={styles.flagWrap}>{svg}</View>;
+  if (!Platform.isTV) {
+    const svg = renderSvgFlag(country);
+    if (svg) {
+      return <View style={styles.flagWrap}>{svg}</View>;
+    }
   }
 
   return (
     <View style={styles.emojiWrap}>
-      <Text style={styles.emojiText}>{isoToEmojiFlag(country)}</Text>
+      <Text style={styles.emojiText}>
+        {country === "GLOBAL" ? "🌐" : isoToEmojiFlag(country)}
+      </Text>
     </View>
   );
 });

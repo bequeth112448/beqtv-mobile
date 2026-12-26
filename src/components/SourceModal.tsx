@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
+import { FocusablePressable } from "./FocusablePressable";
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -40,7 +41,7 @@ type SourceModalProps = {
   onClose: () => void;
 };
 
-export function SourceModal({
+export const SourceModal = React.memo(function SourceModal({
   visible,
   playlistName,
   playlistUrl,
@@ -58,39 +59,48 @@ export function SourceModal({
   onClose
 }: SourceModalProps) {
   const theme = useTheme();
+  if (!visible) return null;
 
   return (
-    <Modal animationType="slide" onRequestClose={onClose} transparent visible={visible}>
-      <View style={styles.modalBackdrop}>
+    <Modal animationType={Platform.isTV ? "fade" : "slide"} onRequestClose={onClose} transparent visible={visible}>
+      <View style={[styles.modalBackdrop, Platform.isTV && styles.modalBackdropTv]}>
         <Pressable
+          accessible={false}
+          focusable={false}
           accessibilityLabel="Kaynak penceresini kapat"
           onPress={onClose}
           style={StyleSheet.absoluteFill}
         />
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalKeyboard}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={[styles.modalKeyboard, Platform.isTV && styles.modalKeyboardTv]}
         >
           <ScrollView
             bounces={false}
             keyboardShouldPersistTaps="handled"
-            style={styles.sourcePanelScroll}
+            style={[styles.sourcePanelScroll, Platform.isTV && styles.sourcePanelScrollTv]}
             contentContainerStyle={[
               styles.sourcePanel,
+              Platform.isTV && styles.sourcePanelTv,
               { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
             ]}
           >
-            <View style={styles.modalHandle} />
+            {!Platform.isTV && <View style={styles.modalHandle} />}
             <View style={styles.modalHeading}>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.modalTitle}>M3U Kanal Listeleri</Text>
                 <Text style={styles.modalSubtitle}>
                   Birden fazla liste ekleyip istediklerini işaretleyebilirsin
                 </Text>
               </View>
-              <Pressable accessibilityLabel="Kapat" onPress={onClose} style={styles.modalClose}>
+              <FocusablePressable
+                accessibilityLabel="Kapat"
+                disableFocusScale
+                onPress={onClose}
+                style={styles.modalClose}
+              >
                 <CloseIcon size={16} color={COLORS.text} />
-              </Pressable>
+              </FocusablePressable>
             </View>
 
             <Text style={styles.fieldLabel}>LİSTE ADI (İSTEĞE BAĞLI)</Text>
@@ -119,14 +129,15 @@ export function SourceModal({
               style={[styles.urlInput, { backgroundColor: theme.surface, borderColor: theme.borderTint }]}
               value={playlistUrl}
             />
-            <Pressable
+            <FocusablePressable
               accessibilityRole="button"
+              disableFocusScale
               disabled={loading}
+              hasTVPreferredFocus={Platform.isTV && playlists.length === 0}
               onPress={onLoadUrl}
-              style={({ pressed }) => [
+              style={[
                 styles.loadButton,
                 { backgroundColor: theme.accent },
-                pressed && styles.pressed,
                 loading && styles.disabled
               ]}
             >
@@ -135,7 +146,7 @@ export function SourceModal({
               ) : (
                 <Text style={styles.loadButtonText}>Bağlantıdan Ekle</Text>
               )}
-            </Pressable>
+            </FocusablePressable>
 
             <View style={styles.orDivider}>
               <View style={styles.dividerLine} />
@@ -143,14 +154,14 @@ export function SourceModal({
               <View style={styles.dividerLine} />
             </View>
 
-            <Pressable
+            <FocusablePressable
               accessibilityRole="button"
+              disableFocusScale
               disabled={loading}
               onPress={onChooseFile}
-              style={({ pressed }) => [
+              style={[
                 styles.fileButton,
                 { backgroundColor: theme.card, borderColor: theme.borderTint },
-                pressed && { borderColor: theme.accentBorder },
                 loading && styles.disabled
               ]}
             >
@@ -158,11 +169,11 @@ export function SourceModal({
                 <UploadIcon size={18} color={theme.accent} />
               </View>
               <View style={styles.fileButtonCopy}>
-                <Text style={styles.fileButtonText}>Telefondan dosya seç</Text>
+                <Text style={styles.fileButtonText}>Cihazdan dosya seç</Text>
                 <Text style={styles.fileButtonHint}>.m3u veya .m3u8 (Maks. 10 MB)</Text>
               </View>
               <ChevronRightIcon size={18} color={COLORS.muted} />
-            </Pressable>
+            </FocusablePressable>
 
             {!!notice && <Text style={styles.notice}>{notice}</Text>}
             {!!error && (
@@ -175,7 +186,7 @@ export function SourceModal({
             {playlists.length > 0 && (
               <View style={styles.savedSection}>
                 <Text style={styles.fieldLabel}>KAYITLI LİSTELER ({playlists.length})</Text>
-                {playlists.map(pl => (
+                {playlists.map((pl, idx) => (
                   <View
                     key={pl.id}
                     style={[
@@ -184,7 +195,11 @@ export function SourceModal({
                       pl.enabled && { borderColor: theme.accentBorder }
                     ]}
                   >
-                    <Pressable
+                    <FocusablePressable
+                      containerStyle={{ flex: 1, minWidth: 0 }}
+                      disableFocusScale
+                      focusRadius={RADII.sm}
+                      hasTVPreferredFocus={Platform.isTV && idx === 0}
                       onPress={() => onTogglePlaylist(pl.id)}
                       style={styles.savedCheckTouch}
                     >
@@ -208,23 +223,25 @@ export function SourceModal({
                           {pl.sourceType === "local" ? "Yerel Dosya" : "İnternet"}
                         </Text>
                       </View>
-                    </Pressable>
+                    </FocusablePressable>
 
-                    <Pressable
+                    <FocusablePressable
                       accessibilityLabel="Listeyi düzenle"
+                      disableFocusScale
                       onPress={() => onEditPlaylist(pl)}
                       style={[styles.iconActionBtn, { borderColor: theme.accentBorder, backgroundColor: theme.accentSoft }]}
                     >
                       <EditIcon size={14} color={theme.accent} />
-                    </Pressable>
+                    </FocusablePressable>
 
-                    <Pressable
+                    <FocusablePressable
                       accessibilityLabel="Listeyi sil"
+                      disableFocusScale
                       onPress={() => onRemovePlaylist(pl.id)}
                       style={[styles.iconActionBtn, styles.deleteBtn]}
                     >
                       <TrashIcon size={14} color={COLORS.error} />
-                    </Pressable>
+                    </FocusablePressable>
                   </View>
                 ))}
               </View>
@@ -238,7 +255,7 @@ export function SourceModal({
       </View>
     </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   modalBackdrop: {
@@ -246,13 +263,27 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     backgroundColor: "rgba(0, 0, 0, 0.72)"
   },
+  modalBackdropTv: {
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 24
+  },
   modalKeyboard: {
     flex: 1,
     justifyContent: "flex-end"
   },
+  modalKeyboardTv: {
+    flex: 0,
+    width: "100%",
+    maxWidth: 560,
+    justifyContent: "center"
+  },
   sourcePanelScroll: {
     flexGrow: 0,
     maxHeight: "88%"
+  },
+  sourcePanelScrollTv: {
+    maxHeight: "92%"
   },
   sourcePanel: {
     paddingHorizontal: 20,
@@ -264,6 +295,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     borderColor: COLORS.borderStrong,
     backgroundColor: COLORS.surfaceElevated
+  },
+  sourcePanelTv: {
+    borderRadius: 24,
+    borderBottomWidth: 1,
+    paddingTop: 20,
+    paddingBottom: 24
   },
   modalHandle: {
     width: 40,

@@ -11,7 +11,7 @@ type UpdateBannerProps = {
   onDismiss: () => void;
 };
 
-export function UpdateBanner({
+export const UpdateBanner = React.memo(function UpdateBanner({
   visible,
   updating,
   onPressUpdate,
@@ -71,7 +71,7 @@ export function UpdateBanner({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   banner: {

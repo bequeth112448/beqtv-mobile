@@ -252,8 +252,6 @@ export default function App() {
   const [playerError, setPlayerError] = useState("");
   const [playerStatusHint, setPlayerStatusHint] = useState("");
   const [isBuffering, setIsBuffering] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
   const [remotePeers, setRemotePeers] = useState<RemotePeer[]>([]);
   const [connectedPeer, setConnectedPeer] = useState<RemotePeer | null>(null);
   const [incomingPeers, setIncomingPeers] = useState<RemotePeer[]>([]);
@@ -263,16 +261,17 @@ export default function App() {
   const localDeviceInfoRef = React.useRef<LocalDeviceInfo | null>(null);
   const connectedPeerRef = React.useRef<RemotePeer | null>(null);
   connectedPeerRef.current = connectedPeer;
+  const incomingPeersCountRef = React.useRef<number>(0);
+  incomingPeersCountRef.current = incomingPeers.length;
   const castToRemoteRef = React.useRef(true);
   castToRemoteRef.current = castToRemote;
   const channelsRef = React.useRef<Channel[]>([]);
   channelsRef.current = channels;
   const lastRemotePushRef = React.useRef(0);
   const remotePollSeqRef = React.useRef(0);
+  const postCommandPollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentTimeRef = React.useRef(0);
-  currentTimeRef.current = currentTime;
   const durationRef = React.useRef(0);
-  durationRef.current = duration;
   const activeScreenRef = React.useRef<AppScreen>("home");
   activeScreenRef.current = activeScreen;
   const isPlayerPausedRef = React.useRef(false);
@@ -311,6 +310,15 @@ export default function App() {
   const triedSourceUrlsRef = React.useRef<Set<string>>(new Set());
   const sourceRaceIdRef = React.useRef<number>(0);
   const episodeLinksCacheRef = React.useRef<Map<string, PlaybackSource[]>>(new Map());
+  const cacheEpisodeLinks = React.useCallback((key: string, sources: PlaybackSource[]) => {
+    const map = episodeLinksCacheRef.current;
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= 24) {
+      const oldest = map.keys().next().value;
+      if (oldest) map.delete(oldest);
+    }
+    map.set(key, sources);
+  }, []);
   const startupWatchdogRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeStreamTypeRef = React.useRef<StreamContentType>("auto");
 
@@ -379,12 +387,14 @@ export default function App() {
         ? {
             preferredForwardBufferDuration: settings.bufferDurationSeconds || 20,
             minBufferForPlayback: 2.5,
-            prioritizeTimeOverSizeThreshold: true
+            maxBufferBytes: (Platform.isTV ? 24 : 48) * 1024 * 1024,
+            prioritizeTimeOverSizeThreshold: false
           }
         : {
-            preferredForwardBufferDuration: 90,
+            preferredForwardBufferDuration: Platform.isTV ? 25 : 45,
             minBufferForPlayback: 2,
-            prioritizeTimeOverSizeThreshold: true
+            maxBufferBytes: (Platform.isTV ? 32 : 64) * 1024 * 1024,
+            prioritizeTimeOverSizeThreshold: false
           };
       player.maxResolution = null;
     } catch {
@@ -393,7 +403,7 @@ export default function App() {
   }, [player, playbackSource?.isLive, settings.bufferDurationSeconds]);
 
   const persistProgressForSource = React.useCallback(
-    (src: PlaybackSource | null, pos: number, dur: number) => {
+    (src: PlaybackSource | null, pos: number, dur: number, commitState = true) => {
       if (!src || src.isLive || !src.url || dur <= 0) return;
       const entry: WatchHistoryItem = {
         id: src.id,
@@ -438,7 +448,7 @@ export default function App() {
       const next = upsertWatchHistoryItem(watchHistoryRef.current, entry);
       if (next !== watchHistoryRef.current) {
         watchHistoryRef.current = next;
-        setWatchHistory(next);
+        if (commitState) setWatchHistory(next);
         void saveWatchHistory(next);
       }
       if (src.showTitle) {
@@ -460,7 +470,7 @@ export default function App() {
             episodeProgress: nextEpisodeProgress
           };
           libraryStateRef.current = nextLib;
-          setLibraryState(nextLib);
+          if (commitState) setLibraryState(nextLib);
           void saveLibraryState(nextLib);
         }
       }
@@ -483,8 +493,8 @@ export default function App() {
       return;
     }
     const dur = player.duration || 0;
-    setCurrentTime(event.currentTime);
-    setDuration(dur);
+    currentTimeRef.current = event.currentTime;
+    durationRef.current = dur;
 
     if (src.url) {
       if (
@@ -505,11 +515,46 @@ export default function App() {
       }
     }
 
+    const now = Date.now();
+    if (
+      remoteSupported &&
+      incomingPeersCountRef.current > 0 &&
+      now - lastRemotePushRef.current >= 1500
+    ) {
+      lastRemotePushRef.current = now;
+      const epList = activeEpisodesRef.current;
+      const epIdx =
+        !src.isLive && epList.length > 1 && src.episodeData
+          ? epList.findIndex(ep => ep.data === src.episodeData)
+          : -1;
+      updateLocalRemoteStatus({
+        title: src.title || "",
+        subtitle: src.subtitle || "",
+        url: src.url || "",
+        isLive: Boolean(src.isLive),
+        isPaused: Boolean(isPlayerPausedRef.current),
+        currentTime: event.currentTime,
+        duration: dur,
+        quality: src.quality,
+        activeScreen: activeScreenRef.current,
+        sources: availableSourcesRef.current
+          .filter(s => Boolean(s.url))
+          .slice(0, 20)
+          .map((s, idx) => ({
+            url: s.url,
+            label: s.serverName || s.subtitle || `Kaynak ${idx + 1}`,
+            quality: s.quality
+          })),
+        isSeries: epIdx >= 0,
+        hasPrevEpisode: epIdx > 0,
+        hasNextEpisode: epIdx >= 0 && epIdx + 1 < epList.length
+      });
+    }
+
     if (src && !src.isLive && src.url && dur > 0) {
-      const now = Date.now();
-      if (now - lastSavedAtRef.current >= 5000) {
+      if (now - lastSavedAtRef.current >= 20000) {
         lastSavedAtRef.current = now;
-        persistProgressForSource(src, event.currentTime, dur);
+        persistProgressForSource(src, event.currentTime, dur, false);
       }
     }
   });
@@ -521,8 +566,8 @@ export default function App() {
     if (!isAuto) {
       lastAutoNextFromEpisodeRef.current = null;
     }
-    setCurrentTime(0);
-    setDuration(0);
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
     try {
       player.pause();
     } catch {
@@ -601,7 +646,7 @@ export default function App() {
         if (started || sourceRaceIdRef.current !== raceId || list.length === 0) return;
         started = true;
         const ranked = rankSourcesForPlayback(list);
-        episodeLinksCacheRef.current.set(cacheKey, ranked);
+        cacheEpisodeLinks(cacheKey, ranked);
         setAvailableSources(ranked);
         setPlayerStatusHint("");
         setPlaybackSource(ranked[0]);
@@ -642,7 +687,7 @@ export default function App() {
           inferInitialContentType(mapped.url, mapped.isM3u8);
         if (!started && inferredType !== "auto") {
           workingCollected.push(mapped);
-          episodeLinksCacheRef.current.set(
+          cacheEpisodeLinks(
             cacheKey,
             rankSourcesForPlayback(workingCollected)
           );
@@ -665,7 +710,7 @@ export default function App() {
           if (status === "dead") return;
           if (status === "working") {
             workingCollected.push(mapped);
-            episodeLinksCacheRef.current.set(
+            cacheEpisodeLinks(
               cacheKey,
               rankSourcesForPlayback(workingCollected)
             );
@@ -754,7 +799,7 @@ export default function App() {
             pluginId: plugin.id
           }))
         );
-        episodeLinksCacheRef.current.set(cacheKey, ranked);
+        cacheEpisodeLinks(cacheKey, ranked);
         setAvailableSources(ranked);
         setPlayerStatusHint("");
         setPlaybackSource(ranked[0]);
@@ -979,7 +1024,7 @@ export default function App() {
       setIsBuffering(true);
       const activeSrc = playbackSourceRef.current;
       const isLiveLike = Boolean(activeSrc && (activeSrc.isLive || detectedLiveStreamRef.current));
-      if (activeSrc && isLiveLike && liveHadPlayedRef.current) {
+      if (activeSrc && isLiveLike && liveHadPlayedRef.current && settingsRef.current.liveFailoverEnabled) {
         scheduleLiveFailover(activeSrc, "Yayın kesildi");
       }
     } else if (event.status === "readyToPlay") {
@@ -1067,7 +1112,7 @@ export default function App() {
                         pluginId: plugin.id
                       }))
                     );
-                    episodeLinksCacheRef.current.set(nextKey, ranked);
+                    cacheEpisodeLinks(nextKey, ranked);
                   }
                 } catch {
                   // Ignore background prefetch failure
@@ -1179,8 +1224,9 @@ export default function App() {
     try {
       persistProgressForSource(
         playbackSourceRef.current,
-        player.currentTime || currentTime,
-        player.duration || duration
+        player.currentTime || currentTimeRef.current,
+        player.duration || durationRef.current,
+        true
       );
     } catch {
       // Ignore if player already released
@@ -1191,8 +1237,14 @@ export default function App() {
     sourceRaceIdRef.current += 1;
     clearStartupWatchdog();
     clearLiveFailoverTimer();
+    triedSourceUrlsRef.current.clear();
     liveHadPlayedRef.current = false;
     liveReconnectCountRef.current = 0;
+    freezeTriggeredForUrlRef.current = null;
+    detectedLiveStreamRef.current = false;
+    loadedEpisodeDataForPlayerRef.current = null;
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
     flushCurrentProgress();
     setDrawerOpen(false);
     setIsPip(false);
@@ -1472,16 +1524,33 @@ export default function App() {
             break;
           }
           const now = Date.now();
+          const name = incoming.name || (incoming.deviceType === "tv" ? "BeqTV" : "Bağlı Cihaz");
+          const deviceType = incoming.deviceType === "tv" ? ("tv" as const) : ("phone" as const);
+          const ip = incoming.ip || "";
+          const port = incoming.port || 47588;
           setIncomingPeers(prev => {
+            const idx = prev.findIndex(p => p.id === incoming.id);
+            if (idx >= 0) {
+              const existing = prev[idx];
+              // Mutate lastSeen in place when metadata is unchanged so TV doesn't re-render every 4s
+              if (
+                existing.name === name &&
+                existing.deviceType === deviceType &&
+                existing.ip === ip &&
+                existing.port === port
+              ) {
+                existing.lastSeen = now;
+                return prev;
+              }
+            }
             const entry: RemotePeer = {
               id: incoming.id,
-              name: incoming.name || (incoming.deviceType === "tv" ? "BeqTV" : "Bağlı Cihaz"),
-              deviceType: incoming.deviceType === "tv" ? "tv" : "phone",
-              ip: incoming.ip || "",
-              port: incoming.port || 47588,
+              name,
+              deviceType,
+              ip,
+              port,
               lastSeen: now
             };
-            const idx = prev.findIndex(p => p.id === entry.id);
             if (idx < 0) return [...prev, entry];
             const next = [...prev];
             next[idx] = entry;
@@ -1518,8 +1587,10 @@ export default function App() {
     isPlayerPausedRef.current = pausedNow;
     if (event.isPlaying) {
       lastPlaybackProgressAtRef.current = Date.now();
+    } else if (playbackSourceRef.current && !playbackSourceRef.current.isLive) {
+      flushCurrentProgress();
     }
-    if (!remoteSupported) return;
+    if (!remoteSupported || incomingPeersCountRef.current === 0) return;
     lastRemotePushRef.current = Date.now();
     const src = playbackSourceRef.current;
     const epList = activeEpisodesRef.current;
@@ -1551,12 +1622,10 @@ export default function App() {
     });
   });
 
-  // Publish this device's live playback status to connected phones (throttled ~700ms for time updates)
+  // Publish metadata changes to connected phones (skip LAN broadcasts when idle with no peers)
   useEffect(() => {
-    if (!remoteSupported) return;
-    const now = Date.now();
-    if (playbackSource && now - lastRemotePushRef.current < 700) return;
-    lastRemotePushRef.current = now;
+    if (!remoteSupported || incomingPeersCountRef.current === 0) return;
+    lastRemotePushRef.current = Date.now();
     let isPausedNow = isPlayerPausedRef.current;
     try {
       if (playbackSource?.url) {
@@ -1579,8 +1648,8 @@ export default function App() {
       url: playbackSource?.url || "",
       isLive: Boolean(playbackSource?.isLive),
       isPaused: isPausedNow,
-      currentTime,
-      duration,
+      currentTime: currentTimeRef.current,
+      duration: durationRef.current,
       quality: playbackSource?.quality,
       activeScreen,
       sources: availableSources
@@ -1595,7 +1664,10 @@ export default function App() {
       hasPrevEpisode: epIdx > 0,
       hasNextEpisode: epIdx >= 0 && epIdx + 1 < activeEpisodes.length
     });
-  }, [activeEpisodes, activeScreen, availableSources, currentTime, duration, playbackSource, player, remoteSupported]);
+  }, [activeEpisodes, activeScreen, availableSources, incomingPeers.length, playbackSource, player, remoteSupported]);
+
+  const isTvLayoutRef = React.useRef(isTvLayout);
+  isTvLayoutRef.current = isTvLayout;
 
   // Poll connected peer's live playback status and announce presence via heartbeat
   useEffect(() => {
@@ -1617,15 +1689,16 @@ export default function App() {
           port: info.port
         };
       }
+      const tvNow = isTvLayoutRef.current;
       return {
-        id: `client-${isTvLayout ? "tv" : "phone"}`,
-        name: isTvLayout ? "BeqTV" : "Telefon",
-        deviceType: isTvLayout ? ("tv" as const) : ("phone" as const)
+        id: `client-${tvNow ? "tv" : "phone"}`,
+        name: tvNow ? "BeqTV" : "Telefon",
+        deviceType: tvNow ? ("tv" as const) : ("phone" as const)
       };
     };
 
     const sendHeartbeat = () => {
-      if (cancelled) return;
+      if (cancelled || AppState.currentState !== "active") return;
       void sendRemoteCommand(targetPeer, {
         action: "peer_heartbeat",
         peer: getLocalIdentity()
@@ -1633,10 +1706,29 @@ export default function App() {
     };
 
     const poll = async () => {
+      if (cancelled || AppState.currentState !== "active") return;
       const seq = ++remotePollSeqRef.current;
       const st = await fetchRemotePeerStatus(targetPeer);
       if (!cancelled && st && seq === remotePollSeqRef.current) {
-        setRemoteStatus(st);
+        setRemoteStatus(prev => {
+          if (
+            prev &&
+            prev.title === st.title &&
+            prev.url === st.url &&
+            prev.isLive === st.isLive &&
+            prev.isPaused === st.isPaused &&
+            Math.floor(prev.currentTime || 0) === Math.floor(st.currentTime || 0) &&
+            Math.floor(prev.duration || 0) === Math.floor(st.duration || 0) &&
+            prev.activeScreen === st.activeScreen &&
+            prev.isSeries === st.isSeries &&
+            prev.hasPrevEpisode === st.hasPrevEpisode &&
+            prev.hasNextEpisode === st.hasNextEpisode &&
+            (prev.sources?.length || 0) === (st.sources?.length || 0)
+          ) {
+            return prev;
+          }
+          return st;
+        });
       }
     };
 
@@ -1644,16 +1736,16 @@ export default function App() {
     const retryHbTimer = !localDeviceInfoRef.current ? setTimeout(sendHeartbeat, 1200) : null;
     const hbInterval = setInterval(sendHeartbeat, 4000);
     void poll();
-    const id = setInterval(() => void poll(), 1000);
+    const id = setInterval(() => void poll(), 1200);
     return () => {
       cancelled = true;
       if (retryHbTimer) clearTimeout(retryHbTimer);
       clearInterval(hbInterval);
       clearInterval(id);
-      const localId = localDeviceInfoRef.current?.id || `client-${isTvLayout ? "tv" : "phone"}`;
+      const localId = localDeviceInfoRef.current?.id || `client-${isTvLayoutRef.current ? "tv" : "phone"}`;
       void sendRemoteCommand(targetPeer, { action: "peer_disconnect", peerId: localId }, 1500);
     };
-  }, [connectedPeer, isTvLayout]);
+  }, [connectedPeer]);
 
   // Auto-expire incoming remote connections if heartbeat stops (e.g. app closed or Wi-Fi lost)
   useEffect(() => {
@@ -1744,7 +1836,12 @@ export default function App() {
     });
 
     void sendRemoteCommand(peer, cmd).then(() => {
-      setTimeout(() => {
+      if (postCommandPollTimerRef.current) {
+        clearTimeout(postCommandPollTimerRef.current);
+      }
+      postCommandPollTimerRef.current = setTimeout(() => {
+        postCommandPollTimerRef.current = null;
+        if (AppState.currentState !== "active") return;
         const seq = ++remotePollSeqRef.current;
         void fetchRemotePeerStatus(peer).then(st => {
           if (st && connectedPeerRef.current?.id === peer.id && seq === remotePollSeqRef.current) {
@@ -1768,22 +1865,27 @@ export default function App() {
     }
   }, [playbackSource, isPip, settings.autoLandscapePlayer]);
 
+  const autoPlayedLiveEntryRef = React.useRef(false);
   useEffect(() => {
-    if (activeScreen === "live") {
-      if (connectedPeer && castToRemote) return;
-      if (settings.autoPlayFirstChannel && channels.length > 0 && !playbackSource) {
-        const first = channels[0];
-        setPlaybackSource({
-          id: first.id,
-          title: first.name,
-          subtitle: first.category,
-          url: first.url,
-          isLive: true
-        });
-        setManualFullscreen(true);
-      }
+    if (activeScreen !== "live") {
+      autoPlayedLiveEntryRef.current = false;
+      return;
     }
-  }, [activeScreen, castToRemote, channels.length, connectedPeer, settings.autoPlayFirstChannel]);
+    if (autoPlayedLiveEntryRef.current) return;
+    if (connectedPeer && castToRemote) return;
+    if (settings.autoPlayFirstChannel && channels.length > 0 && !playbackSourceRef.current) {
+      autoPlayedLiveEntryRef.current = true;
+      const first = channels[0];
+      setPlaybackSource({
+        id: first.id,
+        title: first.name,
+        subtitle: first.category,
+        url: first.url,
+        isLive: true
+      });
+      setManualFullscreen(true);
+    }
+  }, [activeScreen, castToRemote, channels, connectedPeer, settings.autoPlayFirstChannel]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -1796,16 +1898,11 @@ export default function App() {
           goHome();
           return true;
         }
-        setDrawerOpen(false);
-        setManualFullscreen(false);
-        setPlaybackSource(null);
-        setAvailableSources([]);
+        closePlayerCompletely();
         return true;
       }
       if (playbackSource) {
-        setPlaybackSource(null);
-        setAvailableSources([]);
-        setManualFullscreen(false);
+        closePlayerCompletely();
         return true;
       }
       if (activeScreen !== "home") {
@@ -2454,8 +2551,10 @@ export default function App() {
 
     markGitHubOtaHealthy();
 
-    const runBothChecks = () => {
-      if (!settingsRef.current.autoCheckUpdates) return;
+    const runBothChecks = (forceForeground = false) => {
+      if (!settingsReady || !settingsRef.current.autoCheckUpdates) return;
+      if (AppState.currentState !== "active") return;
+      if (!forceForeground && playbackSourceRef.current?.url) return;
       const now = Date.now();
       if (now - lastCheckAt < 4000) return;
       lastCheckAt = now;
@@ -2463,12 +2562,15 @@ export default function App() {
       runOtaCheck();
     };
 
-    runBothChecks();
-    // Safe 30s background polling: uses ONLY GitHub releases.atom + raw ota-manifest.json (zero Expo, zero api.github.com)
-    const intervalId = setInterval(runBothChecks, 30_000);
+    if (settingsReady) {
+      runBothChecks(true);
+    }
+    const intervalId = setInterval(() => runBothChecks(false), 180_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
-        runBothChecks();
+        runBothChecks(true);
+      } else if (playbackSourceRef.current && !playbackSourceRef.current.isLive) {
+        flushCurrentProgress();
       }
     });
 
@@ -2476,8 +2578,12 @@ export default function App() {
       mounted = false;
       clearInterval(intervalId);
       appStateSub.remove();
+      if (postCommandPollTimerRef.current) {
+        clearTimeout(postCommandPollTimerRef.current);
+        postCommandPollTimerRef.current = null;
+      }
     };
-  }, []);
+  }, [settingsReady]);
 
   function handleDownloadApkUpdate() {
     if (!apkUpdateUrl) return;
@@ -2571,8 +2677,8 @@ export default function App() {
       setIsBuffering(false);
       setPlayerError("");
       setPlayerStatusHint("");
-      setCurrentTime(0);
-      setDuration(0);
+      currentTimeRef.current = 0;
+      durationRef.current = 0;
       setManualFullscreen(false);
       return;
     }
@@ -2590,8 +2696,8 @@ export default function App() {
       }
       setPlayerError("");
       setIsBuffering(true);
-      setCurrentTime(0);
-      setDuration(0);
+      currentTimeRef.current = 0;
+      durationRef.current = 0;
       return;
     }
 
@@ -2621,8 +2727,8 @@ export default function App() {
 
     setPlayerError("");
     setPlayerStatusHint("");
-    setCurrentTime(0);
-    setDuration(0);
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
     setIsBuffering(true);
 
     const startWithType = (resolvedType: StreamContentType) => {
@@ -2768,14 +2874,22 @@ export default function App() {
     };
 
     const timerId = setInterval(() => {
+      if (AppState.currentState !== "active") {
+        lastPlaybackProgressAtRef.current = Date.now();
+        return;
+      }
       const activeSrc = playbackSourceRef.current;
       if (!activeSrc || activeSrc.url !== activeUrl) return;
       if (liveFailoverTimerRef.current) return;
       if (freezeTriggeredForUrlRef.current === activeUrl) return;
 
+      const isLiveLike = Boolean(activeSrc.isLive || detectedLiveStreamRef.current);
+      if (isLiveLike && !settingsRef.current.liveFailoverEnabled) return;
+      if (!isLiveLike && !settingsRef.current.autoSourceSwitch) return;
+
       const isPausedByUser =
         isPlayerPausedRef.current && player.status === "readyToPlay";
-      if (isPausedByUser) {
+      if (isPausedByUser || (!isLiveLike && player.status === "loading")) {
         lastPlaybackProgressAtRef.current = Date.now();
         if (firstFrameWaitStartedAtRef.current > 0 && !firstFrameRenderedRef.current) {
           firstFrameWaitStartedAtRef.current = Date.now();
@@ -3484,6 +3598,7 @@ export default function App() {
         void removeNativeCs3(p.id.split("::")[0]);
       }
     }
+    episodeLinksCacheRef.current.clear();
     setActivePluginId(null);
     setPreferredRepoId(null);
     void persistCloudStream([], []);
@@ -3680,8 +3795,6 @@ export default function App() {
               drawerOpen={activeScreen === "live" ? drawerOpen : false}
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
-              currentTime={currentTime}
-              duration={duration}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
               error={playerError}
               onTogglePlaylist={handleTogglePlaylist}
@@ -3856,8 +3969,6 @@ export default function App() {
               drawerOpen={false}
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
-              currentTime={currentTime}
-              duration={duration}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
               error={playerError}
               onTogglePlaylist={handleTogglePlaylist}
@@ -3946,8 +4057,8 @@ export default function App() {
                   loadedEpisodeDataForPlayerRef.current = null;
                   lastAutoNextFromEpisodeRef.current = null;
                   episodeTransitionLockUntilRef.current = Date.now() + 4000;
-                  setCurrentTime(0);
-                  setDuration(0);
+                  currentTimeRef.current = 0;
+                  durationRef.current = 0;
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   setDrawerOpen(false);
@@ -4027,8 +4138,8 @@ export default function App() {
                   loadedEpisodeDataForPlayerRef.current = null;
                   lastAutoNextFromEpisodeRef.current = null;
                   episodeTransitionLockUntilRef.current = Date.now() + 4000;
-                  setCurrentTime(0);
-                  setDuration(0);
+                  currentTimeRef.current = 0;
+                  durationRef.current = 0;
                   setFailedSourceUrls([]);
                   setIsPip(false);
                   lastSavedAtRef.current = 0;

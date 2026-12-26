@@ -1,6 +1,7 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { COLORS, RADII } from "../theme";
+import { FocusablePressable } from "./FocusablePressable";
 
 type ErrorBoundaryState = {
   hasError: boolean;
@@ -29,12 +30,13 @@ export class ErrorBoundary extends React.Component<
         <View style={styles.root}>
           <Text style={styles.title}>Bir sorun oluştu</Text>
           <Text style={styles.message}>{this.state.message}</Text>
-          <Pressable
+          <FocusablePressable
+            hasTVPreferredFocus={Platform.isTV}
             onPress={() => this.setState({ hasError: false, message: "" })}
             style={styles.button}
           >
             <Text style={styles.buttonText}>Tekrar Dene</Text>
-          </Pressable>
+          </FocusablePressable>
         </View>
       );
     }

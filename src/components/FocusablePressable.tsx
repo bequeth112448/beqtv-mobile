@@ -30,7 +30,7 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
  * Switches automatically to a clean white ring on solid accent/white buttons so
  * D-pad focus stays unmistakable across every theme and screen.
  */
-export function FocusablePressable({
+export const FocusablePressable = React.memo(function FocusablePressable({
   style,
   containerStyle,
   focusedStyle,
@@ -48,49 +48,60 @@ export function FocusablePressable({
 }: FocusablePressableProps) {
   const [focused, setFocused] = useState(false);
   const theme = useTheme();
-  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const scaleAnimRef = useRef<Animated.Value | null>(null);
+  if (!disableFocusScale && scaleAnimRef.current === null) {
+    scaleAnimRef.current = new Animated.Value(1);
+  }
+  const lastScaledFocusedRef = useRef(false);
   const canFocus = Boolean(focusable) && !disabled;
+  const showFocused = focused && canFocus;
 
-  const flatStyle = useMemo(() => StyleSheet.flatten(style), [style]);
+  const flatStyle = useMemo(
+    () => (showFocused ? StyleSheet.flatten(style) : undefined),
+    [showFocused, style]
+  );
 
-  const resolvedRadius = useMemo(() => {
-    if (typeof focusRadius === "number") return focusRadius;
-    if (typeof flatStyle?.borderRadius === "number") return flatStyle.borderRadius;
-    return 0;
-  }, [focusRadius, flatStyle?.borderRadius]);
+  const resolvedRadius =
+    typeof focusRadius === "number"
+      ? focusRadius
+      : typeof flatStyle?.borderRadius === "number"
+        ? flatStyle.borderRadius
+        : 0;
 
   const isSolidAccent = useMemo(() => {
+    if (!showFocused) return false;
     const bg = flatStyle?.backgroundColor;
     if (typeof bg !== "string") return false;
     const lower = bg.trim().toLowerCase();
     return lower === theme.accent.trim().toLowerCase() || lower === "#ffffff";
-  }, [flatStyle?.backgroundColor, theme.accent]);
+  }, [flatStyle?.backgroundColor, showFocused, theme.accent]);
 
   useEffect(() => {
-    if (!canFocus && focused) {
-      setFocused(false);
-    }
-  }, [canFocus, focused]);
-
-  useEffect(() => {
-    if (disableFocusScale) return;
-    if (Platform.isTV) {
-      Animated.timing(scaleAnim, {
-        toValue: focused && canFocus ? 1.03 : 1,
-        duration: 95,
-        useNativeDriver: true
-      }).start();
+    if (disableFocusScale) {
+      lastScaledFocusedRef.current = false;
       return;
     }
-    Animated.spring(scaleAnim, {
-      toValue: focused && canFocus ? 1.015 : 1,
-      friction: 8,
-      tension: 160,
-      useNativeDriver: true
-    }).start();
-  }, [canFocus, disableFocusScale, focused, scaleAnim]);
+    const scaleAnim = scaleAnimRef.current;
+    if (!scaleAnim) return;
+    if (lastScaledFocusedRef.current === showFocused) return;
+    lastScaledFocusedRef.current = showFocused;
 
-  const showFocused = focused && canFocus;
+    const anim = Platform.isTV
+      ? Animated.timing(scaleAnim, {
+          toValue: showFocused ? 1.03 : 1,
+          duration: 95,
+          useNativeDriver: true
+        })
+      : Animated.spring(scaleAnim, {
+          toValue: showFocused ? 1.015 : 1,
+          friction: 8,
+          tension: 160,
+          useNativeDriver: true
+        });
+    anim.start();
+    return () => anim.stop();
+  }, [disableFocusScale, showFocused]);
+
   const ringBorderColor = focusBorderColor ?? (isSolidAccent ? "#FFFFFF" : theme.accent);
   const ringWashColor = isSolidAccent ? "rgba(255, 255, 255, 0.14)" : theme.focusWash;
 
@@ -139,7 +150,7 @@ export function FocusablePressable({
     </Pressable>
   );
 
-  if (disableFocusScale) {
+  if (disableFocusScale || !scaleAnimRef.current) {
     return (
       <View style={[containerStyle, { zIndex: showFocused ? 20 : 0 }]}>
         {pressableNode}
@@ -151,13 +162,13 @@ export function FocusablePressable({
     <Animated.View
       style={[
         containerStyle,
-        { transform: [{ scale: scaleAnim }], zIndex: showFocused ? 20 : 0 }
+        { transform: [{ scale: scaleAnimRef.current }], zIndex: showFocused ? 20 : 0 }
       ]}
     >
       {pressableNode}
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   focusRing: {

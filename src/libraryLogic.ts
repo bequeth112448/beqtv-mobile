@@ -262,6 +262,22 @@ export function resolveSmartSeriesResume(
       h => normalizeLibraryTitle(h.showTitle) === showKey
     );
 
+    const showBySeasonEp = new Map<string, EpisodeProgressEntry>();
+    const showByEpOnly = new Map<number, EpisodeProgressEntry>();
+    for (const key in progressMap) {
+      const entry = progressMap[key];
+      if (!entry || entry.showKey !== showKey) continue;
+      if (typeof entry.episode === "number") {
+        if (typeof entry.season === "number") {
+          const seKey = `${entry.season}@@${entry.episode}`;
+          if (!showBySeasonEp.has(seKey)) showBySeasonEp.set(seKey, entry);
+        }
+        if (!showByEpOnly.has(entry.episode)) {
+          showByEpOnly.set(entry.episode, entry);
+        }
+      }
+    }
+
     const matchedWithIndex: Array<{
       ep: EpisodeItem;
       idx: number;
@@ -270,7 +286,15 @@ export function resolveSmartSeriesResume(
 
     for (let idx = 0; idx < allEpisodes.length; idx++) {
       const ep = allEpisodes[idx];
-      const entry = findEpisodeProgress(progressMap, showTitle, ep);
+      const directKey = getEpisodeProgressKey(showTitle, ep);
+      let entry: EpisodeProgressEntry | undefined = progressMap[directKey];
+      if (!entry && typeof ep.episode === "number") {
+        if (typeof ep.season === "number") {
+          entry = showBySeasonEp.get(`${ep.season}@@${ep.episode}`);
+        } else {
+          entry = showByEpOnly.get(ep.episode);
+        }
+      }
       if (entry) {
         matchedWithIndex.push({ ep, idx, entry });
       }

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
   FlatList,
   Image,
@@ -88,8 +89,8 @@ type VideoPlayerBarProps = {
   drawerOpen: boolean;
   isBuffering: boolean;
   statusHint?: string;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
   hudTimeoutSeconds: number;
   error: string;
   onTogglePlaylist: (playlistId: string) => void;
@@ -174,6 +175,7 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
 }) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const initialTimeRef = useRef(targetTime);
+  const didSkipInitialSeekRef = useRef(false);
   const seekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const previewSource = useMemo(
@@ -225,6 +227,11 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
       clearTimeout(seekTimerRef.current);
       seekTimerRef.current = null;
     }
+    if (!didSkipInitialSeekRef.current && targetTime === initialTimeRef.current) {
+      didSkipInitialSeekRef.current = true;
+      return;
+    }
+    didSkipInitialSeekRef.current = true;
     const clamped = Math.max(0, targetTime);
     seekTimerRef.current = setTimeout(() => {
       try {
@@ -273,7 +280,7 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
   );
 });
 
-function QualityPickerModal({
+const QualityPickerModal = React.memo(function QualityPickerModal({
   visible,
   isTvUi,
   activeTrack,
@@ -292,6 +299,7 @@ function QualityPickerModal({
 }) {
   const theme = useTheme();
   const uniqueResolutions = useMemo(() => {
+    if (!visible) return [];
     const map = new Map<number, { width: number; height: number; label: string; bitrate?: number }>();
     for (const t of tracks) {
       const h = t.size?.height ?? 0;
@@ -305,8 +313,12 @@ function QualityPickerModal({
       }
     }
     return Array.from(map.values()).sort((a, b) => b.height - a.height);
-  }, [tracks]);
+  }, [tracks, visible]);
 
+  if (!visible) return null;
+
+  const hasSelectedRes =
+    selectedMaxHeight !== null && uniqueResolutions.some(r => r.height === selectedMaxHeight);
   const actualLabel = formatTrackLabel(activeTrack);
   const actualDims =
     activeTrack?.size?.width && activeTrack?.size?.height
@@ -353,7 +365,7 @@ function QualityPickerModal({
 
           <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
             <FocusablePressable
-              hasTVPreferredFocus={isTvUi && selectedMaxHeight === null}
+              hasTVPreferredFocus={isTvUi && !hasSelectedRes}
               onPress={() => {
                 onClose();
                 onSelectMaxResolution(null);
@@ -463,9 +475,9 @@ function QualityPickerModal({
       </View>
     </Modal>
   );
-}
+});
 
-function SourcePickerModal({
+const SourcePickerModal = React.memo(function SourcePickerModal({
   visible,
   isTvUi,
   sources,
@@ -481,6 +493,9 @@ function SourcePickerModal({
   onClose: () => void;
 }) {
   const theme = useTheme();
+  if (!visible) return null;
+  const hasActive = sources.some(s => s.url === activeUrl);
+
   return (
     <Modal
       transparent
@@ -533,7 +548,7 @@ function SourcePickerModal({
               return (
                 <FocusablePressable
                   key={`${item.id}-${idx}`}
-                  hasTVPreferredFocus={isTvUi && active}
+                  hasTVPreferredFocus={isTvUi && (active || (!hasActive && idx === 0))}
                   onPress={() => {
                     onClose();
                     onSelect(item);
@@ -606,7 +621,7 @@ function SourcePickerModal({
       </View>
     </Modal>
   );
-}
+});
 
 const EpisodeModalRow = React.memo(function EpisodeModalRow({
   ep,
@@ -794,7 +809,7 @@ const EpisodeModalRow = React.memo(function EpisodeModalRow({
   );
 });
 
-function EpisodePickerModal({
+const EpisodePickerModal = React.memo(function EpisodePickerModal({
   visible,
   isTvUi,
   showTitle,
@@ -826,6 +841,7 @@ function EpisodePickerModal({
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const listRef = useRef<FlatList<EpisodeItem>>(null);
+  const scrollRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seasonInteractedRef = useRef(false);
   const isLandscape = width > height;
   const drawerWidth = isTvUi
@@ -839,13 +855,17 @@ function EpisodePickerModal({
   const slotHeight = rowHeight + rowGap;
 
   const activeIdx = useMemo(
-    () => (activeEpisodeData ? episodes.findIndex(ep => ep.data === activeEpisodeData) : -1),
-    [activeEpisodeData, episodes]
+    () => (visible && activeEpisodeData ? episodes.findIndex(ep => ep.data === activeEpisodeData) : -1),
+    [activeEpisodeData, episodes, visible]
   );
 
   useEffect(() => {
     if (!visible) {
       seasonInteractedRef.current = false;
+      if (scrollRetryTimerRef.current) {
+        clearTimeout(scrollRetryTimerRef.current);
+        scrollRetryTimerRef.current = null;
+      }
       return;
     }
     if (activeIdx >= 0 && listRef.current) {
@@ -860,7 +880,13 @@ function EpisodePickerModal({
           // ignore if list not yet laid out
         }
       }, 60);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        if (scrollRetryTimerRef.current) {
+          clearTimeout(scrollRetryTimerRef.current);
+          scrollRetryTimerRef.current = null;
+        }
+      };
     }
   }, [activeIdx, visible]);
 
@@ -873,7 +899,13 @@ function EpisodePickerModal({
     [slotHeight]
   );
 
-  const initialFocusIdx = seasonInteractedRef.current ? -1 : activeIdx >= 0 ? activeIdx : 0;
+  if (!visible) return null;
+
+  const initialFocusIdx = seasonInteractedRef.current
+    ? -1
+    : activeIdx >= 0 && activeIdx < (isTvUi ? 14 : 12)
+      ? activeIdx
+      : 0;
 
   return (
     <Modal
@@ -1006,7 +1038,9 @@ function EpisodePickerModal({
             maxToRenderPerBatch={10}
             windowSize={5}
             onScrollToIndexFailed={({ index }) => {
-              setTimeout(() => {
+              if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
+              scrollRetryTimerRef.current = setTimeout(() => {
+                scrollRetryTimerRef.current = null;
                 try {
                   listRef.current?.scrollToOffset({
                     offset: Math.max(0, index * slotHeight - slotHeight * 2),
@@ -1030,10 +1064,16 @@ function EpisodePickerModal({
                   : 0;
               const epNum = typeof ep.episode === "number" ? ep.episode : idx + 1;
               const cleanedName = (ep.name || "").trim();
+              const lowerClean = cleanedName.toLocaleLowerCase("tr-TR");
+              const alreadyHasNum =
+                lowerClean.includes(`${epNum}. bölüm`) ||
+                lowerClean.includes(`${epNum}. bolum`) ||
+                lowerClean.includes(`${epNum} bölüm`) ||
+                lowerClean.includes(`${epNum} bolum`) ||
+                lowerClean.includes(`bölüm ${epNum}`) ||
+                lowerClean.includes(`bolum ${epNum}`);
               const titleText = cleanedName
-                ? new RegExp(`(?:^|\\s)(?:${epNum}\\.?\\s*b[oö]l[uü]m|b[oö]l[uü]m\\s*${epNum})(?:$|\\s|[:•-])`, "i").test(
-                    cleanedName
-                  )
+                ? alreadyHasNum
                   ? cleanedName
                   : `${epNum}. ${cleanedName}`
                 : `${epNum}. Bölüm`;
@@ -1071,9 +1111,9 @@ function EpisodePickerModal({
       </View>
     </Modal>
   );
-}
+});
 
-export function VideoPlayerBar({
+export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   player,
   source,
   availableSources = [],
@@ -1086,8 +1126,8 @@ export function VideoPlayerBar({
   drawerOpen,
   isBuffering,
   statusHint = "",
-  currentTime,
-  duration,
+  currentTime: currentTimeProp,
+  duration: durationProp,
   hudTimeoutSeconds,
   error,
   onTogglePlaylist,
@@ -1113,6 +1153,27 @@ export function VideoPlayerBar({
   const [hudVisible, setHudVisible] = useState(false);
   const [hudMounted, setHudMounted] = useState(false);
   const hudOpacity = useRef(new Animated.Value(0)).current;
+  const hudAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const edgeRafRef = useRef<number | null>(null);
+  const pendingDrawerScrollRef = useRef(false);
+  const [appForeground, setAppForeground] = useState(() => AppState.currentState === "active");
+  const [localCurrentTime, setLocalCurrentTime] = useState(() => currentTimeProp ?? 0);
+  const [localDuration, setLocalDuration] = useState(() => durationProp ?? 0);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", next => {
+      setAppForeground(next === "active");
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    setLocalCurrentTime(0);
+    setLocalDuration(0);
+  }, [source?.url]);
+
+  const currentTime = currentTimeProp !== undefined ? currentTimeProp : localCurrentTime;
+  const duration = durationProp !== undefined ? durationProp : localDuration;
 
   const handleTriggerPip = async () => {
     try {
@@ -1180,12 +1241,67 @@ export function VideoPlayerBar({
   scrubFocusedRef.current = scrubFocused;
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
+  const hudMountedRef = useRef(hudMounted);
+  hudMountedRef.current = hudMounted;
   const livePulse = useRef(new Animated.Value(1)).current;
+
+  const nextEpisode = useMemo(() => {
+    if (!source?.episodeData || episodes.length < 2) return null;
+    const idx = episodes.findIndex(ep => ep.data === source.episodeData);
+    if (idx >= 0 && idx + 1 < episodes.length) return episodes[idx + 1];
+    return null;
+  }, [episodes, source?.episodeData]);
+
+  // Subscribe locally and only re-render when the clock/progress UI or next-episode countdown is actually visible
+  useEventListener(player, "timeUpdate", event => {
+    if (currentTimeProp !== undefined) return;
+    const dur = player.duration || 0;
+    currentTimeRef.current = event.currentTime;
+    durationRef.current = dur;
+    const inNextEpWindow =
+      Boolean(nextEpisode && onSelectEpisode && !source?.isLive) &&
+      Number.isFinite(dur) &&
+      dur >= 60 &&
+      dur - event.currentTime <= 18;
+    const uiNeedsTick = !isFullscreen || (hudMountedRef.current && !drawerOpenRef.current) || inNextEpWindow;
+    if (!uiNeedsTick) return;
+    setLocalCurrentTime(event.currentTime);
+    setLocalDuration(prev => (prev === dur ? prev : dur));
+  });
+
+  useEffect(() => {
+    if (!hudVisible || currentTimeProp !== undefined) return;
+    try {
+      const cur = player.currentTime || currentTimeRef.current;
+      const dur = player.duration || durationRef.current;
+      setLocalCurrentTime(cur);
+      setLocalDuration(dur);
+    } catch {
+      // ignore
+    }
+  }, [currentTimeProp, hudVisible, player]);
 
   useEventListener(player, "videoTrackChange", event => {
     setActiveVideoTrack(event.videoTrack ?? null);
     try {
-      setAvailableTracks(player.availableVideoTracks ?? []);
+      const nextTracks = player.availableVideoTracks ?? [];
+      setAvailableTracks(prev => {
+        if (prev.length === nextTracks.length) {
+          let same = true;
+          for (let i = 0; i < prev.length; i++) {
+            if (
+              prev[i].size?.width !== nextTracks[i].size?.width ||
+              prev[i].size?.height !== nextTracks[i].size?.height ||
+              prev[i].id !== nextTracks[i].id
+            ) {
+              same = false;
+              break;
+            }
+          }
+          if (same) return prev;
+        }
+        return nextTracks;
+      });
     } catch {
       // Ignore
     }
@@ -1203,25 +1319,51 @@ export function VideoPlayerBar({
   }, [player, source?.url]);
 
   useEffect(() => {
+    if (hudAnimRef.current) {
+      hudAnimRef.current.stop();
+      hudAnimRef.current = null;
+    }
     if (hudVisible && !drawerOpen) {
       setHudMounted(true);
-      Animated.timing(hudOpacity, {
+      const anim = Animated.timing(hudOpacity, {
         toValue: 1,
         duration: 180,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
-      }).start();
+      });
+      hudAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && hudAnimRef.current === anim) hudAnimRef.current = null;
+      });
     } else {
-      Animated.timing(hudOpacity, {
+      const anim = Animated.timing(hudOpacity, {
         toValue: 0,
         duration: 160,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true
-      }).start(({ finished }) => {
+      });
+      hudAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (hudAnimRef.current === anim) hudAnimRef.current = null;
         if (finished) setHudMounted(false);
       });
     }
+    return () => {
+      if (hudAnimRef.current) {
+        hudAnimRef.current.stop();
+        hudAnimRef.current = null;
+      }
+    };
   }, [drawerOpen, hudOpacity, hudVisible]);
+
+  useEffect(() => {
+    return () => {
+      if (edgeRafRef.current !== null) {
+        cancelAnimationFrame(edgeRafRef.current);
+        edgeRafRef.current = null;
+      }
+    };
+  }, []);
 
   const episodeSeasons = useMemo(() => {
     const s = new Set<number>();
@@ -1235,13 +1377,6 @@ export function VideoPlayerBar({
     if (episodeSeasonFilter === "all" || episodeSeasons.length <= 1) return episodes;
     return episodes.filter(ep => ep.season === episodeSeasonFilter);
   }, [episodeSeasonFilter, episodeSeasons.length, episodes]);
-
-  const nextEpisode = useMemo(() => {
-    if (!source?.episodeData || episodes.length < 2) return null;
-    const idx = episodes.findIndex(ep => ep.data === source.episodeData);
-    if (idx >= 0 && idx + 1 < episodes.length) return episodes[idx + 1];
-    return null;
-  }, [episodes, source?.episodeData]);
 
   const NEXT_EP_COUNTDOWN_SEC = 15;
   const [nextEpCancelled, setNextEpCancelled] = useState(false);
@@ -1292,7 +1427,8 @@ export function VideoPlayerBar({
     ) {
       return;
     }
-    if (nextEpRemainingSec <= 0.8 && nextEpAutoTriggeredRef.current !== source.episodeData) {
+    const threshold = isTvUi ? 1.1 : 0.8;
+    if (nextEpRemainingSec <= threshold && nextEpAutoTriggeredRef.current !== source.episodeData) {
       nextEpAutoTriggeredRef.current = source.episodeData;
       if (onAutoNextEpisode) {
         onAutoNextEpisode(source.episodeData, nextEpisode);
@@ -1304,6 +1440,7 @@ export function VideoPlayerBar({
     isBuffering,
     isPaused,
     isSeeking,
+    isTvUi,
     nextEpCancelled,
     nextEpRemainingSec,
     nextEpisode,
@@ -1314,8 +1451,9 @@ export function VideoPlayerBar({
     source?.url
   ]);
 
+  const liveBadgeVisible = Boolean(source?.isLive && appForeground && (!isFullscreen || hudMounted || zapPillText));
   useEffect(() => {
-    if (!source?.isLive) {
+    if (!liveBadgeVisible) {
       livePulse.setValue(1);
       return;
     }
@@ -1337,7 +1475,7 @@ export function VideoPlayerBar({
     );
     anim.start();
     return () => anim.stop();
-  }, [livePulse, source?.isLive]);
+  }, [liveBadgeVisible, livePulse]);
 
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1373,32 +1511,32 @@ export function VideoPlayerBar({
     );
   }, [channels, drawerCategory, drawerSearchQuery]);
 
+  const enabledPlaylistsCount = useMemo(
+    () => playlists.reduce((acc, p) => (p.enabled ? acc + 1 : acc), 0),
+    [playlists]
+  );
+
   useEffect(() => {
     const justOpened = drawerOpen && !prevDrawerOpenRef.current;
     prevDrawerOpenRef.current = drawerOpen;
-
-    if (!justOpened || !source) return;
-
-    const inCurrentCategory = drawerChannels.some(c => c.id === source.id);
-    if (!inCurrentCategory && drawerCategory !== "Tümü") {
-      setDrawerCategory("Tümü");
-      const allIndex = channels.findIndex(c => c.id === source.id);
-      if (allIndex >= 0) {
-        const timer = setTimeout(() => {
-          try {
-            drawerListRef.current?.scrollToIndex({
-              index: allIndex,
-              animated: false,
-              viewPosition: 0.35
-            });
-          } catch {
-            // Ignore if list not yet measured
-          }
-        }, 60);
-        return () => clearTimeout(timer);
-      }
+    if (!drawerOpen || !source) {
+      pendingDrawerScrollRef.current = false;
       return;
     }
+
+    if (justOpened) {
+      const inCurrentCategory = drawerChannels.some(c => c.id === source.id);
+      if (!inCurrentCategory && drawerCategory !== "Tümü") {
+        pendingDrawerScrollRef.current = true;
+        setDrawerCategory("Tümü");
+        return;
+      }
+      pendingDrawerScrollRef.current = true;
+    }
+
+    if (!pendingDrawerScrollRef.current) return;
+    if (drawerCategory !== "Tümü" && !drawerChannels.some(c => c.id === source.id)) return;
+    pendingDrawerScrollRef.current = false;
 
     const activeIndex = drawerChannels.findIndex(c => c.id === source.id);
     if (activeIndex >= 0) {
@@ -1412,7 +1550,7 @@ export function VideoPlayerBar({
         } catch {
           // Ignore if list not yet measured
         }
-      }, 40);
+      }, 60);
       return () => clearTimeout(timer);
     }
   }, [drawerOpen, source?.id, drawerCategory, drawerChannels, channels]);
@@ -1601,7 +1739,11 @@ export function VideoPlayerBar({
 
     if (viaZap) {
       setSteppingEdge(true);
-      requestAnimationFrame(() => setSteppingEdge(false));
+      if (edgeRafRef.current !== null) cancelAnimationFrame(edgeRafRef.current);
+      edgeRafRef.current = requestAnimationFrame(() => {
+        edgeRafRef.current = null;
+        setSteppingEdge(false);
+      });
       showZapPillBriefly(nextChannel.name);
     } else if (isFullscreen) {
       showHudTemporarily();
@@ -1613,7 +1755,11 @@ export function VideoPlayerBar({
       player.seekBy(seconds);
       if (viaEdge) {
         setSteppingEdge(true);
-        requestAnimationFrame(() => setSteppingEdge(false));
+        if (edgeRafRef.current !== null) cancelAnimationFrame(edgeRafRef.current);
+        edgeRafRef.current = requestAnimationFrame(() => {
+          edgeRafRef.current = null;
+          setSteppingEdge(false);
+        });
         showSeekBadgeBriefly(
           seconds < 0 ? "back" : "forward",
           seconds < 0 ? `-${Math.abs(seconds)} sn` : `+${seconds} sn`
@@ -1632,19 +1778,21 @@ export function VideoPlayerBar({
     const side: "left" | "right" =
       isTouchTap && locationX < centerWidth / 2 ? "left" : "right";
 
-    // Android TV OK while HUD is hidden: immediately pause video and show controls
+    // Android TV OK while HUD is hidden: reveal controls (pause only on VOD, keep Live TV flowing)
     if (isTvUi && !hudVisible && !isTouchTap) {
       if (singleTapTimerRef.current) {
         clearTimeout(singleTapTimerRef.current);
         singleTapTimerRef.current = null;
       }
-      try {
-        if (player.playing) {
-          player.pause();
-          setIsPaused(true);
+      if (!source?.isLive) {
+        try {
+          if (player.playing) {
+            player.pause();
+            setIsPaused(true);
+          }
+        } catch {
+          // Ignore if player not ready
         }
-      } catch {
-        // Ignore if player not ready
       }
       showHudTemporarily();
       return;
@@ -1721,7 +1869,11 @@ export function VideoPlayerBar({
     const dur = durationRef.current;
     if (!Number.isFinite(dur) || dur <= 0) return;
     const now = Date.now();
-    if (now - lastScrubStepAtRef.current < 180) return;
+    if (now - lastScrubStepAtRef.current < 180) {
+      // Always pull focus back to center bar even when throttled so OK never gets stuck on -1/+1 button
+      setScrubCenterPreferFocus(false);
+      return;
+    }
     lastScrubStepAtRef.current = now;
     const target = Math.max(0, Math.min(dur, seekPreviewRef.current + direction * 60));
     seekPreviewRef.current = target;
@@ -1982,7 +2134,6 @@ export function VideoPlayerBar({
 
         {source.url ? (
           <VideoView
-            key={source.url}
             ref={videoViewRef}
             player={player}
             style={styles.fullscreenVideo}
@@ -2003,8 +2154,11 @@ export function VideoPlayerBar({
                 source={{ uri: source.posterUrl }}
                 style={styles.blurredBackdropImage}
                 resizeMode="cover"
-                blurRadius={28}
+                fadeDuration={isTvUi ? 0 : 120}
+                blurRadius={isTvUi ? 8 : 28}
               />
+            ) : isTvUi ? (
+              <View style={[styles.blurredBackdropImage, { backgroundColor: "#060910" }]} />
             ) : (
               <Svg
                 width="100%"
@@ -2029,8 +2183,8 @@ export function VideoPlayerBar({
           </View>
         )}
 
-        {/* D-Pad edge triggers when controls & drawer are closed */}
-        {!drawerOpen && !hudVisible && !steppingEdge && (
+        {/* D-Pad edge triggers when controls, error overlay & drawer are closed */}
+        {!drawerOpen && !hudVisible && !steppingEdge && !error && (
           <>
             {channels.length > 0 && (
               <>
@@ -2048,26 +2202,30 @@ export function VideoPlayerBar({
                 />
               </>
             )}
-            <Pressable
-              focusable
-              accessibilityLabel="15 saniye geri sar"
-              onFocus={() => handleSeek(-15, true)}
-              style={styles.leftEdgeTrigger}
-            />
-            <Pressable
-              focusable
-              accessibilityLabel="15 saniye ileri sar"
-              onFocus={() => handleSeek(15, true)}
-              style={styles.rightEdgeTrigger}
-            />
+            {hasDuration && (
+              <>
+                <Pressable
+                  focusable
+                  accessibilityLabel="15 saniye geri sar"
+                  onFocus={() => handleSeek(-15, true)}
+                  style={styles.leftEdgeTrigger}
+                />
+                <Pressable
+                  focusable
+                  accessibilityLabel="15 saniye ileri sar"
+                  onFocus={() => handleSeek(15, true)}
+                  style={styles.rightEdgeTrigger}
+                />
+              </>
+            )}
           </>
         )}
 
-        {/* Center tap / TV OK layer (disabled for focus while HUD is open) */}
-        {!drawerOpen && (
+        {/* Center tap / TV OK layer (disabled for focus while HUD or error overlay is open) */}
+        {!drawerOpen && !error && (
           <Pressable
-            focusable={!hudVisible && !drawerOpen}
-            hasTVPreferredFocus={isTvUi && !hudVisible && !drawerOpen}
+            focusable={!hudVisible && !drawerOpen && !error}
+            hasTVPreferredFocus={isTvUi && !hudVisible && !drawerOpen && !error}
             accessibilityLabel="Oynatıcı kontrollerini göster veya gizle"
             onLayout={e => setCenterWidth(e.nativeEvent.layout.width)}
             onPress={e => handleCenterPress(e.nativeEvent?.locationX)}
@@ -2075,8 +2233,8 @@ export function VideoPlayerBar({
           />
         )}
 
-        {/* Brief pill when zapping channels */}
-        {!!zapPillText && !hudVisible && !drawerOpen && (
+        {/* Brief pill when zapping channels or showing notices (e.g. PiP unsupported) */}
+        {!!zapPillText && !drawerOpen && (
           <View
             pointerEvents="none"
             style={[
@@ -2269,32 +2427,46 @@ export function VideoPlayerBar({
             pointerEvents="box-none"
             style={[styles.fullscreenOverlay, { opacity: hudOpacity }]}
           >
-            {/* Top Gradient Scrim */}
+            {/* Top Gradient Scrim (zero-SVG layered fade on TV for silky HUD transitions) */}
             <View pointerEvents="none" style={styles.topGradientScrim}>
-              <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
-                <Defs>
-                  <LinearGradient id="hudTopGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0%" stopColor="#03050a" stopOpacity="0.92" />
-                    <Stop offset="55%" stopColor="#03050a" stopOpacity="0.48" />
-                    <Stop offset="100%" stopColor="#03050a" stopOpacity="0" />
-                  </LinearGradient>
-                </Defs>
-                <Rect x="0" y="0" width="100" height="100" fill="url(#hudTopGrad)" />
-              </Svg>
+              {isTvUi ? (
+                <>
+                  <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: "42%", backgroundColor: "#03050a", opacity: 0.72 }} />
+                  <View style={{ position: "absolute", top: "42%", left: 0, right: 0, height: "34%", backgroundColor: "#03050a", opacity: 0.36 }} />
+                </>
+              ) : (
+                <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <Defs>
+                    <LinearGradient id="hudTopGrad" x1="0" y1="0" x2="0" y2="1">
+                      <Stop offset="0%" stopColor="#03050a" stopOpacity="0.92" />
+                      <Stop offset="55%" stopColor="#03050a" stopOpacity="0.48" />
+                      <Stop offset="100%" stopColor="#03050a" stopOpacity="0" />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect x="0" y="0" width="100" height="100" fill="url(#hudTopGrad)" />
+                </Svg>
+              )}
             </View>
 
-            {/* Bottom Gradient Scrim */}
+            {/* Bottom Gradient Scrim (zero-SVG layered fade on TV) */}
             <View pointerEvents="none" style={styles.bottomGradientScrim}>
-              <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
-                <Defs>
-                  <LinearGradient id="hudBotGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0%" stopColor="#03050a" stopOpacity="0" />
-                    <Stop offset="45%" stopColor="#03050a" stopOpacity="0.56" />
-                    <Stop offset="100%" stopColor="#03050a" stopOpacity="0.95" />
-                  </LinearGradient>
-                </Defs>
-                <Rect x="0" y="0" width="100" height="100" fill="url(#hudBotGrad)" />
-              </Svg>
+              {isTvUi ? (
+                <>
+                  <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "48%", backgroundColor: "#03050a", opacity: 0.84 }} />
+                  <View style={{ position: "absolute", bottom: "48%", left: 0, right: 0, height: "32%", backgroundColor: "#03050a", opacity: 0.42 }} />
+                </>
+              ) : (
+                <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <Defs>
+                    <LinearGradient id="hudBotGrad" x1="0" y1="0" x2="0" y2="1">
+                      <Stop offset="0%" stopColor="#03050a" stopOpacity="0" />
+                      <Stop offset="45%" stopColor="#03050a" stopOpacity="0.56" />
+                      <Stop offset="100%" stopColor="#03050a" stopOpacity="0.95" />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect x="0" y="0" width="100" height="100" fill="url(#hudBotGrad)" />
+                </Svg>
+              )}
             </View>
 
             {/* TOP BAR */}
@@ -2880,7 +3052,7 @@ export function VideoPlayerBar({
                             }
                           ]}
                         >
-                          {!source.isLive && Boolean(source.url) && (
+                          {!source.isLive && Boolean(source.url) && !isTvUi && (
                             <View style={[styles.seekPreviewMedia, { height: frameH }]}>
                               <SeekFramePreview
                                 url={source.url}
@@ -2889,6 +3061,16 @@ export function VideoPlayerBar({
                                 headers={source.headers}
                                 targetTime={seekPreviewTime}
                                 posterUrl={source.posterUrl}
+                              />
+                            </View>
+                          )}
+                          {!source.isLive && isTvUi && !!source.posterUrl && (
+                            <View style={[styles.seekPreviewMedia, { height: Math.round(frameH * 0.72) }]}>
+                              <Image
+                                source={{ uri: source.posterUrl }}
+                                fadeDuration={0}
+                                resizeMode="cover"
+                                style={styles.seekPreviewImage}
                               />
                             </View>
                           )}
@@ -3249,9 +3431,9 @@ export function VideoPlayerBar({
                         isTvUi && { fontSize: tv.font(12, 16) }
                       ]}
                     >
-                      {playlists.filter(p => p.enabled).length === 1
+                      {enabledPlaylistsCount === 1
                         ? playlists.find(p => p.enabled)?.name
-                        : `${playlists.filter(p => p.enabled).length} Liste`}
+                        : `${enabledPlaylistsCount} Liste`}
                     </Text>
                     <ChevronDownIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
                   </FocusablePressable>
@@ -3289,7 +3471,7 @@ export function VideoPlayerBar({
                 initialNumToRender={12}
                 maxToRenderPerBatch={8}
                 windowSize={5}
-                removeClippedSubviews
+                removeClippedSubviews={false}
                 getItemLayout={(_, index) => {
                   const slot = drawerRowHeight + 6;
                   return {
@@ -3363,9 +3545,8 @@ export function VideoPlayerBar({
             </View>
 
             <Pressable
-              focusable
+              focusable={drawerChannels.length > 0 && !drawerSearchVisible}
               accessibilityLabel="Kanal listesini kapat"
-              onFocus={closeDrawer}
               onPress={closeDrawer}
               style={styles.drawerDismissArea}
             />
@@ -3378,7 +3559,12 @@ export function VideoPlayerBar({
               onRequestClose={() => setPickerMode("none")}
             >
               <View style={styles.pickerBackdrop}>
-                <Pressable style={StyleSheet.absoluteFill} onPress={() => setPickerMode("none")} />
+                <Pressable
+                  accessible={false}
+                  focusable={false}
+                  style={StyleSheet.absoluteFill}
+                  onPress={() => setPickerMode("none")}
+                />
                 <View
                   style={[
                     styles.pickerCard,
@@ -3399,36 +3585,40 @@ export function VideoPlayerBar({
 
                   <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
                     {pickerMode === "playlist"
-                      ? playlists.map(pl => (
-                          <FocusablePressable
-                            key={pl.id}
-                            hasTVPreferredFocus={isTvUi && pl.enabled}
-                            onPress={() => onTogglePlaylist(pl.id)}
-                            style={[
-                              styles.pickerRow,
-                              { backgroundColor: theme.card },
-                              pl.enabled && {
-                                backgroundColor: theme.active,
-                                borderColor: theme.accentBorder
-                              }
-                            ]}
-                          >
-                            <View
+                      ? (() => {
+                          const firstEnabledIdx = playlists.findIndex(p => p.enabled);
+                          const preferredIdx = firstEnabledIdx >= 0 ? firstEnabledIdx : 0;
+                          return playlists.map((pl, idx) => (
+                            <FocusablePressable
+                              key={pl.id}
+                              hasTVPreferredFocus={isTvUi && idx === preferredIdx}
+                              onPress={() => onTogglePlaylist(pl.id)}
                               style={[
-                                styles.pickerCheck,
+                                styles.pickerRow,
+                                { backgroundColor: theme.card },
                                 pl.enabled && {
-                                  backgroundColor: theme.accent,
-                                  borderColor: theme.accent
+                                  backgroundColor: theme.active,
+                                  borderColor: theme.accentBorder
                                 }
                               ]}
                             >
-                              {pl.enabled && <CheckIcon size={12} color="#050506" />}
-                            </View>
-                            <Text style={styles.pickerRowText}>
-                              {pl.name} ({pl.channels.length} kanal)
-                            </Text>
-                          </FocusablePressable>
-                        ))
+                              <View
+                                style={[
+                                  styles.pickerCheck,
+                                  pl.enabled && {
+                                    backgroundColor: theme.accent,
+                                    borderColor: theme.accent
+                                  }
+                                ]}
+                              >
+                                {pl.enabled && <CheckIcon size={12} color="#050506" />}
+                              </View>
+                              <Text style={styles.pickerRowText}>
+                                {pl.name} ({pl.channels.length} kanal)
+                              </Text>
+                            </FocusablePressable>
+                          ));
+                        })()
                       : drawerCategories.map(cat => {
                           const activeCat = drawerCategory === cat;
                           return (
@@ -3488,6 +3678,7 @@ export function VideoPlayerBar({
               </Text>
               <View style={styles.errorActionRow}>
                 <FocusablePressable
+                  hasTVPreferredFocus={isTvUi}
                   onPress={onRetry}
                   style={[styles.retryBtn, { backgroundColor: theme.accent }]}
                 >
@@ -3528,7 +3719,6 @@ export function VideoPlayerBar({
       <Pressable onPress={onToggleFullscreen} style={styles.inlineVideoBox}>
         {source.url ? (
           <VideoView
-            key={source.url}
             ref={videoViewRef}
             player={player}
             style={styles.inlineVideo}
@@ -3548,8 +3738,11 @@ export function VideoPlayerBar({
                 source={{ uri: source.posterUrl }}
                 style={styles.blurredBackdropImage}
                 resizeMode="cover"
-                blurRadius={24}
+                fadeDuration={isTvUi ? 0 : 120}
+                blurRadius={isTvUi ? 8 : 24}
               />
+            ) : isTvUi ? (
+              <View style={[styles.blurredBackdropImage, { backgroundColor: "#060910" }]} />
             ) : (
               <Svg
                 width="100%"
@@ -3771,7 +3964,7 @@ export function VideoPlayerBar({
       {sharedModals}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   fullscreenRoot: {

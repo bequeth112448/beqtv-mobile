@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import { Image, Platform, StyleSheet, Text, View } from "react-native";
 import { savePersistedLogoCache } from "../logoCacheStorage";
 import {
   exportLogoCache,
   getCachedChannelLogo,
   isSvgUrl,
   resolveChannelLogo,
+  subscribeLogoCacheClear,
   subscribeLogoUpdates
 } from "../logoResolver";
 import { COLORS, useTheme } from "../theme";
@@ -17,45 +18,80 @@ type ChannelLogoProps = {
   size?: number;
 };
 
+const LOGO_IMAGE_HEADERS = { "User-Agent": "BeqTV/1.0 (https://beqtv.app)" };
 const dataUriMemoryCache = new Map<string, string>();
-const MAX_DATA_URI_CACHE = 60;
+const inflightDataUris = new Map<string, Promise<string>>();
+const MAX_DATA_URI_CACHE = 24;
+let saveLogoTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleSaveLogoCache() {
+  if (saveLogoTimer) clearTimeout(saveLogoTimer);
+  saveLogoTimer = setTimeout(() => {
+    saveLogoTimer = null;
+    void savePersistedLogoCache(exportLogoCache());
+  }, 1500);
+}
+
+subscribeLogoCacheClear(() => {
+  if (saveLogoTimer) {
+    clearTimeout(saveLogoTimer);
+    saveLogoTimer = null;
+  }
+  dataUriMemoryCache.clear();
+  inflightDataUris.clear();
+});
 
 async function fetchAsDataUri(url: string): Promise<string> {
   const cached = dataUriMemoryCache.get(url);
   if (cached) return cached;
+  const inflight = inflightDataUris.get(url);
+  if (inflight) return inflight;
 
-  const response = await fetch(url, {
-    headers: { "User-Agent": "BeqTV/1.0 (https://beqtv.app)" }
-  });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-  const blob = await response.blob();
-  if (blob.size > 300 * 1024) {
-    throw new Error("Image too large for data URI cache");
-  }
-  const dataUri = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === "string" && reader.result.startsWith("data:")) {
-        resolve(reader.result);
-      } else {
-        reject(new Error("Invalid data URI"));
+  const task = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(url, {
+        headers: LOGO_IMAGE_HEADERS,
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
       }
-    };
-    reader.onerror = () => reject(new Error("FileReader error"));
-    reader.readAsDataURL(blob);
-  });
+      const blob = await response.blob();
+      if (blob.size > 220 * 1024) {
+        throw new Error("Image too large for data URI cache");
+      }
+      const dataUri = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === "string" && reader.result.startsWith("data:")) {
+            resolve(reader.result);
+          } else {
+            reject(new Error("Invalid data URI"));
+          }
+        };
+        reader.onerror = () => reject(new Error("FileReader error"));
+        reader.readAsDataURL(blob);
+      });
 
-  if (dataUriMemoryCache.size >= MAX_DATA_URI_CACHE) {
-    const oldestKey = dataUriMemoryCache.keys().next().value;
-    if (oldestKey) dataUriMemoryCache.delete(oldestKey);
-  }
-  dataUriMemoryCache.set(url, dataUri);
-  return dataUri;
+      if (dataUriMemoryCache.size >= MAX_DATA_URI_CACHE) {
+        const oldestKey = dataUriMemoryCache.keys().next().value;
+        if (oldestKey) dataUriMemoryCache.delete(oldestKey);
+      }
+      dataUriMemoryCache.set(url, dataUri);
+      return dataUri;
+    } finally {
+      clearTimeout(timer);
+      inflightDataUris.delete(url);
+    }
+  })();
+
+  inflightDataUris.set(url, task);
+  return task;
 }
 
-export function ChannelLogo({
+export const ChannelLogo = React.memo(function ChannelLogo({
   uri,
   name,
   selected = false,
@@ -63,52 +99,88 @@ export function ChannelLogo({
 }: ChannelLogoProps) {
   const theme = useTheme();
   const usableDirectUri = uri && !isSvgUrl(uri) ? uri : undefined;
-  const [directFailed, setDirectFailed] = useState(false);
-  const [resolvedUri, setResolvedUri] = useState<string | undefined>(() =>
-    getCachedChannelLogo(name)
-  );
-  const [resolvedFailed, setResolvedFailed] = useState(false);
-  const [fallbackDataUri, setFallbackDataUri] = useState<string | undefined>(undefined);
+  const itemKey = `${usableDirectUri || ""}@@${name}`;
 
-  useEffect(() => {
-    setDirectFailed(false);
-    setResolvedUri(getCachedChannelLogo(name));
-    setResolvedFailed(false);
-    setFallbackDataUri(undefined);
-  }, [uri, name]);
+  const [state, setState] = useState<{
+    itemKey: string;
+    directFailed: boolean;
+    resolvedUri: string | undefined;
+    resolvedFailed: boolean;
+    fallbackDataUri: string | undefined;
+  }>(() => ({
+    itemKey,
+    directFailed: false,
+    resolvedUri: getCachedChannelLogo(name),
+    resolvedFailed: false,
+    fallbackDataUri: undefined
+  }));
+
+  const activeState =
+    state.itemKey === itemKey
+      ? state
+      : {
+          itemKey,
+          directFailed: false,
+          resolvedUri: getCachedChannelLogo(name),
+          resolvedFailed: false,
+          fallbackDataUri: undefined
+        };
 
   useEffect(() => {
     return subscribeLogoUpdates(() => {
       const cached = getCachedChannelLogo(name);
       if (cached) {
-        setResolvedUri(cached);
-        setResolvedFailed(false);
+        setState(prev => {
+          const base =
+            prev.itemKey === itemKey
+              ? prev
+              : {
+                  itemKey,
+                  directFailed: false,
+                  resolvedUri: undefined,
+                  resolvedFailed: false,
+                  fallbackDataUri: undefined
+                };
+          if (base.resolvedUri === cached && !base.resolvedFailed) return prev;
+          return { ...base, resolvedUri: cached, resolvedFailed: false };
+        });
       }
     });
-  }, [name]);
+  }, [itemKey, name]);
 
   useEffect(() => {
     let cancelled = false;
-    const needsLookup = (!usableDirectUri || directFailed) && !resolvedUri;
+    const needsLookup = (!usableDirectUri || activeState.directFailed) && !activeState.resolvedUri;
     if (!needsLookup) return;
 
     void resolveChannelLogo(name).then(found => {
       if (!cancelled && found) {
-        setResolvedUri(found);
-        setResolvedFailed(false);
-        void savePersistedLogoCache(exportLogoCache());
+        setState(prev => {
+          const base =
+            prev.itemKey === itemKey
+              ? prev
+              : {
+                  itemKey,
+                  directFailed: false,
+                  resolvedUri: undefined,
+                  resolvedFailed: false,
+                  fallbackDataUri: undefined
+                };
+          return { ...base, resolvedUri: found, resolvedFailed: false };
+        });
+        scheduleSaveLogoCache();
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [usableDirectUri, directFailed, resolvedUri, name]);
+  }, [activeState.directFailed, activeState.resolvedUri, itemKey, name, usableDirectUri]);
 
   // If a Wikimedia URL is resolved, pre-fetch as data URI so Android Fresco never fails on headers/redirects
   useEffect(() => {
     let cancelled = false;
-    const target = !directFailed && usableDirectUri ? usableDirectUri : resolvedUri;
+    const target = !activeState.directFailed && usableDirectUri ? usableDirectUri : activeState.resolvedUri;
     if (!target || target.startsWith("data:") || !target.includes("wikimedia.org")) {
       return;
     }
@@ -116,7 +188,18 @@ export function ChannelLogo({
     void fetchAsDataUri(target)
       .then(dataUri => {
         if (!cancelled) {
-          setFallbackDataUri(dataUri);
+          setState(prev => {
+            if (prev.itemKey !== itemKey) {
+              return {
+                itemKey,
+                directFailed: false,
+                resolvedUri: getCachedChannelLogo(name),
+                resolvedFailed: false,
+                fallbackDataUri: dataUri
+              };
+            }
+            return prev.fallbackDataUri === dataUri ? prev : { ...prev, fallbackDataUri: dataUri };
+          });
         }
       })
       .catch(() => {
@@ -126,32 +209,61 @@ export function ChannelLogo({
     return () => {
       cancelled = true;
     };
-  }, [usableDirectUri, directFailed, resolvedUri]);
+  }, [activeState.directFailed, activeState.resolvedUri, itemKey, name, usableDirectUri]);
 
-  const rawActiveUri = !directFailed && usableDirectUri ? usableDirectUri : resolvedUri;
-  const activeUri = fallbackDataUri || rawActiveUri;
-  const showImage = Boolean(activeUri) && !(rawActiveUri === resolvedUri && resolvedFailed && !fallbackDataUri);
+  const rawActiveUri =
+    !activeState.directFailed && usableDirectUri ? usableDirectUri : activeState.resolvedUri;
+  const activeUri = activeState.fallbackDataUri || rawActiveUri;
+  const showImage =
+    Boolean(activeUri) &&
+    !(rawActiveUri === activeState.resolvedUri && activeState.resolvedFailed && !activeState.fallbackDataUri);
 
-  const initials = name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map(word => word[0])
-    .join("")
-    .toLocaleUpperCase("tr-TR");
+  const initials = useMemo(
+    () =>
+      name
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map(word => word[0])
+        .join("")
+        .toLocaleUpperCase("tr-TR"),
+    [name]
+  );
+
+  const imageSource = useMemo(
+    () =>
+      activeUri
+        ? activeUri.startsWith("data:")
+          ? { uri: activeUri }
+          : { uri: activeUri, headers: LOGO_IMAGE_HEADERS }
+        : undefined,
+    [activeUri]
+  );
 
   function handleLoadError() {
-    if (fallbackDataUri) {
-      setFallbackDataUri(undefined);
-    }
-    if (rawActiveUri === usableDirectUri) {
-      setDirectFailed(true);
-    } else {
-      setResolvedFailed(true);
-    }
+    setState(prev => {
+      const base =
+        prev.itemKey === itemKey
+          ? prev
+          : {
+              itemKey,
+              directFailed: false,
+              resolvedUri: getCachedChannelLogo(name),
+              resolvedFailed: false,
+              fallbackDataUri: undefined
+            };
+      // If data URI fallback failed, try raw URL directly once before marking failed
+      if (base.fallbackDataUri) {
+        return { ...base, fallbackDataUri: undefined };
+      }
+      if (rawActiveUri === usableDirectUri) {
+        return { ...base, directFailed: true };
+      }
+      return { ...base, resolvedFailed: true };
+    });
   }
 
-  if (showImage && activeUri) {
+  if (showImage && imageSource) {
     return (
       <View
         style={[
@@ -164,15 +276,10 @@ export function ChannelLogo({
         ]}
       >
         <Image
-          source={
-            activeUri.startsWith("data:")
-              ? { uri: activeUri }
-              : {
-                  uri: activeUri,
-                  headers: { "User-Agent": "BeqTV/1.0 (https://beqtv.app)" }
-                }
-          }
+          source={imageSource}
           resizeMode="contain"
+          resizeMethod={Platform.OS === "android" ? "resize" : undefined}
+          fadeDuration={Platform.isTV ? 0 : 120}
           onError={handleLoadError}
           style={styles.logoImage}
         />
@@ -195,7 +302,7 @@ export function ChannelLogo({
       <Text style={styles.initials}>{initials || "TV"}</Text>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   logoWrap: {

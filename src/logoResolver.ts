@@ -101,11 +101,23 @@ export function getLogoCacheSize(): number {
   return logoCache.size;
 }
 
+const clearListeners = new Set<() => void>();
+
+export function subscribeLogoCacheClear(listener: () => void): () => void {
+  clearListeners.add(listener);
+  return () => {
+    clearListeners.delete(listener);
+  };
+}
+
 export function clearLogoCache(): void {
   logoCache.clear();
   pendingLookups.clear();
   lookupQueue.length = 0;
   rateLimitedUntil = 0;
+  for (const listener of clearListeners) {
+    listener();
+  }
   notifyLogoListeners();
 }
 

@@ -175,7 +175,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     }
 
     return list;
-  }, [altNormalized, cleanAltHeaders, cleanHeaders, normalized, pageUrl]);
+  }, [altNormalized, cleanAltHeaders, cleanHeaders, deferLoad, normalized, pageUrl]);
 
   const itemKey = `${normalized}||${altNormalized}||${pageUrl || ""}||${title || ""}||${contentType || ""}`;
 
@@ -185,7 +185,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     fallbackUri: string | null;
     fallbackFailed: boolean;
   }>(() => {
-    const cached = getCachedFallbackPoster(title, contentType);
+    const cached = deferLoad ? undefined : getCachedFallbackPoster(title, contentType);
     return {
       itemKey,
       attemptIdx: 0,
@@ -194,7 +194,8 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     };
   });
 
-  const cachedFallback = deferLoad ? undefined : getCachedFallbackPoster(title, contentType);
+  const needsFallbackInit = !deferLoad && loadState.itemKey !== itemKey;
+  const cachedFallback = needsFallbackInit ? getCachedFallbackPoster(title, contentType) : undefined;
   const activeState =
     loadState.itemKey === itemKey
       ? loadState
@@ -252,7 +253,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
     title
   ]);
 
-  const advanceAttempt = () => {
+  const advanceAttempt = React.useCallback(() => {
     setLoadState(prev => {
       const base =
         prev.itemKey === itemKey
@@ -260,55 +261,78 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
           : {
               itemKey,
               attemptIdx: 0,
-              fallbackUri: typeof cachedFallback === "string" ? cachedFallback : null,
+              fallbackUri: null,
               fallbackFailed: false
             };
       if (base.attemptIdx >= attempts.length) return base;
       return { ...base, attemptIdx: base.attemptIdx + 1 };
     });
-  };
+  }, [attempts.length, itemKey]);
+
+  const handleLoad = React.useCallback(
+    (e: { nativeEvent?: { source?: { width?: number; height?: number } } }) => {
+      const w = e?.nativeEvent?.source?.width ?? 0;
+      const h = e?.nativeEvent?.source?.height ?? 0;
+      if ((w > 0 && w <= 16) || (h > 0 && h <= 16)) {
+        advanceAttempt();
+      }
+    },
+    [advanceAttempt]
+  );
+
+  const handleFallbackError = React.useCallback(() => {
+    setLoadState(prev =>
+      prev.itemKey === itemKey
+        ? { ...prev, fallbackFailed: true }
+        : {
+            itemKey,
+            attemptIdx: attempts.length,
+            fallbackUri: activeState.fallbackUri,
+            fallbackFailed: true
+          }
+    );
+  }, [activeState.fallbackUri, attempts.length, itemKey]);
 
   const current = deferLoad ? undefined : attempts[activeState.attemptIdx];
-  if (current) {
+  const currentSource = useMemo(
+    () =>
+      current
+        ? current.headers
+          ? { uri: current.uri, headers: current.headers }
+          : { uri: current.uri }
+        : undefined,
+    [current]
+  );
+  const fallbackSource = useMemo(
+    () => (activeState.fallbackUri ? { uri: activeState.fallbackUri } : undefined),
+    [activeState.fallbackUri]
+  );
+
+  if (current && currentSource) {
     return (
       <Image
         key={`${itemKey}::${current.uri}::${activeState.attemptIdx}`}
-        source={current.headers ? { uri: current.uri, headers: current.headers } : { uri: current.uri }}
+        source={currentSource}
         resizeMode={resizeMode}
+        resizeMethod={Platform.OS === "android" ? "resize" : undefined}
         fadeDuration={Platform.isTV ? 0 : 120}
         style={style}
-        onLoad={e => {
-          const w = e?.nativeEvent?.source?.width ?? 0;
-          const h = e?.nativeEvent?.source?.height ?? 0;
-          if ((w > 0 && w <= 16) || (h > 0 && h <= 16)) {
-            advanceAttempt();
-          }
-        }}
+        onLoad={handleLoad}
         onError={advanceAttempt}
       />
     );
   }
 
-  if (!deferLoad && activeState.fallbackUri && !activeState.fallbackFailed) {
+  if (!deferLoad && fallbackSource && !activeState.fallbackFailed) {
     return (
       <Image
-        key={`fb::${itemKey}::${activeState.fallbackUri}`}
-        source={{ uri: activeState.fallbackUri }}
+        key={`fb::${itemKey}::${fallbackSource.uri}`}
+        source={fallbackSource}
         resizeMode={resizeMode}
+        resizeMethod={Platform.OS === "android" ? "resize" : undefined}
         fadeDuration={Platform.isTV ? 0 : 120}
         style={style}
-        onError={() =>
-          setLoadState(prev =>
-            prev.itemKey === itemKey
-              ? { ...prev, fallbackFailed: true }
-              : {
-                  itemKey,
-                  attemptIdx: attempts.length,
-                  fallbackUri: activeState.fallbackUri,
-                  fallbackFailed: true
-                }
-          )
-        }
+        onError={handleFallbackError}
       />
     );
   }

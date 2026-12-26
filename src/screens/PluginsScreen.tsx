@@ -105,6 +105,8 @@ const PluginModalRow = React.memo(function PluginModalRow({
         {plugin.iconUrl ? (
           <Image
             source={{ uri: plugin.iconUrl }}
+            fadeDuration={Platform.isTV ? 0 : 120}
+            resizeMethod={Platform.OS === "android" ? "resize" : undefined}
             style={[
               styles.pluginIcon,
               tv.isTv && { width: tv.dim(40, 56), height: tv.dim(40, 56), borderRadius: 12 }
@@ -199,8 +201,11 @@ const PluginModalRow = React.memo(function PluginModalRow({
                   </FocusablePressable>
                 ) : (
                   <FocusablePressable
-                    disabled={busy}
-                    onPress={() => onInstall(plugin, repoName, parentRepo)}
+                    disabled={!tv.isTv && busy}
+                    onPress={() => {
+                      if (busy) return;
+                      onInstall(plugin, repoName, parentRepo);
+                    }}
                     style={[
                       styles.installedInfoPill,
                       tv.isTv && { paddingHorizontal: tv.pad(12, 16), paddingVertical: tv.pad(7, 10) },
@@ -213,11 +218,15 @@ const PluginModalRow = React.memo(function PluginModalRow({
                   </FocusablePressable>
                 )}
                 <FocusablePressable
-                  disabled={busy}
-                  onPress={() => onUninstall(plugin.id, plugin.url)}
+                  disabled={!tv.isTv && busy}
+                  onPress={() => {
+                    if (busy) return;
+                    onUninstall(plugin.id, plugin.url);
+                  }}
                   style={[
                     styles.removeSmallBtn,
-                    tv.isTv && { paddingHorizontal: tv.pad(12, 16), paddingVertical: tv.pad(7, 10) }
+                    tv.isTv && { paddingHorizontal: tv.pad(12, 16), paddingVertical: tv.pad(7, 10) },
+                    busy && styles.disabled
                   ]}
                 >
                   <Text style={[styles.removeSmallText, tv.isTv && { fontSize: tv.font(11, 15) }]}>
@@ -227,8 +236,11 @@ const PluginModalRow = React.memo(function PluginModalRow({
               </>
             ) : (
               <FocusablePressable
-                disabled={busy}
-                onPress={() => onInstall(plugin, repoName, parentRepo)}
+                disabled={!tv.isTv && busy}
+                onPress={() => {
+                  if (busy) return;
+                  onInstall(plugin, repoName, parentRepo);
+                }}
                 style={[
                   styles.installBtn,
                   tv.isTv && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(7, 10) },
@@ -261,7 +273,7 @@ const PluginModalRow = React.memo(function PluginModalRow({
   );
 });
 
-export function PluginsScreen({
+export const PluginsScreen = React.memo(function PluginsScreen({
   isTvLayout = false,
   repos,
   installedPlugins,
@@ -284,6 +296,7 @@ export function PluginsScreen({
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [modalSearch, setModalSearch] = useState("");
   const [dexNotice, setDexNotice] = useState("");
+  const didGrantInitialFocusRef = React.useRef(false);
 
   const activeRepo = useMemo(
     () => repos.find(r => r.id === activeRepoId) || null,
@@ -372,8 +385,14 @@ export function PluginsScreen({
         repo.iconUrl || repo.plugins.find(p => Boolean(p.iconUrl))?.iconUrl;
       return (
         <FocusablePressable
-          hasTVPreferredFocus={isTvLayout && index === 0 && !showAddForm && !activeRepo}
+          hasTVPreferredFocus={
+            isTvLayout && index === 0 && !showAddForm && !didGrantInitialFocusRef.current
+          }
+          onFocus={() => {
+            didGrantInitialFocusRef.current = true;
+          }}
           onPress={() => {
+            didGrantInitialFocusRef.current = true;
             setModalSearch("");
             setDexNotice("");
             setActiveRepoId(repo.id);
@@ -408,6 +427,8 @@ export function PluginsScreen({
             {effectiveIcon ? (
               <Image
                 source={{ uri: effectiveIcon }}
+                fadeDuration={Platform.isTV ? 0 : 120}
+                resizeMethod={Platform.OS === "android" ? "resize" : undefined}
                 style={{ width: "100%", height: "100%" }}
                 resizeMode="cover"
               />
@@ -471,7 +492,7 @@ export function PluginsScreen({
         </FocusablePressable>
       );
     },
-    [activeRepo, installedCountByRepo, isTvLayout, showAddForm, theme, tv]
+    [installedCountByRepo, isTvLayout, showAddForm, theme, tv]
   );
 
   const renderModalPlugin = useCallback(
@@ -630,9 +651,12 @@ export function PluginsScreen({
       <ScreenBackdrop />
       <FlatList
         data={repos}
-        extraData={installedPlugins.length}
+        extraData={installedLookup}
         keyExtractor={item => item.id}
         renderItem={renderRepoCard}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={5}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View
@@ -676,19 +700,22 @@ export function PluginsScreen({
               <>
                 <View style={styles.modalHeader}>
                   <View style={styles.modalTitleWrap}>
-                    <Text numberOfLines={1} style={styles.modalTitle}>
+                    <Text numberOfLines={1} style={[styles.modalTitle, isTvLayout && { fontSize: tv.font(17, 23) }]}>
                       {activeRepo.name}
                     </Text>
-                    <Text numberOfLines={1} style={styles.modalSub}>
+                    <Text numberOfLines={1} style={[styles.modalSub, isTvLayout && { fontSize: tv.font(11, 15) }]}>
                       {activeRepo.plugins.length} eklenti •{" "}
                       {installedCountByRepo.get(activeRepo.id) || 0} kurulu
                     </Text>
                   </View>
 
                   <FocusablePressable
-                    disabled={busy}
-                    onPress={() => void onRefreshRepo(activeRepo)}
-                    style={[styles.modalActionBtn, { backgroundColor: theme.card }]}
+                    disabled={!isTvLayout && busy}
+                    onPress={() => {
+                      if (busy) return;
+                      void onRefreshRepo(activeRepo);
+                    }}
+                    style={[styles.modalActionBtn, { backgroundColor: theme.card }, busy && styles.disabled]}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
                       <RefreshIcon size={13} color={theme.accent} />
@@ -699,14 +726,15 @@ export function PluginsScreen({
                   </FocusablePressable>
 
                   <FocusablePressable
-                    disabled={busy}
+                    disabled={!isTvLayout && busy}
                     onPress={() => {
+                      if (busy) return;
                       const removeId = activeRepo.id;
                       setActiveRepoId(null);
                       setModalSearch("");
                       onRemoveRepo(removeId);
                     }}
-                    style={[styles.modalActionBtn, styles.deleteBtn]}
+                    style={[styles.modalActionBtn, styles.deleteBtn, busy && styles.disabled]}
                   >
                     <Text style={styles.deleteBtnText}>Sil</Text>
                   </FocusablePressable>
@@ -735,7 +763,7 @@ export function PluginsScreen({
                     onChangeText={setModalSearch}
                     placeholder={`${activeRepo.name} içinde eklenti ara…`}
                     placeholderTextColor={COLORS.muted}
-                    style={styles.searchInput}
+                    style={[styles.searchInput, isTvLayout && { fontSize: tv.font(13, 17) }]}
                     value={modalSearch}
                   />
                   {!!modalSearch && (
@@ -764,7 +792,7 @@ export function PluginsScreen({
                   initialNumToRender={10}
                   maxToRenderPerBatch={10}
                   windowSize={5}
-                  removeClippedSubviews={Platform.OS === "android"}
+                  removeClippedSubviews={Platform.OS === "android" && !isTvLayout}
                   ListEmptyComponent={
                     <Text style={styles.modalEmptyText}>
                       Aramaya uygun eklenti bulunamadı.
@@ -780,7 +808,7 @@ export function PluginsScreen({
       </Modal>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

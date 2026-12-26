@@ -18,7 +18,7 @@ const CLIP_SETTLE_MS = 480;
 const LOAD_TIMEOUT_MS = 9500;
 const MAX_CANDIDATES = 3;
 
-export function VolumeOffIcon({
+export const VolumeOffIcon = React.memo(function VolumeOffIcon({
   size = 18,
   color = "#FFFFFF"
 }: {
@@ -43,9 +43,9 @@ export function VolumeOffIcon({
       />
     </Svg>
   );
-}
+});
 
-export function VolumeOnIcon({
+export const VolumeOnIcon = React.memo(function VolumeOnIcon({
   size = 18,
   color = "#FFFFFF"
 }: {
@@ -70,7 +70,7 @@ export function VolumeOnIcon({
       />
     </Svg>
   );
-}
+});
 
 function HeroVideoSurface({
   link,
@@ -88,6 +88,7 @@ function HeroVideoSurface({
   onFail: () => void;
 }) {
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const fadeHandleRef = useRef<Animated.CompositeAnimation | null>(null);
   const readyFiredRef = useRef(false);
   const failedRef = useRef(false);
   const clipIdxRef = useRef(0);
@@ -137,7 +138,31 @@ function HeroVideoSurface({
     }
   }, [muted, player]);
 
+  const startFade = (toValue: number, duration: number, onDone?: () => void) => {
+    if (fadeHandleRef.current) {
+      fadeHandleRef.current.stop();
+      fadeHandleRef.current = null;
+    }
+    const anim = Animated.timing(fadeAnim, {
+      toValue,
+      duration,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true
+    });
+    fadeHandleRef.current = anim;
+    anim.start(({ finished }) => {
+      if (fadeHandleRef.current === anim) fadeHandleRef.current = null;
+      if (finished && !unmountedRef.current && !failedRef.current) {
+        onDone?.();
+      }
+    });
+  };
+
   const clearTimers = () => {
+    if (fadeHandleRef.current) {
+      fadeHandleRef.current.stop();
+      fadeHandleRef.current = null;
+    }
     if (clipTimerRef.current) {
       clearTimeout(clipTimerRef.current);
       clipTimerRef.current = null;
@@ -178,13 +203,7 @@ function HeroVideoSurface({
     if (clipTimerRef.current) clearTimeout(clipTimerRef.current);
     clipTimerRef.current = setTimeout(() => {
       if (unmountedRef.current || failedRef.current) return;
-      Animated.timing(fadeAnim, {
-        toValue: 0,
-        duration: CLIP_FADE_OUT_MS,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      }).start(() => {
-        if (unmountedRef.current || failedRef.current) return;
+      startFade(0, CLIP_FADE_OUT_MS, () => {
         clipIdxRef.current = (clipIdxRef.current + 1) % HIGHLIGHT_RATIOS.length;
         const nextPos = Math.max(
           0,
@@ -194,17 +213,17 @@ function HeroVideoSurface({
           player.currentTime = nextPos;
           player.play();
         } catch {
+          // Tear down cleanly rather than leaving ExoPlayer decoding invisibly at opacity 0
+          clearTimers();
+          failedRef.current = true;
+          onReadyChangeRef.current(false);
+          onFailRef.current();
           return;
         }
         if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
         settleTimerRef.current = setTimeout(() => {
           if (unmountedRef.current || failedRef.current) return;
-          Animated.timing(fadeAnim, {
-            toValue: targetOpacityRef.current,
-            duration: CLIP_FADE_IN_MS,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true
-          }).start();
+          startFade(targetOpacityRef.current, CLIP_FADE_IN_MS);
           scheduleNextClip(duration);
         }, CLIP_SETTLE_MS);
       });
@@ -246,12 +265,7 @@ function HeroVideoSurface({
         settleTimerRef.current = setTimeout(() => {
           if (unmountedRef.current || failedRef.current) return;
           onReadyChangeRef.current(true);
-          Animated.timing(fadeAnim, {
-            toValue: targetOpacityRef.current,
-            duration: CLIP_FADE_IN_MS,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true
-          }).start();
+          startFade(targetOpacityRef.current, CLIP_FADE_IN_MS);
           scheduleNextClip(dur);
         }, CLIP_SETTLE_MS);
       } else {
@@ -261,12 +275,7 @@ function HeroVideoSurface({
           // ignore
         }
         onReadyChangeRef.current(true);
-        Animated.timing(fadeAnim, {
-          toValue: targetOpacityRef.current,
-          duration: CLIP_FADE_IN_MS,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true
-        }).start();
+        startFade(targetOpacityRef.current, CLIP_FADE_IN_MS);
       }
     }
   });
@@ -295,17 +304,19 @@ type HeroPreviewPlayerProps = {
   isLive: boolean;
   active: boolean;
   muted: boolean;
+  isTvLayout?: boolean;
+  sessionKey?: string;
   onVideoActiveChange?: (playing: boolean) => void;
 };
 
 /**
  * Netflix-style ambient hero backdrop:
- * - Immediate silky Ken Burns motion on the poster/backdrop image
- * - Automatically cross-fades into muted highlight clips ("kesitler") from the top working stream
- * - Uses textureView so gradients, back button, poster card, and title render cleanly above video
+ * - Immediate silky Ken Burns motion on the poster/backdrop image (static on TV)
+ * - Locks onto the first valid preview URL per session so re-ranking never thrashes ExoPlayer decoders
+ * - Delays decoder creation slightly on Android TV so modal entrance finishes cleanly
  * - Immediately releases hardware decoders when hidden, paused, or backgrounded
  */
-export function HeroPreviewPlayer({
+export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
   backdropUri,
   backdropHeaders,
   hasWideBackdrop,
@@ -313,16 +324,48 @@ export function HeroPreviewPlayer({
   isLive,
   active,
   muted,
+  isTvLayout,
+  sessionKey,
   onVideoActiveChange
 }: HeroPreviewPlayerProps) {
+  const tvMode = Boolean(isTvLayout || Platform.isTV);
   const [appForeground, setAppForeground] = useState(
     () => AppState.currentState === "active"
   );
-  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [tvDelayReady, setTvDelayReady] = useState(!tvMode);
+  const [failedUrls, setFailedUrls] = useState<string[]>([]);
+  const [lockedCandidate, setLockedCandidate] = useState<ExtractorLink | null>(null);
   const [videoReady, setVideoReady] = useState(false);
 
+  const parentMountedRef = useRef(true);
   const kbScale = useRef(new Animated.Value(1)).current;
   const kbShift = useRef(new Animated.Value(0)).current;
+
+  const effectiveSessionKey = sessionKey || backdropUri || "__hero__";
+
+  useEffect(() => {
+    parentMountedRef.current = true;
+    return () => {
+      parentMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setFailedUrls([]);
+    setLockedCandidate(null);
+    setVideoReady(false);
+  }, [effectiveSessionKey]);
+
+  useEffect(() => {
+    if (!tvMode || !active) {
+      setTvDelayReady(!tvMode);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (parentMountedRef.current) setTvDelayReady(true);
+    }, 850);
+    return () => clearTimeout(timer);
+  }, [active, effectiveSessionKey, tvMode]);
 
   const candidates = useMemo(
     () =>
@@ -332,12 +375,20 @@ export function HeroPreviewPlayer({
     [links]
   );
 
-  const activeCandidate = active && appForeground ? candidates[candidateIdx] : undefined;
-
+  // Latch the first non-failed candidate so streaming re-ranking never recreates ExoPlayer mid-preview
   useEffect(() => {
-    setCandidateIdx(0);
-    setVideoReady(false);
-  }, [candidates[0]?.url]);
+    if (lockedCandidate && !failedUrls.includes(lockedCandidate.url)) return;
+    const next = candidates.find(c => !failedUrls.includes(c.url)) || null;
+    if (next?.url !== lockedCandidate?.url) {
+      setLockedCandidate(next);
+      setVideoReady(false);
+    }
+  }, [candidates, failedUrls, lockedCandidate]);
+
+  const activeCandidate =
+    active && appForeground && tvDelayReady && lockedCandidate
+      ? lockedCandidate
+      : undefined;
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", nextState => {
@@ -351,7 +402,7 @@ export function HeroPreviewPlayer({
   }, [activeCandidate, onVideoActiveChange, videoReady]);
 
   useEffect(() => {
-    if (Platform.isTV || !backdropUri || !active || videoReady) {
+    if (tvMode || !backdropUri || !active || videoReady) {
       kbScale.setValue(1);
       kbShift.setValue(0);
       return;
@@ -390,26 +441,46 @@ export function HeroPreviewPlayer({
     );
     anim.start();
     return () => anim.stop();
-  }, [active, backdropUri, kbScale, kbShift, videoReady]);
+  }, [active, backdropUri, kbScale, kbShift, tvMode, videoReady]);
 
-  const handleCandidateFail = () => {
+  const handleReadyChange = React.useCallback((ready: boolean) => {
+    if (!parentMountedRef.current) return;
+    setVideoReady(ready);
+  }, []);
+
+  const handleCandidateFail = React.useCallback(() => {
+    if (!parentMountedRef.current) return;
     setVideoReady(false);
-    setCandidateIdx(prev => prev + 1);
-  };
+    setLockedCandidate(curr => {
+      if (curr?.url) {
+        setFailedUrls(prev => (prev.includes(curr.url) ? prev : [...prev, curr.url]));
+      }
+      return null;
+    });
+  }, []);
+
+  const backdropSource = useMemo(
+    () =>
+      backdropUri
+        ? backdropHeaders
+          ? { uri: backdropUri, headers: backdropHeaders }
+          : { uri: backdropUri }
+        : undefined,
+    [backdropHeaders, backdropUri]
+  );
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip]}>
-      {backdropUri ? (
+      {backdropSource ? (
         <Animated.Image
-          source={{
-            uri: backdropUri,
-            headers: backdropHeaders
-          }}
+          source={backdropSource}
+          fadeDuration={Platform.isTV ? 0 : 120}
+          resizeMethod={Platform.OS === "android" ? "resize" : undefined}
           style={[
             StyleSheet.absoluteFill,
             {
               opacity: hasWideBackdrop ? 0.85 : 0.48,
-              transform: [{ scale: kbScale }, { translateX: kbShift }]
+              transform: tvMode ? undefined : [{ scale: kbScale }, { translateX: kbShift }]
             }
           ]}
           resizeMode="cover"
@@ -423,13 +494,13 @@ export function HeroPreviewPlayer({
           isLive={isLive}
           muted={muted}
           targetOpacity={hasWideBackdrop ? 0.9 : 0.78}
-          onReadyChange={setVideoReady}
+          onReadyChange={handleReadyChange}
           onFail={handleCandidateFail}
         />
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   clip: {

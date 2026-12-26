@@ -72,6 +72,7 @@ export function ApkUpdateModal({
         return;
       }
       const res = await installNativeApk(fileUri);
+      if (cancelledRef.current) return;
       if (res.ok) {
         setPhase("ready");
         return;
@@ -92,12 +93,15 @@ export function ApkUpdateModal({
     try {
       if (Platform.OS === "android") {
         const contentUri = await LegacyFileSystem.getContentUriAsync(fileUri);
+        if (cancelledRef.current) return;
         await Linking.openURL(contentUri);
       } else {
         await Linking.openURL(fileUri);
       }
+      if (cancelledRef.current) return;
       setNeedsBrowserFallback(true);
     } catch {
+      if (cancelledRef.current) return;
       setNeedsBrowserFallback(true);
       setErrorMsg(
         "Mevcut sürümde bilinmeyen uygulama yükleme izni tanımlı değil. Bu tek seferlik geçiş için aşağıdaki 'Tarayıcıdan İndir' butonuyla yeni APK'yı kur; sonraki tüm sürümler otomatik paket yükleyiciyle kurulacak."
@@ -140,12 +144,19 @@ export function ApkUpdateModal({
     }
 
     try {
+      let lastEmitAt = 0;
       const resumable = LegacyFileSystem.createDownloadResumable(
         apkUrl,
         destUri,
         {},
         dp => {
           if (cancelledRef.current) return;
+          const now = Date.now();
+          const done =
+            dp.totalBytesExpectedToWrite > 0 &&
+            dp.totalBytesWritten >= dp.totalBytesExpectedToWrite;
+          if (!done && now - lastEmitAt < 140) return;
+          lastEmitAt = now;
           setWrittenBytes(dp.totalBytesWritten);
           setTotalBytes(dp.totalBytesExpectedToWrite);
           if (dp.totalBytesExpectedToWrite > 0) {
