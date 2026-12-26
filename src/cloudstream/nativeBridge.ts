@@ -166,6 +166,16 @@ export async function searchNativeCancellable(
   return JSON.parse(json) as SearchResponseItem[];
 }
 
+export function cancelNativeRequest(requestId: string): void {
+  const mod = getNativeModule();
+  if (!mod || !requestId || typeof mod.cancelRequest !== "function") return;
+  try {
+    mod.cancelRequest(requestId);
+  } catch {
+    // ignore
+  }
+}
+
 export function cancelNativeRequestsByPrefix(prefix: string): void {
   const mod = getNativeModule();
   if (!mod || !prefix || typeof mod.cancelRequestsByPrefix !== "function") return;

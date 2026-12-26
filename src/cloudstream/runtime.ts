@@ -27,10 +27,29 @@ function decodeBase64(input: string): string {
   return output;
 }
 
+const JS_BRIDGE_FETCH_TIMEOUT_MS = 8000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = JS_BRIDGE_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  if (typeof AbortController !== "function") {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createCloudStreamBridge(): CloudStreamBridge {
   return {
     async httpGet(url: string, headers?: Record<string, string>) {
-      const response = await fetch(url, {
+      const response = await fetchWithTimeout(url, {
         method: "GET",
         headers: {
           "User-Agent": "BeqTV-CloudStreamJS/1.0",
@@ -43,7 +62,7 @@ export function createCloudStreamBridge(): CloudStreamBridge {
       return response.text();
     },
     async httpPost(url: string, body: string, headers?: Record<string, string>) {
-      const response = await fetch(url, {
+      const response = await fetchWithTimeout(url, {
         method: "POST",
         headers: {
           "User-Agent": "BeqTV-CloudStreamJS/1.0",

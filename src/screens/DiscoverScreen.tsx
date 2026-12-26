@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import {
+  cancelNativeRequest,
   cancelNativeRequestsByPrefix,
   createNativeCs3Provider,
   hasNativeCancellableSearch,
@@ -211,20 +212,41 @@ const MAX_HOME_CACHE = 12;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
 const SEARCH_PLUGIN_TIMEOUT_MS = 3500;
+const UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS = 2500;
 const INSTALL_TEMP_TIMEOUT_MS = 7000;
 const UNIFIED_SEARCH_MAX_MS = 90000;
 const CURATED_MATCH_MAX_MS = 20000;
 const EMPTY_PREVIEW_LINKS: ExtractorLink[] = [];
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout?: () => void
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (onTimeout) {
+        try {
+          onTimeout();
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+      reject(new Error("timeout"));
+    }, timeoutMs);
     promise.then(
       val => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         resolve(val);
       },
       err => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         reject(err);
       }
@@ -871,7 +893,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const persistedTempBundlesRef = useRef<PersistedTempBundleMap>({});
   const inflightTempBundlesRef = useRef<Map<string, Promise<InstalledPlugin[]>>>(new Map());
   const inflightProviderLoadsRef = useRef<Map<string, Promise<CloudStreamJsProvider>>>(new Map());
-  const cs3InstallChainRef = useRef<Promise<void>>(Promise.resolve());
   const skippedTempBaseIdsRef = useRef<Set<string>>(new Set());
   const tempInstallFailCountRef = useRef<Map<string, number>>(new Map());
   const pluginFailCountRef = useRef<Map<string, number>>(new Map());
@@ -1271,21 +1292,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const task = (async (): Promise<InstalledPlugin[]> => {
         try {
           if (plugin.runtimeType === "cs3-dex") {
-            // Serialize native installCs3 calls to match Kotlin's global loadMutex
-            // and avoid concurrent directory wipes / ART GC freezes
-            const runQueuedInstall = () =>
-              new Promise<Awaited<ReturnType<typeof installNativeCs3>>>((resolve, reject) => {
-                cs3InstallChainRef.current = cs3InstallChainRef.current
-                  .catch(() => {})
-                  .then(() =>
-                    withTimeout(
-                      installNativeCs3(baseId, plugin.url),
-                      opts?.timeoutMs ?? INSTALL_TEMP_TIMEOUT_MS
-                    ).then(resolve, reject)
-                  );
-              });
-
-            const installResult = await runQueuedInstall();
+            // Each pluginId uses its own filesDir/cs3_plugins/<id> directory, inflightTempBundlesRef
+            // prevents duplicate concurrent loads for the same baseId, and Kotlin's loadMutex safely
+            // serializes only DEX loading after the HTTP download + unzip completes in parallel.
+            const installResult = await withTimeout(
+              installNativeCs3(baseId, plugin.url),
+              opts?.timeoutMs ?? INSTALL_TEMP_TIMEOUT_MS
+            );
             if (installResult.kind !== "provider" || installResult.hasMainApi === false) {
               skippedTempBaseIdsRef.current.add(baseId);
               const nextMap: PersistedTempBundleMap = {
@@ -1795,8 +1808,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = fastTargets.length + sortedColdTargets.length;
-    const firstFlushDelayMs = isTvLayout ? 150 : 100;
-    const updateFlushIntervalMs = isTvLayout ? 800 : 450;
+    const firstFlushDelayMs = isTvLayout ? 120 : 80;
+    const updateFlushIntervalMs = isTvLayout ? 650 : 380;
     const scoreItem = (name: string) => scoreSearchRelevance(name, q, normQuery, tokens);
     const hasValidItemPoster = (item: DiscoverCardItem) => {
       const valid = normalizePosterUrl(item.posterUrl, item.url);
@@ -1812,12 +1825,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setSearchResults([]);
     setSearchProgress(
       totalCount > 1
-        ? `Tüm kaynaklarda aynı anda aranıyor (${totalCount})…`
+        ? fastTargets.length > 0
+          ? `Tüm kaynaklarda aynı anda aranıyor (${fastTargets.length}${sortedColdTargets.length > 0 ? ` + ${sortedColdTargets.length} yeni` : ""})…`
+          : `Yeni kaynaklar hazırlanıyor (${sortedColdTargets.length})…`
         : "Aranıyor…"
     );
 
     // Yield a frame so keyboard dismissal and loading spinner paint smoothly before bridge calls
-    await new Promise<void>(resolve => setTimeout(resolve, 32));
+    await new Promise<void>(resolve => setTimeout(resolve, isTvLayout ? 32 : 16));
     if (searchReqIdRef.current !== reqId) return;
 
     const seenKeys = new Set<string>();
@@ -1826,6 +1841,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     let displayedList: DiscoverCardItem[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let flushedFirst = false;
+    let fastFinished = false;
     let lastFlushedAccumCount = 0;
 
     // Automatically deliver ALL matching names:
@@ -1847,7 +1863,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         displayedList = [...accumulated];
         latestSearchResultCountRef.current = displayedList.length;
         setSearchResults(displayedList);
-        if (!posterRevealSafetyTimerRef.current) {
+        if (fastFinished && displayedList.length > 0) {
+          setSearching(false);
+          startPosterReveal(reqId);
+        } else if (!posterRevealSafetyTimerRef.current) {
           posterRevealSafetyTimerRef.current = setTimeout(() => {
             posterRevealSafetyTimerRef.current = null;
             startPosterReveal(reqId);
@@ -1877,7 +1896,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         displayedList = nextList;
         latestSearchResultCountRef.current = nextList.length;
         setSearchResults(nextList);
-        if (!posterRevealSafetyTimerRef.current) {
+        if (fastFinished && nextList.length > 0) {
+          setSearching(false);
+          startPosterReveal(reqId);
+        } else if (!posterRevealSafetyTimerRef.current) {
           posterRevealSafetyTimerRef.current = setTimeout(() => {
             posterRevealSafetyTimerRef.current = null;
             startPosterReveal(reqId);
@@ -1931,27 +1953,31 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     async function searchOnePlugin(plugin: InstalledPlugin, skipHomeFallback = false) {
       if (isPastUnifiedDeadline()) return;
       const started = Date.now();
+      const baseTimeoutMs = isUnified
+        ? UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
+        : SEARCH_PLUGIN_TIMEOUT_MS;
       try {
         const prov = await withTimeout(getOrLoadProvider(plugin), INSTALL_TEMP_TIMEOUT_MS);
         let remoteResults: SearchResponseItem[] = [];
 
         const priorLatency = pluginLatencyRef.current.get(plugin.id);
         const pluginTimeoutMs =
-          isUnified && priorLatency !== undefined && priorLatency >= SEARCH_PLUGIN_TIMEOUT_MS
-            ? 2000
-            : SEARCH_PLUGIN_TIMEOUT_MS;
+          isUnified && priorLatency !== undefined && priorLatency >= baseTimeoutMs
+            ? 1500
+            : baseTimeoutMs;
         for (const variant of queryVariants) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+          const nativeReqId =
+            plugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
+              ? `cs-srch-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
+              : "";
           try {
             const res = await withTimeout(
-              plugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
-                ? searchNativeCancellable(
-                    plugin.id,
-                    variant,
-                    `cs-srch-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
-                  )
+              nativeReqId
+                ? searchNativeCancellable(plugin.id, variant, nativeReqId)
                 : prov.search(variant, bridge),
-              pluginTimeoutMs
+              pluginTimeoutMs,
+              nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
             );
             pluginLatencyRef.current.set(plugin.id, Date.now() - started);
             if (res && res.length > 0) {
@@ -1964,9 +1990,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             if (code === "CS3_SEARCH_CANCELLED" || /iptal edildi/i.test(msg)) {
               return;
             }
-            pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
+            pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
             if (/dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
+              break;
+            }
+            if (msg === "timeout") {
+              break;
             }
           }
         }
@@ -1993,7 +2023,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
         }
       } catch {
-        pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
+        pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
       }
     }
 
@@ -2019,79 +2049,87 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       await Promise.all(workers);
     }
 
-    // Balanced concurrency: fast TV scanning without saturating OkHttp/ART GC on 1.5-2GB boxes
-    const fastLimit = isTvLayout ? 8 : 16;
-    const coldLimit = isTvLayout ? 3 : 6;
+    // With native OkHttp cancellation firing immediately on timeout, higher fast concurrency
+    // no longer piles up zombie requests. Cold .cs3 installs run strictly AFTER fastDone so
+    // Kotlin's global loadMutex (12s awaitTrackedJobs) never stalls installed/cached searches.
+    const fastLimit = isTvLayout ? 16 : 24;
+    const coldLimit = isTvLayout ? 2 : 4;
 
-    const fastDone = runWithConcurrency(fastTargets, fastLimit, async plugin => {
+    await runWithConcurrency(fastTargets, fastLimit, async plugin => {
       try {
         if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
         await searchOnePlugin(plugin, isUnified);
       } finally {
         completedFast += 1;
       }
-    }).then(() => {
-      if (searchReqIdRef.current !== reqId) return;
-      scheduleFlush(true);
-      if (accumulated.length > 0) {
-        startPosterReveal(reqId);
-      }
-      if (sortedColdTargets.length > 0) {
-        setSearchProgress(
-          `${completedFast} tarandı · ${sortedColdTargets.length} yeni kaynak arka planda…`
-        );
-      }
     });
 
-    // Pipeline cold .cs3 extraction and search so downloading never stalls waiting on HTTP searches
-    const coldSearchTasks: Promise<void>[] = [];
-    const coldSearchQueue: InstalledPlugin[] = [];
-    let activeColdSearches = 0;
-    const pumpColdSearches = () => {
-      while (
-        activeColdSearches < (isTvLayout ? 4 : 8) &&
-        coldSearchQueue.length > 0 &&
-        searchReqIdRef.current === reqId &&
-        !isPastUnifiedDeadline()
-      ) {
-        const nextSub = coldSearchQueue.shift()!;
-        activeColdSearches += 1;
-        const p = searchOnePlugin(nextSub, true).finally(() => {
-          activeColdSearches -= 1;
+    if (searchReqIdRef.current !== reqId) return;
+    fastFinished = true;
+    scheduleFlush(true);
+
+    if (accumulated.length > 0) {
+      setSearching(false);
+      startPosterReveal(reqId);
+    }
+
+    if (isUnified && sortedColdTargets.length > 0 && !isPastUnifiedDeadline()) {
+      setSearchProgress(
+        `${completedFast} tarandı · yeni kaynaklar (${sortedColdTargets.length}) arka planda…`
+      );
+      const coldSearchTasks: Promise<void>[] = [];
+      const coldSearchQueue: InstalledPlugin[] = [];
+      let activeColdSearches = 0;
+      const pumpColdSearches = () => {
+        while (
+          activeColdSearches < (isTvLayout ? 6 : 10) &&
+          coldSearchQueue.length > 0 &&
+          searchReqIdRef.current === reqId &&
+          !isPastUnifiedDeadline()
+        ) {
+          const nextSub = coldSearchQueue.shift()!;
+          activeColdSearches += 1;
+          const p = searchOnePlugin(nextSub, true).finally(() => {
+            activeColdSearches -= 1;
+            pumpColdSearches();
+          });
+          coldSearchTasks.push(p);
+        }
+      };
+
+      await runWithConcurrency(sortedColdTargets, coldLimit, async entry => {
+        try {
+          if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+          const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
+            timeoutMs: 4000
+          });
+          if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+          for (const sub of loadedSubs) {
+            coldSearchQueue.push(sub);
+          }
           pumpColdSearches();
-        });
-        coldSearchTasks.push(p);
+        } catch {
+          // Ignore broken uninstalled plugin
+        } finally {
+          completedCold += 1;
+          if (
+            searchReqIdRef.current === reqId &&
+            (completedCold % 3 === 0 || completedCold === sortedColdTargets.length)
+          ) {
+            setSearchProgress(
+              `${completedFast} tarandı · yeni kaynaklar (${completedCold}/${sortedColdTargets.length})…`
+            );
+          }
+        }
+      });
+
+      while (activeColdSearches > 0 || coldSearchQueue.length > 0) {
+        if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) break;
+        pumpColdSearches();
+        await Promise.all(coldSearchTasks.splice(0, coldSearchTasks.length));
       }
-    };
+    }
 
-    const coldDone =
-      isUnified && sortedColdTargets.length > 0
-        ? runWithConcurrency(sortedColdTargets, coldLimit, async entry => {
-            try {
-              if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-              const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
-                timeoutMs: 4500
-              });
-              if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-              for (const sub of loadedSubs) {
-                coldSearchQueue.push(sub);
-              }
-              pumpColdSearches();
-            } catch {
-              // Ignore broken uninstalled plugin
-            } finally {
-              completedCold += 1;
-            }
-          }).then(async () => {
-            while (activeColdSearches > 0 || coldSearchQueue.length > 0) {
-              if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) break;
-              pumpColdSearches();
-              await Promise.all(coldSearchTasks.splice(0, coldSearchTasks.length));
-            }
-          })
-        : Promise.resolve();
-
-    await Promise.all([fastDone, coldDone]);
     flushTempBundleIndex();
 
     if (flushTimer) {
@@ -3188,15 +3226,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         try {
           const prov = await withTimeout(getOrLoadProvider(plugin), INSTALL_TEMP_TIMEOUT_MS);
           if (resolvedSuccess || detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
-          const res = await withTimeout(
+          const nativeReqId =
             plugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
-              ? searchNativeCancellable(
-                  plugin.id,
-                  variant,
-                  `cs-cur-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
-                )
+              ? `cs-cur-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
+              : "";
+          const priorLatency = pluginLatencyRef.current.get(plugin.id);
+          const pluginTimeoutMs =
+            priorLatency !== undefined && priorLatency >= UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
+              ? 1500
+              : UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS;
+          const res = await withTimeout(
+            nativeReqId
+              ? searchNativeCancellable(plugin.id, variant, nativeReqId)
               : prov.search(variant, bridge),
-            SEARCH_PLUGIN_TIMEOUT_MS
+            pluginTimeoutMs,
+            nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
           );
           pluginLatencyRef.current.set(plugin.id, Date.now() - started);
           pluginFailCountRef.current.delete(plugin.id);
@@ -3211,7 +3255,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           if (code === "CS3_SEARCH_CANCELLED" || /iptal edildi/i.test(msg)) {
             return;
           }
-          pluginLatencyRef.current.set(plugin.id, SEARCH_PLUGIN_TIMEOUT_MS + 2000);
+          pluginLatencyRef.current.set(plugin.id, UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS + 2000);
           pluginFailCountRef.current.set(
             plugin.id,
             (pluginFailCountRef.current.get(plugin.id) || 0) + 1
@@ -3246,7 +3290,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       // Non-blocking warm search pass: Variant 1 across ALL warm/installed plugins first!
       const variant1 = queryVariants[0];
       let warmIdx = 0;
-      const warmWorkerCount = Math.min(isTvLayout ? 6 : 8, warmPlugins.length);
+      const warmWorkerCount = Math.min(isTvLayout ? 12 : 18, warmPlugins.length);
       const warmPassPromise = Promise.all(
         Array.from({ length: warmWorkerCount }, async () => {
           while (warmIdx < warmPlugins.length && !resolvedSuccess && !isPastMatchDeadline()) {
@@ -3257,14 +3301,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         })
       );
 
-      // Give warm/installed plugins a 1.2s head-start before cold-downloading uninstalled bundles
+      // Give warm/installed plugins up to 2.5s before cold-downloading uninstalled bundles
+      // so Kotlin's loadMutex (12s awaitTrackedJobs) does not stall fast matches.
       let coldPromise: Promise<void> = Promise.resolve();
       if (coldUninstalledPool.length > 0) {
         coldPromise = (async () => {
           if (warmPlugins.length >= 4) {
             await Promise.race([
               warmPassPromise,
-              new Promise<void>(resolve => setTimeout(resolve, 1200))
+              new Promise<void>(resolve => setTimeout(resolve, 2500))
             ]);
           }
           if (resolvedSuccess || detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
