@@ -396,14 +396,14 @@ export default function App() {
       player.timeUpdateEventInterval = isTvLayout ? 1.0 : 0.5;
       player.bufferOptions = isLiveStream
         ? {
-            preferredForwardBufferDuration: settings.bufferDurationSeconds || 20,
-            minBufferForPlayback: 2.5,
+            preferredForwardBufferDuration: settings.bufferDurationSeconds || (isTvLayout ? 15 : 20),
+            minBufferForPlayback: isTvLayout ? 1.5 : 2.5,
             maxBufferBytes: (isTvLayout ? 16 : 48) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           }
         : {
-            preferredForwardBufferDuration: isTvLayout ? 20 : 45,
-            minBufferForPlayback: 2,
+            preferredForwardBufferDuration: isTvLayout ? 15 : 45,
+            minBufferForPlayback: isTvLayout ? 1.0 : 2,
             maxBufferBytes: (isTvLayout ? 24 : 64) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           };
@@ -2813,7 +2813,7 @@ export default function App() {
       void sniffStreamContentType(
         playbackSource.url,
         playbackSource.headers,
-        1200,
+        isTvLayoutRef.current ? 800 : 1200,
         playbackSource.isLive
       ).then(sniffedType => {
         startWithType(sniffedType);

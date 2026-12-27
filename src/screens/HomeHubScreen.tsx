@@ -177,75 +177,39 @@ function CinemaCardBackdrop({
   const useLiteTv = isTvMode || Platform.isTV;
 
   return (
-    <View pointerEvents="none" style={styles.fillLayer}>
+    <View
+      pointerEvents="none"
+      style={[styles.fillLayer, { borderRadius: RADII.xl - 1, overflow: "hidden" }]}
+    >
       <Image
         source={bannerSource}
         fadeDuration={useLiteTv ? 0 : 120}
-        resizeMethod={Platform.OS === "android" ? "resize" : undefined}
         style={[styles.fillLayer, styles.bannerImg]}
         resizeMode="cover"
       />
-      {useLiteTv ? (
-        <>
-          <View
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: 0,
-              width: "44%",
-              backgroundColor: surfaceColor,
-              opacity: 0.9
-            }}
-          />
-          <View
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: "44%",
-              width: "26%",
-              backgroundColor: surfaceColor,
-              opacity: 0.45
-            }}
-          />
-          <View
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: "42%",
-              backgroundColor: surfaceColor,
-              opacity: 0.52
-            }}
-          />
-        </>
-      ) : (
-        <Svg
-          width="100%"
-          height="100%"
-          viewBox="0 0 380 190"
-          preserveAspectRatio="none"
-          style={styles.fillLayer}
-        >
-          <Defs>
-            <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0.96" />
-              <Stop offset="36%" stopColor={surfaceColor} stopOpacity="0.72" />
-              <Stop offset="66%" stopColor={surfaceColor} stopOpacity="0.16" />
-              <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.02" />
-            </LinearGradient>
-            <LinearGradient id={botId} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0" />
-              <Stop offset="65%" stopColor={surfaceColor} stopOpacity="0.08" />
-              <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.62" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="380" height="190" fill={`url(#${gradId})`} />
-          <Rect x="0" y="0" width="380" height="190" fill={`url(#${botId})`} />
-        </Svg>
-      )}
+      <Svg
+        width="100%"
+        height="100%"
+        viewBox="0 0 380 190"
+        preserveAspectRatio="none"
+        style={styles.fillLayer}
+      >
+        <Defs>
+          <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0.96" />
+            <Stop offset="36%" stopColor={surfaceColor} stopOpacity="0.72" />
+            <Stop offset="66%" stopColor={surfaceColor} stopOpacity="0.16" />
+            <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.02" />
+          </LinearGradient>
+          <LinearGradient id={botId} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor={surfaceColor} stopOpacity="0" />
+            <Stop offset="65%" stopColor={surfaceColor} stopOpacity="0.08" />
+            <Stop offset="100%" stopColor={surfaceColor} stopOpacity="0.62" />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="380" height="190" fill={`url(#${gradId})`} />
+        <Rect x="0" y="0" width="380" height="190" fill={`url(#${botId})`} />
+      </Svg>
     </View>
   );
 }

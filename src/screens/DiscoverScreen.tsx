@@ -116,7 +116,9 @@ import {
   type PersistedTempBundleMap
 } from "../tempBundleStorage";
 import {
+  getCachedStreamContentType,
   getSourceQualityScore,
+  inferInitialContentType,
   probeStreamReachable,
   rankSourcesForPlayback
 } from "../streamHelper";
@@ -1655,6 +1657,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
   }
 
+  const cancelBackgroundSearch = useCallback(() => {
+    searchReqIdRef.current += 1;
+    cancelNativeRequestsByPrefix("cs-srch-");
+    if (isSearchingRef.current) {
+      setSearching(false);
+    }
+    setSearchProgress(prev => (prev.includes("arka planda") ? "" : prev));
+  }, []);
+
   function clearSearch() {
     searchReqIdRef.current += 1;
     cancelNativeRequestsByPrefix("cs-srch-");
@@ -2358,7 +2369,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const probeQueue: Array<() => void> = [];
       let activeProbes = 0;
-      const MAX_CONCURRENT_PROBES = 4;
+      const MAX_CONCURRENT_PROBES = isTvLayout ? 2 : 4;
       const scheduleProbe = (link: ExtractorLink, mapped: PlaybackSource) => {
         const run = () => {
           if (isCancelled()) {
@@ -2435,17 +2446,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (!shouldAutoPlay) {
           // Flush immediately on the very first streamed link so the Play button unlocks right away
           syncDetailLinks(collected.length === 1);
-        }
-
-        // Start a fast safety fallback timer (1.2s) only when auto-playing
-        if (shouldAutoPlay && !startedPlayback && !fallbackTimer) {
-          fallbackTimer = setTimeout(() => {
-            if (workingSources.length > 0) {
-              startWithList(workingSources);
-            } else {
-              startWithList(candidateSources);
-            }
-          }, 1200);
+        } else if (!startedPlayback) {
+          const inferredType =
+            getCachedStreamContentType(mapped.url) ||
+            inferInitialContentType(mapped.url, mapped.isM3u8);
+          if (inferredType !== "auto") {
+            workingLinks.push(link);
+            workingSources.push(mapped);
+            startWithList([mapped]);
+            return;
+          }
+          // Start a fast safety fallback timer only for opaque "auto" stream URLs
+          if (!fallbackTimer) {
+            fallbackTimer = setTimeout(() => {
+              if (workingSources.length > 0) {
+                startWithList(workingSources);
+              } else {
+                startWithList(candidateSources);
+              }
+            }, isTvLayout ? 750 : 1200);
+          }
         }
 
         scheduleProbe(link, mapped);
@@ -2512,11 +2532,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
       return rankedExtracted;
     },
-    [buildAndPlayRankedLinks, mapLinkToSource, onAppendSources, onPlayStream]
+    [buildAndPlayRankedLinks, isTvLayout, mapLinkToSource, onAppendSources, onPlayStream]
   );
 
   const openItemDetail = useCallback(
     async (item: DiscoverCardItem) => {
+      cancelBackgroundSearch();
       closeSearchHistory();
       let targetPlugin = findPluginById(item.pluginId);
       if (!targetPlugin && item.pluginId) {
@@ -2864,6 +2885,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       buildAndPlayRankedLinks,
       cacheDetail,
       cacheLinks,
+      cancelBackgroundSearch,
       closeSearchHistory,
       detailPreviewEnabled,
       findPluginById,
@@ -2878,6 +2900,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
   const openCuratedDetail = useCallback(
     async (item: DiscoverCardItem) => {
+      cancelBackgroundSearch();
       closeSearchHistory();
       const reqId = ++detailReqIdRef.current;
       const lReqId = ++linksReqIdRef.current;
@@ -3029,7 +3052,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let resolvedSuccess = false;
       let activeResolvers = 0;
       let resolverAttempts = 0;
-      const MAX_RESOLVERS = isTvLayout ? 2 : 3;
+      const MAX_RESOLVERS = 3;
       const MAX_RESOLVER_ATTEMPTS = 8;
       const activeResolverPromises = new Set<Promise<void>>();
       const emptyVariant1Plugins: InstalledPlugin[] = [];
@@ -3391,6 +3414,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     [
       cacheDetail,
       cacheLinks,
+      cancelBackgroundSearch,
       closeSearchHistory,
       detailPreviewEnabled,
       getOrLoadProvider,
@@ -3449,6 +3473,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const handleSelectEpisode = useCallback(async (episode: EpisodeItem, resumeAtOverride?: number) => {
     const prov = detailProviderRef.current;
     if (!prov) return;
+    cancelBackgroundSearch();
     const reqId = ++linksReqIdRef.current;
     const linksKey = `${detailPluginIdRef.current || detailPluginNameRef.current}@@${episode.data}`;
 
@@ -3544,6 +3569,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   }, [
     buildAndPlayRankedLinks,
     cacheLinks,
+    cancelBackgroundSearch,
     episodeProgress,
     findPluginById,
     loadLinksFast,
@@ -3584,6 +3610,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;
+    cancelBackgroundSearch();
     const matchedEp =
       selectedEpisodeName && detailData.episodes
         ? detailData.episodes.find(e => e.name === selectedEpisodeName)
@@ -3616,6 +3643,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     resumeAtSeconds?: number;
   }) {
     if (!detailData) return;
+    cancelBackgroundSearch();
     if (detailData.episodes && detailData.episodes.length > 0) {
       const targetEp =
         smartTarget?.episode || filteredEpisodes[0] || detailData.episodes[0];

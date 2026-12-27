@@ -3829,8 +3829,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             style={isFullscreen ? styles.fullscreenVideo : styles.inlineVideo}
             contentFit="contain"
             nativeControls={false}
-            allowsPictureInPicture
-            startsPictureInPictureAutomatically
+            allowsPictureInPicture={!isTvUi}
+            startsPictureInPictureAutomatically={!isTvUi}
             fullscreenOptions={{ enable: false }}
             onFirstFrameRender={onFirstFrameRender}
           />
