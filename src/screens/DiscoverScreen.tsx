@@ -2367,6 +2367,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       };
 
+      const isLiveStream = loadedData.type === "Live";
       const probeQueue: Array<() => void> = [];
       let activeProbes = 0;
       const MAX_CONCURRENT_PROBES = isTvLayout ? 2 : 4;
@@ -2378,7 +2379,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             return;
           }
           activeProbes += 1;
-          void probeStreamReachable(mapped.url, mapped.headers, 1500)
+          void probeStreamReachable(mapped.url, mapped.headers, 1500, isLiveStream)
             .then(status => {
               if (isCancelled()) return;
               if (status === "dead") {
@@ -2446,6 +2447,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (!shouldAutoPlay) {
           // Flush immediately on the very first streamed link so the Play button unlocks right away
           syncDetailLinks(collected.length === 1);
+        } else if (isLiveStream) {
+          // Live/IPTV servers often allow only 1 connection per token or hang on Range GET probes;
+          // start the first live link at 0ms and append backups directly without probing.
+          if (!startedPlayback) {
+            workingLinks.push(link);
+            workingSources.push(mapped);
+            startWithList([mapped]);
+          } else {
+            onAppendSources?.([mapped]);
+          }
+          return;
         } else if (!startedPlayback) {
           const inferredType =
             getCachedStreamContentType(mapped.url) ||
@@ -2471,12 +2483,56 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         scheduleProbe(link, mapped);
       };
 
+      // If a Live plugin put a direct stream URL in dataUrl, let loadLinks win for 450ms (to grab headers);
+      // otherwise start playing immediately while loadLinks finishes and appends backup/headered links.
+      let directLiveTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearDirectLiveTimer = () => {
+        if (directLiveTimer) {
+          clearTimeout(directLiveTimer);
+          directLiveTimer = null;
+        }
+      };
+      if (
+        shouldAutoPlay &&
+        isLiveStream &&
+        /^https?:\/\//i.test(dataUrl) &&
+        /\.(?:m3u8|mpd|ts|m2ts)(?:$|[?#])/i.test(dataUrl)
+      ) {
+        const directInferred = inferInitialContentType(dataUrl);
+        if (directInferred !== "auto") {
+          directLiveTimer = setTimeout(() => {
+            directLiveTimer = null;
+            if (isCancelled() || startedPlayback) return;
+            const directLink: ExtractorLink = {
+              url: dataUrl,
+              name: loadedData.name || "Canlı Yayın",
+              source: plugin?.name || detailPluginNameRef.current || "Doğrudan Yayın",
+              isM3u8: directInferred === "hls"
+            };
+            const mappedDirect = mapLinkToSource(
+              loadedData,
+              directLink,
+              0,
+              ep,
+              plugin?.name || detailPluginNameRef.current,
+              resumeAt
+            );
+            workingLinks.push(directLink);
+            workingSources.push(mappedDirect);
+            startWithList([mappedDirect]);
+          }, 450);
+        }
+      }
+
       if (plugin?.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
         const finalLinks = await loadNativeLinksStream(
           plugin.id,
           dataUrl,
-          handleSingleLink
-        );
+          link => {
+            clearDirectLiveTimer();
+            handleSingleLink(link);
+          }
+        ).finally(clearDirectLiveTimer);
         clearFallbackTimer();
         if (shouldAutoPlay) {
           if (!isCancelled() && !startedPlayback) {
@@ -2515,22 +2571,38 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return result.length > 0 ? result : rankLinks(collected);
       }
 
-      const extracted = await withTimeout(prov.loadLinks(dataUrl, bridge), 10000);
+      const extracted = await withTimeout(prov.loadLinks(dataUrl, bridge), 10000).finally(
+        clearDirectLiveTimer
+      );
       const rankedExtracted = rankLinks(extracted);
       if (isCancelled()) return [];
       if (!shouldAutoPlay && rankedExtracted.length > 0) {
         emitDetailLinks(rankedExtracted);
       }
       if (shouldAutoPlay && rankedExtracted.length > 0) {
-        buildAndPlayRankedLinks(
-          loadedData,
-          rankedExtracted,
-          ep,
-          plugin?.name || detailPluginNameRef.current,
-          resumeAt
-        );
+        if (!startedPlayback) {
+          buildAndPlayRankedLinks(
+            loadedData,
+            rankedExtracted,
+            ep,
+            plugin?.name || detailPluginNameRef.current,
+            resumeAt
+          );
+        } else {
+          const extraSources = rankedExtracted.map((l, idx) =>
+            mapLinkToSource(
+              loadedData,
+              l,
+              idx + 1,
+              ep,
+              plugin?.name || detailPluginNameRef.current,
+              resumeAt
+            )
+          );
+          onAppendSources?.(extraSources);
+        }
       }
-      return rankedExtracted;
+      return rankedExtracted.length > 0 ? rankedExtracted : workingLinks;
     },
     [buildAndPlayRankedLinks, isTvLayout, mapLinkToSource, onAppendSources, onPlayStream]
   );
@@ -2675,6 +2747,40 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           setDetailData(cachedDetail);
           setLoadingDetail(false);
           await playLiveDirectly(cachedDetail, false);
+          return;
+        }
+        if (
+          /^https?:\/\//i.test(item.url) &&
+          /\.(?:m3u8|mpd|ts|m2ts)(?:$|[?#])/i.test(item.url)
+        ) {
+          const directInferred = inferInitialContentType(item.url);
+          const directLoaded: LoadResponse = {
+            name: item.name,
+            url: item.url,
+            type: "Live",
+            dataUrl: item.url,
+            posterUrl: item.posterUrl,
+            posterHeaders: item.posterHeaders
+          };
+          setDetailVisible(false);
+          setDetailData(directLoaded);
+          setLoadingDetail(false);
+          setLinks([]);
+          setLoadingLinks(false);
+          buildAndPlayRankedLinks(
+            directLoaded,
+            [
+              {
+                url: item.url,
+                name: item.name,
+                source: targetPlugin.name,
+                isM3u8: directInferred === "hls"
+              }
+            ],
+            undefined,
+            targetPlugin.name,
+            0
+          );
           return;
         }
         setDetailVisible(false);

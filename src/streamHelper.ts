@@ -393,10 +393,11 @@ async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Arra
 export async function probeStreamReachable(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 1500
+  timeoutMs = 1500,
+  isLive = false
 ): Promise<StreamProbeResult> {
   if (!url || !/^https?:\/\//i.test(url)) return "dead";
-  const mergedHeaders = buildStreamHeaders(url, false, headers);
+  const mergedHeaders = buildStreamHeaders(url, isLive, headers);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
