@@ -358,9 +358,10 @@ const MAX_HOME_CACHE = 24;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
 const SEARCH_PLUGIN_TIMEOUT_MS = 3500;
-const UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS = 2500;
+const UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS = 1800;
+const UNIFIED_PROVIDER_LOAD_TIMEOUT_MS = 2200;
 const INSTALL_TEMP_TIMEOUT_MS = 7000;
-const UNIFIED_SEARCH_MAX_MS = 90000;
+const UNIFIED_SEARCH_MAX_MS = 14000;
 const CURATED_MATCH_MAX_MS = 20000;
 const EMPTY_PREVIEW_LINKS: ExtractorLink[] = [];
 
@@ -3463,12 +3464,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           preferredVideoLangRef.current
         ).sort((a, b) => priorityScore(b) - priorityScore(a))
       : Array.from(fastTargetsMap.values());
+    const maxColdPerSearch = isTvLayout ? 10 : 16;
     const sortedColdTargets = isUnified
       ? filterPluginsByVideoLang(
           [...coldTargets],
           t => t.plugin,
           preferredVideoLangRef.current
-        ).sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
+        )
+          .sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
+          .slice(0, maxColdPerSearch)
       : [];
 
     if (fastTargets.length === 0 && sortedColdTargets.length === 0) {
@@ -3716,7 +3720,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         ? UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
         : SEARCH_PLUGIN_TIMEOUT_MS;
       try {
-        const prov = await withTimeout(getOrLoadProvider(plugin), INSTALL_TEMP_TIMEOUT_MS);
+        const prov = await withTimeout(
+          getOrLoadProvider(plugin),
+          isUnified ? UNIFIED_PROVIDER_LOAD_TIMEOUT_MS : INSTALL_TEMP_TIMEOUT_MS
+        );
         let remoteResults: SearchResponseItem[] = [];
 
         const priorLatency = pluginLatencyRef.current.get(plugin.id);
@@ -3808,10 +3815,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       await Promise.all(workers);
     }
 
-    // Keep concurrency balanced so multiple .cs3 plugins parsing HTML/JSON in the same
-    // Android process never starve the JS/UI thread or freeze D-pad/touch scrolling.
-    const fastLimit = isTvLayout ? 4 : 6;
-    const coldLimit = isTvLayout ? 1 : 2;
+    // With O(delta) throttled flushes and native OkHttp off the JS thread, 10/14 fast workers
+    // finish dozens of plugins in ~2-4s without freezing scrolling or D-pad focus.
+    const fastLimit = isTvLayout ? 10 : 14;
+    const coldLimit = isTvLayout ? 2 : 3;
 
     await runWithConcurrency(fastTargets, fastLimit, async plugin => {
       try {
@@ -3840,7 +3847,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let activeColdSearches = 0;
       const pumpColdSearches = () => {
         while (
-          activeColdSearches < (isTvLayout ? 3 : 4) &&
+          activeColdSearches < (isTvLayout ? 5 : 8) &&
           coldSearchQueue.length > 0 &&
           searchReqIdRef.current === reqId &&
           !isPastUnifiedDeadline()
@@ -3859,7 +3866,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         try {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
           const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
-            timeoutMs: 4000
+            timeoutMs: 2800
           });
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
           for (const sub of loadedSubs) {
