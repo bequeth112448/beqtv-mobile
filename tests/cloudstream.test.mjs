@@ -48,6 +48,7 @@ import {
   appendNewUnifiedItems,
   buildUnifiedSearchList,
   createUnifiedMergeIndex,
+  extractCompactTitleAliases,
   normalizeTitleKey,
   rebuildUnifiedMergeIndex
 } from "../src/unifiedSearchLogic.ts";
@@ -590,86 +591,152 @@ test("detects Dolby Vision/MediaCodec errors, blacklists unplayable URLs, and pr
   assert.equal(ranked[3].url, "https://cdn.example/movie.4k.dv.mkv");
 });
 
-test("groups duplicate movies into one card with altSources, separates distinct years, and merges late appends", () => {
-  assert.equal(normalizeTitleKey("Oppenheimer (2023) Türkçe Dublaj 1080p"), "oppenheimer");
+test("strictly collapses duplicate movies/series across types, years, noise, spacing, and bilingual aliases into one card with altSources", () => {
+  assert.equal(normalizeTitleKey("Oppenheimer (2023) Türkçe Dublaj 1080p İzle"), "oppenheimer");
   assert.equal(normalizeTitleKey("İnterstellar BluRay 4K"), "interstellar");
+  assert.equal(normalizeTitleKey("The Matrix"), "matrix");
+  assert.equal(normalizeTitleKey("John Wick II"), "john wick 2");
   assert.equal(normalizeTitleKey("1917"), "1917");
   assert.equal(normalizeTitleKey("Blade Runner 2049"), "blade runner 2049");
+  assert.ok(extractCompactTitleAliases("Esaretin Bedeli / The Shawshank Redemption").includes("esaretinbedeli"));
+  assert.ok(extractCompactTitleAliases("Esaretin Bedeli / The Shawshank Redemption").includes("shawshankredemption"));
 
   const items = [
+    // Mixed Movie/TvSeries/Other & year drift -> must be 1 card!
     {
-      name: "Oppenheimer 2023 Türkçe Dublaj",
-      url: "https://site-a.test/opp",
-      type: "Movie",
-      posterUrl: "https://img.test/opp.jpg",
+      name: "Kurtlar Vadisi (2003)",
+      url: "https://site-a.test/kv",
+      type: "TvSeries",
+      posterUrl: "https://img.test/kv.jpg",
       pluginId: "pluginA",
       pluginName: "Site A",
       repoName: "Repo 1",
-      year: 2023
+      year: 2003
     },
     {
-      name: "Oppenheimer",
-      url: "https://site-b.test/opp",
+      name: "Kurtlar Vadisi 2024 Türkçe Dublaj İzle",
+      url: "https://site-b.test/kv",
+      type: "Movie",
+      pluginId: "pluginB",
+      pluginName: "Site B",
+      repoName: "Repo 2",
+      year: 2024
+    },
+    {
+      name: "Kurtlar Vadisi",
+      url: "https://site-c.test/kv",
       type: "Other",
+      pluginId: "pluginC",
+      pluginName: "Site C",
+      repoName: "Repo 1"
+    },
+    // Hyphen/space compaction + year drift -> 1 card!
+    {
+      name: "Spider-Man (2002)",
+      url: "https://site-a.test/sm",
+      type: "Movie",
+      posterUrl: "https://img.test/sm.jpg",
+      pluginId: "pluginA",
+      pluginName: "Site A",
+      repoName: "Repo 1",
+      year: 2002
+    },
+    {
+      name: "Spiderman Full HD",
+      url: "https://site-b.test/sm",
+      type: "Movie",
+      pluginId: "pluginB",
+      pluginName: "Site B",
+      repoName: "Repo 2"
+    },
+    // Bilingual union-merge regardless of arrival order -> 1 card!
+    {
+      name: "Esaretin Bedeli",
+      url: "https://site-a.test/eb",
+      type: "Movie",
+      posterUrl: "https://img.test/eb.jpg",
+      pluginId: "pluginA",
+      pluginName: "Site A",
+      repoName: "Repo 1"
+    },
+    {
+      name: "The Shawshank Redemption",
+      url: "https://site-b.test/sr",
+      type: "Movie",
       pluginId: "pluginB",
       pluginName: "Site B",
       repoName: "Repo 2"
     },
     {
-      name: "Oppenheimer (2023) Altyazılı",
-      url: "https://site-c.test/opp",
+      name: "Esaretin Bedeli / The Shawshank Redemption",
+      url: "https://site-c.test/ebsr",
       type: "Movie",
-      posterUrl: "https://img.test/opp-c.jpg",
       pluginId: "pluginC",
       pluginName: "Site C",
-      repoName: "Repo 1",
-      year: 2023
+      repoName: "Repo 3"
     },
+    // Sequels must stay distinct!
     {
-      name: "Dune (1984)",
-      url: "https://site-a.test/dune-1984",
+      name: "Avatar",
+      url: "https://site-a.test/av1",
       type: "Movie",
       pluginId: "pluginA",
       pluginName: "Site A",
       repoName: "Repo 1"
     },
     {
-      name: "Dune (2021)",
-      url: "https://site-b.test/dune-2021",
+      name: "Avatar 2",
+      url: "https://site-a.test/av2",
       type: "Movie",
-      pluginId: "pluginB",
-      pluginName: "Site B",
-      repoName: "Repo 2"
+      pluginId: "pluginA",
+      pluginName: "Site A",
+      repoName: "Repo 1"
+    },
+    // Distinct Live channel with same title stays separate from VOD
+    {
+      name: "Kurtlar Vadisi",
+      url: "https://live.test/kv",
+      type: "Live",
+      pluginId: "pluginLive",
+      pluginName: "Live TV",
+      repoName: "Repo Live"
     }
   ];
 
   const hasPoster = it => Boolean(it.posterUrl);
   const score = () => 100;
   const merged = buildUnifiedSearchList(items, score, hasPoster, { includeLive: true });
-  assert.equal(merged.length, 3);
+  assert.equal(merged.length, 6);
 
-  const opp = merged.find(it => normalizeTitleKey(it.name) === "oppenheimer");
-  assert.ok(opp);
-  assert.equal(opp.type, "Movie");
-  assert.equal(opp.altSources?.length, 2);
+  const kvVod = merged.find(it => it.type !== "Live" && normalizeTitleKey(it.name) === "kurtlar vadisi");
+  assert.ok(kvVod);
+  assert.equal(kvVod.altSources?.length, 2);
 
-  // Late-arriving duplicate attaches to altSources without reordering or duplicating existing card
+  const sm = merged.find(it => it.name.toLowerCase().includes("spider"));
+  assert.ok(sm);
+  assert.equal(sm.altSources?.length, 1);
+
+  const eb = merged.find(it => it.name.includes("Esaretin Bedeli") || it.name.includes("Shawshank"));
+  assert.ok(eb);
+  assert.equal(eb.name, "Esaretin Bedeli");
+  assert.equal(eb.altSources?.length, 2);
+
+  // Late-arriving alias duplicate attaches to existing card without reordering
   const mergeIndex = createUnifiedMergeIndex();
   rebuildUnifiedMergeIndex(merged, mergeIndex);
-  const oppIdxBefore = merged.indexOf(opp);
-  const oppPrimaryBefore = `${opp.pluginId}@@${opp.url}`;
+  const ebIdxBefore = merged.indexOf(eb);
+  const ebPrimaryBefore = `${eb.pluginId}@@${eb.url}`;
 
   const updated = appendNewUnifiedItems(
     merged,
     [
       {
-        name: "Oppenheimer Full HD",
-        url: "https://site-d.test/opp",
+        name: "Shawshank Redemption 1080p Altyazılı",
+        url: "https://site-d.test/sr",
         type: "Movie",
         pluginId: "pluginD",
         pluginName: "Site D",
-        repoName: "Repo 3",
-        year: 2023
+        repoName: "Repo 4"
       },
       {
         name: "İnterstellar",
@@ -677,7 +744,7 @@ test("groups duplicate movies into one card with altSources, separates distinct 
         type: "Movie",
         pluginId: "pluginD",
         pluginName: "Site D",
-        repoName: "Repo 3",
+        repoName: "Repo 4",
         year: 2014
       }
     ],
@@ -686,10 +753,10 @@ test("groups duplicate movies into one card with altSources, separates distinct 
     { includeLive: true, mergeIndex }
   );
 
-  assert.equal(updated.length, 4);
-  assert.equal(`${updated[oppIdxBefore].pluginId}@@${updated[oppIdxBefore].url}`, oppPrimaryBefore);
-  assert.equal(updated[oppIdxBefore].altSources?.length, 3);
-  assert.equal(updated[3].name, "İnterstellar");
+  assert.equal(updated.length, 7);
+  assert.equal(`${updated[ebIdxBefore].pluginId}@@${updated[ebIdxBefore].url}`, ebPrimaryBefore);
+  assert.equal(updated[ebIdxBefore].altSources?.length, 3);
+  assert.equal(updated[6].name, "İnterstellar");
 });
 
 test("caches probeStreamReachable working and dead verdicts to skip repeat probes", async () => {
