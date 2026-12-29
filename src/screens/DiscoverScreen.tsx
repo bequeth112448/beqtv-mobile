@@ -1625,6 +1625,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       searchReqIdRef.current += 1;
       cancelNativeRequestsByPrefix("cs-srch-");
       cancelNativeRequestsByPrefix("cs-cur-");
+      cancelNativeRequestsByPrefix("cs-enr-");
       detailReqIdRef.current += 1;
       linksReqIdRef.current += 1;
       sourceCatReqIdRef.current += 1;
@@ -5843,6 +5844,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (rawAltSources.length >= 8 && !primaryConfirmedFailed) return;
         if (enricherStarted) return;
         enricherStarted = true;
+        cancelNativeRequestsByPrefix("cs-enr-");
         const primaryHasEps = Boolean(primaryLoaded.episodes && primaryLoaded.episodes.length > 0);
         const itemType: "Movie" | "TvSeries" =
           primaryHasEps || item.type === "TvSeries" || item.type === "Anime"
@@ -5860,7 +5862,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const seenPluginIds = new Set<string>(
           allBundledSources.map(a => a.pluginId)
         );
-        const deadline = Date.now() + 22000;
+        const deadline = Date.now() + 16000;
 
         const rawPool: InstalledPlugin[] = [];
         const seenPoolIds = new Set<string>();
@@ -5870,6 +5872,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const cats = classifyPluginCategories(p);
           if (cats.includes("live") && cats.length === 1) return;
           if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return;
+          if (isPluginCircuitOpen(p.id)) return;
           seenPoolIds.add(p.id);
           rawPool.push(p);
         };
@@ -5883,8 +5886,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           preferredVideoLangRef.current
         ).sort(
           (a, b) =>
-            scorePluginVideoLanguage(b, preferredVideoLangRef.current) -
-            scorePluginVideoLanguage(a, preferredVideoLangRef.current)
+            scorePluginVideoLanguage(b, preferredVideoLangRef.current) +
+            getPluginHealthScore(b.id) -
+            (scorePluginVideoLanguage(a, preferredVideoLangRef.current) +
+              getPluginHealthScore(a.id))
         );
         if (pool.length === 0) return;
 
@@ -5894,180 +5899,308 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           return t === "Movie";
         };
 
+        const perf = adaptivePerfRef.current;
+        const searchConcurrency = Math.max(4, perf.fastSearchConcurrency);
+        const verifyConcurrency = Math.min(
+          Math.max(isTvLayout ? 3 : 5, perf.altVerifyWorkers),
+          10
+        );
+        const searchTimeoutMs = isTvLayout ? 2400 : 2600;
+        const loadTimeoutMs = 3200;
+        const probeTimeoutMs = 5500;
+
         beginBgVerify();
         void (async () => {
           try {
-            let idx = 0;
-            const workers = Math.min(
-              Math.max(isTvLayout ? 3 : 4, adaptivePerfRef.current.altVerifyWorkers),
-              pool.length
-            );
-            await Promise.all(
-              Array.from({ length: workers }, async () => {
-                while (idx < pool.length && Date.now() < deadline && verifiedAltMap.size < 16) {
+            // Stage 2: decoupled verification queue so slow load/probe calls never block plugin discovery
+            const verifyQueue: Array<{ candPlugin: InstalledPlugin; match: SearchResponseItem }> = [];
+            const verifyTasks: Promise<void>[] = [];
+            let activeVerify = 0;
+
+            const verifyOne = async (candPlugin: InstalledPlugin, match: SearchResponseItem) => {
+              if (detailReqIdRef.current !== reqId || Date.now() >= deadline || verifiedAltMap.size >= 16) {
+                return;
+              }
+              const altKey = `${candPlugin.id}@@${match.url}`;
+              if (seenAltKeys.has(altKey) || failedDetailSourceKeysRef.current.includes(altKey)) {
+                return;
+              }
+              seenAltKeys.add(altKey);
+              seenPluginIds.add(candPlugin.id);
+              try {
+                const candProv = await withTimeout(getOrLoadProvider(candPlugin), 3200);
+                if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
+                const altLoaded =
+                  detailCacheRef.current.get(altKey) ||
+                  (await withTimeout(candProv.load(match.url, bridge), loadTimeoutMs));
+                cacheDetail(altKey, altLoaded);
+                if (detailReqIdRef.current !== reqId) return;
+
+                const altHasEps = Boolean(altLoaded.episodes && altLoaded.episodes.length > 0);
+                const loadedCheck = isValidLoadedCandidate(
+                  [primaryLoaded.name, item.name],
+                  itemType,
+                  targetYear,
+                  altLoaded,
+                  match.name
+                );
+                if (!loadedCheck.ok) return;
+                const loadedEffYear = loadedCheck.effYear;
+                const loadedQuality = loadedCheck.quality;
+
+                const entry: UnifiedAltSourceEntry = {
+                  pluginId: candPlugin.id,
+                  pluginName: candPlugin.name,
+                  pluginLanguage: candPlugin.language,
+                  repoName: candPlugin.repoName || "",
+                  url: match.url,
+                  type: altHasEps ? "TvSeries" : match.type || itemType,
+                  name: altLoaded.name || match.name,
+                  pluginTvTypes: candPlugin.tvTypes,
+                  posterUrl: match.posterUrl || primaryLoaded.posterUrl,
+                  posterHeaders: match.posterHeaders,
+                  quality: match.quality,
+                  year: loadedEffYear || match.year || targetYear,
+                  rating: altLoaded.rating || match.rating
+                };
+
+                if (itemType === "TvSeries" && altHasEps) {
+                  // Show validated series provider in the switcher immediately while probing episode 1
+                  addVerifiedDetailAltSource(entry);
+                  const probe = await checkProviderPlayableLinks(
+                    candPlugin,
+                    candProv,
+                    altLoaded,
+                    probeTimeoutMs
+                  );
                   if (detailReqIdRef.current !== reqId) return;
-                  const candPlugin = pool[idx++];
-                  try {
-                    const candProv = await withTimeout(getOrLoadProvider(candPlugin), 4500);
+                  if (probe.status === "empty" || probe.status === "error") {
+                    markDetailSourceFailed(altKey);
+                    return;
+                  }
+                  if (probe.status === "timeout") {
+                    return;
+                  }
+                  const playable = probe.links;
+                  verifiedAltMap.set(altKey, {
+                    plugin: candPlugin,
+                    prov: candProv,
+                    loaded: altLoaded,
+                    entry,
+                    playable,
+                    quality: loadedQuality
+                  });
+                  const epCount = altLoaded.episodes?.length || 0;
+                  const isBetterSeries =
+                    loadedQuality > bestSeriesQuality ||
+                    (loadedQuality === bestSeriesQuality && epCount > bestSeriesEpCount);
+                  if (
+                    (!anyVerifiedWorking && primaryConfirmedFailed) ||
+                    (isBetterSeries && !userSwitchedDetailProviderRef.current)
+                  ) {
+                    promoteVerifiedWorkingProvider(
+                      candPlugin,
+                      candProv,
+                      altLoaded,
+                      altKey,
+                      playable,
+                      loadedQuality
+                    );
+                  }
+                } else if (itemType === "Movie" && altLoaded.dataUrl) {
+                  const probe = await checkProviderPlayableLinks(
+                    candPlugin,
+                    candProv,
+                    altLoaded,
+                    probeTimeoutMs
+                  );
+                  if (detailReqIdRef.current !== reqId) return;
+                  if (probe.status === "empty" || probe.status === "error") {
+                    markDetailSourceFailed(altKey);
+                    return;
+                  }
+                  if (probe.status === "timeout") {
+                    return;
+                  }
+                  const validAltLinks = probe.links;
+                  verifiedAltMap.set(altKey, {
+                    plugin: candPlugin,
+                    prov: candProv,
+                    loaded: altLoaded,
+                    entry,
+                    playable: validAltLinks,
+                    quality: loadedQuality
+                  });
+                  addVerifiedDetailAltSource(entry);
+                  if (linksReqIdRef.current === lReqId) {
+                    linksByProvider.set(altKey, validAltLinks);
+                    publishMergedLinks();
+                  }
+                  if (!anyVerifiedWorking && primaryConfirmedFailed) {
+                    promoteVerifiedWorkingProvider(
+                      candPlugin,
+                      candProv,
+                      altLoaded,
+                      altKey,
+                      validAltLinks,
+                      loadedQuality
+                    );
+                  }
+                } else {
+                  markDetailSourceFailed(altKey);
+                }
+              } catch {
+                // Silent best-effort enrichment
+              }
+            };
+
+            const pumpVerify = () => {
+              while (
+                activeVerify < verifyConcurrency &&
+                verifyQueue.length > 0 &&
+                detailReqIdRef.current === reqId &&
+                Date.now() < deadline &&
+                verifiedAltMap.size < 16
+              ) {
+                const next = verifyQueue.shift()!;
+                activeVerify += 1;
+                const p = verifyOne(next.candPlugin, next.match).finally(() => {
+                  activeVerify -= 1;
+                  pumpVerify();
+                });
+                verifyTasks.push(p);
+              }
+            };
+
+            const handleSearchHits = (candPlugin: InstalledPlugin, hits: SearchResponseItem[]) => {
+              if (detailReqIdRef.current !== reqId || !hits?.length) return;
+              const match = hits.find(c => {
+                if (c.type === "Live" || !matchesBucketStrict(c.type)) return false;
+                const cEffYear = c.year ?? extractYearFromTitle(c.name);
+                if (targetYear && cEffYear && Math.abs(targetYear - cEffYear) >= 3) {
+                  return false;
+                }
+                return matchesFlexibleTitle([primaryLoaded.name, item.name], c.name, {
+                  targetType: itemType,
+                  targetYear,
+                  candYear: cEffYear
+                });
+              });
+              if (!match) return;
+              const altKey = `${candPlugin.id}@@${match.url}`;
+              if (seenAltKeys.has(altKey) || failedDetailSourceKeysRef.current.includes(altKey)) {
+                return;
+              }
+              verifyQueue.push({ candPlugin, match });
+              pumpVerify();
+            };
+
+            // Stage 1: Fast parallel search discovery (Kotlin searchBatch for cs3-dex + concurrent JS workers)
+            const useNativeBatch = hasNativeSearchBatch();
+            const nativePool = useNativeBatch
+              ? pool.filter(p => p.runtimeType === "cs3-dex")
+              : [];
+            const jsPool = useNativeBatch
+              ? pool.filter(p => p.runtimeType !== "cs3-dex")
+              : pool;
+
+            const runNativeEnrichBatch = async () => {
+              if (nativePool.length === 0) return;
+              const byId = new Map(nativePool.map(p => [p.id, p]));
+              const batchReqId = `cs-enr-${reqId}-batch`;
+              try {
+                await searchNativeBatch(
+                  nativePool.map(p => p.id),
+                  variant,
+                  batchReqId,
+                  searchConcurrency,
+                  searchTimeoutMs,
+                  event => {
                     if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
-                    const nativeReqId =
-                      candPlugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
+                    const candPlugin = byId.get(event.pluginId);
+                    if (!candPlugin) return;
+                    if (event.ok) {
+                      pluginLatencyRef.current.set(candPlugin.id, event.elapsedMs);
+                      recordPluginSuccess(candPlugin.id, event.elapsedMs);
+                      handleSearchHits(candPlugin, event.items);
+                    } else {
+                      recordPluginFailure(candPlugin.id);
+                    }
+                  }
+                );
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : "";
+                const code = (err as { code?: string })?.code || "";
+                if (code === "CS3_SEARCH_CANCELLED" || /iptal edildi/i.test(msg)) return;
+                // Fallback to per-plugin search if native batch bridge fails unexpectedly
+                let fbIdx = 0;
+                await Promise.all(
+                  Array.from({ length: Math.min(searchConcurrency, nativePool.length) }, async () => {
+                    while (fbIdx < nativePool.length && Date.now() < deadline) {
+                      if (detailReqIdRef.current !== reqId) return;
+                      const candPlugin = nativePool[fbIdx++];
+                      const started = Date.now();
+                      const nativeReqId = hasNativeCancellableSearch()
                         ? `cs-enr-${reqId}-${candPlugin.id}-${Math.random().toString(36).slice(2, 6)}`
                         : "";
-                    const hits = await withTimeout(
-                      nativeReqId
-                        ? searchNativeCancellable(candPlugin.id, variant, nativeReqId)
-                        : candProv.search(variant, bridge),
-                      3500,
-                      nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
-                    );
-                    if (detailReqIdRef.current !== reqId || !hits?.length) continue;
-                    const match = hits.find(c => {
-                      if (c.type === "Live" || !matchesBucketStrict(c.type)) return false;
-                      const cEffYear = c.year ?? extractYearFromTitle(c.name);
-                      if (targetYear && cEffYear && Math.abs(targetYear - cEffYear) >= 3) {
-                        return false;
+                      try {
+                        const hits = await withTimeout(
+                          nativeReqId
+                            ? searchNativeCancellable(candPlugin.id, variant, nativeReqId)
+                            : (await withTimeout(getOrLoadProvider(candPlugin), 3200)).search(variant, bridge),
+                          searchTimeoutMs,
+                          nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
+                        );
+                        recordPluginSuccess(candPlugin.id, Date.now() - started);
+                        handleSearchHits(candPlugin, hits || []);
+                      } catch {
+                        recordPluginFailure(candPlugin.id);
                       }
-                      return matchesFlexibleTitle([primaryLoaded.name, item.name], c.name, {
-                        targetType: itemType,
-                        targetYear,
-                        candYear: cEffYear
-                      });
-                    });
-                    if (!match) continue;
-                    const altKey = `${candPlugin.id}@@${match.url}`;
-                    if (seenAltKeys.has(altKey) || failedDetailSourceKeysRef.current.includes(altKey)) {
-                      continue;
                     }
+                  })
+                );
+              }
+            };
 
-                    const altDetailKey = `${candPlugin.id}@@${match.url}`;
-                    const altLoaded =
-                      detailCacheRef.current.get(altDetailKey) ||
-                      (await withTimeout(candProv.load(match.url, bridge), 5500));
-                    cacheDetail(altDetailKey, altLoaded);
+            const runJsEnrichPool = async () => {
+              if (jsPool.length === 0) return;
+              let idx = 0;
+              const workers = Math.min(searchConcurrency, jsPool.length);
+              await Promise.all(
+                Array.from({ length: workers }, async () => {
+                  while (idx < jsPool.length && Date.now() < deadline && verifiedAltMap.size < 16) {
                     if (detailReqIdRef.current !== reqId) return;
-
-                    const altHasEps = Boolean(altLoaded.episodes && altLoaded.episodes.length > 0);
-                    const loadedCheck = isValidLoadedCandidate(
-                      [primaryLoaded.name, item.name],
-                      itemType,
-                      targetYear,
-                      altLoaded,
-                      match.name
-                    );
-                    if (!loadedCheck.ok) continue;
-                    const loadedEffYear = loadedCheck.effYear;
-                    const loadedQuality = loadedCheck.quality;
-
-                    seenAltKeys.add(altKey);
-                    seenPluginIds.add(candPlugin.id);
-                    const entry: UnifiedAltSourceEntry = {
-                      pluginId: candPlugin.id,
-                      pluginName: candPlugin.name,
-                      pluginLanguage: candPlugin.language,
-                      repoName: candPlugin.repoName || "",
-                      url: match.url,
-                      type: altHasEps ? "TvSeries" : match.type || itemType,
-                      name: altLoaded.name || match.name,
-                      pluginTvTypes: candPlugin.tvTypes,
-                      posterUrl: match.posterUrl || primaryLoaded.posterUrl,
-                      posterHeaders: match.posterHeaders,
-                      quality: match.quality,
-                      year: loadedEffYear || match.year || targetYear,
-                      rating: altLoaded.rating || match.rating
-                    };
-
-                    if (itemType === "TvSeries" && altHasEps) {
-                      const probe = await checkProviderPlayableLinks(
-                        candPlugin,
-                        candProv,
-                        altLoaded,
-                        9500
+                    const candPlugin = jsPool[idx++];
+                    const started = Date.now();
+                    try {
+                      const candProv = await withTimeout(getOrLoadProvider(candPlugin), 3200);
+                      if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
+                      const nativeReqId =
+                        candPlugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
+                          ? `cs-enr-${reqId}-${candPlugin.id}-${Math.random().toString(36).slice(2, 6)}`
+                          : "";
+                      const hits = await withTimeout(
+                        nativeReqId
+                          ? searchNativeCancellable(candPlugin.id, variant, nativeReqId)
+                          : candProv.search(variant, bridge),
+                        searchTimeoutMs,
+                        nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
                       );
-                      if (detailReqIdRef.current !== reqId) return;
-                      if (probe.status === "empty" || probe.status === "error") {
-                        markDetailSourceFailed(altKey);
-                        continue;
-                      }
-                      if (probe.status === "timeout") {
-                        addVerifiedDetailAltSource(entry);
-                        continue;
-                      }
-                      const playable = probe.links;
-                      verifiedAltMap.set(altKey, {
-                        plugin: candPlugin,
-                        prov: candProv,
-                        loaded: altLoaded,
-                        entry,
-                        playable,
-                        quality: loadedQuality
-                      });
-                      addVerifiedDetailAltSource(entry);
-                      const epCount = altLoaded.episodes?.length || 0;
-                      const isBetterSeries =
-                        loadedQuality > bestSeriesQuality ||
-                        (loadedQuality === bestSeriesQuality && epCount > bestSeriesEpCount);
-                      if (
-                        (!anyVerifiedWorking && primaryConfirmedFailed) ||
-                        (isBetterSeries && !userSwitchedDetailProviderRef.current)
-                      ) {
-                        promoteVerifiedWorkingProvider(
-                          candPlugin,
-                          candProv,
-                          altLoaded,
-                          altKey,
-                          playable,
-                          loadedQuality
-                        );
-                      }
-                    } else if (itemType === "Movie" && altLoaded.dataUrl) {
-                      const probe = await checkProviderPlayableLinks(
-                        candPlugin,
-                        candProv,
-                        altLoaded,
-                        9500
-                      );
-                      if (detailReqIdRef.current !== reqId) return;
-                      if (probe.status === "empty" || probe.status === "error") {
-                        markDetailSourceFailed(altKey);
-                        continue;
-                      }
-                      if (probe.status === "timeout") {
-                        continue;
-                      }
-                      const validAltLinks = probe.links;
-                      verifiedAltMap.set(altKey, {
-                        plugin: candPlugin,
-                        prov: candProv,
-                        loaded: altLoaded,
-                        entry,
-                        playable: validAltLinks,
-                        quality: loadedQuality
-                      });
-                      addVerifiedDetailAltSource(entry);
-                      if (linksReqIdRef.current === lReqId) {
-                        linksByProvider.set(altKey, validAltLinks);
-                        publishMergedLinks();
-                      }
-                      if (!anyVerifiedWorking && primaryConfirmedFailed) {
-                        promoteVerifiedWorkingProvider(
-                          candPlugin,
-                          candProv,
-                          altLoaded,
-                          altKey,
-                          validAltLinks,
-                          loadedQuality
-                        );
-                      }
-                    } else {
-                      markDetailSourceFailed(altKey);
+                      recordPluginSuccess(candPlugin.id, Date.now() - started);
+                      handleSearchHits(candPlugin, hits || []);
+                    } catch {
+                      recordPluginFailure(candPlugin.id);
                     }
-                  } catch {
-                    // Silent best-effort enrichment
                   }
-                }
-              })
-            );
+                })
+              );
+            };
+
+            await Promise.all([runNativeEnrichBatch(), runJsEnrichPool()]);
+            pumpVerify();
+            if (verifyTasks.length > 0) {
+              await Promise.allSettled(verifyTasks);
+            }
           } finally {
             endBgVerify();
           }
