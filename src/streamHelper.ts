@@ -113,15 +113,50 @@ export function cacheStreamUaMode(url: string, mode: "chrome" | "vlc"): void {
   }
 }
 
+const unplayableUrls = new Set<string>();
+
+export function markStreamUnplayable(url: string): void {
+  if (!url) return;
+  if (unplayableUrls.has(url)) {
+    unplayableUrls.delete(url);
+  }
+  unplayableUrls.add(url);
+  if (unplayableUrls.size > MAX_CONTENT_TYPE_CACHE) {
+    const oldest = unplayableUrls.values().next().value;
+    if (oldest) unplayableUrls.delete(oldest);
+  }
+}
+
+export function isStreamMarkedUnplayable(url: string): boolean {
+  if (!url) return false;
+  return unplayableUrls.has(url);
+}
+
+export function isLikelyDolbyVisionSource(source: {
+  url?: string;
+  quality?: string;
+  serverName?: string;
+  subtitle?: string;
+  name?: string;
+}): boolean {
+  const combined = `${source.quality || ""} ${source.name || ""} ${source.serverName || ""} ${source.subtitle || ""} ${source.url || ""}`;
+  return /(?:^|[\s._\-\[\]()/|])(?:dolby[\s._-]*vision|dovi|dvhe|dvh1|dva1|dvav|dv)(?:$|[\s._\-\[\]()/|])/i.test(
+    combined
+  );
+}
+
 /**
- * Detects HTML challenge pages, embed webpages, JSON errors, images, and
- * non-manifest plain-text responses mistakenly served with HTTP 200.
+ * Detects HTML challenge pages, embed webpages, JSON errors, images, Dolby Vision
+ * streams unsupported on standard Android/TV hardware, and non-manifest plain-text responses.
  */
 export function isHtmlOrInvalidStreamResponse(
   contentTypeHeader?: string | null,
   firstBytes?: Uint8Array | string | null
 ): boolean {
   const ct = (contentTypeHeader || "").toLowerCase();
+  if (ct.includes("dolby-vision")) {
+    return true;
+  }
   if (
     /\b(?:text\/html|application\/xhtml|application\/json|text\/css|text\/javascript|application\/javascript|image\/|application\/pdf|application\/zip)\b/.test(
       ct
@@ -153,7 +188,8 @@ export function isHtmlOrInvalidStreamResponse(
       lower.startsWith("<script") ||
       lower.startsWith("{\"error") ||
       lower.startsWith("{\"status\":\"error") ||
-      lower.startsWith("{\"message\"")
+      lower.startsWith("{\"message\"") ||
+      lower.includes("video/dolby-vision")
     ) {
       return true;
     }
@@ -336,6 +372,37 @@ export function isUserAgentBlockedError(message: string): boolean {
   );
 }
 
+/**
+ * Identifies hardware decoder / codec errors (e.g. Dolby Vision, 10-bit HEVC, DTS, TrueHD)
+ * where retrying container formats (HLS/DASH/MP4) or User-Agent can never succeed.
+ */
+export function isCodecUnsupportedError(message: string): boolean {
+  if (!message) return false;
+  return /mediacodecvideorenderer|mediacodecaudiorenderer|dolby[\s_-]*vision|dvhe|dvh1|dva1|dvav|no_supported_decoder|no_exceeds_capabilities|exceeds capabilities|decoder init failed|decoder_init|querying decoders|error_code_decoder/i.test(
+    message
+  );
+}
+
+export function formatPlaybackErrorMessage(errMsg: string): string {
+  const raw = (errMsg || "").trim();
+  if (!raw) {
+    return "Yayın açılamadı. Başka bir kaynak seçmeyi deneyebilirsin.";
+  }
+  if (/dolby[\s_-]*vision|dvhe|dvh1/i.test(raw)) {
+    return "Bu cihaz Dolby Vision video biçimini desteklemiyor. Çalışan başka bir kaynak bulunamadı.";
+  }
+  if (isCodecUnsupportedError(raw)) {
+    return "Bu cihaz bu kaynağın video/ses kodeğini desteklemiyor. Çalışan başka bir kaynak bulunamadı.";
+  }
+  if (isHardNotFoundError(raw)) {
+    return "Kaynak bağlantısı bulunamadı veya kaldırılmış.";
+  }
+  if (isUserAgentBlockedError(raw)) {
+    return "Kaynak erişime kapalı (403/401).";
+  }
+  return raw;
+}
+
 function getHeaderValueInsensitive(
   headers: Record<string, string>,
   name: string
@@ -440,8 +507,14 @@ export function rankSourcesForPlayback<
     else total += 40; // unknown quality (often adaptive master playlist)
 
     if (s.isM3u8 || /\.m3u8(?:$|[?#&])/.test(lower)) total += 18;
-    else if (/\.(?:mp4|mkv|webm)(?:$|[?#&])/.test(lower)) total += 14;
+    else if (/\.(?:mp4|webm)(?:$|[?#&])/.test(lower)) total += 14;
     else if (/\.mpd(?:$|[?#&])/.test(lower)) total += 10;
+    else if (/\.mkv(?:$|[?#&])/.test(lower)) total += 6;
+
+    // Heavily demote Dolby Vision sources that fail MediaCodec on standard Android phones/TVs
+    if (isLikelyDolbyVisionSource(s)) {
+      total -= 120;
+    }
 
     // Demote legacy containers that ExoPlayer/Android TV commonly fails to decode
     if (/\.(?:avi|wmv|flv|f4v|ogv|rmvb|asf)(?:$|[?#&])/.test(lower)) {
@@ -557,10 +630,10 @@ async function probeStreamOnce(
 export async function probeStreamReachable(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 1800,
+  timeoutMs = 1000,
   isLive = false
 ): Promise<StreamProbeResult> {
-  if (isUnsupportedProtocolUrl(url)) return "dead";
+  if (isUnsupportedProtocolUrl(url) || isStreamMarkedUnplayable(url)) return "dead";
   const first = await probeStreamOnce(url, headers, timeoutMs, isLive);
   if (first !== "ua-blocked") return first;
 
@@ -574,7 +647,7 @@ export async function probeStreamReachable(
   const second = await probeStreamOnce(
     url,
     headers,
-    Math.min(timeoutMs, 1000),
+    Math.min(timeoutMs, 650),
     isLive,
     altUa
   );

@@ -26,15 +26,20 @@ import {
   cacheStreamContentType,
   cacheStreamUaMode,
   detectStreamContentTypeFromResponse,
+  formatPlaybackErrorMessage,
   getCachedStreamContentType,
   getCachedStreamUaMode,
   getFallbackContentTypes,
   inferInitialContentType,
+  isCodecUnsupportedError,
   isExtractorFormatError,
   isHardNotFoundError,
   isHtmlOrInvalidStreamResponse,
+  isLikelyDolbyVisionSource,
+  isStreamMarkedUnplayable,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
+  markStreamUnplayable,
   rankSourcesForPlayback
 } from "../src/streamHelper.ts";
 import {
@@ -543,4 +548,35 @@ test("rejects unsupported file URLs and HTML/JSON/error responses, caches winnin
     { url: "https://cdn.example/master.m3u8", isM3u8: true, quality: "720p" }
   ]);
   assert.equal(ranked[0].url, "https://cdn.example/master.m3u8");
+});
+
+test("detects Dolby Vision/MediaCodec errors, blacklists unplayable URLs, and prefers HLS/MP4 over MKV/DV", () => {
+  const dvErr =
+    "A playback exception has occurred: MediaCodecVideoRenderer error, index=0, format=Format(1, null, video/x-matroska, video/dolby-vision)";
+  assert.equal(isCodecUnsupportedError(dvErr), true);
+  assert.equal(isCodecUnsupportedError("Invalid response code: 404 Not Found"), false);
+  assert.ok(formatPlaybackErrorMessage(dvErr).includes("Dolby Vision"));
+  assert.ok(isHtmlOrInvalidStreamResponse("video/dolby-vision", null));
+
+  assert.equal(isLikelyDolbyVisionSource({ name: "Film 4K DV" }), true);
+  assert.equal(isLikelyDolbyVisionSource({ url: "https://cdn.example/movie.dvhe.mkv" }), true);
+  assert.equal(isLikelyDolbyVisionSource({ quality: "Dolby Vision" }), true);
+  assert.equal(isLikelyDolbyVisionSource({ name: "Film DVD Rip" }), false);
+  assert.equal(isLikelyDolbyVisionSource({ name: "Adventure Video" }), false);
+
+  const badUrl = "https://cdn.example/broken-dv.mkv";
+  assert.equal(isStreamMarkedUnplayable(badUrl), false);
+  markStreamUnplayable(badUrl);
+  assert.equal(isStreamMarkedUnplayable(badUrl), true);
+
+  const ranked = rankSourcesForPlayback([
+    { url: "https://cdn.example/movie.4k.dv.mkv", quality: "4K DV" },
+    { url: "https://cdn.example/movie.1080p.mkv", quality: "1080p" },
+    { url: "https://cdn.example/movie.1080p.mp4", quality: "1080p" },
+    { url: "https://cdn.example/master.1080p.m3u8", isM3u8: true, quality: "1080p" }
+  ]);
+  assert.equal(ranked[0].url, "https://cdn.example/master.1080p.m3u8");
+  assert.equal(ranked[1].url, "https://cdn.example/movie.1080p.mp4");
+  assert.equal(ranked[2].url, "https://cdn.example/movie.1080p.mkv");
+  assert.equal(ranked[3].url, "https://cdn.example/movie.4k.dv.mkv");
 });

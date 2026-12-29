@@ -102,14 +102,18 @@ import {
   buildStreamHeaders,
   cacheStreamContentType,
   formatContentTypeLabel,
+  formatPlaybackErrorMessage,
   getCachedStreamContentType,
   getFallbackContentTypes,
   getSourceQualityScore,
   inferInitialContentType,
+  isCodecUnsupportedError,
   isExtractorFormatError,
   isHardNotFoundError,
+  isStreamMarkedUnplayable,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
+  markStreamUnplayable,
   probeStreamReachable,
   rankSourcesForPlayback,
   sniffStreamContentType,
@@ -361,7 +365,10 @@ export default function App() {
   const visibleAvailableSources = useMemo(() => {
     const failedSet = failedSourceUrls.length > 0 ? new Set(failedSourceUrls) : null;
     return availableSources.filter(
-      s => !isUnsupportedProtocolUrl(s.url) && (!failedSet || !failedSet.has(s.url))
+      s =>
+        !isUnsupportedProtocolUrl(s.url) &&
+        !isStreamMarkedUnplayable(s.url) &&
+        (!failedSet || !failedSet.has(s.url))
     );
   }, [availableSources, failedSourceUrls]);
 
@@ -654,7 +661,7 @@ export default function App() {
           probeWaiters.shift()?.();
         }
       };
-      const waitForProbes = (maxWaitMs = 2500): Promise<void> => {
+      const waitForProbes = (maxWaitMs = 1200): Promise<void> => {
         if (pendingProbes <= 0) return Promise.resolve();
         return new Promise<void>(resolve => {
           let done = false;
@@ -678,7 +685,12 @@ export default function App() {
 
       const pickNonDead = (list: PlaybackSource[]) =>
         rankSourcesForPlayback(
-          list.filter(s => !deadUrls.has(s.url) && !isUnsupportedProtocolUrl(s.url))
+          list.filter(
+            s =>
+              !deadUrls.has(s.url) &&
+              !isUnsupportedProtocolUrl(s.url) &&
+              !isStreamMarkedUnplayable(s.url)
+          )
         );
 
       const startEpisodeWithList = (list: PlaybackSource[]) => {
@@ -701,7 +713,7 @@ export default function App() {
         headers?: Record<string, string>;
       }) => {
         if (!l?.url || seen.has(l.url) || sourceRaceIdRef.current !== raceId) return;
-        if (isUnsupportedProtocolUrl(l.url)) return;
+        if (isUnsupportedProtocolUrl(l.url) || isStreamMarkedUnplayable(l.url)) return;
         seen.add(l.url);
         const mapped: PlaybackSource = {
           id: `${plugin.id}@@${ep.data}-${collected.length}`,
@@ -730,11 +742,11 @@ export default function App() {
             } else {
               startEpisodeWithList(pickNonDead(collected));
             }
-          }, 2200);
+          }, 1200);
         }
 
         pendingProbes += 1;
-        void probeStreamReachable(mapped.url, mapped.headers, 1800, false)
+        void probeStreamReachable(mapped.url, mapped.headers, 1000, false)
           .then(status => {
             if (sourceRaceIdRef.current !== raceId) return;
             if (status === "dead") {
@@ -767,12 +779,17 @@ export default function App() {
       if (plugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
         const finalLinks = await loadNativeLinksStream(plugin.id, ep.data, pushLink);
         for (const l of finalLinks) {
-          if (l?.url && !seen.has(l.url) && !isUnsupportedProtocolUrl(l.url)) {
+          if (
+            l?.url &&
+            !seen.has(l.url) &&
+            !isUnsupportedProtocolUrl(l.url) &&
+            !isStreamMarkedUnplayable(l.url)
+          ) {
             pushLink(l);
           }
         }
         if (!started && sourceRaceIdRef.current === raceId) {
-          await waitForProbes(2500);
+          await waitForProbes(1200);
         }
         clearFallbackTimer();
         if (!started && sourceRaceIdRef.current === raceId) {
@@ -797,7 +814,7 @@ export default function App() {
           pushLink(l);
         }
         if (!started && sourceRaceIdRef.current === raceId) {
-          await waitForProbes(2500);
+          await waitForProbes(1200);
         }
         clearFallbackTimer();
         if (!started && sourceRaceIdRef.current === raceId) {
@@ -913,6 +930,7 @@ export default function App() {
       startupWatchdogRef.current = setTimeout(() => {
         const currentSrc = playbackSourceRef.current;
         if (!currentSrc || currentSrc.url !== src.url) return;
+        markStreamUnplayable(currentSrc.url);
         triedSourceUrlsRef.current.add(currentSrc.url);
         setFailedSourceUrls(prev =>
           prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
@@ -1149,90 +1167,105 @@ export default function App() {
       clearStartupWatchdog();
       const errMsg = event.error?.message || "";
       const currentSrc = playbackSourceRef.current;
+      const isCodecErr = isCodecUnsupportedError(errMsg);
 
-      // Retry once with alternate User-Agent (Chrome <-> VLC) if server blocks the current UA (403/401/406)
-      if (
-        currentSrc &&
-        currentSrc.url &&
-        isUserAgentBlockedError(errMsg) &&
-        !triedUaFlipUrlsRef.current.has(currentSrc.url)
-      ) {
-        triedUaFlipUrlsRef.current.add(currentSrc.url);
-        const inferredForUa = inferInitialContentType(currentSrc.url, currentSrc.isM3u8);
-        const wasChrome =
-          activeUaModeRef.current === "chrome" ||
-          (!activeUaModeRef.current &&
-            (!currentSrc.isLive || inferredForUa === "hls" || inferredForUa === "dash"));
-        const altUa: "chrome" | "vlc" = wasChrome ? "vlc" : "chrome";
-        setPlayerStatusHint("Alternatif bağlantı kimliği deneniyor…");
-        setIsBuffering(true);
-        try {
-          loadStreamWithType(currentSrc, activeStreamTypeRef.current, altUa);
-          return;
-        } catch {
-          // Fall through to format fallback
+      // Hardware decoder / Dolby Vision errors can NEVER be fixed by flipping UA or container format.
+      // Blacklist immediately and switch straight to another working source if available.
+      if (!isCodecErr) {
+        // Retry once with alternate User-Agent (Chrome <-> VLC) if server blocks the current UA (403/401/406)
+        if (
+          currentSrc &&
+          currentSrc.url &&
+          isUserAgentBlockedError(errMsg) &&
+          !triedUaFlipUrlsRef.current.has(currentSrc.url)
+        ) {
+          triedUaFlipUrlsRef.current.add(currentSrc.url);
+          const inferredForUa = inferInitialContentType(currentSrc.url, currentSrc.isM3u8);
+          const wasChrome =
+            activeUaModeRef.current === "chrome" ||
+            (!activeUaModeRef.current &&
+              (!currentSrc.isLive || inferredForUa === "hls" || inferredForUa === "dash"));
+          const altUa: "chrome" | "vlc" = wasChrome ? "vlc" : "chrome";
+          setPlayerStatusHint("Alternatif bağlantı kimliği deneniyor…");
+          setIsBuffering(true);
+          try {
+            loadStreamWithType(currentSrc, activeStreamTypeRef.current, altUa);
+            return;
+          } catch {
+            // Fall through to format fallback
+          }
         }
-      }
 
-      const hasNextUntried = Boolean(
-        currentSrc &&
-          availableSourcesRef.current.some(
-            s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
-          )
-      );
-      const isHardOrBlocked =
-        isHardNotFoundError(errMsg) || isUserAgentBlockedError(errMsg);
-
-      // Auto-probe alternative container formats (HLS/DASH/MP4/Auto) unless hard 404/403/network error.
-      // When another untried source is already waiting, try at most 1 format (preferring HLS) before switching.
-      if (currentSrc && !isHardOrBlocked && fallbackTypesRef.current.length > 0) {
-        let nextType: StreamContentType;
-        if (hasNextUntried) {
-          const hlsIdx = fallbackTypesRef.current.indexOf("hls");
-          nextType =
-            hlsIdx >= 0
-              ? fallbackTypesRef.current.splice(hlsIdx, 1)[0]
-              : fallbackTypesRef.current.shift()!;
-          fallbackTypesRef.current = [];
-        } else {
-          nextType = fallbackTypesRef.current.shift()!;
-        }
-        setPlayerStatusHint(
-          `Alternatif biçim deneniyor (${formatContentTypeLabel(nextType)})…`
+        const hasNextUntried = Boolean(
+          currentSrc &&
+            availableSourcesRef.current.some(
+              s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
+            )
         );
-        setIsBuffering(true);
-        try {
-          loadStreamWithType(currentSrc, nextType, activeUaModeRef.current);
+        const isHardOrBlocked =
+          isHardNotFoundError(errMsg) || isUserAgentBlockedError(errMsg);
+
+        // Auto-probe alternative container formats (HLS/DASH/MP4/Auto) unless hard 404/403/network error.
+        // When another untried source is already waiting, try at most 1 format (preferring HLS) before switching.
+        if (currentSrc && !isHardOrBlocked && fallbackTypesRef.current.length > 0) {
+          let nextType: StreamContentType;
+          if (hasNextUntried) {
+            const hlsIdx = fallbackTypesRef.current.indexOf("hls");
+            nextType =
+              hlsIdx >= 0
+                ? fallbackTypesRef.current.splice(hlsIdx, 1)[0]
+                : fallbackTypesRef.current.shift()!;
+            fallbackTypesRef.current = [];
+          } else {
+            nextType = fallbackTypesRef.current.shift()!;
+          }
+          setPlayerStatusHint(
+            `Alternatif biçim deneniyor (${formatContentTypeLabel(nextType)})…`
+          );
+          setIsBuffering(true);
+          try {
+            loadStreamWithType(currentSrc, nextType, activeUaModeRef.current);
+            return;
+          } catch {
+            // Fall through to source failover / error
+          }
+        }
+
+        // Live stream (Live TV or plugin live) dropped/errored: switch quickly or reconnect
+        if (currentSrc && (currentSrc.isLive || detectedLiveStreamRef.current)) {
+          scheduleLiveFailover(currentSrc, "Yayın bağlantısı koptu", true);
           return;
-        } catch {
-          // Fall through to source failover / error
         }
       }
 
-      // Live stream (Live TV or plugin live) dropped/errored: wait 3s then switch source (or reconnect)
-      if (currentSrc && (currentSrc.isLive || detectedLiveStreamRef.current)) {
-        scheduleLiveFailover(currentSrc, "Yayın bağlantısı koptu", true);
-        return;
-      }
-
-      // Mark this source URL as failed so it is hidden from the source picker list
+      // Mark this source URL as permanently unplayable for the session so it is hidden everywhere
       if (currentSrc && currentSrc.url) {
+        markStreamUnplayable(currentSrc.url);
         triedSourceUrlsRef.current.add(currentSrc.url);
         setFailedSourceUrls(prev =>
           prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
         );
       }
 
-      // Automatic failover to next untried source if multiple sources exist
-      if (settingsRef.current.autoSourceSwitch && currentSrc && availableSourcesRef.current.length > 1) {
+      // Automatic failover to next untried source (always enabled on hardware codec errors like Dolby Vision)
+      if (
+        (settingsRef.current.autoSourceSwitch || isCodecErr) &&
+        currentSrc &&
+        availableSourcesRef.current.length > 1
+      ) {
         const list = availableSourcesRef.current;
         const nextIdx = list.findIndex(
-          s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
+          s =>
+            s.url !== currentSrc.url &&
+            !triedSourceUrlsRef.current.has(s.url) &&
+            !isStreamMarkedUnplayable(s.url)
         );
         if (nextIdx >= 0) {
           const nextSrc = list[nextIdx];
           setPlayerStatusHint(
-            `Kaynak çalışmadı, sonraki kaynak deneniyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
+            isCodecErr
+              ? "Cihaz bu biçimi desteklemiyor, çalışan kaynağa geçiliyor…"
+              : `Kaynak çalışmadı, sonraki kaynak deneniyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
           );
           setIsBuffering(true);
           setPlayerError("");
@@ -1243,10 +1276,7 @@ export default function App() {
 
       setIsBuffering(false);
       setPlayerStatusHint("");
-      setPlayerError(
-        errMsg ||
-          "Yayın açılamadı. Başka bir kaynak seçmeyi deneyebilirsin."
-      );
+      setPlayerError(formatPlaybackErrorMessage(errMsg));
     }
   });
 

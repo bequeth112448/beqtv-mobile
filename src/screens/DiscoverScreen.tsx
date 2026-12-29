@@ -119,6 +119,8 @@ import {
   getCachedStreamContentType,
   getSourceQualityScore,
   inferInitialContentType,
+  isLikelyDolbyVisionSource,
+  isStreamMarkedUnplayable,
   isUnsupportedProtocolUrl,
   probeStreamReachable,
   rankSourcesForPlayback
@@ -1000,6 +1002,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   isSearchingRef.current = searching;
   const isHiddenRef = useRef(isHidden);
   isHiddenRef.current = isHidden;
+  useEffect(() => {
+    if (isHidden) return;
+    setLinks(prev => {
+      if (prev.length === 0) return prev;
+      const filtered = prev.filter(
+        l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+      );
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [isHidden]);
   const pluginLatencyRef = useRef<Map<string, number>>(new Map());
 
   const stopPosterReveal = useCallback(() => {
@@ -2339,7 +2351,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           resolve?.();
         }
       };
-      const waitForProbes = (maxWaitMs = 2500): Promise<void> => {
+      const waitForProbes = (maxWaitMs = 1200): Promise<void> => {
         if (pendingProbesCount <= 0) return Promise.resolve();
         return new Promise<void>(resolve => {
           let done = false;
@@ -2354,8 +2366,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
       };
 
+      const isBlockedLink = (url: string) =>
+        Boolean(isUnsupportedProtocolUrl(url) || isStreamMarkedUnplayable(url));
+
       const computeCleanLinks = (): ExtractorLink[] => {
-        const rankedWorking = rankLinks(workingLinks);
+        const rankedWorking = rankLinks(
+          workingLinks.filter(l => !isBlockedLink(l.url))
+        );
         if (probesComplete && rankedWorking.length > 0) {
           return rankedWorking;
         }
@@ -2365,7 +2382,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             l =>
               !workingUrlSet.has(l.url) &&
               !deadUrls.has(l.url) &&
-              !isUnsupportedProtocolUrl(l.url)
+              !isBlockedLink(l.url)
           )
         );
         return [...rankedWorking, ...unverified];
@@ -2390,7 +2407,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         syncTimer = setTimeout(() => {
           syncTimer = null;
           flushDetailLinks();
-        }, 140);
+        }, 100);
       };
 
       const clearFallbackTimer = () => {
@@ -2407,12 +2424,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const isLiveStream = loadedData.type === "Live";
       const pickBestNonDead = (list: PlaybackSource[]): PlaybackSource[] =>
         rankSourcesForPlayback(
-          list.filter(s => !deadUrls.has(s.url) && !isUnsupportedProtocolUrl(s.url))
+          list.filter(s => !deadUrls.has(s.url) && !isBlockedLink(s.url))
         );
+
+      const isFastPreferredLink = (link: ExtractorLink): boolean => {
+        if (isLikelyDolbyVisionSource(link)) return false;
+        const lower = (link.url || "").toLowerCase();
+        if (/\.mkv(?:$|[?#&])/.test(lower)) return false;
+        return Boolean(link.isM3u8 || /\.(?:m3u8|mp4|webm)(?:$|[?#&])/.test(lower));
+      };
 
       const probeQueue: Array<() => void> = [];
       let activeProbes = 0;
-      const MAX_CONCURRENT_PROBES = isTvLayout ? 3 : 4;
+      const MAX_CONCURRENT_PROBES = isTvLayout ? 6 : 8;
       const scheduleProbe = (link: ExtractorLink, mapped: PlaybackSource) => {
         pendingProbesCount += 1;
         const run = () => {
@@ -2424,7 +2448,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             return;
           }
           activeProbes += 1;
-          void probeStreamReachable(mapped.url, mapped.headers, 1800, isLiveStream)
+          void probeStreamReachable(mapped.url, mapped.headers, 1000, isLiveStream)
             .then(status => {
               if (isCancelled()) return;
               if (status === "dead") {
@@ -2438,7 +2462,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 workingLinks.push(link);
                 workingSources.push(mapped);
                 if (!shouldAutoPlay) {
-                  syncDetailLinks(workingLinks.length === 1);
+                  syncDetailLinks(workingLinks.length <= 3);
                 } else if (!startedPlayback) {
                   startWithList([mapped]);
                 } else {
@@ -2456,6 +2480,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         };
         if (activeProbes < MAX_CONCURRENT_PROBES) {
           run();
+        } else if (isFastPreferredLink(link)) {
+          probeQueue.unshift(run);
         } else {
           probeQueue.push(run);
         }
@@ -2473,7 +2499,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const handleSingleLink = (link: ExtractorLink) => {
         if (!link?.url || streamedUrls.has(link.url)) return;
-        if (isUnsupportedProtocolUrl(link.url)) return;
+        if (isBlockedLink(link.url)) return;
         if (isCancelled()) return;
         streamedUrls.add(link.url);
         collected.push(link);
@@ -2501,7 +2527,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
 
         if (shouldAutoPlay && !startedPlayback && !fallbackTimer) {
-          // Wait briefly for the first verified working VOD source instead of launching a dead link;
+          // Wait up to 1.2s for the first verified working VOD source instead of launching a dead/DV link;
           // fall back to the best non-dead candidate only if probes time out or block Range GET.
           fallbackTimer = setTimeout(() => {
             if (workingSources.length > 0) {
@@ -2509,7 +2535,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             } else {
               startWithList(pickBestNonDead(candidateSources));
             }
-          }, 2200);
+          }, 1200);
         }
 
         scheduleProbe(link, mapped);
@@ -2566,13 +2592,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
         ).finally(clearDirectLiveTimer);
         for (const link of finalLinks) {
-          if (link?.url && !streamedUrls.has(link.url) && !isUnsupportedProtocolUrl(link.url)) {
+          if (link?.url && !streamedUrls.has(link.url) && !isBlockedLink(link.url)) {
             handleSingleLink(link);
           }
         }
         if (shouldAutoPlay) {
           if (!isCancelled() && !startedPlayback && !isLiveStream) {
-            await waitForProbes(2500);
+            await waitForProbes(1200);
           }
           clearFallbackTimer();
           if (!isCancelled() && !startedPlayback) {
@@ -2585,7 +2611,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           probesComplete = true;
           return computeCleanLinks();
         }
-        await waitForProbes(2500);
+        await waitForProbes(1200);
         probesComplete = true;
         clearFallbackTimer();
         const result = computeCleanLinks();
@@ -2600,12 +2626,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       );
       if (isCancelled()) return [];
       for (const link of extracted) {
-        if (link?.url && !streamedUrls.has(link.url) && !isUnsupportedProtocolUrl(link.url)) {
+        if (link?.url && !streamedUrls.has(link.url) && !isBlockedLink(link.url)) {
           handleSingleLink(link);
         }
       }
       if (!isLiveStream) {
-        await waitForProbes(2500);
+        await waitForProbes(1200);
       }
       probesComplete = true;
       clearFallbackTimer();
@@ -2832,8 +2858,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
         // Show cached links right away for single-stream items (movies)
         if (cachedDetail && cachedDetail.dataUrl && !cachedHasEpisodes) {
-          const cachedLinks = linksCacheRef.current.get(
+          const rawCachedLinks = linksCacheRef.current.get(
             `${targetPlugin.id}@@${cachedDetail.dataUrl}`
+          );
+          const cachedLinks = rawCachedLinks?.filter(
+            l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
           );
           if (cachedLinks && cachedLinks.length > 0) {
             setLinks(cachedLinks);
@@ -3750,7 +3779,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       : epResume && !epResume.completed && epResume.positionSeconds > 5
         ? epResume.positionSeconds
         : 0;
-    const mappedSources = links.map((l, idx) =>
+    const playableLinks = links.filter(
+      l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+    );
+    const mappedSources = (playableLinks.length > 0 ? playableLinks : links).map((l, idx) =>
       mapLinkToSource(detailData, l, idx, matchedEp, detailPluginName, resumeAt)
     );
     const chosen = mappedSources.find(s => s.url === link.url) || mappedSources[0];
@@ -3776,13 +3808,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
       return;
     }
-    if (links.length > 0) {
+    const playableLinks = links.filter(
+      l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+    );
+    if (playableLinks.length > 0) {
       const movieResume = findMovieResumeEntry(watchHistory, detailData.name);
       const resumeAt =
         typeof smartTarget?.resumeAtSeconds === "number"
           ? smartTarget.resumeAtSeconds
           : movieResume?.positionSeconds ?? 0;
-      const mapped = links.map((l, idx) =>
+      const mapped = playableLinks.map((l, idx) =>
         mapLinkToSource(detailData, l, idx, undefined, detailPluginName, resumeAt)
       );
       const ranked = rankSourcesForPlayback(mapped);
