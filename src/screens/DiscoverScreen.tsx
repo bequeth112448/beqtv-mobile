@@ -1205,6 +1205,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   preferredVideoLangRef.current = preferredVideoLang;
   const isPlayerActiveRef = useRef(isPlayerActive);
   isPlayerActiveRef.current = isPlayerActive;
+  useEffect(() => {
+    if (!isPlayerActive) {
+      movieStreamReqIdRef.current += 1;
+      activeMovieStreamTitleRef.current = "";
+      activeMovieStreamDataRef.current = null;
+      activeMovieStreamResumeAtRef.current = 0;
+    }
+  }, [isPlayerActive]);
   const catalogCacheEnabledRef = useRef(catalogCacheEnabled);
   catalogCacheEnabledRef.current = catalogCacheEnabled;
   const onCatalogCacheStatsRef = useRef(onCatalogCacheStats);
@@ -1213,6 +1221,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const catalogCacheHydratedRef = useRef(false);
   const bundledCompatAltSourcesRef = useRef<UnifiedAltSourceEntry[]>([]);
   const detailVisibleRef = useRef(false);
+  const activeMovieStreamTitleRef = useRef<string>("");
+  const activeMovieStreamResumeAtRef = useRef<number>(0);
+  const activeMovieStreamDataRef = useRef<LoadResponse | null>(null);
+  const streamedMovieAltKeysRef = useRef<Set<string>>(new Set());
+  const movieStreamReqIdRef = useRef<number>(0);
   const [catalogCacheReady, setCatalogCacheReady] = useState(false);
   const episodeProgressRef = useRef(episodeProgress);
   episodeProgressRef.current = episodeProgress;
@@ -5333,12 +5346,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 if (!altPlugin || detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) {
                   continue;
                 }
-                const altProv = await withTimeout(getOrLoadProvider(altPlugin), 6000);
+                const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3000);
                 if (detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) continue;
                 const altDetailKey = `${altPlugin.id}@@${alt.url}`;
                 const altCachedDetail = detailCacheRef.current.get(altDetailKey);
                 const altLoaded =
-                  altCachedDetail || (await withTimeout(altProv.load(alt.url, bridge), 6000));
+                  altCachedDetail || (await withTimeout(altProv.load(alt.url, bridge), 3500));
                 if (detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) continue;
                 if (!altCachedDetail) cacheDetail(altDetailKey, altLoaded);
                 // Do not merge episode-bearing series links into a movie link list
@@ -5394,6 +5407,29 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   });
                   addVerifiedDetailAltSource(verifiedEntry);
                   publishMergedLinks();
+                  // If the user already pressed Play for this movie, stream newly found links live into the player!
+                  if (
+                    isPlayerActiveRef.current &&
+                    activeMovieStreamDataRef.current &&
+                    activeMovieStreamTitleRef.current === activeMovieStreamDataRef.current.name &&
+                    activeMovieStreamDataRef.current.name === (detailDataRef.current?.name || item.name)
+                  ) {
+                    const liveSources = tagged
+                      .filter(l => l.url && !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url))
+                      .map((l, idx) =>
+                        mapLinkToSource(
+                          activeMovieStreamDataRef.current!,
+                          l,
+                          idx,
+                          undefined,
+                          altPlugin.name,
+                          activeMovieStreamResumeAtRef.current
+                        )
+                      );
+                    if (liveSources.length > 0) {
+                      onAppendSourcesRef.current?.(liveSources);
+                    }
+                  }
                   if (
                     (!promoted && promoteIfPrimaryEmpty()) ||
                     (!anyVerifiedWorking && primaryConfirmedFailed)
@@ -5510,7 +5546,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         void (async () => {
           try {
             let cursor = 0;
-            const workers = Math.min(isTvLayout ? 2 : 3, sortedAlts.length);
+            const workers = Math.min(isTvLayout ? 4 : 6, sortedAlts.length);
             await Promise.all(
               Array.from({ length: workers }, async () => {
                 while (cursor < sortedAlts.length) {
@@ -5525,12 +5561,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     if (!altPlugin || detailReqIdRef.current !== reqId) {
                       continue;
                     }
-                    const altProv = await withTimeout(getOrLoadProvider(altPlugin), 6000);
+                    const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3000);
                     if (detailReqIdRef.current !== reqId) return;
                     const altDetailKey = `${altPlugin.id}@@${alt.url}`;
                     const altLoaded =
                       detailCacheRef.current.get(altDetailKey) ||
-                      (await withTimeout(altProv.load(alt.url, bridge), 6000));
+                      (await withTimeout(altProv.load(alt.url, bridge), 3500));
                     if (detailReqIdRef.current !== reqId) return;
                     cacheDetail(altDetailKey, altLoaded);
 
@@ -7791,6 +7827,157 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     };
   }, [closeSearchHistory, onRegisterBackHandler]);
 
+  const streamRemainingMovieAltsToPlayer = useCallback(
+    (movieData: LoadResponse, resumeAt: number) => {
+      if (!onAppendSources || movieData.type === "Live") return;
+      if (movieData.episodes && movieData.episodes.length > 0) return;
+
+      const streamReqId = ++movieStreamReqIdRef.current;
+      activeMovieStreamTitleRef.current = movieData.name;
+      activeMovieStreamResumeAtRef.current = resumeAt;
+      activeMovieStreamDataRef.current = movieData;
+      streamedMovieAltKeysRef.current = new Set<string>();
+
+      const primaryPluginId = detailPluginIdRef.current || "";
+      const candidatesMap = new Map<string, UnifiedAltSourceEntry>();
+      for (const entry of [
+        ...detailAltSourcesRef.current,
+        ...bundledCompatAltSourcesRef.current
+      ]) {
+        if (!entry?.pluginId || !entry?.url) continue;
+        if (entry.pluginId === primaryPluginId && entry.url === movieData.url) continue;
+        if (entry.type === "TvSeries" || entry.type === "Anime" || entry.type === "Live") continue;
+        const k = `${entry.pluginId}@@${entry.url}`;
+        if (candidatesMap.has(k) || failedDetailSourceKeysRef.current.includes(k)) continue;
+        candidatesMap.set(k, entry);
+      }
+
+      const candidates = Array.from(candidatesMap.values()).slice(0, 12);
+      if (candidates.length === 0) return;
+
+      const targetYear = movieData.year ?? extractYearFromTitle(movieData.name);
+      const maxWorkers = isTvLayout ? 3 : 5;
+      let cursor = 0;
+
+      void Promise.all(
+        Array.from({ length: Math.min(maxWorkers, candidates.length) }, async () => {
+          while (cursor < candidates.length && movieStreamReqIdRef.current === streamReqId) {
+            const alt = candidates[cursor++];
+            const altKey = `${alt.pluginId}@@${alt.url}`;
+            if (streamedMovieAltKeysRef.current.has(altKey)) continue;
+            streamedMovieAltKeysRef.current.add(altKey);
+
+            try {
+              let altPlugin = findPluginById(alt.pluginId);
+              if (!altPlugin) {
+                const baseId = alt.pluginId.split("::")[0];
+                for (const repo of repos) {
+                  const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+                  if (match) {
+                    const loadedSubs = await withTimeout(
+                      loadTempRepoProviders(match, repo, { timeoutMs: 3200 }),
+                      3800
+                    );
+                    altPlugin =
+                      loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
+                    break;
+                  }
+                }
+              }
+              if (!altPlugin || movieStreamReqIdRef.current !== streamReqId) continue;
+
+              const altProv = await withTimeout(getOrLoadProvider(altPlugin), 2800);
+              const altDetailKey = `${altPlugin.id}@@${alt.url}`;
+              const altLoaded =
+                detailCacheRef.current.get(altDetailKey) ||
+                (await withTimeout(altProv.load(alt.url, bridge), 3200));
+              cacheDetail(altDetailKey, altLoaded);
+              if (movieStreamReqIdRef.current !== streamReqId) return;
+
+              if (
+                (altLoaded.episodes && altLoaded.episodes.length > 0) ||
+                altLoaded.type === "TvSeries" ||
+                altLoaded.type === "Anime" ||
+                !altLoaded.dataUrl
+              ) {
+                continue;
+              }
+              const altEffYear =
+                altLoaded.year ?? extractYearFromTitle(altLoaded.name) ?? extractYearFromTitle(alt.name);
+              if (targetYear && altEffYear && Math.abs(targetYear - altEffYear) >= 3) {
+                continue;
+              }
+
+              const altLinksKey = `${altPlugin.id}@@${altLoaded.dataUrl}`;
+              const cached = linksCacheRef.current.get(altLinksKey)?.filter(
+                l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+              );
+              const emitLinks = (found: ExtractorLink[]) => {
+                if (movieStreamReqIdRef.current !== streamReqId || found.length === 0) return;
+                const mapped = found
+                  .filter(l => l?.url && !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url))
+                  .map((l, idx) =>
+                    mapLinkToSource(
+                      movieData,
+                      {
+                        ...l,
+                        pluginId: l.pluginId || altPlugin!.id,
+                        pluginName: l.pluginName || altPlugin!.name,
+                        pluginLanguage: l.pluginLanguage || altPlugin!.language
+                      },
+                      idx,
+                      undefined,
+                      altPlugin!.name,
+                      resumeAt
+                    )
+                  );
+                if (mapped.length > 0) {
+                  onAppendSourcesRef.current?.(mapped);
+                }
+              };
+
+              if (cached && cached.length > 0) {
+                emitLinks(cached);
+                continue;
+              }
+
+              if (altPlugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
+                const streamed = await loadNativeLinksStream(
+                  altPlugin.id,
+                  altLoaded.dataUrl,
+                  link => emitLinks([link])
+                );
+                if (streamed.length > 0) {
+                  cacheLinks(altLinksKey, streamed);
+                  emitLinks(streamed);
+                }
+              } else {
+                const raw = await withTimeout(altProv.loadLinks(altLoaded.dataUrl, bridge), 6500);
+                if (raw.length > 0) {
+                  cacheLinks(altLinksKey, raw);
+                  emitLinks(raw);
+                }
+              }
+            } catch {
+              // Best-effort background movie source enrichment
+            }
+          }
+        })
+      );
+    },
+    [
+      cacheDetail,
+      cacheLinks,
+      findPluginById,
+      getOrLoadProvider,
+      isTvLayout,
+      loadTempRepoProviders,
+      mapLinkToSource,
+      onAppendSources,
+      repos
+    ]
+  );
+
   function playExtractorLink(link: ExtractorLink) {
     if (!detailData) return;
     cancelBackgroundSearch();
@@ -7823,6 +8010,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     );
     setDetailVisible(false);
     onPlayStream(chosen, [chosen, ...orderedFallbacks], detailData.episodes);
+    if (!matchedEp && detailData.type !== "Live") {
+      streamRemainingMovieAltsToPlayer(detailData, resumeAt);
+    }
   }
 
   function handlePlayDetailPrimary(smartTarget?: {
@@ -7855,6 +8045,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (ranked.length > 0) {
         setDetailVisible(false);
         onPlayStream(ranked[0], ranked, undefined);
+        streamRemainingMovieAltsToPlayer(detailData, resumeAt);
       }
       return;
     }
