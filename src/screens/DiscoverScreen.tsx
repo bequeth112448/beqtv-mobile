@@ -4884,7 +4884,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           prev.filter(e => !failedDetailSourceKeysRef.current.includes(`${e.pluginId}@@${e.url}`))
         );
       } else {
-        setDetailAltSources([]);
+        setDetailAltSources(allBundledSources);
       }
       setVerifyingAltSources(false);
       setDetailActiveSourceKey(`${targetPlugin.id}@@${item.url}`);
@@ -5580,9 +5580,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                             ? "TvSeries"
                             : "Movie";
                     if (effType === "TvSeries") {
+                      const epCountForCheck = altLoaded.episodes?.length || 0;
                       if (
                         !altHasEps ||
-                        altLoaded.type === "Movie" ||
+                        (altLoaded.type === "Movie" && epCountForCheck < 2) ||
                         isSuspiciousMoviePackEpisodes(altLoaded.episodes, altLoaded.name || alt.name)
                       ) {
                         continue;
@@ -5638,7 +5639,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     );
                     if (detailReqIdRef.current !== reqId) return;
                     if (probe.status === "empty" || probe.status === "error") {
-                      markDetailSourceFailed(altKey);
+                      if (altHasEps && (altLoaded.episodes?.length || 0) >= 2) {
+                        // Episode 1 may be temporarily dead on this provider while other episodes work;
+                        // keep the compatible series provider visible so the user can switch to it.
+                        addVerifiedDetailAltSource(verifiedEntry);
+                      } else {
+                        markDetailSourceFailed(altKey);
+                      }
                       continue;
                     }
                     if (probe.status === "timeout") {
@@ -10414,7 +10421,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             (Boolean(detailActiveSourceKey) &&
               failedDetailSourceKeys.includes(detailActiveSourceKey));
           const providerBarSources = (() => {
-            if (!activeProviderFailed) return visibleAltSources;
             const seen = new Set<string>();
             const merged: UnifiedAltSourceEntry[] = [];
             for (const e of [...visibleAltSources, ...bundledCompatAltSourcesRef.current]) {
