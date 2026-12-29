@@ -152,6 +152,7 @@ import {
   isStrictlyWrongVideoLangSource,
   isUnsupportedProtocolUrl,
   probeStreamReachable,
+  prioritizePreferredSource,
   rankSourcesForPlayback,
   scorePluginVideoLanguage,
   shouldIncludePluginForVideoLang,
@@ -200,7 +201,21 @@ type DiscoverScreenProps = {
     episodes?: EpisodeItem[]
   ) => void;
   onAppendSources?: (extraSources: PlaybackSource[]) => void;
-  onRegisterEpisodeLoader?: (loader: (episode: EpisodeItem) => void) => void;
+  onRegisterEpisodeLoader?: (
+    loader: (
+      episode: EpisodeItem,
+      opts?: {
+        preferredPluginId?: string;
+        preferredPluginName?: string;
+        preferredServerName?: string;
+        resumeAtSeconds?: number;
+        skipPluginId?: string;
+        showTitle?: string;
+        posterUrl?: string;
+        episodes?: EpisodeItem[];
+      }
+    ) => void
+  ) => void;
   onRegisterBackHandler?: (fn: (() => boolean) | null) => void;
   onGoToPlugins: () => void;
 };
@@ -3627,7 +3642,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       extractedLinks: ExtractorLink[],
       ep?: EpisodeItem | string,
       pluginName?: string,
-      resumeAtSeconds?: number
+      resumeAtSeconds?: number,
+      preferredSource?: { pluginId?: string; pluginName?: string; serverName?: string }
     ) => {
       if (extractedLinks.length === 0) return;
       const epObj = typeof ep === "object" ? ep : undefined;
@@ -3661,11 +3677,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           episodeName: epName,
           episodeData: epObj?.data,
           pluginId: l.pluginId || detailPluginIdRef.current || undefined,
+          pluginName: effPluginName || undefined,
           pluginLanguage: l.pluginLanguage,
           resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
         };
       });
-      const ranked = rankSourcesForPlayback(mapped, preferredVideoLangRef.current);
+      const rankedBase = rankSourcesForPlayback(mapped, preferredVideoLangRef.current);
+      const ranked = preferredSource
+        ? prioritizePreferredSource(rankedBase, preferredSource)
+        : rankedBase;
       if (ranked.length === 0) return;
       setDetailVisible(false);
       onPlayStream(ranked[0], ranked, loadedData.episodes);
@@ -3715,6 +3735,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         episodeName: epName,
         episodeData: epObj?.data,
         pluginId: l.pluginId || detailPluginIdRef.current || undefined,
+        pluginName: effPluginName || undefined,
         pluginLanguage: l.pluginLanguage,
         resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
       };
@@ -6569,23 +6590,107 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
   }, [activePlugin, cacheLinks, findPluginById, loadLinksFast, loadingLinks]);
 
-  const handleSelectEpisode = useCallback(async (episode: EpisodeItem, resumeAtOverride?: number) => {
-    const prov = detailProviderRef.current;
-    if (!prov) return;
-    cancelBackgroundSearch();
+  const handleSelectEpisode = useCallback(async (
+    episode: EpisodeItem,
+    resumeAtOverride?: number,
+    opts?: {
+      preferredPluginId?: string;
+      preferredPluginName?: string;
+      preferredServerName?: string;
+      resumeAtSeconds?: number;
+      skipPluginId?: string;
+      showTitle?: string;
+      posterUrl?: string;
+      episodes?: EpisodeItem[];
+    }
+  ) => {
     const reqId = ++linksReqIdRef.current;
-    const linksKey = `${detailPluginIdRef.current || detailPluginNameRef.current}@@${episode.data}`;
+    const requestedPluginId =
+      opts?.preferredPluginId && opts.preferredPluginId !== opts.skipPluginId
+        ? opts.preferredPluginId
+        : "";
+    let activePluginIdForCall = requestedPluginId || detailPluginIdRef.current;
+    let activePluginNameForCall =
+      (requestedPluginId && opts?.preferredPluginName) || detailPluginNameRef.current;
+    let prov: CloudStreamJsProvider | null =
+      !requestedPluginId || requestedPluginId === detailPluginIdRef.current
+        ? detailProviderRef.current
+        : null;
+    let resolvedPreferredPlugin: InstalledPlugin | undefined =
+      findPluginById(activePluginIdForCall);
 
-    const activeData = detailDataRef.current;
+    if (!prov && requestedPluginId) {
+      if (!resolvedPreferredPlugin) {
+        const baseId = requestedPluginId.split("::")[0];
+        for (const repo of repos) {
+          const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+          if (match) {
+            try {
+              const loadedSubs = await withTimeout(
+                loadTempRepoProviders(match, repo, { timeoutMs: 4500 }),
+                5500
+              );
+              resolvedPreferredPlugin =
+                loadedSubs.find(p => p.id === requestedPluginId) || loadedSubs[0];
+            } catch {
+              // Ignore temp load failure; fall through to detailProviderRef if any
+            }
+            break;
+          }
+        }
+      }
+      if (linksReqIdRef.current !== reqId) return;
+      if (resolvedPreferredPlugin) {
+        try {
+          prov = await withTimeout(getOrLoadProvider(resolvedPreferredPlugin), 6000);
+          activePluginIdForCall = resolvedPreferredPlugin.id;
+          activePluginNameForCall = resolvedPreferredPlugin.name;
+        } catch {
+          prov = null;
+        }
+      }
+    }
+    if (!prov) {
+      prov = detailProviderRef.current;
+      activePluginIdForCall = detailPluginIdRef.current;
+      activePluginNameForCall = detailPluginNameRef.current;
+    }
+    if (!prov || linksReqIdRef.current !== reqId) return;
+    cancelBackgroundSearch();
+    const linksKey = `${activePluginIdForCall || activePluginNameForCall}@@${episode.data}`;
+
+    const rawActiveData = detailDataRef.current;
+    const activeData: LoadResponse | undefined =
+      rawActiveData && (!opts?.showTitle || rawActiveData.name === opts.showTitle)
+        ? rawActiveData
+        : opts?.showTitle
+          ? {
+              name: opts.showTitle,
+              url: episode.data,
+              type: "TvSeries",
+              posterUrl: opts.posterUrl,
+              episodes: opts.episodes || [episode]
+            }
+          : rawActiveData || undefined;
     const epProg = activeData
       ? findEpisodeProgress(episodeProgress, activeData.name, episode)
       : null;
     const resumeAtSeconds =
-      typeof resumeAtOverride === "number"
-        ? resumeAtOverride
-        : epProg && !epProg.completed && epProg.positionSeconds > 5
-          ? epProg.positionSeconds
-          : 0;
+      typeof opts?.resumeAtSeconds === "number"
+        ? opts.resumeAtSeconds
+        : typeof resumeAtOverride === "number"
+          ? resumeAtOverride
+          : epProg && !epProg.completed && epProg.positionSeconds > 5
+            ? epProg.positionSeconds
+            : 0;
+    const preferredSourceRef =
+      activePluginIdForCall || opts?.preferredServerName
+        ? {
+            pluginId: activePluginIdForCall || undefined,
+            pluginName: activePluginNameForCall || undefined,
+            serverName: opts?.preferredServerName
+          }
+        : undefined;
 
     setSelectedEpisodeName(episode.name);
     setDetailError("");
@@ -6730,8 +6835,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           activeData,
           cached,
           episode,
-          detailPluginNameRef.current,
-          resumeAtSeconds
+          activePluginNameForCall,
+          resumeAtSeconds,
+          preferredSourceRef
         );
         appendAltEpisodeSourcesInBg();
       }
@@ -6749,10 +6855,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       title: activeData
         ? `${activeData.name} • ${badge ? `${badge} ` : ""}${episode.name}`
         : episode.name,
-      subtitle: detailPluginNameRef.current,
+      subtitle: activePluginNameForCall,
       isLive: activeData?.type === "Live",
       posterUrl: activeData?.posterUrl,
-      statusHint: "Bölüm için kaynak aranıyor…",
+      statusHint: activePluginNameForCall
+        ? `${activePluginNameForCall} üzerinden bölüm yükleniyor…`
+        : "Bölüm için kaynak aranıyor…",
       showTitle: activeData?.name,
       season: episode.season,
       episode: episode.episode,
@@ -6766,7 +6874,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setLoadingLinks(true);
     try {
       const targetPlugin =
-        findPluginById(detailPluginIdRef.current) || null;
+        resolvedPreferredPlugin || findPluginById(activePluginIdForCall) || null;
       let extracted = activeData
         ? await loadLinksFast(
             targetPlugin,
@@ -6786,8 +6894,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       // If the active provider returned 0 playable links for this episode, automatically try
       // bundled alternate providers first, then search up to 4 fast healthy installed plugins!
       if (extracted.length === 0 && linksReqIdRef.current === reqId && activeData) {
-        const currentPluginId = detailPluginIdRef.current;
-        const triedAltPluginIds = new Set<string>([currentPluginId]);
+        const currentPluginId = activePluginIdForCall;
+        const triedAltPluginIds = new Set<string>(
+          [currentPluginId, opts?.skipPluginId].filter((v): v is string => Boolean(v))
+        );
 
         const isSingleEpWrapper = (activeData.episodes?.length || 0) === 1;
 
@@ -7078,8 +7188,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   ]);
 
   useEffect(() => {
-    onRegisterEpisodeLoader?.((ep: EpisodeItem) => {
-      void handleSelectEpisode(ep, 0);
+    onRegisterEpisodeLoader?.((ep, opts) => {
+      void handleSelectEpisode(ep, opts?.resumeAtSeconds ?? 0, opts);
     });
   }, [handleSelectEpisode, onRegisterEpisodeLoader]);
 

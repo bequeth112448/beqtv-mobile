@@ -12,6 +12,9 @@ export type WatchHistorySource = {
   quality?: string;
   serverName?: string;
   headers?: Record<string, string>;
+  pluginId?: string;
+  pluginName?: string;
+  pluginLanguage?: string;
 };
 
 export type WatchHistoryEpisode = {
@@ -31,6 +34,8 @@ export type WatchHistoryItem = {
   episodeName?: string;
   episodeData?: string;
   pluginId?: string;
+  pluginName?: string;
+  pluginLanguage?: string;
   episodes?: WatchHistoryEpisode[];
   subtitle: string;
   url: string;

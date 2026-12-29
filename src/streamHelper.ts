@@ -950,6 +950,110 @@ export function rankSourcesForPlayback<
   return [...filtered].sort((a, b) => score(b) - score(a));
 }
 
+export type PreferredSourceRef = {
+  url?: string;
+  pluginId?: string;
+  pluginName?: string;
+  serverName?: string;
+  subtitle?: string;
+};
+
+function normalizeSourceToken(raw?: string): string {
+  if (!raw) return "";
+  // Strip leading provider prefix like "Dizipal · VidMoly" or "Dizipal • VidMoly"
+  const parts = raw.split(/\s*[·•|]\s*/).filter(Boolean);
+  const tail = parts.length > 1 ? parts[parts.length - 1] : raw;
+  return tail
+    .toLocaleLowerCase("tr-TR")
+    .replace(/\(\s*\d{3,4}p\s*\)|\(\s*4k\s*\)|\(\s*uhd\s*\)/gi, "")
+    .replace(/\b(?:4k|uhd|fhd|hd|sd|1080p|720p|480p|360p|kaynak|server)\b/gi, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+export function matchesPreferredSourceServer(
+  candidate: {
+    pluginId?: string;
+    pluginName?: string;
+    serverName?: string;
+    subtitle?: string;
+    source?: string;
+    name?: string;
+  },
+  preferred?: PreferredSourceRef | null
+): boolean {
+  if (!preferred) return false;
+  const prefServer = (preferred.serverName || "").trim().toLocaleLowerCase("tr-TR");
+  const candServer = (candidate.serverName || candidate.name || candidate.source || "")
+    .trim()
+    .toLocaleLowerCase("tr-TR");
+  if (prefServer && candServer && prefServer === candServer) return true;
+
+  const prefToken = normalizeSourceToken(preferred.serverName || preferred.subtitle);
+  const candToken = normalizeSourceToken(
+    candidate.serverName || candidate.name || candidate.source || candidate.subtitle
+  );
+  if (prefToken.length >= 2 && candToken.length >= 2) {
+    if (prefToken === candToken) return true;
+    if (
+      (prefToken.length >= 4 && candToken.includes(prefToken)) ||
+      (candToken.length >= 4 && prefToken.includes(candToken))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Moves sources matching the user's currently watched provider/server (or exact URL)
+ * to the front while preserving the relative order of all fallback backups behind them.
+ */
+export function prioritizePreferredSource<
+  T extends {
+    url?: string;
+    pluginId?: string;
+    pluginName?: string;
+    serverName?: string;
+    subtitle?: string;
+    source?: string;
+    name?: string;
+  }
+>(sources: T[], preferred?: PreferredSourceRef | null): T[] {
+  if (!preferred || sources.length <= 1) return sources;
+  const prefUrl = (preferred.url || "").trim();
+  const prefPluginId = (preferred.pluginId || "").trim();
+  const prefBasePluginId = prefPluginId ? prefPluginId.split("::")[0] : "";
+  const prefPluginName = (preferred.pluginName || "").trim().toLocaleLowerCase("tr-TR");
+
+  const matchScore = (cand: T): number => {
+    if (prefUrl && cand.url && cand.url === prefUrl) return 100;
+    const candPluginId = (cand.pluginId || "").trim();
+    const candBasePluginId = candPluginId ? candPluginId.split("::")[0] : "";
+    const samePlugin =
+      (Boolean(prefPluginId) && candPluginId === prefPluginId) ||
+      (Boolean(prefBasePluginId) && candBasePluginId === prefBasePluginId) ||
+      (Boolean(prefPluginName) &&
+        (cand.pluginName || "").trim().toLocaleLowerCase("tr-TR") === prefPluginName);
+    const sameServer = matchesPreferredSourceServer(cand, preferred);
+
+    if (samePlugin && sameServer) return 80;
+    if (samePlugin) return 50;
+    if (sameServer) return 30;
+    return 0;
+  };
+
+  let anyMatch = false;
+  const scored = sources.map((item, idx) => {
+    const score = matchScore(item);
+    if (score > 0) anyMatch = true;
+    return { item, idx, score };
+  });
+  if (!anyMatch) return sources;
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored.map(entry => entry.item);
+}
+
 export type StreamProbeResult = "working" | "unknown" | "blocked" | "dead";
 
 async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Array | null> {

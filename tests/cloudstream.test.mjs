@@ -56,7 +56,9 @@ import {
   isUserAgentBlockedError,
   markStreamUnplayable,
   matchesAudioTrackVideoLang,
+  matchesPreferredSourceServer,
   parseShortHlsVodDurationSec,
+  prioritizePreferredSource,
   probeStreamReachable,
   rankSourcesForPlayback,
   scorePluginVideoLanguage,
@@ -1965,4 +1967,73 @@ test("preferredVideoLang strictly filters plugins, sources, and unified search c
   });
   assert.equal(mergedEn.length, 1);
   assert.equal(mergedEn[0].pluginId, "en-1");
+});
+
+test("prioritizePreferredSource keeps watched URL, plugin, and server first while preserving fallbacks", () => {
+  const s1 = {
+    url: "https://cdn.example/a-fast.m3u8",
+    pluginId: "plug-a",
+    pluginName: "Dizipal",
+    serverName: "Rapidrame"
+  };
+  const s2 = {
+    url: "https://cdn.example/b-vidmoly.m3u8",
+    pluginId: "plug-b",
+    pluginName: "DiziBox",
+    serverName: "DiziBox · VidMoly"
+  };
+  const s3 = {
+    url: "https://cdn.example/a-vidmoly.m3u8",
+    pluginId: "plug-a",
+    pluginName: "Dizipal",
+    serverName: "Dizipal · VidMoly (1080p)"
+  };
+  const s4 = {
+    url: "https://cdn.example/c-other.m3u8",
+    pluginId: "plug-c",
+    pluginName: "FullHD",
+    serverName: "Okru"
+  };
+
+  assert.equal(
+    matchesPreferredSourceServer(s3, {
+      pluginId: "plug-a",
+      pluginName: "Dizipal",
+      serverName: "VidMoly"
+    }),
+    true
+  );
+
+  // Next episode: exact same pluginId + serverName wins over higher-position unrelated servers
+  const nextEpOrdered = prioritizePreferredSource([s1, s2, s3, s4], {
+    pluginId: "plug-a",
+    pluginName: "Dizipal",
+    serverName: "VidMoly"
+  });
+  assert.deepEqual(
+    nextEpOrdered.map(s => s.url),
+    [s3.url, s1.url, s2.url, s4.url]
+  );
+
+  // Resume: exact URL wins first even when another source shares the same plugin/server
+  const resumedOrdered = prioritizePreferredSource([s1, s3, s2, s4], {
+    url: s2.url,
+    pluginId: "plug-a",
+    pluginName: "Dizipal",
+    serverName: "VidMoly"
+  });
+  assert.deepEqual(
+    resumedOrdered.map(s => s.url),
+    [s2.url, s3.url, s1.url, s4.url]
+  );
+
+  // Provider-only match keeps all backups from same plugin ahead of other plugins
+  const samePluginOrdered = prioritizePreferredSource([s4, s2, s1], {
+    pluginId: "plug-a::mirror1",
+    pluginName: "Dizipal"
+  });
+  assert.deepEqual(
+    samePluginOrdered.map(s => s.url),
+    [s1.url, s4.url, s2.url]
+  );
 });

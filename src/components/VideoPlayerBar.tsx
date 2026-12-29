@@ -88,6 +88,7 @@ export type PlaybackSource = {
   episodeName?: string;
   episodeData?: string;
   pluginId?: string;
+  pluginName?: string;
   pluginLanguage?: string;
 };
 

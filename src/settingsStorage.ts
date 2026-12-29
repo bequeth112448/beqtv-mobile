@@ -4,12 +4,14 @@ import type { ThemePresetKey } from "./theme";
 const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
 
 export type PreferredVideoLang = "all" | "tr" | "en";
+export type LiveFailoverTimeoutSeconds = 5 | 10 | 15 | 20 | 30;
 
 export type AppSettings = {
   autoLandscapePlayer: boolean;
   autoPlayFirstChannel: boolean;
   autoSourceSwitch: boolean;
   liveFailoverEnabled: boolean;
+  liveFailoverTimeoutSeconds: LiveFailoverTimeoutSeconds;
   autoResolveLogos: boolean;
   autoCheckUpdates: boolean;
   unifiedSearchEnabled: boolean;
@@ -26,6 +28,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoPlayFirstChannel: true,
   autoSourceSwitch: true,
   liveFailoverEnabled: true,
+  liveFailoverTimeoutSeconds: 10,
   autoResolveLogos: true,
   autoCheckUpdates: true,
   unifiedSearchEnabled: true,
@@ -89,6 +92,14 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.liveFailoverEnabled === "boolean"
           ? parsed.liveFailoverEnabled
           : DEFAULT_APP_SETTINGS.liveFailoverEnabled,
+      liveFailoverTimeoutSeconds:
+        parsed.liveFailoverTimeoutSeconds === 5 ||
+        parsed.liveFailoverTimeoutSeconds === 10 ||
+        parsed.liveFailoverTimeoutSeconds === 15 ||
+        parsed.liveFailoverTimeoutSeconds === 20 ||
+        parsed.liveFailoverTimeoutSeconds === 30
+          ? parsed.liveFailoverTimeoutSeconds
+          : DEFAULT_APP_SETTINGS.liveFailoverTimeoutSeconds,
       autoResolveLogos:
         typeof parsed.autoResolveLogos === "boolean"
           ? parsed.autoResolveLogos

@@ -340,7 +340,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
 
         <SettingToggleRow
           label="Canlı Yayında Donma & Kesilme Koruması"
-          sub="Yayın koparsa veya uzun süre donarsa yedek kaynağa otomatik geçer"
+          sub="Yayın koparsa veya belirlenen süre boyunca donarsa yedek kaynağa otomatik geçer"
           value={settings.liveFailoverEnabled}
           onToggle={value => onUpdateSettings({ liveFailoverEnabled: value })}
           labelStyle={labelTvStyle}
@@ -348,6 +348,42 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           accent={theme.accent}
           accentSoft={theme.accentSoft}
         />
+
+        <View style={styles.timeoutBlock}>
+          <Text style={[styles.settingLabel, labelTvStyle]}>
+            Donma & Kesilme Koruma Süresi
+          </Text>
+          <Text style={[styles.settingSub, subTvStyle]}>
+            Canlı yayın bu süre boyunca donarsa, siyah ekranda kalırsa veya koparsa yedek kaynağa geçilir (varsayılan: 10 sn)
+          </Text>
+          <View style={styles.pillRow}>
+            {([5, 10, 15, 20, 30] as const).map(sec => {
+              const active = settings.liveFailoverTimeoutSeconds === sec;
+              return (
+                <FocusablePressable
+                  key={sec}
+                  onPress={() => onUpdateSettings({ liveFailoverTimeoutSeconds: sec })}
+                  style={[
+                    styles.choicePill,
+                    pillTvStyle,
+                    { backgroundColor: theme.card },
+                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.choicePillText,
+                      pillTextTvStyle,
+                      active && { color: theme.accent, fontWeight: "700" }
+                    ]}
+                  >
+                    {sec} sn
+                  </Text>
+                </FocusablePressable>
+              );
+            })}
+          </View>
+        </View>
 
         <View style={styles.timeoutBlock}>
           <Text style={[styles.settingLabel, labelTvStyle]}>Canlı Yayın Önbellek Süresi</Text>

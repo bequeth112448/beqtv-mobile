@@ -119,6 +119,8 @@ import {
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
   markStreamUnplayable,
+  matchesPreferredSourceServer,
+  prioritizePreferredSource,
   probeStreamReachable,
   rankSourcesForPlayback,
   sniffStreamContentType,
@@ -266,7 +268,22 @@ export default function App() {
   const [isPip, setIsPip] = useState(false);
   const activeEpisodesRef = React.useRef<EpisodeItem[]>([]);
   activeEpisodesRef.current = activeEpisodes;
-  const episodeLoaderRef = React.useRef<((ep: EpisodeItem) => void) | null>(null);
+  const episodeLoaderRef = React.useRef<
+    | ((
+        ep: EpisodeItem,
+        opts?: {
+          preferredPluginId?: string;
+          preferredPluginName?: string;
+          preferredServerName?: string;
+          resumeAtSeconds?: number;
+          skipPluginId?: string;
+          showTitle?: string;
+          posterUrl?: string;
+          episodes?: EpisodeItem[];
+        }
+      ) => void)
+    | null
+  >(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [playerError, setPlayerError] = useState("");
   const [playerStatusHint, setPlayerStatusHint] = useState("");
@@ -464,6 +481,8 @@ export default function App() {
         episodeName: src.episodeName,
         episodeData: src.episodeData,
         pluginId: src.pluginId,
+        pluginName: src.pluginName,
+        pluginLanguage: src.pluginLanguage,
         episodes: activeEpisodesRef.current.slice(0, 120).map(ep => ({
           name: ep.name,
           data: ep.data,
@@ -492,7 +511,10 @@ export default function App() {
             isM3u8: s.isM3u8,
             quality: s.quality,
             serverName: s.serverName,
-            headers: s.headers
+            headers: s.headers,
+            pluginId: s.pluginId,
+            pluginName: s.pluginName,
+            pluginLanguage: s.pluginLanguage
           }))
       };
       const next = upsertWatchHistoryItem(watchHistoryRef.current, entry);
@@ -534,6 +556,7 @@ export default function App() {
     null
   );
   const episodeTransitionLockUntilRef = React.useRef<number>(0);
+  const reextractedResumeKeyRef = React.useRef<string | null>(null);
 
   const handleShortPromoClipIfDetected = React.useCallback(
     (src: PlaybackSource | null, dur: number): boolean => {
@@ -712,7 +735,16 @@ export default function App() {
     }
   });
 
-  const loadEpisodeDirectly = React.useCallback(async (ep: EpisodeItem, isAuto = false) => {
+  const loadEpisodeDirectly = React.useCallback(async (
+    ep: EpisodeItem,
+    isAuto = false,
+    opts?: {
+      preferredPluginId?: string;
+      preferredPluginName?: string;
+      preferredServerName?: string;
+      resumeAtSeconds?: number;
+    }
+  ) => {
     const currentSrc = playbackSourceRef.current;
     episodeTransitionLockUntilRef.current = Date.now() + 4500;
     loadedEpisodeDataForPlayerRef.current = null;
@@ -727,10 +759,34 @@ export default function App() {
       // Ignore if player is already idle/unloaded
     }
 
-    const pluginId = currentSrc?.pluginId || activePluginId;
-    const plugin = installedPluginsRef.current.find(p => p.id === pluginId);
+    const pluginId = opts?.preferredPluginId || currentSrc?.pluginId || activePluginId;
+    const basePluginId = pluginId ? pluginId.split("::")[0] : "";
+    const plugin = pluginId
+      ? installedPluginsRef.current.find(
+          p => p.id === pluginId || (Boolean(basePluginId) && p.id.split("::")[0] === basePluginId)
+        )
+      : undefined;
+    const showName = currentSrc?.showTitle || currentSrc?.title?.split(" • ")[0] || "";
+    const preferredPluginName = opts?.preferredPluginName || currentSrc?.pluginName || plugin?.name;
+    const preferredServerName = opts?.preferredServerName || currentSrc?.serverName;
+    const preferredSubtitle = currentSrc?.subtitle;
+    const preferredRef = {
+      pluginId: plugin?.id || pluginId || undefined,
+      pluginName: preferredPluginName || undefined,
+      serverName: preferredServerName || undefined,
+      subtitle: preferredSubtitle || undefined
+    };
+
     if (!plugin) {
-      episodeLoaderRef.current?.(ep);
+      episodeLoaderRef.current?.(ep, {
+        preferredPluginId: pluginId || undefined,
+        preferredPluginName: preferredPluginName || undefined,
+        preferredServerName: preferredServerName || undefined,
+        resumeAtSeconds: opts?.resumeAtSeconds,
+        showTitle: showName || undefined,
+        posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+        episodes: activeEpisodesRef.current
+      });
       return;
     }
 
@@ -739,7 +795,6 @@ export default function App() {
       typeof ep.season === "number" || typeof ep.episode === "number"
         ? `${typeof ep.season === "number" ? `S${ep.season} ` : ""}${typeof ep.episode === "number" ? `B${ep.episode}` : ""}`.trim()
         : "";
-    const showName = currentSrc?.showTitle || currentSrc?.title?.split(" • ")[0] || "";
     const nextTitle = showName
       ? `${showName} • ${badge ? `${badge} ` : ""}${ep.name}`
       : ep.name;
@@ -748,18 +803,24 @@ export default function App() {
     setFailedSourceUrls([]);
     setPlayerError("");
 
-    // Instant 0ms path: if episode links were already cached/prefetched, start immediately!
+    const applyResume = (s: PlaybackSource): PlaybackSource =>
+      opts?.resumeAtSeconds && opts.resumeAtSeconds > 5
+        ? { ...s, resumeAtSeconds: opts.resumeAtSeconds }
+        : s;
+
+    // Instant 0ms path: if episode links were already cached/prefetched, keep the SAME watched source first!
     const cacheKey = `${plugin.id}@@${ep.data}`;
     const rawCachedSources = episodeLinksCacheRef.current.get(cacheKey);
     const cachedSources = rawCachedSources?.filter(
       s => !isUnsupportedProtocolUrl(s.url) && !isStreamMarkedUnplayable(s.url)
     );
-    if (cachedSources && cachedSources.length > 0) {
-      playbackSourceRef.current = cachedSources[0];
-      setAvailableSources(cachedSources);
+    if (!opts?.resumeAtSeconds && cachedSources && cachedSources.length > 0) {
+      const orderedCached = prioritizePreferredSource(cachedSources, preferredRef);
+      playbackSourceRef.current = orderedCached[0];
+      setAvailableSources(orderedCached);
       setPlayerStatusHint("");
       setIsBuffering(true);
-      setPlaybackSource(cachedSources[0]);
+      setPlaybackSource(orderedCached[0]);
       return;
     }
 
@@ -775,13 +836,34 @@ export default function App() {
       episode: ep.episode,
       episodeName: ep.name,
       episodeData: ep.data,
-      pluginId: plugin.id
+      pluginId: plugin.id,
+      pluginName: plugin.name,
+      pluginLanguage: plugin.language,
+      serverName: preferredServerName || undefined,
+      resumeAtSeconds: opts?.resumeAtSeconds && opts.resumeAtSeconds > 5 ? opts.resumeAtSeconds : undefined
     };
     playbackSourceRef.current = loadingSrc;
     setAvailableSources([]);
     setIsBuffering(true);
-    setPlayerStatusHint("Sonraki bölüm için kaynak aranıyor…");
+    setPlayerStatusHint(
+      opts?.resumeAtSeconds
+        ? `${plugin.name} üzerinden kayıtlı kaynak yenileniyor…`
+        : `${plugin.name} üzerinden sonraki bölüm yükleniyor…`
+    );
     setPlaybackSource(loadingSrc);
+
+    const fallbackToOtherProviders = (): boolean => {
+      if (!settingsRef.current.autoSourceSwitch || !episodeLoaderRef.current) return false;
+      episodeLoaderRef.current(ep, {
+        skipPluginId: plugin.id,
+        preferredServerName: preferredServerName || undefined,
+        resumeAtSeconds: opts?.resumeAtSeconds,
+        showTitle: showName || undefined,
+        posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+        episodes: activeEpisodesRef.current
+      });
+      return true;
+    };
 
     try {
       let started = false;
@@ -821,6 +903,12 @@ export default function App() {
         }
       };
 
+      const orderWithPreference = (list: PlaybackSource[]): PlaybackSource[] =>
+        prioritizePreferredSource(
+          rankSourcesForPlayback(list, settingsRef.current.preferredVideoLang),
+          preferredRef
+        );
+
       const pickNonDead = (list: PlaybackSource[]) => {
         const eligible = list.filter(
           s =>
@@ -829,24 +917,23 @@ export default function App() {
             !isStreamMarkedUnplayable(s.url)
         );
         const nonBlocked = eligible.filter(s => !blockedUrls.has(s.url));
-        return rankSourcesForPlayback(
-          nonBlocked.length > 0 ? nonBlocked : eligible,
-          settingsRef.current.preferredVideoLang
-        );
+        return orderWithPreference(nonBlocked.length > 0 ? nonBlocked : eligible);
       };
 
       const startEpisodeWithList = (list: PlaybackSource[], cacheable = false) => {
         clearFallbackTimer();
         if (started || sourceRaceIdRef.current !== raceId || list.length === 0) return;
         started = true;
-        const ranked = rankSourcesForPlayback(list, settingsRef.current.preferredVideoLang);
+        const ranked = orderWithPreference(list).map(applyResume);
         if (cacheable) {
-          cacheEpisodeLinks(cacheKey, ranked);
+          cacheEpisodeLinks(cacheKey, orderWithPreference(list));
         }
         setAvailableSources(ranked);
         setPlayerStatusHint("");
         setPlaybackSource(ranked[0]);
       };
+
+      const hasPreferredServer = Boolean(preferredServerName && preferredServerName.trim());
 
       const pushLink = (l: {
         url: string;
@@ -876,7 +963,9 @@ export default function App() {
           episodeName: ep.name,
           episodeData: ep.data,
           pluginId: plugin.id,
-          pluginLanguage: plugin.language
+          pluginName: plugin.name,
+          pluginLanguage: plugin.language,
+          resumeAtSeconds: opts?.resumeAtSeconds && opts.resumeAtSeconds > 5 ? opts.resumeAtSeconds : undefined
         };
         collected.push(mapped);
 
@@ -888,7 +977,7 @@ export default function App() {
             } else {
               startEpisodeWithList(pickNonDead(collected), false);
             }
-          }, 900);
+          }, hasPreferredServer ? 1200 : 900);
         }
 
         pendingProbes += 1;
@@ -905,15 +994,12 @@ export default function App() {
             }
             if (status === "working") {
               workingCollected.push(mapped);
-              cacheEpisodeLinks(
-                cacheKey,
-                rankSourcesForPlayback(
-                  workingCollected,
-                  settingsRef.current.preferredVideoLang
-                )
-              );
+              cacheEpisodeLinks(cacheKey, orderWithPreference(workingCollected));
               if (!started) {
+                const isSamePreferred =
+                  !hasPreferredServer || matchesPreferredSourceServer(mapped, preferredRef);
                 if (
+                  isSamePreferred &&
                   !isStrictlyWrongVideoLangSource(
                     mapped,
                     settingsRef.current.preferredVideoLang
@@ -925,10 +1011,7 @@ export default function App() {
                 setAvailableSources(prev => {
                   const existing = new Set(prev.map(s => s.url));
                   if (existing.has(mapped.url)) return prev;
-                  return rankSourcesForPlayback(
-                    [...prev, mapped],
-                    settingsRef.current.preferredVideoLang
-                  );
+                  return orderWithPreference([...prev, mapped]);
                 });
               }
             }
@@ -960,7 +1043,7 @@ export default function App() {
             workingCollected.length > 0 ? workingCollected : pickNonDead(collected);
           if (fallbackList.length > 0) {
             startEpisodeWithList(fallbackList);
-          } else {
+          } else if (!fallbackToOtherProviders()) {
             setIsBuffering(false);
             setPlayerStatusHint("");
             setPlayerError("Bu bölüm için çalışan kaynak bulunamadı.");
@@ -985,7 +1068,7 @@ export default function App() {
             workingCollected.length > 0 ? workingCollected : pickNonDead(collected);
           if (fallbackList.length > 0) {
             startEpisodeWithList(fallbackList);
-          } else {
+          } else if (!fallbackToOtherProviders()) {
             setIsBuffering(false);
             setPlayerStatusHint("");
             setPlayerError("Bu bölüm için çalışan kaynak bulunamadı.");
@@ -994,6 +1077,7 @@ export default function App() {
       }
     } catch (err) {
       if (sourceRaceIdRef.current === raceId) {
+        if (fallbackToOtherProviders()) return;
         setIsBuffering(false);
         setPlayerStatusHint("");
         setPlayerError(
@@ -1125,12 +1209,35 @@ export default function App() {
             return;
           }
         }
+        const epKey =
+          !currentSrc.isLive && currentSrc.episodeData && currentSrc.pluginId
+            ? `${currentSrc.pluginId}@@${currentSrc.episodeData}`
+            : "";
+        if (epKey && reextractedResumeKeyRef.current !== epKey && currentSrc.episodeData) {
+          const matchedEp =
+            activeEpisodesRef.current.find(e => e.data === currentSrc.episodeData) || {
+              name: currentSrc.episodeName || currentSrc.title,
+              data: currentSrc.episodeData,
+              season: currentSrc.season,
+              episode: currentSrc.episode,
+              posterUrl: currentSrc.posterUrl
+            };
+          reextractedResumeKeyRef.current = epKey;
+          const resumeAt = Math.max(currentTimeRef.current || 0, currentSrc.resumeAtSeconds || 0);
+          void loadEpisodeDirectly(matchedEp, false, {
+            preferredPluginId: currentSrc.pluginId,
+            preferredPluginName: currentSrc.pluginName,
+            preferredServerName: currentSrc.serverName,
+            resumeAtSeconds: resumeAt > 5 ? resumeAt : undefined
+          });
+          return;
+        }
         setIsBuffering(false);
         setPlayerStatusHint("");
         setPlayerError("Kaynak yanıt vermedi. Başka bir kaynak deneyebilirsin.");
       }, hasBackup ? 5000 : 8000);
     },
-    [player, clearStartupWatchdog]
+    [player, clearStartupWatchdog, loadEpisodeDirectly]
   );
 
   const scheduleLiveFailover = React.useCallback(
@@ -1157,13 +1264,15 @@ export default function App() {
         return;
       }
 
-      const failoverDelayMs = immediateOnError && hasNextSource ? 400 : 3000;
+      const liveFailoverSec = settingsRef.current.liveFailoverTimeoutSeconds || 10;
+      const failoverDelayMs =
+        immediateOnError && hasNextSource ? 400 : Math.max(1000, liveFailoverSec * 1000);
       setPlayerStatusHint(
         hasNextSource
           ? immediateOnError
             ? `${reasonLabel} • yedek kaynağa geçiliyor…`
-            : `${reasonLabel} • 3 saniye sonra yeni kaynağa geçiliyor…`
-          : `${reasonLabel} • 3 saniye sonra yeniden bağlanılıyor…`
+            : `${reasonLabel} • ${liveFailoverSec} saniye sonra yeni kaynağa geçiliyor…`
+          : `${reasonLabel} • ${liveFailoverSec} saniye sonra yeniden bağlanılıyor…`
       );
       setIsBuffering(true);
       setPlayerError("");
@@ -1369,11 +1478,20 @@ export default function App() {
                         episodeName: nextEp.name,
                         episodeData: nextEp.data,
                         pluginId: plugin.id,
+                        pluginName: plugin.name,
                         pluginLanguage: plugin.language
                       })),
                       settingsRef.current.preferredVideoLang
                     );
-                    cacheEpisodeLinks(nextKey, ranked);
+                    cacheEpisodeLinks(
+                      nextKey,
+                      prioritizePreferredSource(ranked, {
+                        pluginId: activeSrc.pluginId,
+                        pluginName: activeSrc.pluginName,
+                        serverName: activeSrc.serverName,
+                        subtitle: activeSrc.subtitle
+                      })
+                    );
                   }
                 } catch {
                   // Ignore background prefetch failure
@@ -1502,6 +1620,34 @@ export default function App() {
           setIsBuffering(true);
           setPlayerError("");
           setPlaybackSource({ ...nextSrc });
+          return;
+        }
+      }
+
+      if (
+        currentSrc &&
+        !currentSrc.isLive &&
+        currentSrc.episodeData &&
+        currentSrc.pluginId
+      ) {
+        const epKey = `${currentSrc.pluginId}@@${currentSrc.episodeData}`;
+        if (reextractedResumeKeyRef.current !== epKey) {
+          const matchedEp =
+            activeEpisodesRef.current.find(e => e.data === currentSrc.episodeData) || {
+              name: currentSrc.episodeName || currentSrc.title,
+              data: currentSrc.episodeData,
+              season: currentSrc.season,
+              episode: currentSrc.episode,
+              posterUrl: currentSrc.posterUrl
+            };
+          reextractedResumeKeyRef.current = epKey;
+          const resumeAt = Math.max(currentTimeRef.current || 0, currentSrc.resumeAtSeconds || 0);
+          void loadEpisodeDirectly(matchedEp, false, {
+            preferredPluginId: currentSrc.pluginId,
+            preferredPluginName: currentSrc.pluginName,
+            preferredServerName: currentSrc.serverName,
+            resumeAtSeconds: resumeAt > 5 ? resumeAt : undefined
+          });
           return;
         }
       }
@@ -2927,9 +3073,9 @@ export default function App() {
     };
   }, [player, playbackSource, loadStreamWithType, clearStartupWatchdog, clearLiveFailoverTimer]);
 
-  // 5-second freeze / black-screen watchdog:
+  // Configurable freeze / black-screen watchdog (default 10s for Live TV, 5s for VOD):
   // 1) currentTime stall (all streams, OTA + APK)
-  // 2) missing onFirstFrameRender for 5s after readyToPlay (black screen even when audio/time ticks)
+  // 2) missing onFirstFrameRender after readyToPlay (black screen even when audio/time ticks)
   // 3) native 32x18 BeqTvFrameMonitor identical-frame / black-screen detector (live streams on new APK)
   useEffect(() => {
     const activeUrl = playbackSource?.url;
@@ -2937,6 +3083,11 @@ export default function App() {
       stopNativeFrameMonitor();
       return;
     }
+
+    const getWaitThresholdMs = (isLiveLike: boolean) =>
+      isLiveLike
+        ? Math.max(5, settingsRef.current.liveFailoverTimeoutSeconds || 10) * 1000
+        : 5000;
 
     const triggerFailover = (reasonLabel: string) => {
       const activeSrc = playbackSourceRef.current;
@@ -2947,6 +3098,9 @@ export default function App() {
       freezeTriggeredForUrlRef.current = activeUrl;
       clearStartupWatchdog();
       stopNativeFrameMonitor();
+
+      const isLiveLike = Boolean(activeSrc.isLive || detectedLiveStreamRef.current);
+      const secLabel = Math.round(getWaitThresholdMs(isLiveLike) / 1000);
 
       const list = availableSourcesRef.current;
       const nextIdx = list.findIndex(
@@ -2961,7 +3115,7 @@ export default function App() {
         liveHadPlayedRef.current = false;
         liveReconnectCountRef.current = 0;
         setPlayerStatusHint(
-          `${reasonLabel} (5 sn), yeni kaynağa geçiliyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
+          `${reasonLabel} (${secLabel} sn), yeni kaynağa geçiliyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
         );
         setIsBuffering(true);
         setPlayerError("");
@@ -2969,7 +3123,6 @@ export default function App() {
         return;
       }
 
-      const isLiveLike = Boolean(activeSrc.isLive || detectedLiveStreamRef.current);
       if (isLiveLike && liveReconnectCountRef.current < 2) {
         liveReconnectCountRef.current += 1;
         liveHadPlayedRef.current = false;
@@ -2994,7 +3147,7 @@ export default function App() {
 
       setIsBuffering(false);
       setPlayerStatusHint("");
-      setPlayerError(`${reasonLabel} (5 sn). Başka bir kaynak seçebilirsin.`);
+      setPlayerError(`${reasonLabel} (${secLabel} sn). Başka bir kaynak seçebilirsin.`);
     };
 
     const nativeSupported = isNativeFrameMonitorSupported();
@@ -3031,13 +3184,14 @@ export default function App() {
         isPlayerPausedRef.current && player.status === "readyToPlay";
       const shouldRun = Boolean(
         isLiveLike &&
+          settingsRef.current.liveFailoverEnabled &&
           !isPausedByUser &&
           !isVideoPortraitRef.current &&
           firstFrameRenderedRef.current &&
           freezeTriggeredForUrlRef.current !== activeUrl
       );
       if (shouldRun && !nativeRunning) {
-        nativeRunning = startNativeFrameMonitor(2000, 5000);
+        nativeRunning = startNativeFrameMonitor(2000, getWaitThresholdMs(true));
       } else if (!shouldRun && nativeRunning) {
         stopNativeFrameMonitor();
         nativeRunning = false;
@@ -3071,6 +3225,8 @@ export default function App() {
 
       syncNativeMonitor();
 
+      const waitThresholdMs = getWaitThresholdMs(isLiveLike);
+
       // True black-screen check: never flag vertical videos, short VODs (<90s),
       // or VOD streams whose currentTime is actively advancing (some Android decoders skip onFirstFrameRender).
       const isShortVod = !isLiveLike && durationRef.current > 0 && durationRef.current <= 90;
@@ -3082,7 +3238,7 @@ export default function App() {
         !isAdvancingVod &&
         !firstFrameRenderedRef.current &&
         firstFrameWaitStartedAtRef.current > 0 &&
-        Date.now() - firstFrameWaitStartedAtRef.current >= 5000
+        Date.now() - firstFrameWaitStartedAtRef.current >= waitThresholdMs
       ) {
         triggerFailover("Yayın siyah ekranda kaldı");
         return;
@@ -3090,7 +3246,7 @@ export default function App() {
 
       if (lastPlaybackProgressAtRef.current <= 0) return;
       const stalledMs = Date.now() - lastPlaybackProgressAtRef.current;
-      if (stalledMs < 5000) return;
+      if (stalledMs < waitThresholdMs) return;
 
       triggerFailover("Yayın dondu / siyah ekran");
     }, 1000);
@@ -3100,7 +3256,14 @@ export default function App() {
       unsubNative();
       stopNativeFrameMonitor();
     };
-  }, [player, playbackSource?.url, playerError, clearStartupWatchdog, loadStreamWithType]);
+  }, [
+    player,
+    playbackSource?.url,
+    playerError,
+    settings.liveFailoverTimeoutSeconds,
+    clearStartupWatchdog,
+    loadStreamWithType
+  ]);
 
   const favoriteChannelUrls = useMemo(
     () => libraryState.favoriteChannels.map(c => c.url),
@@ -3838,6 +4001,7 @@ export default function App() {
 
   function handleResumeHistory(item: WatchHistoryItem) {
     triedSourceUrlsRef.current.clear();
+    reextractedResumeKeyRef.current = null;
     setFailedSourceUrls([]);
     setIsPip(false);
     lastSavedAtRef.current = 0;
@@ -3858,9 +4022,11 @@ export default function App() {
       episode: item.episode,
       episodeName: item.episodeName,
       episodeData: item.episodeData,
-      pluginId: item.pluginId
+      pluginId: item.pluginId,
+      pluginName: item.pluginName,
+      pluginLanguage: item.pluginLanguage
     };
-    const sourcesList: PlaybackSource[] =
+    const rawSourcesList: PlaybackSource[] =
       item.sources && item.sources.length > 0
         ? item.sources.map(s => ({
             ...s,
@@ -3871,9 +4037,22 @@ export default function App() {
             episode: item.episode,
             episodeName: item.episodeName,
             episodeData: item.episodeData,
-            pluginId: item.pluginId
+            pluginId: s.pluginId ?? item.pluginId,
+            pluginName: s.pluginName ?? item.pluginName,
+            pluginLanguage: s.pluginLanguage ?? item.pluginLanguage
           }))
         : [resumedSource];
+    const hasExactResumed = rawSourcesList.some(s => s.url === resumedSource.url);
+    const sourcesList = prioritizePreferredSource(
+      hasExactResumed ? rawSourcesList : [resumedSource, ...rawSourcesList],
+      {
+        url: item.url,
+        pluginId: item.pluginId,
+        pluginName: item.pluginName,
+        serverName: item.serverName,
+        subtitle: item.subtitle
+      }
+    );
     const episodesList = item.episodes && item.episodes.length > 0 ? item.episodes : [];
     if (connectedPeerRef.current && castToRemoteRef.current) {
       handleSendPeerCommand({
@@ -4108,7 +4287,21 @@ export default function App() {
       closeSourceModal: () => setShowPlaylistForm(false),
       goToPlugins: () => setActiveScreen("plugins"),
       consumePendingDetail: () => setPendingDetailItem(null),
-      registerEpisodeLoader: (fn: (ep: EpisodeItem) => void) => {
+      registerEpisodeLoader: (
+        fn: (
+          ep: EpisodeItem,
+          opts?: {
+            preferredPluginId?: string;
+            preferredPluginName?: string;
+            preferredServerName?: string;
+            resumeAtSeconds?: number;
+            skipPluginId?: string;
+            showTitle?: string;
+            posterUrl?: string;
+            episodes?: EpisodeItem[];
+          }
+        ) => void
+      ) => {
         episodeLoaderRef.current = fn;
       },
       toggleWatchlist: (item: Omit<WatchlistItem, "id" | "addedAt">) =>
@@ -4181,12 +4374,21 @@ export default function App() {
         setAvailableSources(prev => {
           const seen = new Set(prev.map(s => s.url));
           const additions = extraSources.filter(s => s.url && !seen.has(s.url));
-          return additions.length > 0
-            ? rankSourcesForPlayback(
-                [...prev, ...additions],
-                settingsRef.current.preferredVideoLang
-              )
-            : prev;
+          if (additions.length === 0) return prev;
+          const ranked = rankSourcesForPlayback(
+            [...prev, ...additions],
+            settingsRef.current.preferredVideoLang
+          );
+          const activeSrc = playbackSourceRef.current;
+          return activeSrc?.url
+            ? prioritizePreferredSource(ranked, {
+                url: activeSrc.url,
+                pluginId: activeSrc.pluginId,
+                pluginName: activeSrc.pluginName,
+                serverName: activeSrc.serverName,
+                subtitle: activeSrc.subtitle
+              })
+            : ranked;
         });
       },
       playStream: (
@@ -4206,6 +4408,7 @@ export default function App() {
           return;
         }
         sourceRaceIdRef.current += 1;
+        reextractedResumeKeyRef.current = null;
         clearStartupWatchdog();
         clearLiveFailoverTimer();
         liveHadPlayedRef.current = false;

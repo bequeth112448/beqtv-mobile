@@ -480,6 +480,19 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                       selectedHistoryItem.durationSeconds
                     )}
                   </Text>
+                  {!!(selectedHistoryItem.serverName || selectedHistoryItem.pluginName) && (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.historySub,
+                        isTvMode && { fontSize: tv.font(10.5, 14) },
+                        { color: theme.accent, opacity: 0.9 }
+                      ]}
+                    >
+                      Kaynak:{" "}
+                      {selectedHistoryItem.serverName || selectedHistoryItem.pluginName}
+                    </Text>
+                  )}
                 </View>
               </View>
 
