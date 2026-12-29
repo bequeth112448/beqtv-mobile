@@ -398,8 +398,16 @@ export default function App() {
     const wasLandscape = prevLandscapeRef.current;
     prevLandscapeRef.current = isNowLandscape;
 
-    // When rotating back from landscape to portrait on mobile, exit fullscreen to normal view
-    if (!isTvLayout && wasLandscape && !isNowLandscape && activeScreen !== "live") {
+    // When rotating back from landscape to portrait on mobile, only exit fullscreen on Discover when auto-lock is enabled for landscape videos
+    if (
+      !isTvLayout &&
+      wasLandscape &&
+      !isNowLandscape &&
+      activeScreen !== "live" &&
+      activeScreen !== "home" &&
+      !isVideoPortraitRef.current &&
+      settingsRef.current.autoLandscapePlayer
+    ) {
       setManualFullscreen(false);
     }
   }, [width, height, activeScreen, isTvLayout]);
@@ -3871,9 +3879,7 @@ export default function App() {
     setAvailableSources(sourcesList);
     setActiveEpisodes(episodesList);
     setPlaybackSource(resumedSource);
-    if (Platform.isTV || isTvLayout || settings.autoLandscapePlayer) {
-      setManualFullscreen(true);
-    }
+    setManualFullscreen(true);
   }
 
   function handleRemoveHistory(id: string) {
@@ -4145,9 +4151,7 @@ export default function App() {
           episodeData: meta.episodeData,
           resumeAtSeconds: meta.resumeAtSeconds
         });
-        if (Platform.isTV || isTvLayoutRef.current || settingsRef.current.autoLandscapePlayer) {
-          setManualFullscreen(true);
-        }
+        setManualFullscreen(true);
       },
       resolveStreamFailed: (message: string) => {
         if (!message) {
@@ -4215,9 +4219,7 @@ export default function App() {
         if (episodesList) {
           setActiveEpisodes(episodesList);
         }
-        if (Platform.isTV || isTvLayoutRef.current || settingsRef.current.autoLandscapePlayer) {
-          setManualFullscreen(true);
-        }
+        setManualFullscreen(true);
         setPlayerError("");
         setPlayerStatusHint("");
         setIsBuffering(true);
@@ -4343,7 +4345,7 @@ export default function App() {
     playbackSource?.isLive &&
       (activeScreen === "live" || channels.some(c => c.id === playbackSource.id))
   );
-  const showPlayerBar = Boolean(playbackSource && !isPip && (isFullscreen || activeScreen !== "home"));
+  const showPlayerBar = Boolean(playbackSource && !isPip);
 
   return (
     <ErrorBoundary>
