@@ -32,6 +32,7 @@ import type {
   CloudStreamJsProvider,
   CloudStreamPluginEntry,
   CloudStreamRepo,
+  ContentType,
   EpisodeItem,
   ExtractorLink,
   HomePageList,
@@ -120,10 +121,13 @@ import {
 import {
   buildProviderQueryVariants,
   buildSearchRootQueries,
+  extractYearFromTitle,
+  isLikelyMovieCollectionTitle,
   matchesFlexibleTitle,
   matchesSearchQuery,
   normalizeSearchText,
   scoreSearchRelevance,
+  scoreTitleMatchQuality,
   tokenizeSearchQuery
 } from "../searchUtils";
 import {
@@ -293,6 +297,62 @@ const INSTALL_TEMP_TIMEOUT_MS = 7000;
 const UNIFIED_SEARCH_MAX_MS = 90000;
 const CURATED_MATCH_MAX_MS = 20000;
 const EMPTY_PREVIEW_LINKS: ExtractorLink[] = [];
+
+function isSuspiciousMoviePackEpisodes(
+  episodes?: EpisodeItem[] | null,
+  loadedName?: string | null
+): boolean {
+  if (!episodes || episodes.length === 0) return false;
+  if (isLikelyMovieCollectionTitle(loadedName)) return true;
+  if (episodes.length >= 2) {
+    const movieLikeCount = episodes.filter(ep => {
+      const n = (ep?.name || "").trim();
+      if (!n) return false;
+      const hasEpWord = /(?:sezon|season|b[öo]l[üu]m|episode|\bs\d+e\d+\b|\bep\.?\s*\d+\b)/i.test(n);
+      if (hasEpWord) return false;
+      const hasYear = /\b(19\d{2}|20[0-3]\d)\b/.test(n);
+      const hasNumberedFilm = /\b(?:\d+\.\s*film|film\s*\d+|movie\s*\d+)\b/i.test(n);
+      return hasYear || hasNumberedFilm;
+    }).length;
+    if (movieLikeCount >= Math.max(2, Math.ceil(episodes.length * 0.6))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isValidLoadedCandidate(
+  targetTitles: Array<string | undefined | null>,
+  targetType: ContentType | undefined,
+  targetYear: number | undefined,
+  loaded: LoadResponse,
+  fallbackName?: string
+): { ok: boolean; quality: number; effYear?: number } {
+  const hasEps = Boolean(loaded.episodes && loaded.episodes.length > 0);
+  const isSeries = targetType === "TvSeries" || targetType === "Anime";
+  const isMovie = targetType === "Movie";
+  if (isSeries) {
+    if (!hasEps || loaded.type === "Movie") return { ok: false, quality: 0 };
+    if (isSuspiciousMoviePackEpisodes(loaded.episodes, loaded.name || fallbackName)) {
+      return { ok: false, quality: 0 };
+    }
+  }
+  if (isMovie) {
+    if (loaded.type === "TvSeries" || loaded.type === "Anime") return { ok: false, quality: 0 };
+    if (hasEps && (loaded.episodes?.length || 0) > 1) return { ok: false, quality: 0 };
+  }
+  const effYear =
+    loaded.year ?? extractYearFromTitle(loaded.name) ?? extractYearFromTitle(fallbackName);
+  if (targetYear && effYear && Math.abs(targetYear - effYear) >= 3) {
+    return { ok: false, quality: 0, effYear };
+  }
+  const quality = scoreTitleMatchQuality(targetTitles, loaded.name || fallbackName || "", {
+    targetType,
+    targetYear,
+    candYear: effYear
+  });
+  return { ok: quality > 0, quality, effYear };
+}
 
 function withTimeout<T>(
   promise: Promise<T>,
@@ -1992,7 +2052,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const isCompatibleCand = (
       target: PlatformCatalogItem,
       candType?: string,
-      candYear?: number
+      candYear?: number,
+      candName?: string
     ): boolean => {
       if (candType === "Live") return false;
       const targetIsSeries = target.type === "TvSeries";
@@ -2000,7 +2061,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const candIsSeries = candType === "TvSeries" || candType === "Anime";
       const candIsMovie = candType === "Movie";
       if ((targetIsMovie && candIsSeries) || (targetIsSeries && candIsMovie)) return false;
-      if (target.year && candYear && Math.abs(target.year - candYear) >= 3) return false;
+      const effYear = candYear ?? extractYearFromTitle(candName);
+      if (target.year && effYear && Math.abs(target.year - effYear) >= 3) return false;
       return true;
     };
 
@@ -2061,9 +2123,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
     }
 
-    const pushLocalHit = (foundSources: UnifiedAltSourceEntry[], h: DiscoverCardItem) => {
+    const pushLocalHit = (
+      target: PlatformCatalogItem,
+      foundSources: UnifiedAltSourceEntry[],
+      h: DiscoverCardItem
+    ) => {
       if (h.altSources?.length) {
-        for (const s of h.altSources) pushSourceUnique(foundSources, s);
+        for (const s of h.altSources) {
+          if (!isCompatibleCand(target, s.type, s.year, s.name)) continue;
+          if (s.name && !matchesTargetTitle(target, s.name, s.year)) continue;
+          pushSourceUnique(foundSources, s);
+        }
       }
       pushSourceUnique(foundSources, {
         pluginId: h.pluginId,
@@ -2071,11 +2141,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         repoName: h.repoName,
         url: h.url,
         type: h.type,
+        name: h.name,
         pluginTvTypes: h.pluginTvTypes,
         posterUrl: h.posterUrl,
         posterHeaders: h.posterHeaders,
         quality: h.quality,
-        year: h.year,
+        year: h.year ?? extractYearFromTitle(h.name),
         rating: h.rating
       });
     };
@@ -2097,17 +2168,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const hits = localAliasMap.get(alias);
         if (!hits) continue;
         for (const h of hits) {
-          if (!isCompatibleCand(it, h.type, h.year)) continue;
+          if (!isCompatibleCand(it, h.type, h.year, h.name)) continue;
           if (!matchesTargetTitle(it, h.name, h.year)) continue;
-          pushLocalHit(foundSources, h);
+          pushLocalHit(it, foundSources, h);
         }
       }
       // Also sweep already-loaded items flexibly when exact alias missed (e.g. "Harry Potter (2026)")
       if (foundSources.length === 0 && allLocalPool.length > 0) {
         for (const h of allLocalPool) {
-          if (!isCompatibleCand(it, h.type, h.year)) continue;
+          if (!isCompatibleCand(it, h.type, h.year, h.name)) continue;
           if (!matchesTargetTitle(it, h.name, h.year)) continue;
-          pushLocalHit(foundSources, h);
+          pushLocalHit(it, foundSources, h);
           if (foundSources.length >= 4) break;
         }
       }
@@ -2379,8 +2450,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   c =>
                     c?.url &&
                     c?.name &&
-                    isCompatibleCand(item, c.type, c.year) &&
-                    matchesTargetTitle(item, c.name, c.year)
+                    isCompatibleCand(item, c.type, c.year, c.name) &&
+                    matchesTargetTitle(item, c.name, c.year ?? extractYearFromTitle(c.name))
                 );
                 if (hit) {
                   matchedPluginIds.add(plugin.id);
@@ -2390,11 +2461,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     repoName: plugin.repoName,
                     url: hit.url,
                     type: hit.type,
+                    name: hit.name,
                     pluginTvTypes: plugin.tvTypes,
                     posterUrl: hit.posterUrl,
                     posterHeaders: hit.posterHeaders,
                     quality: hit.quality,
-                    year: hit.year,
+                    year: hit.year ?? extractYearFromTitle(hit.name),
                     rating: hit.rating
                   });
                 }
@@ -3954,7 +4026,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         rating: item.rating
       };
       const primaryKey = `${primaryEntry.pluginId}@@${primaryEntry.url}`;
-      const incomingAlts = (item.altSources || []).filter(alt => alt.pluginId && alt.url);
+      const primaryIsSeries = item.type === "TvSeries" || item.type === "Anime";
+      const primaryIsMovie = item.type === "Movie";
+      const primaryYear = item.year ?? extractYearFromTitle(item.name);
+      const incomingAlts = (item.altSources || []).filter(alt => {
+        if (!alt.pluginId || !alt.url) return false;
+        const altIsSeries = alt.type === "TvSeries" || alt.type === "Anime";
+        const altIsMovie = alt.type === "Movie";
+        if ((primaryIsSeries && altIsMovie) || (primaryIsMovie && altIsSeries)) return false;
+        const altYear = alt.year ?? extractYearFromTitle(alt.name);
+        if (primaryYear && altYear && Math.abs(primaryYear - altYear) >= 3) return false;
+        return true;
+      });
       const rawAltSources = incomingAlts.filter(
         alt => `${alt.pluginId}@@${alt.url}` !== primaryKey
       );
@@ -4406,6 +4489,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
         const collectedAlts: UnifiedAltSourceEntry[] = [...allBundledSources];
         let bestEpCount = primaryLoaded.episodes?.length || 0;
+        let bestMatchQuality = scoreTitleMatchQuality(
+          [primaryLoaded.name, item.name],
+          primaryLoaded.name || item.name,
+          {
+            targetType: itemType,
+            targetYear,
+            candYear: primaryLoaded.year ?? extractYearFromTitle(primaryLoaded.name)
+          }
+        );
         const deadline = Date.now() + 12000;
 
         const pool: InstalledPlugin[] = [];
@@ -4446,19 +4538,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   if (detailReqIdRef.current !== reqId || !hits?.length) continue;
                   const match = hits.find(c => {
                     if (c.type === "Live" || !matchesBucketStrict(c.type)) return false;
-                    if (
-                      !matchesFlexibleTitle([primaryLoaded.name, item.name], c.name, {
-                        targetType: itemType,
-                        targetYear,
-                        candYear: c.year
-                      })
-                    ) {
+                    const cEffYear = c.year ?? extractYearFromTitle(c.name);
+                    if (targetYear && cEffYear && Math.abs(targetYear - cEffYear) >= 3) {
                       return false;
                     }
-                    if (targetYear && c.year && Math.abs(targetYear - c.year) >= 3 && itemType === "TvSeries") {
-                      return false;
-                    }
-                    return true;
+                    return matchesFlexibleTitle([primaryLoaded.name, item.name], c.name, {
+                      targetType: itemType,
+                      targetYear,
+                      candYear: cEffYear
+                    });
                   });
                   if (!match) continue;
                   const altKey = `${candPlugin.id}@@${match.url}`;
@@ -4472,18 +4560,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   if (detailReqIdRef.current !== reqId) return;
 
                   const altHasEps = Boolean(altLoaded.episodes && altLoaded.episodes.length > 0);
-                  if (itemType === "TvSeries" && !altHasEps) continue;
-                  if (itemType === "Movie" && altHasEps && (altLoaded.episodes?.length || 0) > 1) {
-                    continue;
-                  }
-                  if (
-                    itemType === "TvSeries" &&
-                    targetYear &&
-                    altLoaded.year &&
-                    Math.abs(targetYear - altLoaded.year) >= 3
-                  ) {
-                    continue;
-                  }
+                  const loadedCheck = isValidLoadedCandidate(
+                    [primaryLoaded.name, item.name],
+                    itemType,
+                    targetYear,
+                    altLoaded,
+                    match.name
+                  );
+                  if (!loadedCheck.ok) continue;
+                  const loadedEffYear = loadedCheck.effYear;
+                  const loadedQuality = loadedCheck.quality;
 
                   seenAltKeys.add(altKey);
                   seenPluginIds.add(candPlugin.id);
@@ -4493,11 +4579,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     repoName: candPlugin.repoName || "",
                     url: match.url,
                     type: altHasEps ? "TvSeries" : match.type || itemType,
+                    name: altLoaded.name || match.name,
                     pluginTvTypes: candPlugin.tvTypes,
                     posterUrl: match.posterUrl || primaryLoaded.posterUrl,
                     posterHeaders: match.posterHeaders,
                     quality: match.quality,
-                    year: altLoaded.year || match.year || targetYear,
+                    year: loadedEffYear || match.year || targetYear,
                     rating: altLoaded.rating || match.rating
                   };
                   collectedAlts.push(entry);
@@ -4507,11 +4594,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
                   if (itemType === "TvSeries" && altHasEps) {
                     const epCount = altLoaded.episodes?.length || 0;
+                    const isBetterSeries =
+                      loadedQuality > bestMatchQuality ||
+                      (loadedQuality === bestMatchQuality && epCount > bestEpCount);
                     if (
-                      epCount > bestEpCount &&
+                      isBetterSeries &&
                       !userSwitchedDetailProviderRef.current &&
                       detailReqIdRef.current === reqId
                     ) {
+                      bestMatchQuality = loadedQuality;
                       bestEpCount = epCount;
                       detailPluginIdRef.current = candPlugin.id;
                       detailPluginNameRef.current = candPlugin.name;
@@ -4521,6 +4612,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       setDetailData(prev => ({
                         ...altLoaded,
                         name: prev?.name || altLoaded.name,
+                        type: "TvSeries",
                         posterUrl: prev?.posterUrl || altLoaded.posterUrl,
                         backgroundPosterUrl:
                           prev?.backgroundPosterUrl || altLoaded.backgroundPosterUrl,
@@ -4937,22 +5029,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (cand.type === "Live") return -1;
         // Strict type separation: a Movie (e.g. Harry Potter 2001) must NEVER match a TvSeries card (2026)
         if (!matchesBucket(cand.type)) return -1;
-        if (
-          !matchesFlexibleTitle([item.name, item.originalTitle], cand.name, {
-            targetType: curatedType,
-            targetYear,
-            candYear: cand.year
-          })
-        ) {
+        const effYear = cand.year ?? extractYearFromTitle(cand.name);
+        if (targetYear && effYear && Math.abs(targetYear - effYear) >= 3) {
           return -1;
         }
-        let score = 100;
-        if (cand.type && cand.type !== "Other" && matchesBucket(cand.type)) score += 30;
-        if (targetYear && cand.year) {
-          const diff = Math.abs(targetYear - cand.year);
+        const matchQuality = scoreTitleMatchQuality(
+          [item.name, item.originalTitle],
+          cand.name,
+          {
+            targetType: curatedType,
+            targetYear,
+            candYear: effYear
+          }
+        );
+        if (matchQuality <= 0) return -1;
+        let score = 100 + matchQuality * 20;
+        if (cand.type && cand.type !== "Other" && matchesBucket(cand.type)) score += 50;
+        if (targetYear && effYear) {
+          const diff = Math.abs(targetYear - effYear);
           if (diff === 0) score += 25;
           else if (diff === 1) score += 10;
-          else if (diff >= 3 && curatedType === "TvSeries") return -1;
         }
         return score;
       };
@@ -5029,6 +5125,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const movieLinksByProvider = new Map<string, ExtractorLink[]>();
       const candidateQueue: ResolvedCandidate[] = [];
       let winnerCandId: string | null = null;
+      let bestMatchQuality = 0;
       let bestEpisodeCount = 0;
       let resolvedSuccess = false;
       let activeResolvers = 0;
@@ -5039,22 +5136,37 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const emptyVariant1Plugins: InstalledPlugin[] = [];
       let firstLinkMsgShown = false;
 
-      const pushCuratedAltSource = (plugin: InstalledPlugin, match: SearchResponseItem) => {
+      const pushCuratedAltSource = (
+        plugin: InstalledPlugin,
+        match: SearchResponseItem,
+        loaded?: LoadResponse
+      ) => {
         const altKey = `${plugin.id}@@${match.url}`;
         if (collectedAltKeys.has(altKey)) return;
         collectedAltKeys.add(altKey);
+        const hasLoadedEps = Boolean(loaded?.episodes && loaded.episodes.length > 0);
         collectedAltSources.push({
           pluginId: plugin.id,
           pluginName: plugin.name,
           repoName: plugin.repoName || "",
           url: match.url,
-          type: match.type && match.type !== "Other" ? match.type : curatedType,
+          type: hasLoadedEps
+            ? "TvSeries"
+            : match.type && match.type !== "Other"
+              ? match.type
+              : curatedType,
+          name: loaded?.name || match.name,
           pluginTvTypes: plugin.tvTypes,
           posterUrl: match.posterUrl || item.posterUrl,
           posterHeaders: match.posterHeaders,
           quality: match.quality,
-          year: match.year || item.year,
-          rating: match.rating || item.rating
+          year:
+            loaded?.year ??
+            extractYearFromTitle(loaded?.name) ??
+            match.year ??
+            extractYearFromTitle(match.name) ??
+            item.year,
+          rating: loaded?.rating || match.rating || item.rating
         });
         if (detailReqIdRef.current === reqId) {
           setDetailAltSources([...collectedAltSources]);
@@ -5096,6 +5208,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         match: SearchResponseItem,
         prov: CloudStreamJsProvider,
         merged: LoadResponse,
+        matchQuality: number,
         initialLinks?: ExtractorLink[]
       ): boolean => {
         if (detailReqIdRef.current !== reqId) return false;
@@ -5104,7 +5217,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const isRicherSeries =
           curatedType === "TvSeries" &&
           !userSwitchedDetailProviderRef.current &&
-          epCount > bestEpisodeCount;
+          (matchQuality > bestMatchQuality ||
+            (matchQuality === bestMatchQuality && epCount > bestEpisodeCount));
 
         if (!isFirstWin && !isRicherSeries) {
           return winnerCandId === candId;
@@ -5112,7 +5226,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
         winnerCandId = candId;
         resolvedSuccess = true;
-        if (epCount > bestEpisodeCount) {
+        if (isFirstWin || matchQuality > bestMatchQuality) {
+          bestMatchQuality = matchQuality;
+          bestEpisodeCount = epCount;
+        } else if (epCount > bestEpisodeCount) {
           bestEpisodeCount = epCount;
         }
         detailPluginIdRef.current = plugin.id;
@@ -5150,24 +5267,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const hasEpisodes = Boolean(loaded.episodes && loaded.episodes.length > 0);
           if (!hasEpisodes && !loaded.dataUrl) return;
 
-          // Strictly reject wrong media type after loading!
-          if (curatedType === "TvSeries" && !hasEpisodes) {
-            return;
-          }
-          if (curatedType === "Movie" && hasEpisodes && (loaded.episodes?.length || 0) > 1) {
-            return;
-          }
-          if (
-            curatedType === "TvSeries" &&
-            targetYear &&
-            loaded.year &&
-            Math.abs(targetYear - loaded.year) >= 3
-          ) {
-            return;
-          }
+          // Strictly reject wrong media type, movie-pack episodes, year drift, or mismatched loaded title!
+          const loadedCheck = isValidLoadedCandidate(
+            [item.name, item.originalTitle],
+            curatedType,
+            targetYear,
+            loaded,
+            next.match.name
+          );
+          if (!loadedCheck.ok) return;
 
           // Register verified matching source for Search-parity source list
-          pushCuratedAltSource(next.plugin, next.match);
+          pushCuratedAltSource(next.plugin, next.match, loaded);
 
           const prev = detailDataRef.current;
           const merged: LoadResponse = {
@@ -5183,7 +5294,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           };
 
           if (hasEpisodes) {
-            didWin = claimOrUpgradeWin(myCandId, next.plugin, next.match, prov, merged);
+            didWin = claimOrUpgradeWin(
+              myCandId,
+              next.plugin,
+              next.match,
+              prov,
+              merged,
+              loadedCheck.quality
+            );
             if (didWin && detailPreviewEnabled && winnerCandId === myCandId) {
               const previewEp = loaded.episodes![0];
               if (previewEp?.data) {
@@ -5219,7 +5337,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               pluginName: l.pluginName || next.plugin.name
             }));
             movieLinksByProvider.set(altKey, tagged);
-            didWin = claimOrUpgradeWin(myCandId, next.plugin, next.match, prov, merged, tagged);
+            didWin = claimOrUpgradeWin(
+              myCandId,
+              next.plugin,
+              next.match,
+              prov,
+              merged,
+              loadedCheck.quality,
+              tagged
+            );
             publishCuratedMovieLinks();
             if (didWin) setLoadingLinks(false);
             return;
@@ -5243,7 +5369,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 }));
                 movieLinksByProvider.set(altKey, tagged);
                 if (winnerCandId === null) {
-                  didWin = claimOrUpgradeWin(myCandId, next.plugin, next.match, prov, merged, tagged);
+                  didWin = claimOrUpgradeWin(
+                    myCandId,
+                    next.plugin,
+                    next.match,
+                    prov,
+                    merged,
+                    loadedCheck.quality,
+                    tagged
+                  );
                   if (didWin) setLoadingLinks(true);
                 } else {
                   publishCuratedMovieLinks();
@@ -5262,7 +5396,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             cacheLinks(linksKey, tagged);
             movieLinksByProvider.set(altKey, tagged);
             if (winnerCandId === null) {
-              didWin = claimOrUpgradeWin(myCandId, next.plugin, next.match, prov, merged, tagged);
+              didWin = claimOrUpgradeWin(
+                myCandId,
+                next.plugin,
+                next.match,
+                prov,
+                merged,
+                loadedCheck.quality,
+                tagged
+              );
             } else {
               publishCuratedMovieLinks();
             }
@@ -5667,6 +5809,28 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             cacheDetail(altDetailKey, altLoaded);
             if (linksReqIdRef.current !== reqId) return;
 
+            const epTargetType: ContentType | undefined =
+              activeData.type === "Movie"
+                ? "Movie"
+                : activeData.type === "TvSeries" || activeData.type === "Anime"
+                  ? "TvSeries"
+                  : (activeData.episodes?.length || 0) > 1
+                    ? "TvSeries"
+                    : activeData.type;
+            const epTargetYear = activeData.year ?? extractYearFromTitle(activeData.name);
+            const epTargetTitles = [activeData.name, curatedTargetRef.current?.originalTitle];
+            if (
+              !isValidLoadedCandidate(
+                epTargetTitles,
+                epTargetType,
+                epTargetYear,
+                altLoaded,
+                alt.name
+              ).ok
+            ) {
+              return;
+            }
+
             const eps = altLoaded.episodes || [];
             let matchedEp: EpisodeItem | undefined;
             if (typeof episode.season === "number" && typeof episode.episode === "number") {
@@ -5841,7 +6005,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           return undefined;
         };
 
-        const tryAltEpisodeFromUrl = async (altPlugin: InstalledPlugin, altUrl: string): Promise<boolean> => {
+        const tryAltEpisodeFromUrl = async (
+          altPlugin: InstalledPlugin,
+          altUrl: string,
+          fallbackName?: string
+        ): Promise<boolean> => {
           if (linksReqIdRef.current !== reqId || extracted.length > 0) return false;
           try {
             const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3500);
@@ -5851,6 +6019,28 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               (await withTimeout(altProv.load(altUrl, bridge), 3500));
             cacheDetail(altDetailKey, altLoaded);
             if (linksReqIdRef.current !== reqId || extracted.length > 0) return false;
+
+            const epTargetType: ContentType | undefined =
+              activeData.type === "Movie"
+                ? "Movie"
+                : activeData.type === "TvSeries" || activeData.type === "Anime"
+                  ? "TvSeries"
+                  : !isSingleEpWrapper
+                    ? "TvSeries"
+                    : activeData.type;
+            const epTargetYear = activeData.year ?? extractYearFromTitle(activeData.name);
+            const epTargetTitles = [activeData.name, curatedTargetRef.current?.originalTitle];
+            if (
+              !isValidLoadedCandidate(
+                epTargetTitles,
+                epTargetType,
+                epTargetYear,
+                altLoaded,
+                fallbackName
+              ).ok
+            ) {
+              return false;
+            }
 
             const matchedEp = matchEpisodeInLoaded(altLoaded);
             const targetDataUrl = matchedEp?.data
@@ -5904,7 +6094,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             }
             if (!altPlugin || linksReqIdRef.current !== reqId) continue;
             triedAltPluginIds.add(altPlugin.id);
-            const ok = await tryAltEpisodeFromUrl(altPlugin, alt.url);
+            const ok = await tryAltEpisodeFromUrl(altPlugin, alt.url, alt.name);
             if (ok) break;
           } catch {
             // Try next bundled series provider silently
@@ -5979,21 +6169,45 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       2800
                     );
                     if (linksReqIdRef.current !== reqId || extracted.length > 0) return;
+                    const targetYearForBackup =
+                      activeData.year ?? extractYearFromTitle(activeData.name);
+                    const targetTypeForBackup =
+                      activeData.type === "Movie"
+                        ? "Movie"
+                        : activeData.type === "TvSeries" || activeData.type === "Anime"
+                          ? "TvSeries"
+                          : !isSingleEpWrapper
+                            ? "TvSeries"
+                            : activeData.type;
                     const hit = (res || []).find(c => {
                       if (!c?.url || !c?.name || c.type === "Live") return false;
-                      if (!isSingleEpWrapper && c.type === "Movie") return false;
+                      if (targetTypeForBackup === "TvSeries" && c.type === "Movie") return false;
+                      if (
+                        targetTypeForBackup === "Movie" &&
+                        (c.type === "TvSeries" || c.type === "Anime")
+                      ) {
+                        return false;
+                      }
+                      const cEffYear = c.year ?? extractYearFromTitle(c.name);
+                      if (
+                        targetYearForBackup &&
+                        cEffYear &&
+                        Math.abs(targetYearForBackup - cEffYear) >= 3
+                      ) {
+                        return false;
+                      }
                       return matchesFlexibleTitle(
                         [activeData.name, curatedTargetRef.current?.originalTitle],
                         c.name,
                         {
-                          targetType: isSingleEpWrapper ? activeData.type : "TvSeries",
-                          targetYear: activeData.year,
-                          candYear: c.year
+                          targetType: targetTypeForBackup,
+                          targetYear: targetYearForBackup,
+                          candYear: cEffYear
                         }
                       );
                     });
                     if (!hit) continue;
-                    const ok = await tryAltEpisodeFromUrl(bp, hit.url);
+                    const ok = await tryAltEpisodeFromUrl(bp, hit.url, hit.name);
                     if (ok) return;
                   }
                 } catch {

@@ -160,7 +160,43 @@ export function scoreSearchRelevance(
 }
 
 const STREAM_NOISE_RE =
-  /(?:^|[\s|•:–—\-/()[\]]+)(?:türkçe|turkce|dublaj|altyazılı|altyazili|altyazı|altyazi|full\s*hd|hd|4k|uhd|1080p|720p|480p|izle|film|dizi|tek\s*parça|tek\s*parca|yerli|yabancı|yabanci|sezon\s*\d+|season\s*\d+|bölüm\s*\d+|bolum\s*\d+)(?=$|[\s|•:–—\-/()[\]]+)/gi;
+  /(?:^|[\s|•:–—\-/()[\]]+)(?:t[üu]rk[çc]e|dublaj|altyaz[iİıI]l[iİıI]|altyaz[iİıI]|full\s*hd|hd|4k|uhd|1080p|720p|480p|[iİıI]zle|f[iİıI]lm|d[iİıI]z[iİıI]|tek\s*par[çc]a|yerl[iİıI]|yabanc[iİıI]|sezon\s*\d+|season\s*\d+|\d+\.?\s*sezon|yen[iİıI]\s*sezon|t[üu]m\s*b[öo]l[üu]mler|son\s*b[öo]l[üu]m)(?=$|[\s|•:–—\-/()[\]]+)/gi;
+
+const SPINOFF_OR_PACK_RE =
+  /(?:^|\s)(?:wizards of baking|tournament of houses|return to hogwarts|20th anniversary|making of|behind the scenes|kamera arkasi|koleksiyon|koleksiyonu|collection|boxset|box set|tum filmler|film serisi|serisi|maraton|ozel bolum|special|parodi|parody|belgesel|documentary|fragman|trailer)(?:\s|$)/i;
+
+export function extractYearFromTitle(raw?: string | null): number | undefined {
+  if (!raw) return undefined;
+  const paren = raw.match(/[([](19\d{2}|20[0-3]\d)[)\]]/);
+  if (paren) return Number.parseInt(paren[1], 10);
+  const trailing = raw.trim().match(/\s+(19\d{2}|20[0-3]\d)$/);
+  if (trailing) return Number.parseInt(trailing[1], 10);
+  return undefined;
+}
+
+export function isLikelyMovieCollectionTitle(raw?: string | null): boolean {
+  if (!raw) return false;
+  const norm = normalizeSearchText(raw);
+  return /(?:^|\s)(?:koleksiyon|koleksiyonu|collection|boxset|box set|tum filmler|film serisi|serisi|trilogy|uclu|anthology|maraton)(?:\s|$)/i.test(
+    norm
+  );
+}
+
+function hasDisallowedSpinoffOrPackMarker(
+  targets: Array<string | undefined | null>,
+  candidateRaw: string
+): boolean {
+  const normCand = normalizeSearchText(candidateRaw);
+  const candMatch = normCand.match(SPINOFF_OR_PACK_RE);
+  if (!candMatch) return false;
+  const marker = candMatch[1] || candMatch[0].trim();
+  const anyTargetHasIt = targets.some(t => {
+    if (!t) return false;
+    const nt = normalizeSearchText(t);
+    return nt.includes(marker);
+  });
+  return !anyTargetHasIt;
+}
 
 function stripStreamNoiseForMatch(raw: string): string {
   let out = raw
@@ -232,7 +268,6 @@ function extractCandidateTitleVariants(raw: string): string[] {
     const inner = (m[1] || m[2] || "").trim();
     if (inner && !/^\d{4}$/.test(inner)) add(inner);
   }
-  // Also try bare title with parentheticals removed (e.g. "Harry Potter (2026) (TR)" -> "Harry Potter")
   const withoutParens = raw.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ");
   add(withoutParens);
   for (const part of withoutParens.split(/\s*(?:\/|\|)\s*/)) {
@@ -242,9 +277,111 @@ function extractCandidateTitleVariants(raw: string): string[] {
 }
 
 /**
+ * Scores how accurately a candidate title matches the target movie/series:
+ *   0 = no match / rejected (year mismatch, spinoff/collection/boxset, wrong subtitle, wrong sequel)
+ *   1 = bare franchise root match for a TV series without confirmed year (e.g. "Harry Potter")
+ *   2 = bare franchise root match with compatible year (e.g. "Harry Potter (2026)")
+ *   3 = exact full title match (bilingual/noise-stripped)
+ *   4 = exact full title match with compatible year (diff <= 1)
+ */
+export function scoreTitleMatchQuality(
+  targets: Array<string | undefined | null>,
+  candidateRaw: string | undefined | null,
+  options?: {
+    targetType?: "Movie" | "TvSeries" | "Anime" | "Other" | "Live";
+    targetYear?: number;
+    candYear?: number;
+  }
+): number {
+  if (!candidateRaw) return 0;
+
+  // Reject spinoffs, specials, documentaries, trailers, and movie packs/boxsets unless target itself has them
+  if (hasDisallowedSpinoffOrPackMarker(targets, candidateRaw)) {
+    return 0;
+  }
+
+  // Enforce year mismatch guard BEFORE any exact or root match!
+  const tYear = options?.targetYear;
+  const effectiveCandYear = options?.candYear ?? extractYearFromTitle(candidateRaw);
+  if (tYear && effectiveCandYear && Math.abs(tYear - effectiveCandYear) >= 3) {
+    return 0;
+  }
+  const yearExact = Boolean(tYear && effectiveCandYear && Math.abs(tYear - effectiveCandYear) <= 1);
+
+  const targetCleanList: string[] = [];
+  const targetRoots: Array<{ root: string; sequel: string; isExactBareRoot: boolean }> = [];
+  for (const t of targets) {
+    if (!t) continue;
+    for (const v of extractCandidateTitleVariants(t)) {
+      if (!targetCleanList.includes(v)) targetCleanList.push(v);
+      const r = stripLeadingArticle(normalizeSearchText(extractFranchiseRootRaw(t)));
+      if (r.length >= 4) {
+        targetRoots.push({
+          root: r,
+          sequel: extractSequelToken(v),
+          isExactBareRoot: v === r
+        });
+      }
+    }
+  }
+  if (targetCleanList.length === 0) return 0;
+
+  const candVariants = extractCandidateTitleVariants(candidateRaw);
+  // 1) Exact full title match (noise/parenthetical/bilingual-slash stripped)
+  for (const cv of candVariants) {
+    if (targetCleanList.includes(cv)) {
+      return yearExact ? 4 : 3;
+    }
+  }
+
+  const isSeriesTarget = options?.targetType === "TvSeries" || options?.targetType === "Anime";
+
+  // 2) Safe root match ONLY when NO conflicting subtitle exists!
+  //    - Never match "Harry Potter: Wizards of Baking" or "Harry Potter ve Sırlar Odası"
+  //      to "Harry Potter ve Felsefe Taşı"!
+  //    - Allow bare "Harry Potter" / "Harry Potter (2026)" to match the 2026 TV series.
+  //    - Allow "Dune" (2021) <-> "Dune: Çöl Gezegeni" only when target itself is bare and years align (or no sequel).
+  for (const cv of candVariants) {
+    const cSequel = extractSequelToken(cv);
+    const cRoot = stripLeadingArticle(normalizeSearchText(extractFranchiseRootRaw(candidateRaw)));
+    const candIsBareRoot = cv === cRoot;
+    for (const { root: tRoot, sequel: tSequel, isExactBareRoot } of targetRoots) {
+      if (tSequel !== cSequel) continue;
+      if (tRoot !== cRoot || tRoot.length < 4) continue;
+
+      if (isSeriesTarget) {
+        // Candidate MUST be the bare franchise title (e.g. "Harry Potter"), never a different subtitle/spinoff/movie!
+        if (candIsBareRoot && cv === tRoot) {
+          return yearExact ? 2 : 1;
+        }
+        // Or if the target itself was bare (e.g. "Behzat Ç.") and years strictly align
+        if (isExactBareRoot && yearExact) {
+          return 2;
+        }
+        continue;
+      }
+
+      // Movie matching: require compatible year if either side has a different subtitle
+      if (yearExact && (candIsBareRoot || isExactBareRoot)) return 2;
+      if (tSequel && cSequel && tSequel === cSequel && (candIsBareRoot || isExactBareRoot)) {
+        return 2;
+      }
+      if (!cSequel && !tSequel && isExactBareRoot && !tYear) {
+        return 1;
+      }
+      if (!cSequel && !tSequel && isExactBareRoot && tRoot === targetCleanList[0]) {
+        return yearExact ? 2 : 1;
+      }
+    }
+  }
+
+  return 0;
+}
+
+/**
  * Flexible, Turkish- and bilingual-aware content title matcher that strips
- * streaming noise/years/parentheticals and matches franchise subtitles safely
- * while blocking sequel mismatches (e.g. "Dune" != "Dune: Part Two").
+ * streaming noise/years/parentheticals while strictly blocking spinoffs,
+ * movie collections, wrong subtitles, year mismatches, and sequel mismatches.
  */
 export function matchesFlexibleTitle(
   targets: Array<string | undefined | null>,
@@ -255,60 +392,7 @@ export function matchesFlexibleTitle(
     candYear?: number;
   }
 ): boolean {
-  if (!candidateRaw) return false;
-  const targetCleanList: string[] = [];
-  const targetRoots: Array<{ root: string; sequel: string }> = [];
-  for (const t of targets) {
-    if (!t) continue;
-    for (const v of extractCandidateTitleVariants(t)) {
-      if (!targetCleanList.includes(v)) targetCleanList.push(v);
-      const r = stripLeadingArticle(normalizeSearchText(extractFranchiseRootRaw(t)));
-      if (r.length >= 4) {
-        targetRoots.push({ root: r, sequel: extractSequelToken(v) });
-      }
-    }
-  }
-  if (targetCleanList.length === 0) return false;
-
-  const candVariants = extractCandidateTitleVariants(candidateRaw);
-  for (const cv of candVariants) {
-    if (targetCleanList.includes(cv)) return true;
-  }
-
-  // Year mismatch guard for non-exact matches
-  const tYear = options?.targetYear;
-  const cYear = options?.candYear;
-  if (tYear && cYear && Math.abs(tYear - cYear) >= 3) {
-    return false;
-  }
-
-  const isSeriesTarget = options?.targetType === "TvSeries" || options?.targetType === "Anime";
-
-  for (const cv of candVariants) {
-    const cSequel = extractSequelToken(cv);
-    const cRoot = stripLeadingArticle(normalizeSearchText(extractFranchiseRootRaw(candidateRaw)));
-    for (const { root: tRoot, sequel: tSequel } of targetRoots) {
-      if (tSequel !== cSequel) continue;
-      const sameRoot = tRoot === cRoot && tRoot.length >= 4;
-      const wordPrefix =
-        tRoot.length >= 6 &&
-        tRoot.includes(" ") &&
-        (cv === tRoot || cv.startsWith(`${tRoot} `));
-      if (!sameRoot && !wordPrefix) continue;
-
-      // For exact franchise series like "Harry Potter" (2026 TV) vs "Harry Potter ve Felsefe Taşı",
-      // allow matching seamlessly. For sequel movies without a known candidate year, require exact match
-      // or a matching subtitle root when both share a sequel marker.
-      if (isSeriesTarget) return true;
-      if (tYear && cYear && Math.abs(tYear - cYear) <= 1) return true;
-      if (tSequel && cSequel && tSequel === cSequel) return true;
-      if (sameRoot && tRoot.length >= 4 && !tYear) return true;
-      // Allow "Dune" (2021) <-> "Dune: Çöl Gezegeni" when candidate includes no sequel number
-      if (sameRoot && !cSequel && !tSequel && tRoot === targetCleanList[0]) return true;
-    }
-  }
-
-  return false;
+  return scoreTitleMatchQuality(targets, candidateRaw, options) > 0;
 }
 
 /**

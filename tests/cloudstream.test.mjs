@@ -22,10 +22,13 @@ import {
 import {
   buildProviderQueryVariants,
   buildSearchRootQueries,
+  extractYearFromTitle,
+  isLikelyMovieCollectionTitle,
   matchesFlexibleTitle,
   matchesSearchQuery,
   normalizeSearchText,
-  scoreSearchRelevance
+  scoreSearchRelevance,
+  scoreTitleMatchQuality
 } from "../src/searchUtils.ts";
 import {
   buildStreamHeaders,
@@ -615,7 +618,7 @@ test("detects Dolby Vision/MediaCodec errors, blacklists unplayable URLs, and pr
   assert.equal(ranked[3].url, "https://cdn.example/movie.4k.dv.mkv");
 });
 
-test("strictly collapses duplicate movies/series across types, years, noise, spacing, and bilingual aliases into one card with altSources", () => {
+test("collapses duplicate movies/series within compatible buckets while keeping Movie, TvSeries, Live, and >=3yr remakes separate", () => {
   assert.equal(normalizeTitleKey("Oppenheimer (2023) Türkçe Dublaj 1080p İzle"), "oppenheimer");
   assert.equal(normalizeTitleKey("İnterstellar BluRay 4K"), "interstellar");
   assert.equal(normalizeTitleKey("The Matrix"), "matrix");
@@ -626,7 +629,7 @@ test("strictly collapses duplicate movies/series across types, years, noise, spa
   assert.ok(extractCompactTitleAliases("Esaretin Bedeli / The Shawshank Redemption").includes("shawshankredemption"));
 
   const items = [
-    // Mixed Movie/TvSeries/Other & year drift -> must be 1 card!
+    // TvSeries + Other (no year) merge into 1 card, while Movie (2024) stays strictly separate!
     {
       name: "Kurtlar Vadisi (2003)",
       url: "https://site-a.test/kv",
@@ -730,11 +733,19 @@ test("strictly collapses duplicate movies/series across types, years, noise, spa
   const hasPoster = it => Boolean(it.posterUrl);
   const score = () => 100;
   const merged = buildUnifiedSearchList(items, score, hasPoster, { includeLive: true });
-  assert.equal(merged.length, 6);
+  assert.equal(merged.length, 7);
 
-  const kvVod = merged.find(it => it.type !== "Live" && normalizeTitleKey(it.name) === "kurtlar vadisi");
-  assert.ok(kvVod);
-  assert.equal(kvVod.altSources?.length, 2);
+  const kvSeries = merged.find(
+    it => it.type === "TvSeries" && normalizeTitleKey(it.name) === "kurtlar vadisi"
+  );
+  const kvMovie = merged.find(
+    it => it.type === "Movie" && normalizeTitleKey(it.name) === "kurtlar vadisi"
+  );
+  assert.ok(kvSeries);
+  assert.ok(kvMovie);
+  assert.equal(kvSeries.altSources?.length, 1);
+  assert.equal(kvSeries.altSources?.[0]?.pluginId, "pluginC");
+  assert.equal(kvMovie.altSources?.length ?? 0, 0);
 
   const sm = merged.find(it => it.name.toLowerCase().includes("spider"));
   assert.ok(sm);
@@ -777,10 +788,10 @@ test("strictly collapses duplicate movies/series across types, years, noise, spa
     { includeLive: true, mergeIndex }
   );
 
-  assert.equal(updated.length, 7);
+  assert.equal(updated.length, 8);
   assert.equal(`${updated[ebIdxBefore].pluginId}@@${updated[ebIdxBefore].url}`, ebPrimaryBefore);
   assert.equal(updated[ebIdxBefore].altSources?.length, 3);
-  assert.equal(updated[6].name, "İnterstellar");
+  assert.equal(updated[7].name, "İnterstellar");
 });
 
 test("caches probeStreamReachable working and dead verdicts to skip repeat probes", async () => {
@@ -1637,4 +1648,150 @@ test("getPlatformSeedItems and buildPlatformSeedSections return instant Turkish 
       it => it.name === "Harry Potter ve Felsefe Taşı" && it.type === "TvSeries" && it.year === 2026
     )
   );
+});
+
+test("strict Harry Potter series/movie separation rejects spinoffs, movie packs, wrong subtitles, and >=3yr drift", () => {
+  assert.equal(extractYearFromTitle("Harry Potter ve Felsefe Taşı (2001)"), 2001);
+  assert.equal(extractYearFromTitle("Harry Potter [2026] Türkçe Altyazılı"), 2026);
+  assert.equal(extractYearFromTitle("Harry Potter 2026"), 2026);
+  assert.equal(extractYearFromTitle("Harry Potter"), undefined);
+
+  assert.equal(isLikelyMovieCollectionTitle("Harry Potter Tüm Filmler"), true);
+  assert.equal(isLikelyMovieCollectionTitle("Harry Potter Koleksiyonu"), true);
+  assert.equal(isLikelyMovieCollectionTitle("Harry Potter Box Set"), true);
+  assert.equal(isLikelyMovieCollectionTitle("Harry Potter ve Felsefe Taşı"), false);
+
+  const hpSeriesTargets = [
+    "Harry Potter ve Felsefe Taşı",
+    "Harry Potter and the Philosopher's Stone"
+  ];
+  const rejected = [
+    "Harry Potter: Wizards of Baking",
+    "Harry Potter: Hogwarts Tournament of Houses",
+    "Harry Potter 20th Anniversary: Return to Hogwarts",
+    "Harry Potter ve Sırlar Odası",
+    "Harry Potter ve Ateş Kadehi",
+    "Harry Potter Tüm Filmler",
+    "Harry Potter Koleksiyonu",
+    "Harry Potter ve Felsefe Taşı (2001)",
+    "Harry Potter 1 - Felsefe Taşı",
+    "Harry Potter: Büyücülerin Pişirme Yarışması"
+  ];
+  for (const cand of rejected) {
+    assert.equal(
+      scoreTitleMatchQuality(hpSeriesTargets, cand, {
+        targetType: "TvSeries",
+        targetYear: 2026
+      }),
+      0,
+      `expected rejection for: ${cand}`
+    );
+    assert.equal(
+      matchesFlexibleTitle(hpSeriesTargets, cand, {
+        targetType: "TvSeries",
+        targetYear: 2026
+      }),
+      false,
+      `expected matchesFlexibleTitle false for: ${cand}`
+    );
+  }
+
+  const qExactYear = scoreTitleMatchQuality(
+    hpSeriesTargets,
+    "Harry Potter ve Felsefe Taşı (2026)",
+    { targetType: "TvSeries", targetYear: 2026, candYear: 2026 }
+  );
+  const qExactNoYear = scoreTitleMatchQuality(
+    hpSeriesTargets,
+    "Harry Potter ve Felsefe Taşı",
+    { targetType: "TvSeries", targetYear: 2026 }
+  );
+  const qBareYear = scoreTitleMatchQuality(
+    hpSeriesTargets,
+    "Harry Potter (2026) Türkçe Dublaj",
+    { targetType: "TvSeries", targetYear: 2026 }
+  );
+  const qBareNoYear = scoreTitleMatchQuality(hpSeriesTargets, "Harry Potter", {
+    targetType: "TvSeries",
+    targetYear: 2026
+  });
+  assert.equal(qExactYear, 4);
+  assert.equal(qExactNoYear, 3);
+  assert.equal(qBareYear, 2);
+  assert.equal(qBareNoYear, 1);
+  assert.ok(qExactYear > qExactNoYear && qExactNoYear > qBareYear && qBareYear > qBareNoYear);
+});
+
+test("buildUnifiedSearchList, appendNewUnifiedItems, and mergeShowcaseAndCuratedItems never merge Movie and TvSeries", () => {
+  const movie2001 = {
+    name: "Harry Potter ve Felsefe Taşı",
+    url: "https://site-a.example/movie/hp1",
+    type: "Movie",
+    year: 2001,
+    pluginId: "film-a",
+    pluginName: "FilmA",
+    posterUrl: "https://img.example/hp-movie.jpg"
+  };
+  const series2026 = {
+    name: "Harry Potter ve Felsefe Taşı",
+    url: "https://site-b.example/dizi/hp-2026",
+    type: "TvSeries",
+    year: 2026,
+    pluginId: "dizi-b",
+    pluginName: "DiziB",
+    posterUrl: "https://img.example/hp-series.jpg"
+  };
+  const otherAmbiguous = {
+    name: "Harry Potter ve Felsefe Taşı",
+    url: "https://site-c.example/hp",
+    type: "Other",
+    pluginId: "other-c",
+    pluginName: "OtherC",
+    posterUrl: "https://img.example/hp-other.jpg"
+  };
+  const scoreNeutral = () => 10;
+  const hasPoster = it => Boolean(it.posterUrl);
+
+  const built = buildUnifiedSearchList(
+    [movie2001, otherAmbiguous, series2026],
+    scoreNeutral,
+    hasPoster
+  );
+  assert.equal(built.length, 2);
+  const movieCard = built.find(it => it.type === "Movie");
+  const seriesCard = built.find(it => it.type === "TvSeries");
+  assert.ok(movieCard);
+  assert.ok(seriesCard);
+  assert.ok(!(movieCard.altSources || []).some(s => s.pluginId === "dizi-b"));
+  assert.ok(!(seriesCard.altSources || []).some(s => s.pluginId === "film-a"));
+
+  const mergeIndex = createUnifiedMergeIndex();
+  const base = buildUnifiedSearchList([movie2001], scoreNeutral, hasPoster);
+  rebuildUnifiedMergeIndex(base, mergeIndex);
+  const appended = appendNewUnifiedItems(base, [series2026], scoreNeutral, hasPoster, {
+    mergeIndex
+  });
+  assert.equal(appended.length, 2);
+  assert.equal(appended[0].type, "Movie");
+  assert.equal(appended[1].type, "TvSeries");
+  assert.ok(!(appended[0].altSources || []).some(s => s.pluginId === "dizi-b"));
+
+  const showcase = mergeShowcaseAndCuratedItems(
+    [
+      movie2001,
+      { ...movie2001, name: "Dune", url: "https://site-a.example/dune-2024", year: 2024 },
+      { ...movie2001, name: "Dune", url: "https://site-a.example/dune-1984", year: 1984 }
+    ],
+    [
+      series2026,
+      { ...movie2001, name: "Dune", url: "https://site-b.example/dune-2025", year: 2025 }
+    ],
+    20
+  );
+  assert.equal(showcase.length, 4);
+  assert.ok(showcase.some(it => it.name === "Harry Potter ve Felsefe Taşı" && it.type === "Movie"));
+  assert.ok(
+    showcase.some(it => it.name === "Harry Potter ve Felsefe Taşı" && it.type === "TvSeries")
+  );
+  assert.equal(showcase.filter(it => it.name === "Dune").length, 2);
 });

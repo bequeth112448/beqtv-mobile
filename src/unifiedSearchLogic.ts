@@ -553,11 +553,37 @@ export function buildHomeFilterChips(
     .map(key => ({ key, label: UNIFIED_CATEGORY_LABELS[key] }));
 }
 
+type UnifiedBucketKind = "live" | "series" | "movie" | "other";
+
 function getUnifiedBucketName(
   item: Pick<UnifiedSearchLikeItem, "name" | "type" | "pluginName" | "pluginTvTypes">
-): "live" | "vod" {
+): UnifiedBucketKind {
   if (item.type === "Live" || isDirectLiveItem(item)) return "live";
-  return "vod";
+  if (item.type === "TvSeries" || item.type === "Anime") return "series";
+  if (item.type === "Movie") return "movie";
+  return "other";
+}
+
+function areUnifiedBucketsCompatible(
+  aBucket: UnifiedBucketKind,
+  bBucket: UnifiedBucketKind,
+  aYear?: number,
+  bYear?: number
+): boolean {
+  if (aBucket === "live" || bBucket === "live") {
+    return aBucket === bBucket;
+  }
+  // Strict separation: Movies and TV Series/Anime must NEVER merge together!
+  if (
+    (aBucket === "movie" && bBucket === "series") ||
+    (aBucket === "series" && bBucket === "movie")
+  ) {
+    return false;
+  }
+  if (aYear && bYear && Math.abs(aYear - bYear) >= 3) {
+    return false;
+  }
+  return true;
 }
 
 export function unifiedItemBucketKey(
@@ -665,10 +691,9 @@ export function rebuildUnifiedMergeIndex(
 }
 
 /**
- * Merges search results from all plugins into a single strictly deduplicated list
- * without repo/plugin grouping, preserving every extra match under `altSources`.
- * Live streams stay separate from VOD; all VOD types (Movie/TvSeries/Anime/Other)
- * collapse into one card per normalized title/alias regardless of year drift.
+ * Merges search results from all plugins into a deduplicated list while strictly
+ * keeping Live, Movies, and TvSeries/Anime separate (and blocking >=3yr remakes
+ * from collapsing into the same card or altSources).
  */
 export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
   items: T[],
@@ -690,18 +715,40 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
   type DedupGroup = {
     item: T;
     richness: number;
-    bucket: "live" | "vod";
+    bucket: UnifiedBucketKind;
     year?: number;
     aliases: Set<string>;
     alive: boolean;
   };
-  const groupByBucketAlias = new Map<string, DedupGroup>();
+  const groupsByAlias = new Map<string, DedupGroup[]>();
   const allGroups: DedupGroup[] = [];
 
-  const mergeIntoGroup = (target: DedupGroup, candItem: T, candScore: number, candYear?: number) => {
+  const registerGroupAliases = (group: DedupGroup, aliases: Iterable<string>) => {
+    for (const alias of aliases) {
+      let arr = groupsByAlias.get(alias);
+      if (!arr) {
+        arr = [];
+        groupsByAlias.set(alias, arr);
+      }
+      if (!arr.includes(group)) {
+        arr.push(group);
+      }
+    }
+  };
+
+  const mergeIntoGroup = (
+    target: DedupGroup,
+    candItem: T,
+    candScore: number,
+    candBucket: UnifiedBucketKind,
+    candYear?: number
+  ) => {
     const existing = target.item;
     const existingValid = isValid(existing);
     const candValid = isValid(candItem);
+    const promotedBucket: UnifiedBucketKind =
+      target.bucket === "other" && candBucket !== "other" ? candBucket : target.bucket;
+
     if (candScore > target.richness) {
       const altUrl =
         existingValid && existing.posterUrl !== candItem.posterUrl
@@ -721,6 +768,7 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
       posterValidCache.set(nextItem, candValid);
       target.item = nextItem;
       target.richness = candScore;
+      target.bucket = promotedBucket;
       target.year = target.year ?? candYear;
     } else {
       const mergedAlts = collectAltSources(existing, candItem);
@@ -728,7 +776,7 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
         !existing.altPosterUrl && candValid && candItem.posterUrl !== existing.posterUrl;
       const shouldUpdateType = existing.type === "Other" && candItem.type !== "Other";
       const shouldFillYear = !existing.year && Boolean(candYear);
-      const shouldFillRating = !existing.rating && Boolean(candItem.rating);
+      const shouldFillRating = !existing.rating && Boolean(itemRatingSafe(candItem));
       if (
         mergedAlts !== existing.altSources ||
         shouldAddAltPoster ||
@@ -748,10 +796,15 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
         };
         posterValidCache.set(nextItem, existingValid);
         target.item = nextItem;
+        target.bucket = promotedBucket;
         target.year = target.year ?? candYear;
       }
     }
   };
+
+  function itemRatingSafe(it: T): string | undefined {
+    return it.rating;
+  }
 
   for (const item of items) {
     if (!item?.name || !item?.url) continue;
@@ -773,8 +826,14 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
 
     const matchedGroups = new Set<DedupGroup>();
     for (const alias of aliases) {
-      const g = groupByBucketAlias.get(`${bucket}::${alias}`);
-      if (g && g.alive) matchedGroups.add(g);
+      const candidates = groupsByAlias.get(alias);
+      if (!candidates) continue;
+      for (const g of candidates) {
+        if (!g.alive) continue;
+        if (areUnifiedBucketsCompatible(g.bucket, bucket, g.year, candYear)) {
+          matchedGroups.add(g);
+        }
+      }
     }
 
     if (matchedGroups.size === 0) {
@@ -786,33 +845,34 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
         aliases: new Set(aliases),
         alive: true
       };
-      for (const alias of aliases) {
-        groupByBucketAlias.set(`${bucket}::${alias}`, created);
-      }
+      registerGroupAliases(created, aliases);
       allGroups.push(created);
       continue;
     }
 
     const matchedArr = Array.from(matchedGroups);
     const primaryGroup = matchedArr[0];
-    mergeIntoGroup(primaryGroup, item, candidateScore, candYear);
+    mergeIntoGroup(primaryGroup, item, candidateScore, bucket, candYear);
 
-    // Union any other groups linked via bilingual aliases (arrival-order independent!)
+    // Union compatible alias-linked groups (never merging Movie with TvSeries!)
     for (let i = 1; i < matchedArr.length; i++) {
       const other = matchedArr[i];
       if (!other.alive || other === primaryGroup) continue;
-      mergeIntoGroup(primaryGroup, other.item, other.richness, other.year);
+      if (!areUnifiedBucketsCompatible(primaryGroup.bucket, other.bucket, primaryGroup.year, other.year)) {
+        continue;
+      }
+      mergeIntoGroup(primaryGroup, other.item, other.richness, other.bucket, other.year);
       for (const alias of other.aliases) {
         primaryGroup.aliases.add(alias);
-        groupByBucketAlias.set(`${bucket}::${alias}`, primaryGroup);
       }
+      registerGroupAliases(primaryGroup, other.aliases);
       other.alive = false;
     }
 
     for (const alias of aliases) {
       primaryGroup.aliases.add(alias);
-      groupByBucketAlias.set(`${bucket}::${alias}`, primaryGroup);
     }
+    registerGroupAliases(primaryGroup, aliases);
   }
 
   const decorated = allGroups
@@ -841,9 +901,8 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
 /**
  * Appends newly discovered unique items to the end while keeping every
  * already-displayed item at its exact index and primary pluginId/url
- * (prevents TV/scroll focus jumps). Late duplicate matches (via exact,
- * compact, article-stripped, or bilingual alias keys) attach as `altSources`
- * onto the existing card in O(delta) when `mergeIndex` is provided.
+ * (prevents TV/scroll focus jumps). Late duplicate matches attach as `altSources`
+ * only when type bucket (live vs series vs movie) and year are compatible.
  */
 export function appendNewUnifiedItems<T extends UnifiedSearchLikeItem>(
   existing: T[],
@@ -877,7 +936,9 @@ export function appendNewUnifiedItems<T extends UnifiedSearchLikeItem>(
       for (const idx of candidateIndices) {
         const current = (nextExisting ?? existing)[idx];
         if (!current) continue;
-        if (getUnifiedBucketName(current) === bucket) {
+        const curBucket = getUnifiedBucketName(current);
+        const curYear = extractEffectiveYear(current);
+        if (areUnifiedBucketsCompatible(curBucket, bucket, curYear, candYear)) {
           matchedIdx = idx;
           break;
         }
@@ -1297,12 +1358,24 @@ export function mergeShowcaseAndCuratedItems<T extends UnifiedSearchLikeItem>(
   maxItems = 32
 ): T[] {
   const out: T[] = [];
-  const seenAliases = new Set<string>();
+  const seenYearsByBucketAlias = new Map<string, Array<number | undefined>>();
   const pushUnique = (item: T) => {
     if (out.length >= maxItems) return;
+    const bucket = getUnifiedBucketName(item);
     const aliases = extractCompactTitleAliases(item.name);
-    if (aliases.some(a => seenAliases.has(a))) return;
-    for (const a of aliases) seenAliases.add(a);
+    const year = extractEffectiveYear(item);
+    const isDuplicate = aliases.some(a => {
+      const seenYears = seenYearsByBucketAlias.get(`${bucket}::${a}`);
+      if (!seenYears) return false;
+      return seenYears.some(sy => !sy || !year || Math.abs(sy - year) < 3);
+    });
+    if (isDuplicate) return;
+    for (const a of aliases) {
+      const key = `${bucket}::${a}`;
+      const arr = seenYearsByBucketAlias.get(key);
+      if (arr) arr.push(year);
+      else seenYearsByBucketAlias.set(key, [year]);
+    }
     out.push(item);
   };
   for (const it of liveItems) pushUnique(it);
