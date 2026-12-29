@@ -989,7 +989,8 @@ test("parses default-repos.json and Nuvio/Stremio manifests and executes Nuvio g
   );
   const parsedDefaults = parseDefaultReposList(defaultReposRaw);
   assert.deepEqual(parsedDefaults, [
-    "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json"
+    "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json",
+    "https://repo.bigbullapp.com/repo.json"
   ]);
   assert.deepEqual(
     parseDefaultReposList(["https://github.com/u/r/blob/main/repo.json", "invalid", "https://raw.githubusercontent.com/u/r/main/repo.json"]),

@@ -184,6 +184,10 @@ const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
 const PLAYLIST_KEY = "beqtv.playlist-url";
 const DEFAULT_CLOUDSTREAM_REPO_URL =
   "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json";
+const DEFAULT_CLOUDSTREAM_REPO_URLS = [
+  DEFAULT_CLOUDSTREAM_REPO_URL,
+  "https://repo.bigbullapp.com/repo.json"
+];
 const DEFAULT_REPOS_MANIFEST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/default-repos.json";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
@@ -2968,60 +2972,62 @@ export default function App() {
               installedPlugins: syncedPlugins,
               defaultReposSeeded: true
             });
-            void (async () => {
-              let seedUrls: string[] = [];
-              try {
-                const controller =
-                  typeof AbortController === "function" ? new AbortController() : null;
-                const timer = controller
-                  ? setTimeout(() => controller.abort(), 5000)
-                  : null;
+            requestAnimationFrame(() => setTimeout(() => {
+              void (async () => {
+                let seedUrls: string[] = [];
                 try {
-                  const res = await fetch(DEFAULT_REPOS_MANIFEST_URL, {
-                    headers: { Accept: "application/json, text/plain, */*" },
-                    signal: controller?.signal
+                  const controller =
+                    typeof AbortController === "function" ? new AbortController() : null;
+                  const timer = controller
+                    ? setTimeout(() => controller.abort(), 5000)
+                    : null;
+                  try {
+                    const res = await fetch(DEFAULT_REPOS_MANIFEST_URL, {
+                      headers: { Accept: "application/json, text/plain, */*" },
+                      signal: controller?.signal
+                    });
+                    if (res.ok) {
+                      const parsed = parseDefaultReposList(await res.json());
+                      if (parsed.length > 0) seedUrls = parsed;
+                    }
+                  } finally {
+                    if (timer) clearTimeout(timer);
+                  }
+                } catch {
+                  // Fall back to default repo URLs if offline during first launch
+                }
+                if (seedUrls.length === 0) {
+                  seedUrls = [...DEFAULT_CLOUDSTREAM_REPO_URLS];
+                }
+                try {
+                  const settled = await Promise.allSettled(
+                    seedUrls.map(url => fetchCloudStreamRepos(url))
+                  );
+                  if (!mounted) return;
+                  const fetchedRepos: CloudStreamRepo[] = [];
+                  for (const item of settled) {
+                    if (item.status === "fulfilled") {
+                      fetchedRepos.push(...item.value);
+                    }
+                  }
+                  if (fetchedRepos.length === 0) return;
+                  const mergedRepos = deduplicateRepos([
+                    ...reposRef.current,
+                    ...fetchedRepos
+                  ]);
+                  reposRef.current = mergedRepos;
+                  setRepos(mergedRepos);
+                  setPreferredRepoId(fetchedRepos[0].id);
+                  await saveCloudStreamState({
+                    repos: mergedRepos,
+                    installedPlugins: installedPluginsRef.current,
+                    defaultReposSeeded: true
                   });
-                  if (res.ok) {
-                    const parsed = parseDefaultReposList(await res.json());
-                    if (parsed.length > 0) seedUrls = parsed;
-                  }
-                } finally {
-                  if (timer) clearTimeout(timer);
+                } catch {
+                  // Ignore if offline during first launch; user can add repos manually
                 }
-              } catch {
-                // Fall back to default WioLand repo URL if offline during first launch
-              }
-              if (seedUrls.length === 0) {
-                seedUrls = [DEFAULT_CLOUDSTREAM_REPO_URL];
-              }
-              try {
-                const settled = await Promise.allSettled(
-                  seedUrls.map(url => fetchCloudStreamRepos(url))
-                );
-                if (!mounted) return;
-                const fetchedRepos: CloudStreamRepo[] = [];
-                for (const item of settled) {
-                  if (item.status === "fulfilled") {
-                    fetchedRepos.push(...item.value);
-                  }
-                }
-                if (fetchedRepos.length === 0) return;
-                const mergedRepos = deduplicateRepos([
-                  ...reposRef.current,
-                  ...fetchedRepos
-                ]);
-                reposRef.current = mergedRepos;
-                setRepos(mergedRepos);
-                setPreferredRepoId(fetchedRepos[0].id);
-                await saveCloudStreamState({
-                  repos: mergedRepos,
-                  installedPlugins: installedPluginsRef.current,
-                  defaultReposSeeded: true
-                });
-              } catch {
-                // Ignore if offline during first launch; user can add repos manually
-              }
-            })();
+              })();
+            }, 0));
           }
 
           const firstRunnable = syncedPlugins.find(

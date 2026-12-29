@@ -45,8 +45,12 @@ export function scheduleSaveCatalogCache(snapshot: CatalogCacheSnapshot): void {
     const toWrite = pendingSnapshot;
     pendingSnapshot = null;
     if (!toWrite) return;
-    void CATALOG_CACHE_FILE.write(JSON.stringify(toWrite)).catch(() => {
-      // Ignore background cache persistence error
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        void CATALOG_CACHE_FILE.write(JSON.stringify(toWrite)).catch(() => {
+          // Ignore background cache persistence error
+        });
+      }, 0);
     });
   }, SAVE_DEBOUNCE_MS);
 }

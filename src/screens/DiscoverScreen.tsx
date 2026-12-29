@@ -1964,40 +1964,53 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (cancelled) return;
       catalogCacheRef.current = snapshot;
       reportCatalogStats(snapshot);
-      let seededShowcase = false;
-      const entries = Object.values(snapshot.homes).sort(
-        (a, b) => b.updatedAt - a.updatedAt
-      );
-      for (const entry of entries) {
-        if (!entry.pages?.length) continue;
-        if (!homeCacheRef.current.has(entry.pluginId)) {
-          homeCacheRef.current.set(entry.pluginId, entry.pages);
-        }
-        indexHomePosters(entry.pages);
-        if (
-          seedVodShowcaseFromHome(
-            {
-              id: entry.pluginId,
-              name: entry.pluginName,
-              repoName: entry.repoName,
-              tvTypes: entry.pluginTvTypes
-            },
-            entry.pages
-          )
-        ) {
-          seededShowcase = true;
-        }
-      }
-      if (seededShowcase) {
-        setVodShowcaseVersion(v => v + 1);
-      }
-      if (activePlugin && homeCacheRef.current.has(activePlugin.id)) {
-        const cached = homeCacheRef.current.get(activePlugin.id);
-        if (cached) {
-          setHomeLists(prev => (prev.length === 0 ? cached : prev));
-        }
-      }
-      setCatalogCacheReady(true);
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+        if (cancelled) return;
+        void (async () => {
+          let seededShowcase = false;
+          const entries = Object.values(snapshot.homes).sort(
+            (a, b) => b.updatedAt - a.updatedAt
+          );
+          for (let i = 0; i < entries.length; i++) {
+            if (cancelled) return;
+            const entry = entries[i];
+            if (!entry.pages?.length) continue;
+            if (!homeCacheRef.current.has(entry.pluginId)) {
+              homeCacheRef.current.set(entry.pluginId, entry.pages);
+            }
+            indexHomePosters(entry.pages);
+            if (
+              seedVodShowcaseFromHome(
+                {
+                  id: entry.pluginId,
+                  name: entry.pluginName,
+                  repoName: entry.repoName,
+                  tvTypes: entry.pluginTvTypes
+                },
+                entry.pages
+              )
+            ) {
+              seededShowcase = true;
+            }
+            if (i > 0 && i % 4 === 0) {
+              await new Promise<void>(r => setTimeout(r, 0));
+            }
+          }
+          if (cancelled) return;
+          if (seededShowcase) {
+            setVodShowcaseVersion(v => v + 1);
+          }
+          if (activePlugin && homeCacheRef.current.has(activePlugin.id)) {
+            const cached = homeCacheRef.current.get(activePlugin.id);
+            if (cached) {
+              setHomeLists(prev => (prev.length === 0 ? cached : prev));
+            }
+          }
+          setCatalogCacheReady(true);
+        })();
+        }, 0);
+      });
     });
     return () => {
       cancelled = true;
@@ -3912,32 +3925,36 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     flushTempBundleIndex();
 
     if (catalogCacheEnabledRef.current && accumulated.length > 0) {
-      const now = Date.now();
-      const indexable = accumulated
-        .filter(item => item.type !== "Live" && item.name && item.url && item.pluginId)
-        .slice(0, 80)
-        .map(item => ({
-          name: item.name,
-          url: item.url,
-          type: item.type,
-          posterUrl: item.posterUrl,
-          posterHeaders: item.posterHeaders,
-          quality: item.quality,
-          year: item.year,
-          rating: item.rating,
-          pluginId: item.pluginId,
-          pluginName: item.pluginName,
-          pluginLanguage: item.pluginLanguage,
-          repoName: item.repoName,
-          pluginTvTypes: item.pluginTvTypes,
-          updatedAt: now
-        }));
-      if (indexable.length > 0) {
-        const nextSnap = upsertCachedSearchItems(catalogCacheRef.current, indexable, now);
-        catalogCacheRef.current = nextSnap;
-        scheduleSaveCatalogCache(nextSnap);
-        reportCatalogStats(nextSnap);
-      }
+      const snapshotToIndex = accumulated.slice(0, 80);
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+        const now = Date.now();
+        const indexable = snapshotToIndex
+          .filter(item => item.type !== "Live" && item.name && item.url && item.pluginId)
+          .map(item => ({
+            name: item.name,
+            url: item.url,
+            type: item.type,
+            posterUrl: item.posterUrl,
+            posterHeaders: item.posterHeaders,
+            quality: item.quality,
+            year: item.year,
+            rating: item.rating,
+            pluginId: item.pluginId,
+            pluginName: item.pluginName,
+            pluginLanguage: item.pluginLanguage,
+            repoName: item.repoName,
+            pluginTvTypes: item.pluginTvTypes,
+            updatedAt: now
+          }));
+        if (indexable.length > 0) {
+          const nextSnap = upsertCachedSearchItems(catalogCacheRef.current, indexable, now);
+          catalogCacheRef.current = nextSnap;
+          scheduleSaveCatalogCache(nextSnap);
+          reportCatalogStats(nextSnap);
+        }
+        }, 0);
+      });
     }
 
     if (flushTimer) {
