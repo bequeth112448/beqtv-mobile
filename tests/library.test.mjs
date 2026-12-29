@@ -149,11 +149,38 @@ test("resolves smart series resume for fresh, in-progress, next-episode, and fin
     durationSeconds: 1800,
     updatedAt: "2026-12-25T11:00:00Z"
   });
-  const resuming = resolveSmartSeriesResume("Dizi", episodes, episodes, map, [], false);
+  // Ep 2 in-progress WITH Continue Watching entry -> Smart CTA resumes Episode 2 at saved second
+  const resuming = resolveSmartSeriesResume(
+    "Dizi",
+    episodes,
+    episodes,
+    map,
+    [
+      {
+        id: "h-dizi",
+        title: "Dizi • 2. Bölüm",
+        subtitle: "2. Bölüm",
+        url: "https://example.com/ep-2.m3u8",
+        showTitle: "Dizi",
+        episodeData: "ep-2",
+        season: 1,
+        episode: 2,
+        positionSeconds: 420,
+        durationSeconds: 1800,
+        updatedAt: "2026-12-25T11:00:00Z"
+      }
+    ],
+    false
+  );
   assert.equal(resuming?.episode.data, "ep-2");
   assert.equal(resuming?.isResume, true);
   assert.equal(resuming?.resumeAtSeconds, 420);
   assert.equal(resuming?.label, "Devam Et (2. Bölüm)");
+
+  // Same orphaned episodeProgress WITHOUT watchHistory entry -> never show "Devam Et"
+  const removedFromContinue = resolveSmartSeriesResume("Dizi", episodes, episodes, map, [], false);
+  assert.equal(removedFromContinue?.isResume, false);
+  assert.equal(removedFromContinue?.label.startsWith("Devam Et"), false);
 
   // All 3 completed -> Tekrar İzle
   map = upsertEpisodeProgress(map, {

@@ -318,15 +318,17 @@ export function resolveSmartSeriesResume(
       }
     }
 
-    // Most recently updated in-progress episode
-    const inProgress = matchedWithIndex
-      .filter(
-        m =>
-          !m.entry.completed &&
-          m.entry.durationSeconds > 0 &&
-          m.entry.positionSeconds >= IN_PROGRESS_MIN_SECONDS
-      )
-      .sort((a, b) => (b.entry.updatedAt || "").localeCompare(a.entry.updatedAt || ""));
+    // Most recently updated in-progress episode (only resume if the series is actually in Continue Watching)
+    const inProgress = histEntry
+      ? matchedWithIndex
+          .filter(
+            m =>
+              !m.entry.completed &&
+              m.entry.durationSeconds > 0 &&
+              m.entry.positionSeconds >= IN_PROGRESS_MIN_SECONDS
+          )
+          .sort((a, b) => (b.entry.updatedAt || "").localeCompare(a.entry.updatedAt || ""))
+      : [];
 
     if (inProgress.length > 0) {
       const top = inProgress[0];

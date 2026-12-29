@@ -5531,6 +5531,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   }));
                   linksByProvider.set(altKey, tagged);
                   foundCount += tagged.length;
+                  if (tagged.length > 0) {
+                    setDetailHasConfirmedSource(true);
+                    setDetailError("");
+                  }
                   const verifiedEntry: UnifiedAltSourceEntry = {
                     ...alt,
                     pluginId: altPlugin.id,
@@ -5780,7 +5784,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       altPlugin,
                       altProv,
                       altLoaded,
-                      9500
+                      5500
                     );
                     if (detailReqIdRef.current !== reqId) return;
                     if (probe.status === "empty" || probe.status === "error") {
@@ -6362,7 +6366,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 probeTargetPlugin,
                 prov,
                 loaded,
-                9500
+                5500
               );
               if (detailReqIdRef.current !== reqId) return;
               if (probe.status === "ok") {
@@ -6371,6 +6375,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 anyVerifiedWorking = true;
                 if (playable.length > 0) {
                   setDetailHasConfirmedSource(true);
+                  setDetailError("");
                 }
                 const q = scoreTitleMatchQuality(
                   [item.name, item.originalTitle],
