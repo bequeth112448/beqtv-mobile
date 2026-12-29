@@ -392,6 +392,7 @@ export type UnifiedAltSourceEntry = {
   url: string;
   type: ContentType;
   name?: string;
+  pluginLanguage?: string;
   pluginTvTypes?: string[];
   posterUrl?: string;
   posterHeaders?: Record<string, string>;
@@ -413,6 +414,7 @@ export type UnifiedSearchLikeItem = {
   rating?: string;
   pluginId?: string;
   pluginName?: string;
+  pluginLanguage?: string;
   repoName?: string;
   pluginTvTypes?: string[];
   genres?: string[];
@@ -603,6 +605,7 @@ function toAltSourceEntry(item: UnifiedSearchLikeItem): UnifiedAltSourceEntry | 
     url: item.url,
     type: item.type,
     ...(item.name ? { name: item.name } : {}),
+    ...(item.pluginLanguage ? { pluginLanguage: item.pluginLanguage } : {}),
     ...(item.pluginTvTypes ? { pluginTvTypes: item.pluginTvTypes } : {}),
     ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
     ...(item.posterHeaders ? { posterHeaders: item.posterHeaders } : {}),
@@ -695,13 +698,43 @@ export function rebuildUnifiedMergeIndex(
  * keeping Live, Movies, and TvSeries/Anime separate (and blocking >=3yr remakes
  * from collapsing into the same card or altSources).
  */
+function scoreUnifiedItemVideoLang(
+  item: Pick<UnifiedSearchLikeItem, "name" | "pluginLanguage" | "pluginName">,
+  pref: "all" | "tr" | "en" = "all"
+): number {
+  if (pref === "all") return 0;
+  const rawLang = (item.pluginLanguage || "").toLowerCase().trim();
+  const code = rawLang ? rawLang.split(/[-_\s/]/)[0] : "";
+  const titleLower = `${item.name || ""} ${item.pluginName || ""}`.toLowerCase();
+  const hasTrCue = /t[üu]rk[çc]e|dublaj|altyaz[iİıI]|turkish|\btr\b/i.test(titleLower);
+  const hasEnCue = /english|ingilizce|\beng\b|original|orijinal/i.test(titleLower);
+  let score = 0;
+  if (pref === "tr") {
+    if (code === "tr" || code === "tur") score += 120;
+    else if (!code || code === "multi" || code === "all" || code === "intl") score += 20;
+    else if (code === "en" || code === "eng") score -= 40;
+    else score -= 120;
+    if (hasTrCue) score += 35;
+    else if (hasEnCue && code !== "tr") score -= 25;
+  } else {
+    if (code === "en" || code === "eng") score += 120;
+    else if (!code || code === "multi" || code === "all" || code === "intl") score += 20;
+    else if (code === "tr" || code === "tur") score -= 40;
+    else score -= 120;
+    if (hasEnCue) score += 35;
+    else if (/dublaj/i.test(titleLower) && !hasEnCue) score -= 25;
+  }
+  return score;
+}
+
 export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
   items: T[],
   scoreRelevance: (name: string) => number,
   hasValidPoster: (item: T) => boolean,
-  options?: { includeLive?: boolean }
+  options?: { includeLive?: boolean; preferredVideoLang?: "all" | "tr" | "en" }
 ): T[] {
   const includeLive = Boolean(options?.includeLive);
+  const preferredVideoLang = options?.preferredVideoLang ?? "all";
   const posterValidCache = new Map<T, boolean>();
   const isValid = (it: T): boolean => {
     let v = posterValidCache.get(it);
@@ -816,7 +849,9 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
     const candYear = extractEffectiveYear(item);
 
     const validPoster = isValid(item);
+    const langScore = scoreUnifiedItemVideoLang(item, preferredVideoLang);
     const candidateScore =
+      langScore +
       (validPoster ? 100 : 0) +
       (item.type !== "Other" ? 40 : 0) +
       (candYear ? 20 : 0) +
@@ -881,6 +916,7 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
       item: entry.item,
       rel: scoreRelevance(entry.item.name),
       hasPoster: isValid(entry.item) ? 1 : 0,
+      lang: scoreUnifiedItemVideoLang(entry.item, preferredVideoLang),
       year: entry.item.year ?? entry.year ?? 0,
       sourceCount: entry.item.altSources?.length ?? 0
     }));
@@ -890,6 +926,8 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
     if (relDiff !== 0) return relDiff;
     const posterDiff = b.hasPoster - a.hasPoster;
     if (posterDiff !== 0) return posterDiff;
+    const langDiff = b.lang - a.lang;
+    if (langDiff !== 0) return langDiff;
     const srcDiff = b.sourceCount - a.sourceCount;
     if (srcDiff !== 0) return srcDiff;
     return b.year - a.year;
@@ -909,7 +947,12 @@ export function appendNewUnifiedItems<T extends UnifiedSearchLikeItem>(
   incoming: T[],
   scoreRelevance: (name: string) => number,
   hasValidPoster: (item: T) => boolean,
-  options?: { includeLive?: boolean; seenBuckets?: Set<string>; mergeIndex?: UnifiedMergeIndex }
+  options?: {
+    includeLive?: boolean;
+    seenBuckets?: Set<string>;
+    mergeIndex?: UnifiedMergeIndex;
+    preferredVideoLang?: "all" | "tr" | "en";
+  }
 ): T[] {
   const mergeIndex = options?.mergeIndex ?? createUnifiedMergeIndex();
   if (!options?.mergeIndex) {

@@ -19,7 +19,14 @@ import {
   useWindowDimensions
 } from "react-native";
 import { useEventListener } from "expo";
-import { useVideoPlayer, VideoView, type SubtitleTrack, type VideoPlayer, type VideoTrack } from "expo-video";
+import {
+  useVideoPlayer,
+  VideoView,
+  type AudioTrack,
+  type SubtitleTrack,
+  type VideoPlayer,
+  type VideoTrack
+} from "expo-video";
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
 import type { EpisodeItem } from "../cloudstream/types";
@@ -27,7 +34,11 @@ import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { findEpisodeProgress, type EpisodeProgressEntry } from "../libraryLogic";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
-import { buildStreamHeaders, type StreamContentType } from "../streamHelper";
+import {
+  buildStreamHeaders,
+  matchesAudioTrackVideoLang,
+  type StreamContentType
+} from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
 import { ChannelLogo } from "./ChannelLogo";
@@ -77,6 +88,7 @@ export type PlaybackSource = {
   episodeName?: string;
   episodeData?: string;
   pluginId?: string;
+  pluginLanguage?: string;
 };
 
 type VideoPlayerBarProps = {
@@ -95,6 +107,7 @@ type VideoPlayerBarProps = {
   currentTime?: number;
   duration?: number;
   hudTimeoutSeconds: number;
+  preferredVideoLang?: "all" | "tr" | "en";
   preferredSubtitleLang?: string;
   onChangePreferredSubtitleLang?: (lang: string) => void;
   error: string;
@@ -1556,6 +1569,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   currentTime: currentTimeProp,
   duration: durationProp,
   hudTimeoutSeconds,
+  preferredVideoLang = "all",
   preferredSubtitleLang = "",
   onChangePreferredSubtitleLang,
   error,
@@ -1645,6 +1659,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
       return [];
     }
   });
+  const preferredVideoLangRef = useRef(preferredVideoLang);
+  preferredVideoLangRef.current = preferredVideoLang;
   const preferredSubtitleLangRef = useRef(preferredSubtitleLang);
   preferredSubtitleLangRef.current = preferredSubtitleLang;
   const [activeVideoTrack, setActiveVideoTrack] = useState<VideoTrack | null>(() => {
@@ -1756,6 +1772,25 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     [player]
   );
 
+  const applyPreferredAudio = useCallback(
+    (tracks: AudioTrack[]) => {
+      const pref = preferredVideoLangRef.current || "all";
+      if (pref === "all" || tracks.length === 0) return;
+      try {
+        const match = tracks.find(t => matchesAudioTrackVideoLang(t, pref));
+        if (match) {
+          const cur = player.audioTrack;
+          if (!cur || cur.id !== match.id || cur.language !== match.language) {
+            player.audioTrack = match;
+          }
+        }
+      } catch {
+        // Ignore if audio track selection isn't supported on this stream/platform
+      }
+    },
+    [player]
+  );
+
   useEventListener(player, "subtitleTrackChange", event => {
     setActiveSubtitleTrack(event.subtitleTrack ?? null);
   });
@@ -1766,10 +1801,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     applyPreferredSubtitle(nextSubs);
   });
 
+  useEventListener(player, "availableAudioTracksChange", event => {
+    applyPreferredAudio(event.availableAudioTracks ?? []);
+  });
+
   useEventListener(player, "sourceLoad", event => {
     const nextSubs = event.availableSubtitleTracks ?? [];
     setAvailableSubtitleTracks(nextSubs);
     applyPreferredSubtitle(nextSubs);
+    applyPreferredAudio(event.availableAudioTracks ?? []);
   });
 
   useEventListener(player, "videoTrackChange", event => {
@@ -1810,10 +1850,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
       setAvailableSubtitleTracks(subs);
       setActiveSubtitleTrack(player.subtitleTrack ?? null);
       applyPreferredSubtitle(subs);
+      applyPreferredAudio(player.availableAudioTracks ?? []);
     } catch {
       // Ignore
     }
-  }, [applyPreferredSubtitle, player, source?.url]);
+  }, [applyPreferredAudio, applyPreferredSubtitle, player, preferredVideoLang, source?.url]);
 
   useEffect(() => {
     if (hudAnimRef.current) {

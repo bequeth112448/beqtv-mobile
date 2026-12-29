@@ -820,14 +820,17 @@ export default function App() {
             !isStreamMarkedUnplayable(s.url)
         );
         const nonBlocked = eligible.filter(s => !blockedUrls.has(s.url));
-        return rankSourcesForPlayback(nonBlocked.length > 0 ? nonBlocked : eligible);
+        return rankSourcesForPlayback(
+          nonBlocked.length > 0 ? nonBlocked : eligible,
+          settingsRef.current.preferredVideoLang
+        );
       };
 
       const startEpisodeWithList = (list: PlaybackSource[], cacheable = false) => {
         clearFallbackTimer();
         if (started || sourceRaceIdRef.current !== raceId || list.length === 0) return;
         started = true;
-        const ranked = rankSourcesForPlayback(list);
+        const ranked = rankSourcesForPlayback(list, settingsRef.current.preferredVideoLang);
         if (cacheable) {
           cacheEpisodeLinks(cacheKey, ranked);
         }
@@ -863,7 +866,8 @@ export default function App() {
           episode: ep.episode,
           episodeName: ep.name,
           episodeData: ep.data,
-          pluginId: plugin.id
+          pluginId: plugin.id,
+          pluginLanguage: plugin.language
         };
         collected.push(mapped);
 
@@ -894,7 +898,10 @@ export default function App() {
               workingCollected.push(mapped);
               cacheEpisodeLinks(
                 cacheKey,
-                rankSourcesForPlayback(workingCollected)
+                rankSourcesForPlayback(
+                  workingCollected,
+                  settingsRef.current.preferredVideoLang
+                )
               );
               if (!started) {
                 startEpisodeWithList([mapped], true);
@@ -902,7 +909,10 @@ export default function App() {
                 setAvailableSources(prev => {
                   const existing = new Set(prev.map(s => s.url));
                   if (existing.has(mapped.url)) return prev;
-                  return rankSourcesForPlayback([...prev, mapped]);
+                  return rankSourcesForPlayback(
+                    [...prev, mapped],
+                    settingsRef.current.preferredVideoLang
+                  );
                 });
               }
             }
@@ -1342,8 +1352,10 @@ export default function App() {
                         episode: nextEp.episode,
                         episodeName: nextEp.name,
                         episodeData: nextEp.data,
-                        pluginId: plugin.id
-                      }))
+                        pluginId: plugin.id,
+                        pluginLanguage: plugin.language
+                      })),
+                      settingsRef.current.preferredVideoLang
                     );
                     cacheEpisodeLinks(nextKey, ranked);
                   }
@@ -4158,7 +4170,10 @@ export default function App() {
           const seen = new Set(prev.map(s => s.url));
           const additions = extraSources.filter(s => s.url && !seen.has(s.url));
           return additions.length > 0
-            ? rankSourcesForPlayback([...prev, ...additions])
+            ? rankSourcesForPlayback(
+                [...prev, ...additions],
+                settingsRef.current.preferredVideoLang
+              )
             : prev;
         });
       },
@@ -4513,6 +4528,7 @@ export default function App() {
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
+              preferredVideoLang={settings.preferredVideoLang}
               preferredSubtitleLang={settings.preferredSubtitleLang}
               onChangePreferredSubtitleLang={stableCbs.changePreferredSubtitleLang}
               error={playerError}
@@ -4548,6 +4564,7 @@ export default function App() {
                   repos={repos}
                   unifiedSearchEnabled={settings.unifiedSearchEnabled}
                   detailPreviewEnabled={settings.detailPreviewEnabled}
+                  preferredVideoLang={settings.preferredVideoLang}
                   installedPlugins={installedPlugins}
                   activePluginId={activePluginId}
                   onSelectPlugin={setActivePluginId}

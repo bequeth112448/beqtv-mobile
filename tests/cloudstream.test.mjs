@@ -52,9 +52,13 @@ import {
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
   markStreamUnplayable,
+  matchesAudioTrackVideoLang,
   parseShortHlsVodDurationSec,
   probeStreamReachable,
-  rankSourcesForPlayback
+  rankSourcesForPlayback,
+  scorePluginVideoLanguage,
+  scoreSourceVideoLanguage,
+  shouldIncludePluginForVideoLang
 } from "../src/streamHelper.ts";
 import { buildCuratedPayloadFromMetas } from "../src/curatedCatalog.ts";
 import {
@@ -1794,4 +1798,136 @@ test("buildUnifiedSearchList, appendNewUnifiedItems, and mergeShowcaseAndCurated
     showcase.some(it => it.name === "Harry Potter ve Felsefe Taşı" && it.type === "TvSeries")
   );
   assert.equal(showcase.filter(it => it.name === "Dune").length, 2);
+});
+
+test("preferredVideoLang scores plugins, filters strictly foreign plugins, ranks sources, matches audio tracks, and orders unified search", () => {
+  const trPlugin = { language: "tr", name: "Dizipal" };
+  const enPlugin = { language: "en", name: "StreamHub" };
+  const multiPlugin = { language: "multi", name: "Nuvio" };
+  const hiPlugin = { language: "hi", name: "HindiFlix" };
+  const dePlugin = { language: "de", name: "KinoDE" };
+
+  assert.equal(shouldIncludePluginForVideoLang(hiPlugin, "all"), true);
+  assert.equal(shouldIncludePluginForVideoLang(hiPlugin, "tr"), false);
+  assert.equal(shouldIncludePluginForVideoLang(dePlugin, "en"), false);
+  assert.equal(shouldIncludePluginForVideoLang(trPlugin, "tr"), true);
+  assert.equal(shouldIncludePluginForVideoLang(enPlugin, "tr"), true);
+  assert.equal(shouldIncludePluginForVideoLang(multiPlugin, "tr"), true);
+
+  assert.ok(
+    scorePluginVideoLanguage(trPlugin, "tr") > scorePluginVideoLanguage(multiPlugin, "tr") &&
+      scorePluginVideoLanguage(multiPlugin, "tr") > scorePluginVideoLanguage(enPlugin, "tr")
+  );
+  assert.ok(
+    scorePluginVideoLanguage(enPlugin, "en") > scorePluginVideoLanguage(multiPlugin, "en") &&
+      scorePluginVideoLanguage(multiPlugin, "en") > scorePluginVideoLanguage(trPlugin, "en")
+  );
+
+  const sources = [
+    {
+      url: "https://cdn.example/en-1080.m3u8",
+      name: "English Server",
+      quality: "1080p",
+      isM3u8: true,
+      pluginLanguage: "en"
+    },
+    {
+      url: "https://cdn.example/tr-dub-720.m3u8",
+      name: "Türkçe Dublaj",
+      quality: "720p",
+      isM3u8: true,
+      pluginLanguage: "tr"
+    },
+    {
+      url: "https://cdn.example/tr-sub-1080.m3u8",
+      name: "Türkçe Altyazılı",
+      quality: "1080p",
+      isM3u8: true,
+      pluginLanguage: "tr"
+    },
+    {
+      url: "https://cdn.example/hindi-4k.m3u8",
+      name: "Hindi 4K",
+      quality: "2160p",
+      isM3u8: true,
+      pluginLanguage: "hi"
+    }
+  ];
+
+  // Under "tr": both Turkish variants beat English 1080p and Hindi 4K (within Turkish, 1080p sub beats 720p dub, and equal-res dub beats sub)
+  const rankedTr = rankSourcesForPlayback(sources, "tr");
+  assert.equal(rankedTr[0].url, "https://cdn.example/tr-sub-1080.m3u8");
+  assert.equal(rankedTr[1].url, "https://cdn.example/tr-dub-720.m3u8");
+  assert.equal(rankedTr[2].url, "https://cdn.example/en-1080.m3u8");
+  assert.equal(rankedTr[3].url, "https://cdn.example/hindi-4k.m3u8");
+
+  const rankedTrEqRes = rankSourcesForPlayback(
+    [
+      sources[2],
+      {
+        url: "https://cdn.example/tr-dub-1080.m3u8",
+        name: "Türkçe Dublaj",
+        quality: "1080p",
+        isM3u8: true,
+        pluginLanguage: "tr"
+      }
+    ],
+    "tr"
+  );
+  assert.equal(rankedTrEqRes[0].url, "https://cdn.example/tr-dub-1080.m3u8");
+
+  // Under "en": English 1080p wins, TR Sub (original audio) beats TR Dub-only, Hindi stays last
+  const rankedEn = rankSourcesForPlayback(sources, "en");
+  assert.equal(rankedEn[0].url, "https://cdn.example/en-1080.m3u8");
+  assert.equal(rankedEn[1].url, "https://cdn.example/tr-sub-1080.m3u8");
+  assert.equal(rankedEn[2].url, "https://cdn.example/tr-dub-720.m3u8");
+  assert.equal(rankedEn[3].url, "https://cdn.example/hindi-4k.m3u8");
+
+  // Neutral unlabeled stream falls back to pluginLanguage
+  assert.ok(
+    scoreSourceVideoLanguage({ url: "https://cdn.example/v.m3u8", pluginLanguage: "tr" }, "tr") >
+      scoreSourceVideoLanguage({ url: "https://cdn.example/v.m3u8", pluginLanguage: "en" }, "tr")
+  );
+
+  // AudioTrack matching
+  assert.equal(matchesAudioTrackVideoLang({ language: "tur", label: "Turkish" }, "tr"), true);
+  assert.equal(matchesAudioTrackVideoLang({ language: "en-US", label: "English" }, "tr"), false);
+  assert.equal(matchesAudioTrackVideoLang({ language: "en-US", label: "English" }, "en"), true);
+  assert.equal(matchesAudioTrackVideoLang({ language: "und", label: "Orijinal Ses" }, "en"), true);
+  assert.equal(matchesAudioTrackVideoLang({ language: "tr", label: "Türkçe" }, "all"), false);
+
+  // Unified search primary selection and sorting
+  const scoreNeutral = () => 100;
+  const hasPoster = it => Boolean(it.posterUrl);
+  const enCard = {
+    name: "Interstellar",
+    url: "https://en.example/interstellar",
+    type: "Movie",
+    year: 2014,
+    pluginId: "en-1",
+    pluginName: "StreamHub",
+    pluginLanguage: "en",
+    posterUrl: "https://img.example/en.jpg"
+  };
+  const trCard = {
+    name: "Interstellar",
+    url: "https://tr.example/interstellar",
+    type: "Movie",
+    year: 2014,
+    pluginId: "tr-1",
+    pluginName: "Dizipal",
+    pluginLanguage: "tr",
+    posterUrl: "https://img.example/tr.jpg"
+  };
+  const mergedTr = buildUnifiedSearchList([enCard, trCard], scoreNeutral, hasPoster, {
+    preferredVideoLang: "tr"
+  });
+  assert.equal(mergedTr.length, 1);
+  assert.equal(mergedTr[0].pluginId, "tr-1");
+
+  const mergedEn = buildUnifiedSearchList([trCard, enCard], scoreNeutral, hasPoster, {
+    preferredVideoLang: "en"
+  });
+  assert.equal(mergedEn.length, 1);
+  assert.equal(mergedEn[0].pluginId, "en-1");
 });

@@ -595,9 +595,221 @@ export function isLikelyPromoClipDuration(
   return durationSeconds <= 45;
 }
 
+export type VideoLangPref = "all" | "tr" | "en";
+
+const STRICT_FOREIGN_LANG_CODES = new Set([
+  "de",
+  "es",
+  "fr",
+  "it",
+  "ru",
+  "pt",
+  "ar",
+  "hi",
+  "id",
+  "pl",
+  "vi",
+  "ko",
+  "ja",
+  "zh",
+  "fa",
+  "ur",
+  "ta",
+  "te",
+  "th",
+  "nl",
+  "cs",
+  "ro",
+  "hu",
+  "uk",
+  "sv",
+  "no",
+  "da",
+  "fi",
+  "el",
+  "he"
+]);
+
+function normalizePluginLangCode(entry: {
+  language?: string;
+  name?: string;
+}): string {
+  const raw = (entry.language || "").toLowerCase().trim();
+  if (raw) {
+    const base = raw.split(/[-_\s/]/)[0];
+    if (base) return base;
+  }
+  const name = (entry.name || "").toLowerCase();
+  if (/\b(?:turkish|t[üu]rk[çc]e|tr)\b/i.test(name)) return "tr";
+  if (/\b(?:english|ingilizce|eng)\b/i.test(name)) return "en";
+  return "";
+}
+
+export function isStrictlyForeignLanguageCode(code: string): boolean {
+  return Boolean(code) && STRICT_FOREIGN_LANG_CODES.has(code);
+}
+
 /**
- * Ranks extracted playback sources so the highest true quality
- * (4K / 1440p / 1080p) and most reliable stream format is attempted first.
+ * Scores how well a plugin matches the user's preferred video language.
+ */
+export function scorePluginVideoLanguage(
+  entry: { language?: string; name?: string },
+  pref: VideoLangPref = "all"
+): number {
+  if (pref === "all") return 0;
+  const code = normalizePluginLangCode(entry);
+  if (!code || code === "multi" || code === "all" || code === "intl" || code === "und") {
+    return 20;
+  }
+  if (pref === "tr") {
+    if (code === "tr" || code === "tur") return 120;
+    if (code === "en" || code === "eng") return -40;
+    if (isStrictlyForeignLanguageCode(code)) return -120;
+    return -20;
+  }
+  // pref === "en"
+  if (code === "en" || code === "eng") return 120;
+  if (code === "tr" || code === "tur") return -40;
+  if (isStrictlyForeignLanguageCode(code)) return -120;
+  return -20;
+}
+
+/**
+ * Filters out strictly unrelated single-language foreign plugins (e.g. de/es/fr/hi/ar/ru)
+ * when the user explicitly selects Turkish or English, while preserving TR, EN, and multi plugins.
+ */
+export function shouldIncludePluginForVideoLang(
+  entry: { language?: string; name?: string },
+  pref: VideoLangPref = "all"
+): boolean {
+  if (pref === "all") return true;
+  const code = normalizePluginLangCode(entry);
+  if (!code || code === "multi" || code === "all" || code === "intl" || code === "und") {
+    return true;
+  }
+  if (code === "tr" || code === "tur" || code === "en" || code === "eng") {
+    return true;
+  }
+  return !isStrictlyForeignLanguageCode(code);
+}
+
+/**
+ * Scores a playback source against the user's preferred video language using
+ * explicit stream labels (Dual, Türkçe Dublaj, Altyazılı, English/Original, foreign labels)
+ * with fallback to pluginLanguage when stream labels carry no language cue.
+ */
+export function scoreSourceVideoLanguage(
+  s: {
+    url?: string;
+    quality?: string;
+    serverName?: string;
+    subtitle?: string;
+    source?: string;
+    name?: string;
+    pluginLanguage?: string;
+  },
+  pref: VideoLangPref = "all"
+): number {
+  if (pref === "all") return 0;
+
+  const label = [s.name, s.serverName, s.subtitle, s.source, s.quality]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  const urlLower = (s.url || "").toLowerCase();
+
+  const hasDual =
+    /(?:^|[\s•|\-_([/])(?:dual|dual[\s\-_]?audio|multi[\s\-_]?audio|cift[\s\-_]?ses|çift[\s\-_]?ses|tr[\s+/&\-]+en|en[\s+/&\-]+tr)(?:$|[\s•|\-_)\]/])/i.test(
+      label
+    );
+  const hasTrDub =
+    /(?:t[üu]rk[çc]e\s*dublaj|tr\s*dublaj|\bdublaj\b|\bdubbed\s*tr\b|\bturkish\s*dub\b)/i.test(
+      label
+    );
+  const hasTrSub =
+    /(?:t[üu]rk[çc]e\s*altyaz|tr\s*altyaz|\baltyaz[iİıI]l[iİıI]\b|\baltyaz[iİıI]\b|\bturkish\s*sub\b|\btr\s*sub\b)/i.test(
+      label
+    );
+  const hasTrGeneric =
+    /(?:t[üu]rk[çc]e|turkish|\byerli\b)/i.test(label) ||
+    /(?:^|[\s•|\-_([/])(?:tr|tur)(?:$|[\s•|\-_)\]/])/i.test(label) ||
+    /(?:[?&_/-]lang=tr\b|[/_-]tr[/_-])/i.test(urlLower);
+
+  const hasEn =
+    /(?:english|ingilizce|original|orijinal)/i.test(label) ||
+    /(?:^|[\s•|\-_([/])(?:en|eng|en[\s\-_]?dub|en[\s\-_]?audio|raw)(?:$|[\s•|\-_)\]/])/i.test(
+      label
+    ) ||
+    /(?:[?&_/-]lang=en\b|[/_-]eng?[/_-])/i.test(urlLower);
+
+  const hasForeign =
+    /(?:hindi|bollywood|espa[ñn]ol|latino|castellano|deutsch|german|fran[çc]ais|french|italiano|russian|рус|arabic|عرب|portugu[êe]s|brazilian|indonesian|vietnamese|polish|tagalog|\b(?:hin|esp|deu|ger|fra|fre|ita|rus|ara|por)\b)/i.test(
+      label
+    );
+
+  if (hasDual) return 95;
+
+  if (pref === "tr") {
+    if (hasTrDub) return 110;
+    if (hasTrSub) return 95;
+    if (hasTrGeneric) return 85;
+    if (hasForeign) return -150;
+    if (hasEn) return -90;
+  } else {
+    // pref === "en"
+    if (hasEn) return 110;
+    if (hasTrSub && !hasTrDub) return 45; // TR-subtitled foreign media usually keeps original English audio
+    if (hasTrDub) return -95;
+    if (hasTrGeneric && !hasEn) return -80;
+    if (hasForeign) return -150;
+  }
+
+  // Fallback to declared plugin language when stream text carries no explicit language cue
+  const pluginCode = normalizePluginLangCode({ language: s.pluginLanguage });
+  if (pluginCode === "tr" || pluginCode === "tur") {
+    return pref === "tr" ? 60 : -35;
+  }
+  if (pluginCode === "en" || pluginCode === "eng") {
+    return pref === "en" ? 60 : -35;
+  }
+  if (isStrictlyForeignLanguageCode(pluginCode)) {
+    return -110;
+  }
+  return 0;
+}
+
+/**
+ * Matches an expo-video AudioTrack against the user's preferred video language.
+ */
+export function matchesAudioTrackVideoLang(
+  track: { language?: string; label?: string; name?: string },
+  pref: VideoLangPref = "all"
+): boolean {
+  if (pref === "all") return false;
+  const lang = (track.language || "").toLowerCase().trim();
+  const meta = `${track.label || ""} ${track.name || ""}`.toLowerCase();
+  if (pref === "tr") {
+    return (
+      lang === "tr" ||
+      lang === "tur" ||
+      lang.startsWith("tr-") ||
+      lang.startsWith("tr_") ||
+      /t[üu]rk|turkish/i.test(meta)
+    );
+  }
+  return (
+    lang === "en" ||
+    lang === "eng" ||
+    lang.startsWith("en-") ||
+    lang.startsWith("en_") ||
+    /english|ingiliz|original|orijinal/i.test(meta)
+  );
+}
+
+/**
+ * Ranks extracted playback sources so the user's preferred video language,
+ * highest true quality (4K / 1440p / 1080p), and most reliable stream format
+ * are attempted first.
  */
 export function rankSourcesForPlayback<
   T extends {
@@ -606,15 +818,17 @@ export function rankSourcesForPlayback<
     quality?: string;
     serverName?: string;
     subtitle?: string;
+    source?: string;
     name?: string;
+    pluginLanguage?: string;
   }
->(sources: T[]): T[] {
+>(sources: T[], preferredVideoLang: VideoLangPref = "all"): T[] {
   const score = (s: T): number => {
     let total = 0;
     const lower = (s.url || "").toLowerCase();
     const res = getSourceQualityScore(s);
 
-    // Resolution carries primary weight so a 480p HLS mirror never beats a 1080p/4K source
+    // Resolution carries primary quality weight within the same language tier
     if (res >= 2160) total += 100;
     else if (res >= 1440) total += 85;
     else if (res >= 1080) total += 75;
@@ -623,6 +837,9 @@ export function rankSourcesForPlayback<
     else if (res >= 360) total += 12;
     else if (res > 0) total += 5;
     else total += 40; // unknown quality (often adaptive master playlist)
+
+    // User's preferred video language takes priority over raw resolution when explicitly tagged
+    total += scoreSourceVideoLanguage(s, preferredVideoLang);
 
     if (s.isM3u8 || /\.m3u8(?:$|[?#&])/.test(lower)) total += 18;
     else if (/\.(?:mp4|webm)(?:$|[?#&])/.test(lower)) total += 14;

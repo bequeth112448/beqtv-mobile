@@ -3,6 +3,8 @@ import type { ThemePresetKey } from "./theme";
 
 const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
 
+export type PreferredVideoLang = "all" | "tr" | "en";
+
 export type AppSettings = {
   autoLandscapePlayer: boolean;
   autoPlayFirstChannel: boolean;
@@ -12,6 +14,7 @@ export type AppSettings = {
   autoCheckUpdates: boolean;
   unifiedSearchEnabled: boolean;
   detailPreviewEnabled: boolean;
+  preferredVideoLang: PreferredVideoLang;
   preferredSubtitleLang: string;
   hudTimeoutSeconds: 3 | 4 | 6;
   bufferDurationSeconds: 10 | 20 | 30 | 60;
@@ -27,6 +30,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   unifiedSearchEnabled: true,
   detailPreviewEnabled: false,
+  preferredVideoLang: "tr",
   preferredSubtitleLang: "",
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
@@ -101,6 +105,12 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.detailPreviewEnabled === "boolean"
           ? parsed.detailPreviewEnabled
           : DEFAULT_APP_SETTINGS.detailPreviewEnabled,
+      preferredVideoLang:
+        parsed.preferredVideoLang === "all" ||
+        parsed.preferredVideoLang === "tr" ||
+        parsed.preferredVideoLang === "en"
+          ? parsed.preferredVideoLang
+          : DEFAULT_APP_SETTINGS.preferredVideoLang,
       preferredSubtitleLang:
         typeof parsed.preferredSubtitleLang === "string"
           ? parsed.preferredSubtitleLang

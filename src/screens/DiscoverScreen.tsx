@@ -150,7 +150,10 @@ import {
   isStreamMarkedUnplayable,
   isUnsupportedProtocolUrl,
   probeStreamReachable,
-  rankSourcesForPlayback
+  rankSourcesForPlayback,
+  scorePluginVideoLanguage,
+  shouldIncludePluginForVideoLang,
+  type VideoLangPref
 } from "../streamHelper";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 import { type TvScale, useTvScale } from "../tvScale";
@@ -162,6 +165,7 @@ type DiscoverScreenProps = {
   repos?: CloudStreamRepo[];
   unifiedSearchEnabled?: boolean;
   detailPreviewEnabled?: boolean;
+  preferredVideoLang?: VideoLangPref;
   installedPlugins: InstalledPlugin[];
   activePluginId: string | null;
   onSelectPlugin: (pluginId: string) => void;
@@ -202,6 +206,7 @@ type DiscoverScreenProps = {
 type DiscoverCardItem = SearchResponseItem & {
   pluginId: string;
   pluginName: string;
+  pluginLanguage?: string;
   repoName: string;
   pluginTvTypes?: string[];
   altPosterUrl?: string;
@@ -238,6 +243,16 @@ type SearchRepoSectionData = {
 };
 
 const bridge = createCloudStreamBridge();
+
+function filterPluginsByVideoLang<T>(
+  list: T[],
+  getPlugin: (item: T) => { language?: string; name?: string },
+  pref: VideoLangPref
+): T[] {
+  if (pref === "all" || list.length === 0) return list;
+  const filtered = list.filter(item => shouldIncludePluginForVideoLang(getPlugin(item), pref));
+  return filtered.length > 0 ? filtered : list;
+}
 
 function canonicalPlatformKey(
   it: Pick<PlatformCatalogItem, "type" | "name" | "originalTitle">
@@ -1110,6 +1125,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   repos = [],
   unifiedSearchEnabled = false,
   detailPreviewEnabled = false,
+  preferredVideoLang = "tr",
   installedPlugins,
   activePluginId,
   onSelectPlugin,
@@ -1128,6 +1144,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   onRegisterBackHandler,
   onGoToPlugins
 }: DiscoverScreenProps) {
+  const preferredVideoLangRef = useRef<VideoLangPref>(preferredVideoLang);
+  preferredVideoLangRef.current = preferredVideoLang;
   const episodeProgressRef = useRef(episodeProgress);
   episodeProgressRef.current = episodeProgress;
   const onStartResolvingStreamRef = useRef(onStartResolvingStream);
@@ -2204,9 +2222,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ) {
         s += 120;
       }
-      const lang = (entry.language || "").toLowerCase();
       const baseId = entry.id.split("::")[0];
-      if (lang === "tr" || lang.startsWith("tr")) s += 40;
+      s += scorePluginVideoLanguage(entry, preferredVideoLangRef.current);
       if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) s += 45;
       if (loadedTempBundlesRef.current.has(baseId)) s += 38;
       else if (persistedTempBundlesRef.current[baseId]?.kind === "provider") s += 20;
@@ -2223,6 +2240,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
     const isVodCandidatePlugin = (p: CloudStreamPluginEntry) => {
       if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return false;
+      if (!shouldIncludePluginForVideoLang(p, preferredVideoLangRef.current)) return false;
       const cats = classifyPluginCategories(p);
       if (cats.includes("live") && cats.length === 1) return false;
       if (cats.includes("sports") && cats.length === 1) return false;
@@ -2521,8 +2539,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       return;
     }
 
-    const installedVod = runnablePlugins.filter(
-      p => !isInstallerOrMetaPlugin(p) && isMovieOrSeriesPlugin(p)
+    const installedVod = filterPluginsByVideoLang(
+      runnablePlugins.filter(
+        p => !isInstallerOrMetaPlugin(p) && isMovieOrSeriesPlugin(p)
+      ),
+      p => p,
+      preferredVideoLangRef.current
     );
     const scoreVodTarget = (entry: CloudStreamPluginEntry, isDiskWarm: boolean): number => {
       let s = isDiskWarm ? 40 : 0;
@@ -2534,16 +2556,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ) {
         s += 25;
       }
-      if ((entry.language || "").toLowerCase().startsWith("tr")) s += 15;
+      s += scorePluginVideoLanguage(entry, preferredVideoLangRef.current);
       const types = (entry.tvTypes || []).map(t => t.toLowerCase());
       if (types.includes("movie") && types.includes("tvseries")) s += 12;
       else if (types.includes("movie") || types.includes("tvseries")) s += 8;
       return s;
     };
 
-    const repoVod = uninstalledRepoTargets
-      .filter(t => isMovieOrSeriesPlugin(t.plugin))
-      .sort((a, b) => {
+    const repoVod = filterPluginsByVideoLang(
+      uninstalledRepoTargets.filter(t => isMovieOrSeriesPlugin(t.plugin)),
+      t => t.plugin,
+      preferredVideoLangRef.current
+    ).sort((a, b) => {
         const aBase = a.plugin.id.split("::")[0];
         const bBase = b.plugin.id.split("::")[0];
         const aWarm = persistedTempBundlesRef.current[aBase]?.kind === "provider";
@@ -2930,11 +2954,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       selectedSearchPluginIds.includes(p.id)
     );
     const priorityScore = (
-      entry: Pick<CloudStreamPluginEntry, "id" | "url" | "language" | "runtimeType" | "tvTypes">
+      entry: Pick<CloudStreamPluginEntry, "id" | "url" | "name" | "language" | "runtimeType" | "tvTypes">
     ) => {
-      let score = 0;
-      const lang = (entry.language || "").toLowerCase();
-      if (lang === "tr" || lang.startsWith("tr")) score += 40;
+      let score = scorePluginVideoLanguage(entry, preferredVideoLangRef.current);
       const types = (entry.tvTypes || []).map(t => t.toLowerCase());
       if (types.includes("movie") || types.includes("tvseries") || types.includes("anime")) {
         score += 25;
@@ -3005,10 +3027,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
 
     const fastTargets = isUnified
-      ? Array.from(fastTargetsMap.values()).sort((a, b) => priorityScore(b) - priorityScore(a))
+      ? filterPluginsByVideoLang(
+          Array.from(fastTargetsMap.values()),
+          p => p,
+          preferredVideoLangRef.current
+        ).sort((a, b) => priorityScore(b) - priorityScore(a))
       : Array.from(fastTargetsMap.values());
     const sortedColdTargets = isUnified
-      ? [...coldTargets].sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
+      ? filterPluginsByVideoLang(
+          [...coldTargets],
+          t => t.plugin,
+          preferredVideoLangRef.current
+        ).sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
       : [];
 
     if (fastTargets.length === 0 && sortedColdTargets.length === 0) {
@@ -3114,11 +3144,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         nextList = appendNewUnifiedItems(displayedList, newSlice, scoreItem, hasValidItemPoster, {
           includeLive: true,
           seenBuckets,
-          mergeIndex
+          mergeIndex,
+          preferredVideoLang: preferredVideoLangRef.current
         });
       } else {
         nextList = buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
-          includeLive: true
+          includeLive: true,
+          preferredVideoLang: preferredVideoLangRef.current
         });
         rebuildUnifiedMergeIndex(nextList, mergeIndex);
         seenBuckets.clear();
@@ -3173,6 +3205,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           ...item,
           pluginId: plugin.id,
           pluginName: plugin.name,
+          pluginLanguage: plugin.language,
           repoName: plugin.repoName,
           pluginTvTypes: plugin.tvTypes
         });
@@ -3455,10 +3488,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           episodeName: epName,
           episodeData: epObj?.data,
           pluginId: l.pluginId || detailPluginIdRef.current || undefined,
+          pluginLanguage: l.pluginLanguage,
           resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
         };
       });
-      const ranked = rankSourcesForPlayback(mapped);
+      const ranked = rankSourcesForPlayback(mapped, preferredVideoLangRef.current);
       if (ranked.length === 0) return;
       setDetailVisible(false);
       onPlayStream(ranked[0], ranked, loadedData.episodes);
@@ -3508,6 +3542,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         episodeName: epName,
         episodeData: epObj?.data,
         pluginId: l.pluginId || detailPluginIdRef.current || undefined,
+        pluginLanguage: l.pluginLanguage,
         resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
       };
     },
@@ -3560,7 +3595,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           list.map(l => ({
             ...l,
             serverName: l.name || l.source
-          }))
+          })),
+          preferredVideoLangRef.current
         );
 
       const emitDetailLinks = (nextList: ExtractorLink[]) => {
@@ -3660,7 +3696,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const pickBestNonDead = (list: PlaybackSource[]): PlaybackSource[] => {
         const eligible = list.filter(s => !deadUrls.has(s.url) && !isBlockedLink(s.url));
         const nonBlocked = eligible.filter(s => !blockedUrls.has(s.url));
-        return rankSourcesForPlayback(nonBlocked.length > 0 ? nonBlocked : eligible);
+        return rankSourcesForPlayback(
+          nonBlocked.length > 0 ? nonBlocked : eligible,
+          preferredVideoLangRef.current
+        );
       };
 
       const isFastPreferredLink = (link: ExtractorLink): boolean => {
@@ -3742,7 +3781,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         clearFallbackTimer();
         if (startedPlayback || isCancelled() || list.length === 0) return;
         startedPlayback = true;
-        const ranked = rankSourcesForPlayback(list);
+        const ranked = rankSourcesForPlayback(list, preferredVideoLangRef.current);
         setDetailVisible(false);
         onPlayStream(ranked[0], ranked, loadedData.episodes);
       };
@@ -3754,7 +3793,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const link: ExtractorLink = {
           ...rawLink,
           pluginId: rawLink.pluginId || effPluginId,
-          pluginName: rawLink.pluginName || effPluginName
+          pluginName: rawLink.pluginName || effPluginName,
+          pluginLanguage: rawLink.pluginLanguage || plugin?.language
         };
         streamedUrls.add(link.url);
         collected.push(link);
@@ -4325,7 +4365,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
         }
         const ranked = rankSourcesForPlayback(
-          merged.map(l => ({ ...l, serverName: l.name || l.source }))
+          merged.map(l => ({ ...l, serverName: l.name || l.source })),
+          preferredVideoLangRef.current
         );
         if (linksReqIdRef.current === lReqId && !startAsDirectLive) {
           setLinks(ranked);
@@ -4665,8 +4706,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                             ...l,
                             pluginId: l.pluginId || candPlugin.id,
                             pluginName: l.pluginName || candPlugin.name,
+                            pluginLanguage: l.pluginLanguage || candPlugin.language,
                             serverName: l.name || l.source
-                          }))
+                          })),
+                          preferredVideoLangRef.current
                         );
                         cacheLinks(altLinksKey, altLinks);
                       }
@@ -4810,7 +4853,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   const seen = new Set<string>();
                   const rankPreview = (list: ExtractorLink[]) =>
                     rankSourcesForPlayback(
-                      list.map(l => ({ ...l, serverName: l.name || l.source }))
+                      list.map(l => ({ ...l, serverName: l.name || l.source })),
+                      preferredVideoLangRef.current
                     );
                   const pushPreview = (link: ExtractorLink) => {
                     if (!link?.url || seen.has(link.url)) return;
@@ -5117,11 +5161,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const matchStartedAt = Date.now();
       const isPastMatchDeadline = () => Date.now() - matchStartedAt >= CURATED_MATCH_MAX_MS;
-      const matchPriority = (entry: Pick<CloudStreamPluginEntry, "id" | "url" | "language" | "runtimeType">) => {
-        let score = 0;
-        const lang = (entry.language || "").toLowerCase();
+      const matchPriority = (entry: Pick<CloudStreamPluginEntry, "id" | "url" | "name" | "language" | "runtimeType">) => {
+        let score = scorePluginVideoLanguage(entry, preferredVideoLangRef.current);
         const baseId = entry.id.split("::")[0];
-        if (lang === "tr" || lang.startsWith("tr")) score += 40;
         if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) score += 45;
         if (loadedTempBundlesRef.current.has(baseId)) score += 38;
         else if (persistedTempBundlesRef.current[baseId]?.kind === "provider") score += 20;
@@ -5156,17 +5198,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
       };
 
-      const installedPool = runnablePlugins
-        .filter(p => !isInstallerOrMetaPlugin(p) && matchesDesiredCategory(p))
-        .sort((a, b) => matchPriority(b) - matchPriority(a));
+      const installedPool = filterPluginsByVideoLang(
+        runnablePlugins.filter(p => !isInstallerOrMetaPlugin(p) && matchesDesiredCategory(p)),
+        p => p,
+        preferredVideoLangRef.current
+      ).sort((a, b) => matchPriority(b) - matchPriority(a));
 
-      const filteredUninstalled = uninstalledRepoTargets
-        .filter(
+      const filteredUninstalled = filterPluginsByVideoLang(
+        uninstalledRepoTargets.filter(
           t =>
             !skippedTempBaseIdsRef.current.has(t.plugin.id.split("::")[0]) &&
             matchesDesiredCategory(t.plugin)
-        )
-        .sort((a, b) => matchPriority(b.plugin) - matchPriority(a.plugin));
+        ),
+        t => t.plugin,
+        preferredVideoLangRef.current
+      ).sort((a, b) => matchPriority(b.plugin) - matchPriority(a.plugin));
 
       const warmUninstalledPool = filteredUninstalled.filter(
         t => persistedTempBundlesRef.current[t.plugin.id.split("::")[0]]?.kind === "provider"
@@ -5258,7 +5304,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (merged.length > 0) {
           setLinks(
             rankSourcesForPlayback(
-              merged.map(l => ({ ...l, serverName: l.name || l.source }))
+              merged.map(l => ({ ...l, serverName: l.name || l.source })),
+              preferredVideoLangRef.current
             )
           );
         }
@@ -5376,7 +5423,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     .then(raw => {
                       if (detailReqIdRef.current === reqId && raw.length > 0) {
                         const ranked = rankSourcesForPlayback(
-                          raw.map(l => ({ ...l, serverName: l.name || l.source }))
+                          raw.map(l => ({
+                            ...l,
+                            pluginId: l.pluginId || next.plugin.id,
+                            pluginName: l.pluginName || next.plugin.name,
+                            pluginLanguage: l.pluginLanguage || next.plugin.language,
+                            serverName: l.name || l.source
+                          })),
+                          preferredVideoLangRef.current
                         );
                         cacheLinks(epLinksKey, ranked);
                         setSeriesPreviewLinks(ranked);
@@ -5396,7 +5450,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const tagged = existingLinks.map(l => ({
               ...l,
               pluginId: l.pluginId || next.plugin.id,
-              pluginName: l.pluginName || next.plugin.name
+              pluginName: l.pluginName || next.plugin.name,
+              pluginLanguage: l.pluginLanguage || next.plugin.language
             }));
             movieLinksByProvider.set(altKey, tagged);
             didWin = claimOrUpgradeWin(
@@ -5427,7 +5482,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 const tagged = nextList.map(l => ({
                   ...l,
                   pluginId: l.pluginId || next.plugin.id,
-                  pluginName: l.pluginName || next.plugin.name
+                  pluginName: l.pluginName || next.plugin.name,
+                  pluginLanguage: l.pluginLanguage || next.plugin.language
                 }));
                 movieLinksByProvider.set(altKey, tagged);
                 if (winnerCandId === null) {
@@ -5453,7 +5509,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const tagged = extracted.map(l => ({
               ...l,
               pluginId: l.pluginId || next.plugin.id,
-              pluginName: l.pluginName || next.plugin.name
+              pluginName: l.pluginName || next.plugin.name,
+              pluginLanguage: l.pluginLanguage || next.plugin.language
             }));
             cacheLinks(linksKey, tagged);
             movieLinksByProvider.set(altKey, tagged);
@@ -5928,8 +5985,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     ...l,
                     pluginId: l.pluginId || altPlugin!.id,
                     pluginName: l.pluginName || altPlugin!.name,
+                    pluginLanguage: l.pluginLanguage || altPlugin!.language,
                     serverName: l.name || l.source
-                  }))
+                  })),
+                  preferredVideoLangRef.current
                 );
                 cacheLinks(altLinksKey, altLinks);
               }
@@ -6169,20 +6228,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             activeData.name,
             curatedTargetRef.current?.originalTitle
           );
-          const backupPool = runnablePlugins
-            .filter(p => {
+          const backupPool = filterPluginsByVideoLang(
+            runnablePlugins.filter(p => {
               if (triedAltPluginIds.has(p.id) || isInstallerOrMetaPlugin(p)) return false;
               if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return false;
               const cats = classifyPluginCategories(p);
               if (cats.includes("live") && cats.length === 1) return false;
               if (cats.includes("sports") && cats.length === 1) return false;
               return true;
-            })
+            }),
+            p => p,
+            preferredVideoLangRef.current
+          )
             .sort((a, b) => {
               const score = (x: InstalledPlugin) => {
-                let sc = 0;
-                const lang = (x.language || "").toLowerCase();
-                if (lang === "tr" || lang.startsWith("tr")) sc += 40;
+                let sc = scorePluginVideoLanguage(x, preferredVideoLangRef.current);
                 if (providerCacheRef.current.has(`${x.id}@@${x.url}`)) sc += 45;
                 if (x.runtimeType === "js-provider") sc += 15;
                 const lat = pluginLatencyRef.current.get(x.id);
@@ -6376,7 +6436,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const chosen = mappedSources.find(s => s.url === link.url) || mappedSources[0];
     if (!chosen) return;
     const orderedFallbacks = rankSourcesForPlayback(
-      mappedSources.filter(s => s.url !== chosen.url)
+      mappedSources.filter(s => s.url !== chosen.url),
+      preferredVideoLangRef.current
     );
     setDetailVisible(false);
     onPlayStream(chosen, [chosen, ...orderedFallbacks], detailData.episodes);
@@ -6408,7 +6469,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const mapped = playableLinks.map((l, idx) =>
         mapLinkToSource(detailData, l, idx, undefined, detailPluginName, resumeAt)
       );
-      const ranked = rankSourcesForPlayback(mapped);
+      const ranked = rankSourcesForPlayback(mapped, preferredVideoLangRef.current);
       if (ranked.length > 0) {
         setDetailVisible(false);
         onPlayStream(ranked[0], ranked, undefined);

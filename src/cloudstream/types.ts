@@ -101,6 +101,7 @@ export type ExtractorLink = {
   headers?: Record<string, string>;
   pluginId?: string;
   pluginName?: string;
+  pluginLanguage?: string;
 };
 
 export type CloudStreamBridge = {

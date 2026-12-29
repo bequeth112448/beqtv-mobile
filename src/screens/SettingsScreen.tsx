@@ -425,6 +425,44 @@ export const SettingsScreen = React.memo(function SettingsScreen({
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Keşfet & Arama</Text>
 
+        <View style={styles.timeoutBlock}>
+          <Text style={[styles.settingLabel, labelTvStyle]}>Tercih edilen video dili</Text>
+          <Text style={[styles.settingSub, subTvStyle]}>
+            Aramalar, kaynak sıralaması ve oynatıcıda açılan ses/kaynak seçimi bu tercihe göre önceliklendirilir
+          </Text>
+          <View style={styles.pillRow}>
+            {([
+              { key: "all", label: "Hepsi" },
+              { key: "tr", label: "Türkçe" },
+              { key: "en", label: "İngilizce" }
+            ] as const).map(opt => {
+              const active = settings.preferredVideoLang === opt.key;
+              return (
+                <FocusablePressable
+                  key={opt.key}
+                  onPress={() => onUpdateSettings({ preferredVideoLang: opt.key })}
+                  style={[
+                    styles.choicePill,
+                    pillTvStyle,
+                    { backgroundColor: theme.card },
+                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.choicePillText,
+                      pillTextTvStyle,
+                      active && { color: theme.accent, fontWeight: "700" }
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </FocusablePressable>
+              );
+            })}
+          </View>
+        </View>
+
         <SettingToggleRow
           label="Tüm kaynakları tek bir yerde ara"
           sub="Açıkken repo/eklenti seçimi gizlenir, yüksek IMDb'li güncel vitrin açılır ve tüm repolardaki kurulu/kurulu olmayan eklentilerde tek liste arama yapılır"
