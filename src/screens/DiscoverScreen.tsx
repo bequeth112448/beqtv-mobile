@@ -21,11 +21,14 @@ import {
   cancelNativeRequest,
   cancelNativeRequestsByPrefix,
   createNativeCs3Provider,
+  getNativeDeviceHardwareInfo,
   hasNativeCancellableSearch,
   hasNativeLinkStreaming,
+  hasNativeSearchBatch,
   installNativeCs3,
   isNativeCs3Supported,
   loadNativeLinksStream,
+  searchNativeBatch,
   searchNativeCancellable
 } from "../cloudstream/nativeBridge";
 import { createCloudStreamBridge, loadProviderFromPlugin } from "../cloudstream/runtime";
@@ -1253,15 +1256,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const tv = useTvScale(isTvLayout);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const isLandscape = screenWidth > screenHeight;
+  const nativeHardware = useMemo(() => getNativeDeviceHardwareInfo(), []);
   const adaptivePerf = useMemo(
     () =>
       getAdaptivePerfProfile({
         isTv: isTvLayout,
         screenWidth,
         screenHeight,
-        pixelRatio: PixelRatio.get()
+        pixelRatio: PixelRatio.get(),
+        memoryClassMb: nativeHardware?.memoryClassMb,
+        cpuCores: nativeHardware?.cpuCores,
+        isLowRamDevice: nativeHardware?.isLowRamDevice
       }),
-    [isTvLayout, screenHeight, screenWidth]
+    [isTvLayout, nativeHardware, screenHeight, screenWidth]
   );
   const adaptivePerfRef = useRef(adaptivePerf);
   adaptivePerfRef.current = adaptivePerf;
@@ -3872,14 +3879,88 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const fastLimit = perf.fastSearchConcurrency;
     const coldLimit = perf.coldSearchConcurrency;
 
-    await runWithConcurrency(fastTargets, fastLimit, async plugin => {
+    const useNativeBatch = isUnified && hasNativeSearchBatch();
+    const nativeFastTargets = useNativeBatch
+      ? fastTargets.filter(p => p.runtimeType === "cs3-dex")
+      : [];
+    const jsFastTargets = useNativeBatch
+      ? fastTargets.filter(p => p.runtimeType !== "cs3-dex")
+      : fastTargets;
+
+    const runNativeFastBatch = async () => {
+      if (nativeFastTargets.length === 0) return;
+      const byId = new Map(nativeFastTargets.map(p => [p.id, p]));
+      const primaryQuery = queryVariants[0] || q;
+      const batchReqId = `cs-srch-${reqId}-batch`;
+      const batchTimeoutMs = isUnified
+        ? UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
+        : SEARCH_PLUGIN_TIMEOUT_MS;
       try {
-        if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-        await searchOnePlugin(plugin, isUnified);
-      } finally {
-        completedFast += 1;
+        await searchNativeBatch(
+          nativeFastTargets.map(p => p.id),
+          primaryQuery,
+          batchReqId,
+          fastLimit,
+          batchTimeoutMs,
+          event => {
+            completedFast += 1;
+            if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+            const plugin = byId.get(event.pluginId);
+            if (!plugin) return;
+            if (event.ok) {
+              pluginLatencyRef.current.set(plugin.id, event.elapsedMs);
+              recordPluginSuccess(plugin.id, event.elapsedMs);
+              if (event.items.length > 0) {
+                const strictMatches = event.items.filter(
+                  r => r?.name && matchesSearchQuery(r.name, q, tokens)
+                );
+                if (strictMatches.length > 0) {
+                  pushMatches(plugin, strictMatches);
+                }
+              }
+            } else {
+              pluginLatencyRef.current.set(plugin.id, batchTimeoutMs + 2000);
+              recordPluginFailure(plugin.id);
+              if (
+                event.error &&
+                /dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(event.error)
+              ) {
+                evictTempBundle(plugin.id.split("::")[0]);
+              }
+            }
+          }
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        const code = (err as { code?: string })?.code || "";
+        if (code === "CS3_SEARCH_CANCELLED" || /iptal edildi/i.test(msg)) {
+          return;
+        }
+        // Safe fallback: run remaining cs3 plugins individually if batch bridge failed
+        if (searchReqIdRef.current === reqId && !isPastUnifiedDeadline()) {
+          await runWithConcurrency(nativeFastTargets, fastLimit, async plugin => {
+            try {
+              if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+              await searchOnePlugin(plugin, isUnified);
+            } finally {
+              completedFast += 1;
+            }
+          });
+        }
       }
-    });
+    };
+
+    await Promise.all([
+      runNativeFastBatch(),
+      runWithConcurrency(jsFastTargets, fastLimit, async plugin => {
+        try {
+          if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+          await searchOnePlugin(plugin, isUnified);
+        } finally {
+          completedFast += 1;
+        }
+      })
+    ]);
 
     if (searchReqIdRef.current !== reqId) return;
     fastFinished = true;

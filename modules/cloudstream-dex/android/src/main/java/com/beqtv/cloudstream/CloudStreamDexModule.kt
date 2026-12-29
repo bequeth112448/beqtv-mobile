@@ -1,5 +1,6 @@
 package com.beqtv.cloudstream
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.res.AssetManager
 import android.content.res.Resources
@@ -45,10 +46,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -90,10 +94,37 @@ class CloudStreamDexModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CloudStreamDex")
-    Events("onLinkFound")
+    Events("onLinkFound", "onSearchBatchResult")
 
     Function("isAvailable") {
       true
+    }
+
+    Function("getDeviceHardwareInfo") {
+      try {
+        val am = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memoryClassMb = am?.memoryClass ?: 0
+        val largeMemoryClassMb = am?.largeMemoryClass ?: memoryClassMb
+        val isLowRamDevice = am?.isLowRamDevice ?: false
+        val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        gson.toJson(
+          mapOf(
+            "memoryClassMb" to memoryClassMb,
+            "largeMemoryClassMb" to largeMemoryClassMb,
+            "isLowRamDevice" to isLowRamDevice,
+            "cpuCores" to cpuCores
+          )
+        )
+      } catch (_: Throwable) {
+        gson.toJson(
+          mapOf(
+            "memoryClassMb" to 0,
+            "largeMemoryClassMb" to 0,
+            "isLowRamDevice" to false,
+            "cpuCores" to Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+          )
+        )
+      }
     }
 
     AsyncFunction("installCs3") { pluginId: String, cs3Url: String, promise: Promise ->
@@ -304,6 +335,147 @@ class CloudStreamDexModule : Module() {
           promise.reject("CS3_SEARCH_CANCELLED", "Arama iptal edildi", cancel)
         } catch (err: Throwable) {
           promise.reject("CS3_SEARCH_ERROR", formatThrowableChain(err, "Arama başarısız"), err)
+        } finally {
+          activeJobs.remove(requestId)
+        }
+      }
+      activeJobs[requestId] = job
+    }
+
+    AsyncFunction("searchBatch") {
+      pluginKeysJson: String,
+      query: String,
+      requestId: String,
+      maxConcurrency: Int,
+      perPluginTimeoutMs: Int,
+      promise: Promise ->
+      val job = scope.launch {
+        try {
+          val parsed = JSONArray(pluginKeysJson)
+          val keys = mutableListOf<String>()
+          for (i in 0 until parsed.length()) {
+            val k = parsed.optString(i, "").trim()
+            if (k.isNotEmpty()) keys.add(k)
+          }
+          if (keys.isEmpty()) {
+            promise.resolve("[]")
+            return@launch
+          }
+          val safeConcurrency = maxConcurrency.coerceIn(1, 20)
+          val safeTimeoutMs = perPluginTimeoutMs.coerceIn(800, 12_000).toLong()
+          val semaphore = Semaphore(safeConcurrency)
+          val summaries = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
+
+          coroutineScope {
+            keys.map { pluginKey ->
+              async {
+                semaphore.withPermit {
+                  val started = System.currentTimeMillis()
+                  try {
+                    val items = withTimeoutOrNull(safeTimeoutMs) {
+                      val api = resolveMainApi(pluginKey)
+                      try {
+                        api.search(query, 1)?.items
+                      } catch (cancel: CancellationException) {
+                        throw cancel
+                      } catch (_: NotImplementedError) {
+                        api.search(query)
+                      } catch (_: Throwable) {
+                        api.search(query)
+                      }.orEmpty()
+                    }
+                    val elapsedMs = (System.currentTimeMillis() - started).coerceAtLeast(0L)
+                    if (items == null) {
+                      val errMsg = "timeout"
+                      summaries.add(
+                        mapOf(
+                          "pluginId" to pluginKey,
+                          "ok" to false,
+                          "elapsedMs" to elapsedMs,
+                          "count" to 0,
+                          "error" to errMsg
+                        )
+                      )
+                      try {
+                        sendEvent(
+                          "onSearchBatchResult",
+                          mapOf(
+                            "requestId" to requestId,
+                            "pluginId" to pluginKey,
+                            "ok" to false,
+                            "elapsedMs" to elapsedMs,
+                            "itemsJson" to "[]",
+                            "error" to errMsg
+                          )
+                        )
+                      } catch (_: Throwable) {
+                        // Event bridge may detach if screen closes
+                      }
+                    } else {
+                      val serialized = items.map { serializeSearchItem(it) }
+                      val itemsJson = gson.toJson(serialized)
+                      summaries.add(
+                        mapOf(
+                          "pluginId" to pluginKey,
+                          "ok" to true,
+                          "elapsedMs" to elapsedMs,
+                          "count" to serialized.size
+                        )
+                      )
+                      try {
+                        sendEvent(
+                          "onSearchBatchResult",
+                          mapOf(
+                            "requestId" to requestId,
+                            "pluginId" to pluginKey,
+                            "ok" to true,
+                            "elapsedMs" to elapsedMs,
+                            "itemsJson" to itemsJson
+                          )
+                        )
+                      } catch (_: Throwable) {
+                        // Event bridge may detach if screen closes
+                      }
+                    }
+                  } catch (cancel: CancellationException) {
+                    throw cancel
+                  } catch (err: Throwable) {
+                    val elapsedMs = (System.currentTimeMillis() - started).coerceAtLeast(0L)
+                    val errMsg = formatThrowableChain(err, "Arama başarısız")
+                    summaries.add(
+                      mapOf(
+                        "pluginId" to pluginKey,
+                        "ok" to false,
+                        "elapsedMs" to elapsedMs,
+                        "count" to 0,
+                        "error" to errMsg
+                      )
+                    )
+                    try {
+                      sendEvent(
+                        "onSearchBatchResult",
+                        mapOf(
+                          "requestId" to requestId,
+                          "pluginId" to pluginKey,
+                          "ok" to false,
+                          "elapsedMs" to elapsedMs,
+                          "itemsJson" to "[]",
+                          "error" to errMsg
+                        )
+                      )
+                    } catch (_: Throwable) {
+                      // Event bridge may detach if screen closes
+                    }
+                  }
+                }
+              }
+            }.awaitAll()
+          }
+          promise.resolve(gson.toJson(summaries.toList()))
+        } catch (cancel: CancellationException) {
+          promise.reject("CS3_SEARCH_CANCELLED", "Arama iptal edildi", cancel)
+        } catch (err: Throwable) {
+          promise.reject("CS3_SEARCH_ERROR", formatThrowableChain(err, "Toplu arama başarısız"), err)
         } finally {
           activeJobs.remove(requestId)
         }

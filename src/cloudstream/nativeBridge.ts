@@ -27,20 +27,59 @@ export type NativeCs3InstallResult = {
   }>;
 };
 
+export type NativeDeviceHardwareInfo = {
+  memoryClassMb: number;
+  largeMemoryClassMb: number;
+  isLowRamDevice: boolean;
+  cpuCores: number;
+};
+
+export type NativeSearchBatchSummary = {
+  pluginId: string;
+  ok: boolean;
+  elapsedMs: number;
+  count: number;
+  error?: string;
+};
+
+export type NativeSearchBatchEvent = {
+  pluginId: string;
+  ok: boolean;
+  elapsedMs: number;
+  items: SearchResponseItem[];
+  error?: string;
+};
+
 type NativeCloudStreamDexModule = {
   isAvailable(): boolean;
+  getDeviceHardwareInfo?: () => string;
   installCs3(pluginId: string, cs3Url: string): Promise<string>;
   getMainPage(pluginId: string): Promise<string>;
   search(pluginId: string, query: string): Promise<string>;
   searchCancellable?: (pluginId: string, query: string, requestId: string) => Promise<string>;
+  searchBatch?: (
+    pluginKeysJson: string,
+    query: string,
+    requestId: string,
+    maxConcurrency: number,
+    perPluginTimeoutMs: number
+  ) => Promise<string>;
   cancelRequest?: (requestId: string) => void;
   cancelRequestsByPrefix?: (prefix: string) => void;
   load(pluginId: string, url: string): Promise<string>;
   loadLinks(pluginId: string, data: string): Promise<string>;
   loadLinksStream?: (pluginId: string, data: string, requestId: string) => Promise<string>;
   addListener?: (
-    eventName: "onLinkFound",
-    listener: (payload: { requestId?: string; linkJson?: string }) => void
+    eventName: "onLinkFound" | "onSearchBatchResult",
+    listener: (payload: {
+      requestId?: string;
+      linkJson?: string;
+      pluginId?: string;
+      ok?: boolean;
+      elapsedMs?: number;
+      itemsJson?: string;
+      error?: string;
+    }) => void
   ) => { remove(): void };
   removeCs3(pluginId: string): Promise<boolean>;
 };
@@ -183,6 +222,101 @@ export function cancelNativeRequestsByPrefix(prefix: string): void {
     mod.cancelRequestsByPrefix(prefix);
   } catch {
     // ignore
+  }
+}
+
+let cachedHardwareInfo: NativeDeviceHardwareInfo | null | undefined;
+
+export function getNativeDeviceHardwareInfo(): NativeDeviceHardwareInfo | null {
+  if (cachedHardwareInfo !== undefined) return cachedHardwareInfo;
+  const mod = getNativeModule();
+  if (!mod || typeof mod.getDeviceHardwareInfo !== "function") {
+    cachedHardwareInfo = null;
+    return null;
+  }
+  try {
+    const raw = mod.getDeviceHardwareInfo();
+    const parsed = JSON.parse(raw) as Partial<NativeDeviceHardwareInfo>;
+    const memoryClassMb = Number(parsed?.memoryClassMb || 0);
+    const largeMemoryClassMb = Number(parsed?.largeMemoryClassMb || memoryClassMb || 0);
+    const cpuCores = Number(parsed?.cpuCores || 0);
+    const isLowRamDevice = Boolean(parsed?.isLowRamDevice);
+    if (memoryClassMb > 0 || cpuCores > 0) {
+      cachedHardwareInfo = {
+        memoryClassMb,
+        largeMemoryClassMb,
+        isLowRamDevice,
+        cpuCores
+      };
+      return cachedHardwareInfo;
+    }
+  } catch {
+    // ignore and fall back to JS heuristics
+  }
+  cachedHardwareInfo = null;
+  return null;
+}
+
+export function hasNativeSearchBatch(): boolean {
+  const mod = getNativeModule();
+  return Boolean(
+    mod &&
+      typeof mod.searchBatch === "function" &&
+      typeof mod.addListener === "function" &&
+      typeof mod.cancelRequest === "function"
+  );
+}
+
+export async function searchNativeBatch(
+  pluginIds: string[],
+  query: string,
+  requestId: string,
+  maxConcurrency: number,
+  perPluginTimeoutMs: number,
+  onResult: (event: NativeSearchBatchEvent) => void
+): Promise<NativeSearchBatchSummary[]> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.searchBatch !== "function" || typeof mod.addListener !== "function") {
+    throw new Error("Native searchBatch bu APK sürümünde desteklenmiyor.");
+  }
+  if (pluginIds.length === 0) return [];
+
+  const subscription = mod.addListener("onSearchBatchResult", payload => {
+    if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
+    let items: SearchResponseItem[] = [];
+    if (payload.ok && payload.itemsJson) {
+      try {
+        const parsed = JSON.parse(payload.itemsJson);
+        if (Array.isArray(parsed)) items = parsed as SearchResponseItem[];
+      } catch {
+        items = [];
+      }
+    }
+    onResult({
+      pluginId: payload.pluginId,
+      ok: Boolean(payload.ok),
+      elapsedMs: Number(payload.elapsedMs || 0),
+      items,
+      error: payload.error
+    });
+  });
+
+  try {
+    const raw = await mod.searchBatch(
+      JSON.stringify(pluginIds),
+      query,
+      requestId,
+      maxConcurrency,
+      perPluginTimeoutMs
+    );
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as NativeSearchBatchSummary[]) : [];
+  } finally {
+    try {
+      subscription.remove();
+    } catch {
+      // ignore
+    }
   }
 }
 

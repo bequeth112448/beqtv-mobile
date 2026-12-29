@@ -149,13 +149,16 @@ jobs:
           BeqTV Android APK ($TAG) — telefon ve Android TV uyumlu güncel sürüm.
 
           ### Öne çıkan yenilikler ($TAG)
+          - **Native Kotlin paralel `searchBatch()` motoru (CloudStreamDex):** Tüm `.cs3` eklentileri tek köprü çağrısıyla Kotlin `Semaphore` üzerinde paralel aranıyor ve sonuçlar geldikçe `onSearchBatchResult` ile anında ekrana akıyor
+          - **Kesin RAM/CPU donanım tespiti (`getDeviceHardwareInfo`):** `ActivityManager.memoryClass`, `isLowRamDevice` ve `Runtime.availableProcessors()` ile cihaz seviyesine (`low`/`mid`/`high`) göre otomatik eşzamanlılık ayarı
+          - **Eklenti devre kesici + kaynak sunucu güvenilirlik puanlaması:** Art arda hata veren eklentiler geçici atlanıyor, açılmayan CDN/host kaynakları geri plana itilip çalışanlar öne çıkarılıyor
+          - **Ters (inverted) önek arama indeksi:** Önbellek içi aramalar `WeakMap` tabanlı önek indeksiyle milisaniyeler içinde dönüyor
           - **expo-image (Glide) bellek + disk önbelleği:** Posterler ve kanal logoları downsampling ile çok daha hızlı yükleniyor ve tekrar açılışlarda anında geliyor
           - **FlashList v2 gerçek görünüm geri dönüşümü:** Canlı TV listesi ve birleşik arama ızgarasında Android TV ve telefonda yağ gibi kaydırma ve daha düşük RAM tüketimi
           - **İptal edilebilir native `.cs3` arama (CloudStreamDex):** Zaman aşımına uğrayan veya yenilenen aramalarda eski Kotlin coroutine işleri anında iptal ediliyor
           - **PixelCopy off-UI-thread sabit kare monitörü (BeqTvFrameMonitor):** TextureView ve SurfaceView için API 26+ cihazlarda ana ekranı yormadan arka planda kare kontrolü
           - **Sessiz uzak kontrol güncellemesi (BeqTvRemote):** Oynatma süresi güncellenirken gereksiz LAN UDP yayınları kesildi (`updateStatusQuiet`)
           - **Kesintisiz tek-ağaç oynatıcı (VideoPlayerBar):** Tam ekran geçişlerinde ve döndürmede `VideoView` / ExoPlayer yeniden oluşturulmuyor; parça ve HUD durumu korunuyor
-          - **TV D-pad ve JS hız iyileştirmeleri:** `PlayerIcons` `React.memo`, iptal edilebilir poster yedek kuyruğu, `DiscoverScreen` `React.memo`, precomputed arama sıralama skorları ve R8'in `.cs3` uyumluluğu için bilerek kapalı bırakılması
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
