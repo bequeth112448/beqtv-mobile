@@ -3464,8 +3464,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       plugin: InstalledPlugin,
       prov: CloudStreamJsProvider,
       loaded: LoadResponse,
-      timeoutMs = 4500
-    ): Promise<ExtractorLink[]> => {
+      timeoutMs = 9500
+    ): Promise<{
+      status: "ok" | "empty" | "timeout" | "error";
+      links: ExtractorLink[];
+    }> => {
       const hasEps = Boolean(loaded.episodes && loaded.episodes.length > 0);
       const probeTargets: string[] = [];
       if (hasEps && loaded.episodes) {
@@ -3477,7 +3480,33 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       } else if (loaded.dataUrl) {
         probeTargets.push(loaded.dataUrl);
       }
-      if (probeTargets.length === 0) return [];
+      if (probeTargets.length === 0) return { status: "empty", links: [] };
+
+      const filterAndRank = (raw: ExtractorLink[]) => {
+        const valid = (raw || []).filter(
+          l =>
+            l?.url &&
+            !isStreamMarkedUnplayable(l.url) &&
+            !isUnsupportedProtocolUrl(l.url)
+        );
+        if (valid.length === 0) return [];
+        return rankSourcesForPlayback(
+          valid.map(l => ({
+            ...l,
+            pluginId: l.pluginId || plugin.id,
+            pluginName: l.pluginName || plugin.name,
+            pluginLanguage: l.pluginLanguage || plugin.language,
+            serverName: l.name || l.source
+          })),
+          preferredVideoLangRef.current
+        );
+      };
+
+      const isTimeoutErr = (err: unknown) =>
+        err instanceof Error && err.message === "timeout";
+
+      let sawTimeout = false;
+      let sawError = false;
 
       for (const targetUrl of probeTargets) {
         const linksKey = `${plugin.id}@@${targetUrl}`;
@@ -3489,36 +3518,105 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               !isStreamMarkedUnplayable(l.url) &&
               !isUnsupportedProtocolUrl(l.url)
           );
-          if (validCached.length > 0) return validCached;
+          if (validCached.length > 0) {
+            return { status: "ok", links: validCached };
+          }
           continue;
         }
+
+        if (plugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
+          const streamed = await new Promise<{
+            status: "ok" | "empty" | "timeout" | "error";
+            links: ExtractorLink[];
+          }>(resolve => {
+            let settled = false;
+            const collected: ExtractorLink[] = [];
+            const seenUrls = new Set<string>();
+            const timer = setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              resolve({ status: "timeout", links: [] });
+            }, timeoutMs);
+
+            const finish = (res: {
+              status: "ok" | "empty" | "timeout" | "error";
+              links: ExtractorLink[];
+            }) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve(res);
+            };
+
+            void loadNativeLinksStream(plugin.id, targetUrl, link => {
+              if (!link?.url || seenUrls.has(link.url)) return;
+              if (isStreamMarkedUnplayable(link.url) || isUnsupportedProtocolUrl(link.url)) {
+                return;
+              }
+              seenUrls.add(link.url);
+              collected.push(link);
+              const ranked = filterAndRank(collected);
+              if (ranked.length > 0) {
+                cacheLinks(linksKey, ranked);
+                finish({ status: "ok", links: ranked });
+              }
+            })
+              .then(finalList => {
+                for (const l of finalList || []) {
+                  if (!l?.url || seenUrls.has(l.url)) continue;
+                  if (isStreamMarkedUnplayable(l.url) || isUnsupportedProtocolUrl(l.url)) {
+                    continue;
+                  }
+                  seenUrls.add(l.url);
+                  collected.push(l);
+                }
+                const ranked = filterAndRank(collected);
+                if (ranked.length > 0) {
+                  cacheLinks(linksKey, ranked);
+                  finish({ status: "ok", links: ranked });
+                } else {
+                  finish({ status: "empty", links: [] });
+                }
+              })
+              .catch(err => {
+                finish({
+                  status: isTimeoutErr(err) ? "timeout" : "error",
+                  links: []
+                });
+              });
+          });
+
+          if (streamed.status === "ok") return streamed;
+          if (streamed.status === "timeout") {
+            sawTimeout = true;
+            // Don't double-wait on episode 2 when the bridge/network already timed out
+            break;
+          }
+          if (streamed.status === "error") {
+            sawError = true;
+          }
+          continue;
+        }
+
         try {
           const raw = await withTimeout(prov.loadLinks(targetUrl, bridge), timeoutMs);
-          const validRaw = (raw || []).filter(
-            l =>
-              l?.url &&
-              !isStreamMarkedUnplayable(l.url) &&
-              !isUnsupportedProtocolUrl(l.url)
-          );
-          if (validRaw.length > 0) {
-            const ranked = rankSourcesForPlayback(
-              validRaw.map(l => ({
-                ...l,
-                pluginId: l.pluginId || plugin.id,
-                pluginName: l.pluginName || plugin.name,
-                pluginLanguage: l.pluginLanguage || plugin.language,
-                serverName: l.name || l.source
-              })),
-              preferredVideoLangRef.current
-            );
+          const ranked = filterAndRank(raw);
+          if (ranked.length > 0) {
             cacheLinks(linksKey, ranked);
-            return ranked;
+            return { status: "ok", links: ranked };
           }
-        } catch {
-          // Try next probe episode (e.g. episode 2 if episode 1 link expired)
+        } catch (err) {
+          if (isTimeoutErr(err)) {
+            sawTimeout = true;
+            break;
+          }
+          sawError = true;
         }
       }
-      return [];
+
+      if (sawTimeout) return { status: "timeout", links: [] };
+      if (sawError) return { status: "error", links: [] };
+      return { status: "empty", links: [] };
     },
     [cacheLinks]
   );
@@ -4009,7 +4107,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return result;
       }
 
-      const extracted = await withTimeout(prov.loadLinks(dataUrl, bridge), 7500).finally(
+      const extracted = await withTimeout(prov.loadLinks(dataUrl, bridge), 9500).finally(
         clearDirectLiveTimer
       );
       if (isCancelled()) return [];
@@ -4619,6 +4717,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return false;
       };
 
+      const isTimeoutErr = (err: unknown) =>
+        err instanceof Error && err.message === "timeout";
+
       const tryAutoSwitchManualFallback = async (failedKey: string): Promise<boolean> => {
         const candidates = detailAltSourcesRef.current.filter(
           e =>
@@ -4631,31 +4732,35 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           try {
             const altPlugin = await resolvePluginEntry(alt.pluginId);
             if (!altPlugin || detailReqIdRef.current !== reqId) {
-              markDetailSourceFailed(altKey);
               continue;
             }
-            const altProv = await withTimeout(getOrLoadProvider(altPlugin), 4500);
+            const altProv = await withTimeout(getOrLoadProvider(altPlugin), 6000);
             if (detailReqIdRef.current !== reqId) return false;
             const altLoaded =
               detailCacheRef.current.get(altKey) ||
-              (await withTimeout(altProv.load(alt.url, bridge), 4500));
+              (await withTimeout(altProv.load(alt.url, bridge), 6000));
             if (detailReqIdRef.current !== reqId) return false;
             cacheDetail(altKey, altLoaded);
-            const playable = await checkProviderPlayableLinks(altPlugin, altProv, altLoaded, 4500);
+            const probe = await checkProviderPlayableLinks(altPlugin, altProv, altLoaded, 9500);
             if (detailReqIdRef.current !== reqId) return false;
-            if (playable.length === 0) {
+            if (probe.status === "empty" || probe.status === "error") {
               markDetailSourceFailed(altKey);
+              continue;
+            }
+            if (probe.status === "timeout") {
               continue;
             }
             addVerifiedDetailAltSource(alt);
             if (!altLoaded.episodes?.length) {
-              linksByProvider.set(altKey, playable);
+              linksByProvider.set(altKey, probe.links);
               publishMergedLinks();
             }
-            promoteVerifiedWorkingProvider(altPlugin, altProv, altLoaded, altKey, playable);
+            promoteVerifiedWorkingProvider(altPlugin, altProv, altLoaded, altKey, probe.links);
             return true;
-          } catch {
-            markDetailSourceFailed(altKey);
+          } catch (err) {
+            if (!isTimeoutErr(err)) {
+              markDetailSourceFailed(altKey);
+            }
           }
         }
         return false;
@@ -4666,7 +4771,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ): Promise<number> => {
         if (!hasMultipleProviders || startAsDirectLive) return 0;
         const sortedAlts = [...rawAltSources].sort((a, b) => scoreAltEntry(b) - scoreAltEntry(a));
-        const limit = isTvLayout ? 4 : 6;
+        const limit = isTvLayout ? 3 : 4;
         let cursor = 0;
         let foundCount = 0;
         let promoted = false;
@@ -4688,29 +4793,29 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 if (!altPlugin || detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) {
                   continue;
                 }
-                const altProv = await withTimeout(getOrLoadProvider(altPlugin), 4500);
+                const altProv = await withTimeout(getOrLoadProvider(altPlugin), 6000);
                 if (detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) continue;
                 const altDetailKey = `${altPlugin.id}@@${alt.url}`;
                 const altCachedDetail = detailCacheRef.current.get(altDetailKey);
                 const altLoaded =
-                  altCachedDetail || (await withTimeout(altProv.load(alt.url, bridge), 4500));
+                  altCachedDetail || (await withTimeout(altProv.load(alt.url, bridge), 6000));
                 if (detailReqIdRef.current !== reqId || linksReqIdRef.current !== lReqId) continue;
                 if (!altCachedDetail) cacheDetail(altDetailKey, altLoaded);
                 // Do not merge episode-bearing series links into a movie link list
-                if (altLoaded.episodes && altLoaded.episodes.length > 0) continue;
+                if (
+                  (altLoaded.episodes && altLoaded.episodes.length > 0) ||
+                  altLoaded.type === "TvSeries" ||
+                  altLoaded.type === "Anime"
+                ) {
+                  continue;
+                }
                 if (!altLoaded.dataUrl) {
                   markDetailSourceFailed(altKey);
                   continue;
                 }
-                const loadedCheck = isValidLoadedCandidate(
-                  [item.name, item.originalTitle],
-                  "Movie",
-                  primaryYear,
-                  altLoaded,
-                  alt.name
-                );
-                if (!loadedCheck.ok) {
-                  markDetailSourceFailed(altKey);
+                const altEffYear =
+                  altLoaded.year ?? extractYearFromTitle(altLoaded.name) ?? extractYearFromTitle(alt.name);
+                if (primaryYear && altEffYear && Math.abs(primaryYear - altEffYear) >= 3) {
                   continue;
                 }
 
@@ -4736,7 +4841,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     type: "Movie",
                     name: altLoaded.name || alt.name,
                     posterUrl: alt.posterUrl || altLoaded.posterUrl,
-                    year: loadedCheck.effYear || alt.year || primaryYear,
+                    year: altEffYear || alt.year || primaryYear,
                     rating: altLoaded.rating || alt.rating
                   };
                   verifiedAltMap.set(altKey, {
@@ -4745,7 +4850,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     loaded: altLoaded,
                     entry: verifiedEntry,
                     playable: tagged,
-                    quality: loadedCheck.quality
+                    quality: 2
                   });
                   addVerifiedDetailAltSource(verifiedEntry);
                   publishMergedLinks();
@@ -4760,7 +4865,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       altLoaded,
                       altKey,
                       tagged,
-                      loadedCheck.quality
+                      2
                     );
                   }
                 };
@@ -4791,9 +4896,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 } else {
                   markDetailSourceFailed(altKey);
                 }
-              } catch {
-                // Ignore broken alt source silently and keep it hidden
-                markDetailSourceFailed(altKey);
+              } catch (err) {
+                // Only hide sources on real failures, never on transient timeouts
+                if (!isTimeoutErr(err)) {
+                  markDetailSourceFailed(altKey);
+                }
               }
             }
           });
@@ -4863,7 +4970,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         void (async () => {
           try {
             let cursor = 0;
-            const workers = Math.min(isTvLayout ? 3 : 5, sortedAlts.length);
+            const workers = Math.min(isTvLayout ? 2 : 3, sortedAlts.length);
             await Promise.all(
               Array.from({ length: workers }, async () => {
                 while (cursor < sortedAlts.length) {
@@ -4876,15 +4983,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   try {
                     const altPlugin = await resolvePluginEntry(alt.pluginId);
                     if (!altPlugin || detailReqIdRef.current !== reqId) {
-                      markDetailSourceFailed(altKey);
                       continue;
                     }
-                    const altProv = await withTimeout(getOrLoadProvider(altPlugin), 4200);
+                    const altProv = await withTimeout(getOrLoadProvider(altPlugin), 6000);
                     if (detailReqIdRef.current !== reqId) return;
                     const altDetailKey = `${altPlugin.id}@@${alt.url}`;
                     const altLoaded =
                       detailCacheRef.current.get(altDetailKey) ||
-                      (await withTimeout(altProv.load(alt.url, bridge), 4000));
+                      (await withTimeout(altProv.load(alt.url, bridge), 6000));
                     if (detailReqIdRef.current !== reqId) return;
                     cacheDetail(altDetailKey, altLoaded);
 
@@ -4897,29 +5003,44 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           : altHasEps
                             ? "TvSeries"
                             : "Movie";
-                    const loadedCheck = isValidLoadedCandidate(
-                      [item.name, item.originalTitle],
-                      effType,
-                      primaryYear,
-                      altLoaded,
-                      alt.name
-                    );
-                    if (!loadedCheck.ok) {
-                      markDetailSourceFailed(altKey);
+                    if (effType === "TvSeries") {
+                      if (
+                        !altHasEps ||
+                        altLoaded.type === "Movie" ||
+                        isSuspiciousMoviePackEpisodes(altLoaded.episodes, altLoaded.name || alt.name)
+                      ) {
+                        continue;
+                      }
+                    } else {
+                      if (
+                        altLoaded.type === "TvSeries" ||
+                        altLoaded.type === "Anime" ||
+                        (altHasEps && (altLoaded.episodes?.length || 0) > 1)
+                      ) {
+                        continue;
+                      }
+                      if (!altLoaded.dataUrl) {
+                        markDetailSourceFailed(altKey);
+                        continue;
+                      }
+                    }
+                    const altEffYear =
+                      altLoaded.year ?? extractYearFromTitle(altLoaded.name) ?? extractYearFromTitle(alt.name);
+                    if (primaryYear && altEffYear && Math.abs(primaryYear - altEffYear) >= 3) {
                       continue;
                     }
-
-                    const playable = await checkProviderPlayableLinks(
-                      altPlugin,
-                      altProv,
-                      altLoaded,
-                      4500
+                    const matchQuality = Math.max(
+                      1,
+                      scoreTitleMatchQuality(
+                        [item.name, item.originalTitle],
+                        altLoaded.name || alt.name,
+                        {
+                          targetType: effType,
+                          targetYear: primaryYear,
+                          candYear: altEffYear
+                        }
+                      )
                     );
-                    if (detailReqIdRef.current !== reqId) return;
-                    if (playable.length === 0) {
-                      markDetailSourceFailed(altKey);
-                      continue;
-                    }
 
                     const verifiedEntry: UnifiedAltSourceEntry = {
                       ...alt,
@@ -4929,16 +5050,35 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       type: altHasEps ? "TvSeries" : effType,
                       name: altLoaded.name || alt.name,
                       posterUrl: alt.posterUrl || altLoaded.posterUrl,
-                      year: loadedCheck.effYear || alt.year || primaryYear,
+                      year: altEffYear || alt.year || primaryYear,
                       rating: altLoaded.rating || alt.rating
                     };
+
+                    const probe = await checkProviderPlayableLinks(
+                      altPlugin,
+                      altProv,
+                      altLoaded,
+                      9500
+                    );
+                    if (detailReqIdRef.current !== reqId) return;
+                    if (probe.status === "empty" || probe.status === "error") {
+                      markDetailSourceFailed(altKey);
+                      continue;
+                    }
+                    if (probe.status === "timeout") {
+                      // Keep slow bundled provider visible rather than hiding a working source
+                      addVerifiedDetailAltSource(verifiedEntry);
+                      continue;
+                    }
+
+                    const playable = probe.links;
                     verifiedAltMap.set(altKey, {
                       plugin: altPlugin,
                       prov: altProv,
                       loaded: altLoaded,
                       entry: verifiedEntry,
                       playable,
-                      quality: loadedCheck.quality
+                      quality: matchQuality
                     });
                     addVerifiedDetailAltSource(verifiedEntry);
 
@@ -4949,8 +5089,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     const epCount = altLoaded.episodes?.length || 0;
                     const isBetterSeries =
                       altHasEps &&
-                      (loadedCheck.quality > bestSeriesQuality ||
-                        (loadedCheck.quality === bestSeriesQuality && epCount > bestSeriesEpCount));
+                      (matchQuality > bestSeriesQuality ||
+                        (matchQuality === bestSeriesQuality && epCount > bestSeriesEpCount));
                     if (
                       (!anyVerifiedWorking && primaryConfirmedFailed) ||
                       (isBetterSeries && !userSwitchedDetailProviderRef.current)
@@ -4961,11 +5101,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                         altLoaded,
                         altKey,
                         playable,
-                        loadedCheck.quality
+                        matchQuality
                       );
                     }
-                  } catch {
-                    markDetailSourceFailed(altKey);
+                  } catch (err) {
+                    if (!isTimeoutErr(err)) {
+                      markDetailSourceFailed(altKey);
+                    }
                   }
                 }
               })
@@ -4998,7 +5140,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const seenPluginIds = new Set<string>(
           allBundledSources.map(a => a.pluginId)
         );
-        const deadline = Date.now() + 14000;
+        const deadline = Date.now() + 18000;
 
         const rawPool: InstalledPlugin[] = [];
         const seenPoolIds = new Set<string>();
@@ -5036,16 +5178,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         void (async () => {
           try {
             let idx = 0;
-            const workers = Math.min(isTvLayout ? 4 : 6, pool.length);
+            const workers = Math.min(isTvLayout ? 2 : 3, pool.length);
             await Promise.all(
               Array.from({ length: workers }, async () => {
                 while (idx < pool.length && Date.now() < deadline && verifiedAltMap.size < 12) {
                   if (detailReqIdRef.current !== reqId) return;
                   const candPlugin = pool[idx++];
                   try {
-                    const candProv = await withTimeout(getOrLoadProvider(candPlugin), 4000);
+                    const candProv = await withTimeout(getOrLoadProvider(candPlugin), 5500);
                     if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
-                    const hits = await withTimeout(candProv.search(variant, bridge), 2600);
+                    const hits = await withTimeout(candProv.search(variant, bridge), 3500);
                     if (detailReqIdRef.current !== reqId || !hits?.length) continue;
                     const match = hits.find(c => {
                       if (c.type === "Live" || !matchesBucketStrict(c.type)) return false;
@@ -5068,7 +5210,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     const altDetailKey = `${candPlugin.id}@@${match.url}`;
                     const altLoaded =
                       detailCacheRef.current.get(altDetailKey) ||
-                      (await withTimeout(candProv.load(match.url, bridge), 3600));
+                      (await withTimeout(candProv.load(match.url, bridge), 5500));
                     cacheDetail(altDetailKey, altLoaded);
                     if (detailReqIdRef.current !== reqId) return;
 
@@ -5103,17 +5245,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     };
 
                     if (itemType === "TvSeries" && altHasEps) {
-                      const playable = await checkProviderPlayableLinks(
+                      const probe = await checkProviderPlayableLinks(
                         candPlugin,
                         candProv,
                         altLoaded,
-                        4500
+                        9500
                       );
                       if (detailReqIdRef.current !== reqId) return;
-                      if (playable.length === 0) {
+                      if (probe.status === "empty" || probe.status === "error") {
                         markDetailSourceFailed(altKey);
                         continue;
                       }
+                      if (probe.status === "timeout") {
+                        continue;
+                      }
+                      const playable = probe.links;
                       verifiedAltMap.set(altKey, {
                         plugin: candPlugin,
                         prov: candProv,
@@ -5141,34 +5287,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                         );
                       }
                     } else if (itemType === "Movie" && altLoaded.dataUrl) {
-                      const altLinksKey = `${candPlugin.id}@@${altLoaded.dataUrl}`;
-                      let altLinks = linksCacheRef.current.get(altLinksKey);
-                      if (!altLinks || altLinks.length === 0) {
-                        const raw = await withTimeout(
-                          candProv.loadLinks(altLoaded.dataUrl, bridge),
-                          4500
-                        );
-                        if (raw.length > 0) {
-                          altLinks = rankSourcesForPlayback(
-                            raw.map(l => ({
-                              ...l,
-                              pluginId: l.pluginId || candPlugin.id,
-                              pluginName: l.pluginName || candPlugin.name,
-                              pluginLanguage: l.pluginLanguage || candPlugin.language,
-                              serverName: l.name || l.source
-                            })),
-                            preferredVideoLangRef.current
-                          );
-                          cacheLinks(altLinksKey, altLinks);
-                        }
-                      }
-                      const validAltLinks = (altLinks || []).filter(
-                        l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+                      const probe = await checkProviderPlayableLinks(
+                        candPlugin,
+                        candProv,
+                        altLoaded,
+                        9500
                       );
-                      if (validAltLinks.length === 0) {
+                      if (detailReqIdRef.current !== reqId) return;
+                      if (probe.status === "empty" || probe.status === "error") {
                         markDetailSourceFailed(altKey);
                         continue;
                       }
+                      if (probe.status === "timeout") {
+                        continue;
+                      }
+                      const validAltLinks = probe.links;
                       verifiedAltMap.set(altKey, {
                         plugin: candPlugin,
                         prov: candProv,
@@ -5258,7 +5391,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (detailReqIdRef.current !== reqId) return;
         detailProviderRef.current = prov;
 
-        const loaded = cachedDetail || (await withTimeout(prov.load(item.url, bridge), 5000));
+        const loaded = cachedDetail || (await withTimeout(prov.load(item.url, bridge), 7000));
         if (detailReqIdRef.current !== reqId) return;
 
         primaryLoadedOk = true;
@@ -5333,14 +5466,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           beginBgVerify();
           void (async () => {
             try {
-              const playable = await checkProviderPlayableLinks(
+              const probe = await checkProviderPlayableLinks(
                 probeTargetPlugin,
                 prov,
                 loaded,
-                4500
+                9500
               );
               if (detailReqIdRef.current !== reqId) return;
-              if (playable.length > 0) {
+              if (probe.status === "ok") {
+                const playable = probe.links;
                 primaryConfirmedWorking = true;
                 anyVerifiedWorking = true;
                 const q = scoreTitleMatchQuality(
@@ -5361,6 +5495,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 if (detailPreviewEnabled && detailPluginIdRef.current === probeTargetPlugin.id) {
                   setSeriesPreviewLinks(playable);
                 }
+              } else if (probe.status === "timeout") {
+                // Slow working primary should stay visible and selectable instead of being hidden
+                anyVerifiedWorking = true;
+                addVerifiedDetailAltSource(primaryEntry);
               } else {
                 primaryConfirmedFailed = true;
                 markDetailSourceFailed(detailKey);
@@ -5502,8 +5640,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
         }
       } catch (err) {
-        primaryConfirmedFailed = true;
-        markDetailSourceFailed(detailKey);
+        if (!isTimeoutErr(err)) {
+          primaryConfirmedFailed = true;
+          markDetailSourceFailed(detailKey);
+        }
         if (altMoviePromise && !primaryHasEpisodes && !resolvingStarted) {
           try {
             await altMoviePromise;
@@ -5768,10 +5908,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let resolvedSuccess = false;
       let activeResolvers = 0;
       let resolverAttempts = 0;
-      const MAX_RESOLVERS = isTvLayout ? 4 : 6;
+      const MAX_RESOLVERS = isTvLayout ? 3 : 4;
       const MAX_RESOLVER_ATTEMPTS = 16;
       const activeResolverPromises = new Set<Promise<void>>();
       const emptyVariant1Plugins: InstalledPlugin[] = [];
+      const timedOutSeriesFallbacks: Array<{
+        candId: string;
+        plugin: InstalledPlugin;
+        match: SearchResponseItem;
+        prov: CloudStreamJsProvider;
+        loaded: LoadResponse;
+        merged: LoadResponse;
+        quality: number;
+      }> = [];
       let firstLinkMsgShown = false;
 
       const pushCuratedAltSource = (
@@ -5900,7 +6049,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           if (detailReqIdRef.current !== reqId) return;
 
           const cachedDet = detailCacheRef.current.get(loadKey);
-          const loaded = cachedDet || (await withTimeout(prov.load(next.match.url, bridge), 3800));
+          const loaded = cachedDet || (await withTimeout(prov.load(next.match.url, bridge), 5500));
           if (detailReqIdRef.current !== reqId) return;
           if (!cachedDet) cacheDetail(loadKey, loaded);
 
@@ -5931,9 +6080,23 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           };
 
           if (hasEpisodes) {
-            const playable = await checkProviderPlayableLinks(next.plugin, prov, loaded, 4500);
-            if (detailReqIdRef.current !== reqId || playable.length === 0) return;
+            const probe = await checkProviderPlayableLinks(next.plugin, prov, loaded, 9500);
+            if (detailReqIdRef.current !== reqId) return;
+            if (probe.status === "empty" || probe.status === "error") return;
+            if (probe.status === "timeout") {
+              timedOutSeriesFallbacks.push({
+                candId: myCandId,
+                plugin: next.plugin,
+                match: next.match,
+                prov,
+                loaded,
+                merged,
+                quality: loadedCheck.quality
+              });
+              return;
+            }
 
+            const playable = probe.links;
             pushCuratedAltSource(next.plugin, next.match, loaded);
             didWin = claimOrUpgradeWin(
               myCandId,
@@ -6017,7 +6180,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 }
               }
             }),
-            6500
+            10000
           );
           if (detailReqIdRef.current !== reqId) return;
           if (extracted.length > 0) {
@@ -6319,6 +6482,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
 
       if (detailReqIdRef.current === reqId) {
+        if (!resolvedSuccess && timedOutSeriesFallbacks.length > 0) {
+          timedOutSeriesFallbacks.sort(
+            (a, b) =>
+              b.quality - a.quality ||
+              (b.loaded.episodes?.length || 0) - (a.loaded.episodes?.length || 0)
+          );
+          for (const fb of timedOutSeriesFallbacks) {
+            pushCuratedAltSource(fb.plugin, fb.match, fb.loaded);
+            claimOrUpgradeWin(
+              fb.candId,
+              fb.plugin,
+              fb.match,
+              fb.prov,
+              fb.merged,
+              fb.quality
+            );
+          }
+        }
         setLoadingLinks(false);
         setVerifyingAltSources(false);
         if (!resolvedSuccess) {
