@@ -87,6 +87,7 @@ import {
   classifyUnifiedItemCategories,
   collectUninstalledRepoPlugins,
   createUnifiedMergeIndex,
+  extractCompactTitleAliases,
   isDirectLiveItem,
   isInstallerOrMetaPlugin,
   isMovieOrSeriesPlugin,
@@ -1650,17 +1651,34 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
   }, [unifiedCategoryFilter]);
 
+  const findLocalSeedPoster = useCallback((name: string, originalTitle?: string) => {
+    const idx = homePosterIndexRef.current;
+    for (const candidate of [name, originalTitle]) {
+      if (!candidate) continue;
+      const cleaned = cleanTitleForPosterLookup(candidate) || candidate;
+      const key = normalizeSearchText(cleaned);
+      const hit = key ? idx.get(key) : undefined;
+      if (hit?.posterUrl) return hit;
+    }
+    return undefined;
+  }, []);
+
   // Background preview rows for top platforms on the default VOD home screen
   useEffect(() => {
     if (!unifiedSearchEnabled) return;
     let cancelled = false;
-    void fetchPlatformHomePreviews([
-      "platform-netflix",
-      "platform-prime",
-      "platform-disney",
-      "platform-blutv",
-      "platform-exxen"
-    ]).then(map => {
+    void fetchPlatformHomePreviews(
+      [
+        "platform-netflix",
+        "platform-prime",
+        "platform-disney",
+        "platform-blutv",
+        "platform-exxen",
+        "platform-tabii",
+        "platform-gain"
+      ],
+      findLocalSeedPoster
+    ).then(map => {
       if (!cancelled && map.size > 0) {
         setPlatformHomePreviews(map);
       }
@@ -1668,7 +1686,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     return () => {
       cancelled = true;
     };
-  }, [unifiedSearchEnabled]);
+  }, [findLocalSeedPoster, unifiedSearchEnabled]);
 
   // Dedicated platform catalog + targeted CloudStream plugin scan when a platform chip is selected
   useEffect(() => {
@@ -1690,7 +1708,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     } else {
       setSelectedPlatformCatalog(null);
       setLoadingPlatformCatalog(true);
-      void fetchPlatformCatalog(unifiedPlatformFilter)
+      void fetchPlatformCatalog(unifiedPlatformFilter, false, findLocalSeedPoster)
         .then(payload => {
           if (!cancelled && platformCatalogReqIdRef.current === reqId) {
             setSelectedPlatformCatalog(payload);
@@ -1792,6 +1810,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     };
   }, [
     cacheHomePages,
+    findLocalSeedPoster,
     getOrLoadProvider,
     loadTempRepoProviders,
     runnablePlugins,
@@ -4026,7 +4045,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           ...buildProviderQueryVariants(item.name).slice(0, 2),
           ...(item.originalTitle ? buildProviderQueryVariants(item.originalTitle).slice(0, 2) : [])
         ])
-      ).slice(0, 3);
+      ).slice(0, 4);
 
       const matchesBucket = (t?: string) => {
         if (!t) return true;
@@ -4036,8 +4055,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const scoreCandidate = (cand: SearchResponseItem): number => {
         if (cand.type === "Live") return -1;
-        const strict = isStrictTitleMatch(item.name, cand.name);
-        if (!strict) return -1;
+        const candParts = cand.name.split(/\s*(?:\/|\|)\s*/).map(p => p.trim()).filter(Boolean);
+        const matchesPrimary =
+          isStrictTitleMatch(item.name, cand.name) ||
+          candParts.some(p => isStrictTitleMatch(item.name, p));
+        const matchesOriginal = Boolean(
+          item.originalTitle &&
+            (isStrictTitleMatch(item.originalTitle, cand.name) ||
+              candParts.some(p => isStrictTitleMatch(item.originalTitle!, p)))
+        );
+        if (!matchesPrimary && !matchesOriginal) return -1;
         let score = 100;
         if (matchesBucket(cand.type)) score += 30;
         if (targetYear && cand.year) {
@@ -5299,6 +5326,67 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     );
   }, [unifiedCategoryFilter, unifiedSearchEnabled, vodShowcaseVersion]);
 
+  const liveVodAliasIndex = useMemo(() => {
+    const map = new Map<string, DiscoverCardItem[]>();
+    for (const sec of vodShowcaseSectionsRef.current) {
+      for (const rawIt of sec.items) {
+        const it = rawIt as DiscoverCardItem;
+        if (!it?.pluginId || it.pluginId === "__curated__" || !it.url || it.type === "Live") {
+          continue;
+        }
+        const aliases = extractCompactTitleAliases(it.name);
+        for (const a of aliases) {
+          if (a.length < 2) continue;
+          const bucket = map.get(a);
+          if (bucket) {
+            if (bucket.length < 6) bucket.push(it);
+          } else {
+            map.set(a, [it]);
+          }
+        }
+      }
+    }
+    return map;
+  }, [vodShowcaseVersion]);
+
+  const attachLivePluginSource = useCallback(
+    (card: DiscoverCardItem): DiscoverCardItem => {
+      if (liveVodAliasIndex.size === 0) return card;
+      const candidates = [
+        ...extractCompactTitleAliases(card.name),
+        ...(card.originalTitle ? extractCompactTitleAliases(card.originalTitle) : [])
+      ];
+      const cardIsSeries = card.type === "TvSeries" || card.type === "Anime";
+      const cardIsMovie = card.type === "Movie";
+      for (const alias of candidates) {
+        const hits = liveVodAliasIndex.get(alias);
+        if (!hits) continue;
+        const hit = hits.find(h => {
+          const hitIsSeries = h.type === "TvSeries" || h.type === "Anime";
+          const hitIsMovie = h.type === "Movie";
+          if ((cardIsMovie && hitIsSeries) || (cardIsSeries && hitIsMovie)) return false;
+          if (card.year && h.year && Math.abs(card.year - h.year) >= 3) return false;
+          return true;
+        });
+        if (!hit) continue;
+        return {
+          ...card,
+          url: hit.url,
+          type: hit.type && hit.type !== "Other" ? hit.type : card.type,
+          pluginId: hit.pluginId,
+          pluginName: hit.pluginName,
+          repoName: hit.repoName,
+          pluginTvTypes: hit.pluginTvTypes,
+          altSources: hit.altSources,
+          posterUrl: card.posterUrl || hit.posterUrl,
+          posterHeaders: card.posterUrl ? undefined : hit.posterHeaders
+        };
+      }
+      return card;
+    },
+    [liveVodAliasIndex]
+  );
+
   const mergedVodHomeRows = useMemo<CategoryRowData[]>(() => {
     if (
       unifiedCategoryFilter !== "all" &&
@@ -5307,7 +5395,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     ) {
       return [];
     }
-    if (liveVodShowcaseRows.length === 0) return curatedCategoryRows;
+    if (liveVodShowcaseRows.length === 0 && platformHomePreviews.size === 0) {
+      return curatedCategoryRows;
+    }
 
     const curatedById = new Map<string, CategoryRowData>();
     for (const r of curatedCategoryRows) curatedById.set(r.id, r);
@@ -5363,7 +5453,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     // 3. Streaming platforms (live source items first, enriched with TVMaze platform rows if present)
     const mapPlatformItemToCard = (it: PlatformCatalogItem): DiscoverCardItem => {
       const pDef = PLATFORM_HUB_MAP.get(it.platformKey);
-      return {
+      return attachLivePluginSource({
         name: it.name,
         originalTitle: it.originalTitle,
         url: it.id,
@@ -5378,7 +5468,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         pluginId: "__curated__",
         pluginName: pDef?.label || (it.type === "Movie" ? "Film" : "Dizi"),
         repoName: ""
-      };
+      });
     };
 
     const platformKeys = [
@@ -5497,7 +5587,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
     }
     return ordered;
-  }, [curatedCategoryRows, liveVodShowcaseRows, platformHomePreviews, unifiedCategoryFilter]);
+  }, [attachLivePluginSource, curatedCategoryRows, liveVodShowcaseRows, platformHomePreviews, unifiedCategoryFilter]);
 
   const dedicatedPlatformRows = useMemo<CategoryRowData[]>(() => {
     if (unifiedPlatformFilter === "all") return [];
@@ -5518,22 +5608,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     if (selectedPlatformCatalog && selectedPlatformCatalog.platformKey === unifiedPlatformFilter) {
       for (const sec of selectedPlatformCatalog.sections) {
         const mapped = sec.items
-          .map((it): DiscoverCardItem => ({
-            name: it.name,
-            originalTitle: it.originalTitle,
-            url: it.id,
-            type: it.type,
-            posterUrl: it.posterUrl,
-            backgroundPosterUrl: it.backgroundPosterUrl,
-            year: it.year,
-            rating: it.rating,
-            genres: it.genres,
-            description: it.description,
-            curatedRawId: it.rawId,
-            pluginId: "__curated__",
-            pluginName: pDef?.label || (it.type === "Movie" ? "Film" : "Dizi"),
-            repoName: ""
-          }))
+          .map((it): DiscoverCardItem =>
+            attachLivePluginSource({
+              name: it.name,
+              originalTitle: it.originalTitle,
+              url: it.id,
+              type: it.type,
+              posterUrl: it.posterUrl,
+              backgroundPosterUrl: it.backgroundPosterUrl,
+              year: it.year,
+              rating: it.rating,
+              genres: it.genres,
+              description: it.description,
+              curatedRawId: it.rawId,
+              pluginId: "__curated__",
+              pluginName: pDef?.label || (it.type === "Movie" ? "Film" : "Dizi"),
+              repoName: ""
+            })
+          )
           .filter(it =>
             unifiedCategoryFilter === "all"
               ? true
@@ -5559,6 +5651,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
     return out;
   }, [
+    attachLivePluginSource,
     curatedCategoryRows,
     liveVodShowcaseRows,
     selectedPlatformCatalog,

@@ -53,6 +53,7 @@ import {
   fetchPlatformCatalog,
   mapJustWatchNodeToItem,
   matchJustWatchProviderCodes,
+  parseJustWatchProviderHtml,
   resolveJustWatchImageUrl
 } from "../src/platformCatalog.ts";
 import {
@@ -1143,7 +1144,7 @@ test("resolves JustWatch image templates, matches TR providers cleanly, and maps
     resolveJustWatchImageUrl("/backdrop/9911/{profile}/dune.{format}", "backdrop"),
     "https://images.justwatch.com/backdrop/9911/s1440/dune.jpg"
   );
-  assert.equal(resolveJustWatchImageUrl("http://images.justwatch.com/poster/1/s332/a.jpg", "poster"), "https://images.justwatch.com/poster/1/s332/a.jpg");
+  assert.equal(resolveJustWatchImageUrl("http://images.justwatch.com/poster/1/s332/a.jpg", "poster"), "https://images.justwatch.com/poster/1/s592/a.jpg");
 
   const codeMap = matchJustWatchProviderCodes([
     { short_name: "nfx", clear_name: "Netflix", technical_name: "netflix" },
@@ -1208,6 +1209,9 @@ test("fetchPlatformCatalog loads all four JustWatch TR shelves with lean GraphQL
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
+    if (s.includes("v3-cinemeta.strem.io") || s.includes("api.tvmaze.com") || s.includes("www.justwatch.com")) {
+      return new Response("{}", { status: 404 });
+    }
     const body = JSON.parse(String(init?.body || "{}"));
     if (String(body.query || "").includes("externalIds")) {
       graphqlFallbackUsed = true;
@@ -1251,10 +1255,169 @@ test("fetchPlatformCatalog loads all four JustWatch TR shelves with lean GraphQL
     assert.equal(nfx.sections[3].layout, "wide");
     assert.equal(nfx.featuredItems[0].name, "Örnek Film");
 
-    // Platform missing from JustWatch TR returns unavailable cleanly (never fake rows)
+    // Platform returns unavailable only when all 3 tiers return empty
     const tabii = await fetchPlatformCatalog("platform-tabii");
     assert.equal(tabii.source, "unavailable");
     assert.equal(tabii.sections.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearPlatformCatalogCaches();
+  }
+});
+
+test("parseJustWatchProviderHtml parses JSON-LD and anchor cards and upgrades poster sizes", () => {
+  const html = `
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "item": {
+              "@type": "Movie",
+              "name": "Dune &amp; Beyond",
+              "url": "https://www.justwatch.com/tr/film/dune-beyond",
+              "image": "https://images.justwatch.com/poster/99/s166/dune.jpg"
+            }
+          }
+        ]
+      }
+    </script>
+    <a href="/tr/dizi/bir-baskadir">
+      <img alt="Bir Başkadır" data-src="https://images.justwatch.com/poster/123/s332/bir-baskadir.jpg" />
+    </a>
+  `;
+  const parsed = parseJustWatchProviderHtml(html, "platform-netflix");
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].name, "Dune & Beyond");
+  assert.equal(parsed[0].type, "Movie");
+  assert.equal(parsed[0].posterUrl, "https://images.justwatch.com/poster/99/s592/dune.jpg");
+  assert.equal(parsed[1].name, "Bir Başkadır");
+  assert.equal(parsed[1].type, "TvSeries");
+  assert.equal(parsed[1].posterUrl, "https://images.justwatch.com/poster/123/s592/bir-baskadir.jpg");
+});
+
+test("fetchPlatformCatalog falls back to JustWatch HTML SSR and Cinemeta/TVMaze/local seed hydration", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    const s = String(url);
+    if (s.includes("/content/providers/locale/tr_TR") || s.includes("apis.justwatch.com/graphql")) {
+      return new Response("blocked", { status: 403 });
+    }
+    if (s.includes("www.justwatch.com/tr/saglayici/disney-plus")) {
+      const isSeries = s.endsWith("/tv-dizileri");
+      const isMovies = s.endsWith("/filmler");
+      if (isMovies) {
+        return new Response(
+          `<a href="/tr/film/inside-out-2"><img alt="Ters Yüz 2" src="https://images.justwatch.com/poster/55/s276/io2.jpg" /></a>`,
+          { status: 200 }
+        );
+      }
+      if (isSeries) {
+        return new Response(
+          `<a href="/tr/dizi/shogun"><img alt="Shōgun" src="https://images.justwatch.com/poster/66/s332/shogun.jpg" /></a>`,
+          { status: 200 }
+        );
+      }
+      return new Response(
+        `<a href="/tr/dizi/shogun"><img alt="Shōgun" src="https://images.justwatch.com/poster/66/s332/shogun.jpg" /></a>`,
+        { status: 200 }
+      );
+    }
+    if (s.includes("v3-cinemeta.strem.io")) {
+      const decoded = decodeURIComponent(s);
+      if (decoded.toLowerCase().includes("sahsiyet") || decoded.toLowerCase().includes("şahsiyet")) {
+        return new Response(
+          JSON.stringify({
+            metas: [
+              {
+                id: "tt7920978",
+                imdb_id: "tt7920978",
+                name: "Şahsiyet",
+                year: "2018",
+                imdbRating: "9.0",
+                poster: "http://example.com/sahsiyet.jpg",
+                background: "http://example.com/sahsiyet-bg.jpg",
+                genre: ["Crime", "Drama"]
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ metas: [] }), { status: 200 });
+    }
+    if (s.includes("api.tvmaze.com/singlesearch/shows")) {
+      const decoded = decodeURIComponent(s).toLowerCase();
+      if (decoded.includes("gassal")) {
+        return new Response(
+          JSON.stringify({
+            id: 9001,
+            name: "Gassal",
+            premiered: "2024-12-21",
+            rating: { average: 8.6 },
+            summary: "<p>Ölünce beni kim yıkayacak?</p>",
+            image: { original: "https://static.tvmaze.com/gassal.jpg" },
+            genres: ["Comedy", "Drama"]
+          }),
+          { status: 200 }
+        );
+      }
+      // Return an unrelated show to verify title mismatch guard rejects it
+      return new Response(
+        JSON.stringify({
+          id: 9999,
+          name: "Totally Unrelated American Sitcom",
+          image: { original: "https://static.tvmaze.com/wrong.jpg" }
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    clearPlatformCatalogCaches();
+
+    // Tier 2: Disney+ falls back from blocked REST/GraphQL to live JustWatch TR HTML SSR
+    const disney = await fetchPlatformCatalog("platform-disney");
+    assert.equal(disney.source, "justwatch-html");
+    assert.ok(disney.sections.some(sec => sec.items.some(it => it.name === "Shōgun")));
+    assert.ok(disney.sections.some(sec => sec.items.some(it => it.name === "Ters Yüz 2")));
+
+    // Tier 3: Tabii hydrates real TVMaze metadata + local plugin poster, rejecting unrelated TVMaze match
+    const tabii = await fetchPlatformCatalog("platform-tabii", true, name => {
+      if (name === "Siyah Bere") {
+        return { posterUrl: "https://plugin.example/siyah-bere.jpg" };
+      }
+      return undefined;
+    });
+    assert.equal(tabii.source, "curated-hydrated");
+    const tabiiItems = tabii.sections[0]?.items || [];
+    const gassal = tabiiItems.find(it => it.name === "Gassal");
+    assert.ok(gassal);
+    assert.equal(gassal.rating, "8.6");
+    assert.equal(gassal.posterUrl, "https://static.tvmaze.com/gassal.jpg");
+    assert.equal(gassal.description, "Ölünce beni kim yıkayacak?");
+    const siyahBere = tabiiItems.find(it => it.name === "Siyah Bere");
+    assert.ok(siyahBere);
+    assert.equal(siyahBere.posterUrl, "https://plugin.example/siyah-bere.jpg");
+    assert.equal(
+      tabiiItems.some(it => it.posterUrl.includes("wrong.jpg")),
+      false
+    );
+
+    // Tier 3: Gain hydrates via Cinemeta search and upgrades http->https posters
+    const gain = await fetchPlatformCatalog("platform-gain", true);
+    assert.equal(gain.source, "curated-hydrated");
+    const gainItems = gain.sections[0]?.items || [];
+    const sahsiyet = gainItems.find(it => it.name === "Şahsiyet");
+    assert.ok(sahsiyet);
+    assert.equal(sahsiyet.rawId, "tt7920978");
+    assert.equal(sahsiyet.posterUrl, "https://example.com/sahsiyet.jpg");
+    assert.equal(sahsiyet.backgroundPosterUrl, "https://example.com/sahsiyet-bg.jpg");
+    assert.equal(sahsiyet.rating, "9.0");
   } finally {
     globalThis.fetch = originalFetch;
     clearPlatformCatalogCaches();
