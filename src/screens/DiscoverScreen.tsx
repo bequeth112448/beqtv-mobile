@@ -1404,6 +1404,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   detailPluginNameRef.current = detailPluginName;
   const [detailAltSources, setDetailAltSources] = useState<UnifiedAltSourceEntry[]>([]);
   const [detailActiveSourceKey, setDetailActiveSourceKey] = useState<string>("");
+  const [failedDetailSourceKeys, setFailedDetailSourceKeys] = useState<string[]>([]);
   const detailAltSourcesRef = useRef<UnifiedAltSourceEntry[]>([]);
   detailAltSourcesRef.current = detailAltSources;
   const userSwitchedDetailProviderRef = useRef<boolean>(false);
@@ -3928,7 +3929,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       closeSearchHistory();
       if (!fromManualSwitch) {
         userSwitchedDetailProviderRef.current = false;
+        setFailedDetailSourceKeys([]);
       }
+
+      const markDetailSourceFailed = (key: string) => {
+        if (!key) return;
+        setFailedDetailSourceKeys(prev => (prev.includes(key) ? prev : [...prev, key]));
+      };
+      const clearDetailSourceFailed = (key: string) => {
+        if (!key) return;
+        setFailedDetailSourceKeys(prev => (prev.includes(key) ? prev.filter(k => k !== key) : prev));
+      };
 
       let targetPlugin: InstalledPlugin | undefined = findPluginById(item.pluginId);
       const looksLiveEarly = isDirectLiveItem({
@@ -3943,6 +3954,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         preOpenedReqId = ++detailReqIdRef.current;
         linksReqIdRef.current += 1;
         curatedTargetRef.current = null;
+        if (item.altSources && item.altSources.length > 0) {
+          setDetailAltSources(item.altSources);
+        }
+        setDetailActiveSourceKey(`${item.pluginId || ""}@@${item.url}`);
         setDetailPluginName(item.pluginName || "");
         setDetailError("");
         setSelectedEpisodeName("");
@@ -3995,7 +4010,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       if (!targetPlugin) {
-        targetPlugin = (await resolvePluginEntry(item.pluginId)) || activePlugin || undefined;
+        targetPlugin =
+          (await resolvePluginEntry(item.pluginId)) ||
+          (fromManualSwitch ? undefined : activePlugin || undefined);
       }
       if (preOpenedReqId !== null && detailReqIdRef.current !== preOpenedReqId) {
         return;
@@ -4003,7 +4020,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (!targetPlugin) {
         if (preOpenedReqId !== null) {
           setLoadingDetail(false);
-          setDetailError("Bu içerik için gerekli eklenti yüklenemedi.");
+          markDetailSourceFailed(`${item.pluginId || ""}@@${item.url}`);
+          const hasOthers = (item.altSources?.length || 0) > 1;
+          setDetailError(
+            hasOthers
+              ? "Bu sağlayıcı yüklenemedi. Yukarıdaki sağlayıcılardan başka birini seçebilirsiniz."
+              : "Bu içerik için gerekli eklenti yüklenemedi."
+          );
         }
         return;
       }
@@ -4018,6 +4041,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         repoName: targetPlugin.repoName || item.repoName || "",
         url: item.url,
         type: item.type,
+        name: item.name,
         pluginTvTypes: targetPlugin.tvTypes || item.pluginTvTypes,
         posterUrl: item.posterUrl,
         posterHeaders: item.posterHeaders,
@@ -4029,15 +4053,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const primaryIsSeries = item.type === "TvSeries" || item.type === "Anime";
       const primaryIsMovie = item.type === "Movie";
       const primaryYear = item.year ?? extractYearFromTitle(item.name);
-      const incomingAlts = (item.altSources || []).filter(alt => {
-        if (!alt.pluginId || !alt.url) return false;
-        const altIsSeries = alt.type === "TvSeries" || alt.type === "Anime";
-        const altIsMovie = alt.type === "Movie";
-        if ((primaryIsSeries && altIsMovie) || (primaryIsMovie && altIsSeries)) return false;
-        const altYear = alt.year ?? extractYearFromTitle(alt.name);
-        if (primaryYear && altYear && Math.abs(primaryYear - altYear) >= 3) return false;
-        return true;
-      });
+      const incomingAlts = fromManualSwitch
+        ? (item.altSources || []).filter(alt => Boolean(alt.pluginId && alt.url))
+        : (item.altSources || []).filter(alt => {
+            if (!alt.pluginId || !alt.url) return false;
+            const altIsSeries = alt.type === "TvSeries" || alt.type === "Anime";
+            const altIsMovie = alt.type === "Movie";
+            if ((primaryIsSeries && altIsMovie) || (primaryIsMovie && altIsSeries)) return false;
+            const altYear = alt.year ?? extractYearFromTitle(alt.name);
+            if (primaryYear && altYear && Math.abs(primaryYear - altYear) >= 3) return false;
+            return true;
+          });
       const rawAltSources = incomingAlts.filter(
         alt => `${alt.pluginId}@@${alt.url}` !== primaryKey
       );
@@ -4489,15 +4515,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
         const collectedAlts: UnifiedAltSourceEntry[] = [...allBundledSources];
         let bestEpCount = primaryLoaded.episodes?.length || 0;
-        let bestMatchQuality = scoreTitleMatchQuality(
-          [primaryLoaded.name, item.name],
-          primaryLoaded.name || item.name,
-          {
-            targetType: itemType,
-            targetYear,
-            candYear: primaryLoaded.year ?? extractYearFromTitle(primaryLoaded.name)
-          }
-        );
+        let bestMatchQuality = primaryHasEps
+          ? scoreTitleMatchQuality(
+              [primaryLoaded.name, item.name],
+              primaryLoaded.name || item.name,
+              {
+                targetType: itemType,
+                targetYear,
+                candYear: primaryLoaded.year ?? extractYearFromTitle(primaryLoaded.name)
+              }
+            )
+          : 0;
         const deadline = Date.now() + 12000;
 
         const pool: InstalledPlugin[] = [];
@@ -4609,6 +4637,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       detailProviderRef.current = candProv;
                       setDetailPluginName(candPlugin.name);
                       setDetailActiveSourceKey(altKey);
+                      setDetailError("");
                       setDetailData(prev => ({
                         ...altLoaded,
                         name: prev?.name || altLoaded.name,
@@ -4741,8 +4770,25 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           setDetailVisible(true);
         }
 
-        setDetailData(loaded);
+        setDetailData(prev => ({
+          ...loaded,
+          name: loaded.name || prev?.name || item.name,
+          type: loaded.type && loaded.type !== "Other" ? loaded.type : item.type,
+          posterUrl: loaded.posterUrl || prev?.posterUrl || item.posterUrl,
+          backgroundPosterUrl:
+            loaded.backgroundPosterUrl || prev?.backgroundPosterUrl
+        }));
         setLoadingDetail(false);
+        if (!loadedHasEpisodes && !loaded.dataUrl) {
+          markDetailSourceFailed(detailKey);
+          setDetailError(
+            rawAltSources.length > 0
+              ? "Bu sağlayıcıda bölüm veya kaynak bulunamadı. Yukarıdaki sağlayıcılardan başka birini seçebilirsiniz."
+              : "Bu içerik için bölüm veya oynatılabilir kaynak bulunamadı."
+          );
+        } else {
+          clearDetailSourceFailed(detailKey);
+        }
         launchBackgroundSourceEnricher(loaded);
 
         // Series/Anime with episodes: wait for user to tap Play or pick an episode;
@@ -4910,11 +4956,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (detailReqIdRef.current === reqId) {
           setLoadingDetail(false);
           setLoadingLinks(false);
-          const msg = err instanceof Error ? err.message : "İçerik detayları alınamadı.";
+          markDetailSourceFailed(detailKey);
+          const baseMsg = err instanceof Error ? err.message : "İçerik detayları alınamadı.";
           if (resolvingStarted) {
-            onResolveStreamFailed(msg);
+            onResolveStreamFailed(baseMsg);
           } else {
-            setDetailError(msg);
+            setDetailError(
+              rawAltSources.length > 0
+                ? `${baseMsg} Yukarıdaki sağlayıcılardan başka birini seçebilirsiniz.`
+                : baseMsg
+            );
+            if (!fromManualSwitch) {
+              launchBackgroundSourceEnricher({
+                name: item.name,
+                url: item.url,
+                type: item.type,
+                posterUrl: item.posterUrl,
+                year: item.year,
+                rating: item.rating
+              });
+            }
           }
         }
       }
@@ -4959,6 +5020,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       curatedTargetRef.current = item;
       setDetailAltSources([]);
       setDetailActiveSourceKey("");
+      setFailedDetailSourceKeys([]);
 
       setDetailPluginName(curatedType === "Movie" ? "IMDb Film" : "IMDb Dizi");
       setDetailError("");
@@ -6382,7 +6444,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   function handleSwitchDetailProvider(entry: UnifiedAltSourceEntry) {
     if (!detailData) return;
     const key = `${entry.pluginId}@@${entry.url}`;
-    if (key === detailActiveSourceKey) return;
+    if (key === detailActiveSourceKey && !failedDetailSourceKeys.includes(key)) return;
     userSwitchedDetailProviderRef.current = true;
     void openItemDetail(
       {
@@ -6398,7 +6460,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         pluginName: entry.pluginName,
         repoName: entry.repoName,
         pluginTvTypes: entry.pluginTvTypes,
-        altSources: detailAltSources
+        altSources: detailAltSourcesRef.current
       },
       true
     );
@@ -6413,6 +6475,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setSeriesPreviewLinks([]);
     setDetailAltSources([]);
     setDetailActiveSourceKey("");
+    setFailedDetailSourceKeys([]);
     setCuratedResolvingSource(false);
     setCuratedSourceMessage("");
     setCuratedCastLine("");
@@ -9190,7 +9253,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           )}
                         </View>
 
-                        {isSeries && detailAltSources.length > 1 && (
+                        {detailAltSources.length > 1 &&
+                          (isSeries ||
+                            detailData.type === "TvSeries" ||
+                            detailData.type === "Anime" ||
+                            curatedTargetRef.current?.type === "TvSeries" ||
+                            detailAltSources.some(
+                              a => a.type === "TvSeries" || a.type === "Anime"
+                            ) ||
+                            Boolean(detailError) ||
+                            (!loadingLinks && links.length === 0)) && (
                           <View style={styles.altProvidersWrap}>
                             <Text style={styles.altProvidersLabel}>Sağlayıcılar:</Text>
                             <ScrollView
@@ -9201,6 +9273,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                               {detailAltSources.map((entry, idx) => {
                                 const key = `${entry.pluginId}@@${entry.url}`;
                                 const isActive = key === detailActiveSourceKey;
+                                const isFailed = failedDetailSourceKeys.includes(key);
                                 return (
                                   <FocusablePressable
                                     key={`${key}-${idx}`}
@@ -9209,8 +9282,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                     style={[
                                       styles.altProviderChip,
                                       {
-                                        backgroundColor: isActive ? theme.accentSoft : theme.surfaceElevated,
-                                        borderColor: isActive ? theme.accentBorder : theme.borderTint
+                                        backgroundColor: isFailed
+                                          ? "rgba(239, 68, 68, 0.14)"
+                                          : isActive
+                                            ? theme.accentSoft
+                                            : theme.surfaceElevated,
+                                        borderColor: isFailed
+                                          ? "rgba(239, 68, 68, 0.55)"
+                                          : isActive
+                                            ? theme.accentBorder
+                                            : theme.borderTint
                                       }
                                     ]}
                                   >
@@ -9219,11 +9300,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                       style={[
                                         styles.altProviderChipText,
                                         isTvLayout && { fontSize: tv.font(11, 14) },
-                                        { color: isActive ? theme.accent : COLORS.text }
+                                        {
+                                          color: isFailed
+                                            ? "#FCA5A5"
+                                            : isActive
+                                              ? theme.accent
+                                              : COLORS.text
+                                        }
                                       ]}
                                     >
                                       {entry.pluginName || `Kaynak ${idx + 1}`}
                                       {entry.quality ? ` • ${entry.quality}` : ""}
+                                      {isFailed ? " • Hata" : ""}
                                     </Text>
                                   </FocusablePressable>
                                 );
