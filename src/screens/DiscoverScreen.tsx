@@ -119,6 +119,7 @@ import {
   type PersistedTempBundleMap
 } from "../tempBundleStorage";
 import {
+  clearStreamProbeCache,
   getCachedStreamContentType,
   getSourceQualityScore,
   inferInitialContentType,
@@ -2330,12 +2331,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       options?: {
         autoPlay?: boolean;
         resumeAtSeconds?: number;
+        skipCache?: boolean;
         onLinksUpdate?: (links: ExtractorLink[]) => void;
         isCancelled?: () => boolean;
       }
     ): Promise<ExtractorLink[]> => {
       const shouldAutoPlay = options?.autoPlay ?? true;
       const resumeAt = options?.resumeAtSeconds;
+      const skipProbeCache = Boolean(options?.skipCache);
       const onLinksUpdate = options?.onLinksUpdate;
       const isCancelled = () =>
         linksReqIdRef.current !== reqId || Boolean(options?.isCancelled?.());
@@ -2354,6 +2357,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const collected: ExtractorLink[] = [];
       const workingLinks: ExtractorLink[] = [];
       const deadUrls = new Set<string>();
+      const blockedUrls = new Set<string>();
       const candidateSources: PlaybackSource[] = [];
       const workingSources: PlaybackSource[] = [];
 
@@ -2410,15 +2414,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           return rankedWorking;
         }
         const workingUrlSet = new Set(rankedWorking.map(l => l.url));
-        const unverified = rankLinks(
-          collected.filter(
-            l =>
-              !workingUrlSet.has(l.url) &&
-              !deadUrls.has(l.url) &&
-              !isBlockedLink(l.url)
-          )
+        const eligibleRest = collected.filter(
+          l =>
+            !workingUrlSet.has(l.url) &&
+            !deadUrls.has(l.url) &&
+            !isBlockedLink(l.url)
         );
-        return [...rankedWorking, ...unverified];
+        const nonBlocked = rankLinks(
+          eligibleRest.filter(l => !blockedUrls.has(l.url))
+        );
+        if (nonBlocked.length > 0 || !probesComplete) {
+          return [...rankedWorking, ...nonBlocked];
+        }
+        return rankLinks(eligibleRest);
       };
 
       const flushDetailLinks = () => {
@@ -2455,10 +2463,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       const isLiveStream = loadedData.type === "Live";
-      const pickBestNonDead = (list: PlaybackSource[]): PlaybackSource[] =>
-        rankSourcesForPlayback(
-          list.filter(s => !deadUrls.has(s.url) && !isBlockedLink(s.url))
-        );
+      const pickBestNonDead = (list: PlaybackSource[]): PlaybackSource[] => {
+        const eligible = list.filter(s => !deadUrls.has(s.url) && !isBlockedLink(s.url));
+        const nonBlocked = eligible.filter(s => !blockedUrls.has(s.url));
+        return rankSourcesForPlayback(nonBlocked.length > 0 ? nonBlocked : eligible);
+      };
 
       const isFastPreferredLink = (link: ExtractorLink): boolean => {
         if (isLikelyDolbyVisionSource(link)) return false;
@@ -2481,11 +2490,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             return;
           }
           activeProbes += 1;
-          void probeStreamReachable(mapped.url, mapped.headers, 850, isLiveStream)
+          void probeStreamReachable(
+            mapped.url,
+            mapped.headers,
+            850,
+            isLiveStream,
+            skipProbeCache
+          )
             .then(status => {
               if (isCancelled()) return;
               if (status === "dead") {
                 deadUrls.add(link.url);
+                if (!shouldAutoPlay) {
+                  syncDetailLinks();
+                }
+                return;
+              }
+              if (status === "blocked") {
+                blockedUrls.add(link.url);
                 if (!shouldAutoPlay) {
                   syncDetailLinks();
                 }
@@ -2570,6 +2592,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           // Wait up to 900ms for the first verified working VOD source instead of launching a dead/DV link;
           // fall back to the best non-dead candidate only if probes time out or block Range GET.
           fallbackTimer = setTimeout(() => {
+            fallbackTimer = null;
             if (workingSources.length > 0) {
               startWithList(workingSources);
             } else {
@@ -4055,6 +4078,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       findPluginById(detailPluginIdRef.current) || activePlugin;
     if (!targetPlugin) return;
 
+    clearStreamProbeCache();
     setDetailError("");
     setLinks([]);
     setLoadingLinks(true);
@@ -4066,7 +4090,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         activeData,
         undefined,
         lReqId,
-        { autoPlay: false }
+        { autoPlay: false, skipCache: true }
       );
       if (extracted.length > 0) {
         cacheLinks(`${targetPlugin.id}@@${activeData.dataUrl}`, extracted);
@@ -4110,7 +4134,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setSelectedEpisodeName(episode.name);
     setDetailError("");
 
-    const cached = linksCacheRef.current.get(linksKey);
+    const rawCached = linksCacheRef.current.get(linksKey);
+    const cached = rawCached?.filter(
+      l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+    );
     if (cached && cached.length > 0) {
       setLinks(cached);
       setLoadingLinks(false);
@@ -4155,7 +4182,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     try {
       const targetPlugin =
         findPluginById(detailPluginIdRef.current) || null;
-      const extracted = activeData
+      let extracted = activeData
         ? await loadLinksFast(
             targetPlugin,
             prov,
@@ -4163,12 +4190,77 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             activeData,
             episode,
             reqId,
-            { autoPlay: true, resumeAtSeconds }
+            { autoPlay: true, resumeAtSeconds, skipCache: true }
           )
         : await prov.loadLinks(episode.data, bridge);
+
       if (extracted.length > 0) {
         cacheLinks(linksKey, extracted);
       }
+
+      // If the active provider returned 0 playable links for this episode and the series
+      // has alternate bundled providers, automatically try the matching episode there!
+      if (
+        extracted.length === 0 &&
+        linksReqIdRef.current === reqId &&
+        detailAltSourcesRef.current.length > 1 &&
+        activeData
+      ) {
+        const currentPluginId = detailPluginIdRef.current;
+        const altCandidates = detailAltSourcesRef.current
+          .filter(alt => alt.pluginId !== currentPluginId)
+          .slice(0, 4);
+        for (const alt of altCandidates) {
+          if (linksReqIdRef.current !== reqId) return;
+          try {
+            let altPlugin = findPluginById(alt.pluginId);
+            if (!altPlugin) {
+              const baseId = alt.pluginId.split("::")[0];
+              for (const repo of repos) {
+                const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+                if (match) {
+                  const loadedSubs = await loadTempRepoProviders(match, repo, { timeoutMs: 4000 });
+                  altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
+                  break;
+                }
+              }
+            }
+            if (!altPlugin || linksReqIdRef.current !== reqId) continue;
+            const altProv = await withTimeout(getOrLoadProvider(altPlugin), 4000);
+            const altDetailKey = `${altPlugin.id}@@${alt.url}`;
+            const altLoaded =
+              detailCacheRef.current.get(altDetailKey) ||
+              (await withTimeout(altProv.load(alt.url, bridge), 4000));
+            if (!altLoaded.episodes?.length) continue;
+            cacheDetail(altDetailKey, altLoaded);
+            const matchedEp = altLoaded.episodes.find(e =>
+              typeof episode.season === "number" && typeof episode.episode === "number"
+                ? e.season === episode.season && e.episode === episode.episode
+                : typeof episode.episode === "number"
+                  ? e.episode === episode.episode
+                  : e.name.trim().toLowerCase() === episode.name.trim().toLowerCase()
+            );
+            if (!matchedEp?.data || linksReqIdRef.current !== reqId) continue;
+            const altExtracted = await loadLinksFast(
+              altPlugin,
+              altProv,
+              matchedEp.data,
+              altLoaded,
+              matchedEp,
+              reqId,
+              { autoPlay: true, resumeAtSeconds, skipCache: true }
+            );
+            if (altExtracted.length > 0) {
+              cacheLinks(`${altPlugin.id}@@${matchedEp.data}`, altExtracted);
+              extracted = altExtracted;
+              break;
+            }
+          } catch {
+            // Try next bundled series provider silently
+          }
+        }
+      }
+
       if (linksReqIdRef.current !== reqId) return;
       setLinks(extracted);
       if (extracted.length === 0) {
@@ -4187,13 +4279,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
   }, [
     buildAndPlayRankedLinks,
+    cacheDetail,
     cacheLinks,
     cancelBackgroundSearch,
     episodeProgress,
     findPluginById,
+    getOrLoadProvider,
     loadLinksFast,
+    loadTempRepoProviders,
     onResolveStreamFailed,
-    onStartResolvingStream
+    onStartResolvingStream,
+    repos
   ]);
 
   useEffect(() => {

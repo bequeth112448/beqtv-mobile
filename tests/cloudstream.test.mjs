@@ -25,6 +25,7 @@ import {
   buildStreamHeaders,
   cacheStreamContentType,
   cacheStreamUaMode,
+  clearStreamProbeCache,
   detectStreamContentTypeFromResponse,
   formatPlaybackErrorMessage,
   getCachedStreamContentType,
@@ -714,5 +715,51 @@ test("caches probeStreamReachable working and dead verdicts to skip repeat probe
     assert.equal(calls, 2);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("classifies 403 as blocked and 400/405/5xx as unknown instead of false dead, and honors skipCache", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let recovered = false;
+  globalThis.fetch = async url => {
+    calls += 1;
+    const s = String(url);
+    if (s.includes("forbidden-cdn")) return new Response("forbidden", { status: 403 });
+    if (s.includes("no-range-400")) return new Response("bad range", { status: 400 });
+    if (s.includes("method-405")) return new Response("method not allowed", { status: 405 });
+    if (s.includes("gateway-502")) return new Response("bad gateway", { status: 502 });
+    if (s.includes("gone-410")) return new Response("gone", { status: 410 });
+    if (s.includes("recover-url")) {
+      return recovered
+        ? new Response("#EXTM3U\n", {
+            status: 200,
+            headers: { "content-type": "application/vnd.apple.mpegurl" }
+          })
+        : new Response("not found", { status: 404 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    clearStreamProbeCache();
+    assert.equal(await probeStreamReachable("https://probe.example/forbidden-cdn.m3u8", undefined, 500, false), "blocked");
+    assert.equal(await probeStreamReachable("https://probe.example/no-range-400.m3u8", undefined, 500, false), "unknown");
+    assert.equal(await probeStreamReachable("https://probe.example/method-405.m3u8", undefined, 500, false), "unknown");
+    assert.equal(await probeStreamReachable("https://probe.example/gateway-502.m3u8", undefined, 500, false), "unknown");
+    assert.equal(await probeStreamReachable("https://probe.example/gone-410.m3u8", undefined, 500, false), "dead");
+
+    const recUrl = "https://probe.example/recover-url.m3u8";
+    assert.equal(await probeStreamReachable(recUrl, undefined, 500, false), "dead");
+    const callsBeforeRetry = calls;
+    recovered = true;
+    // Cached dead without skipCache
+    assert.equal(await probeStreamReachable(recUrl, undefined, 500, false), "dead");
+    assert.equal(calls, callsBeforeRetry);
+    // skipCache re-checks and picks up working stream immediately
+    assert.equal(await probeStreamReachable(recUrl, undefined, 500, false, true), "working");
+    assert.equal(calls, callsBeforeRetry + 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearStreamProbeCache();
   }
 });

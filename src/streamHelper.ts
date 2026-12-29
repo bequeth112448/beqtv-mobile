@@ -529,7 +529,7 @@ export function rankSourcesForPlayback<
   return [...sources].sort((a, b) => score(b) - score(a));
 }
 
-export type StreamProbeResult = "working" | "dead" | "unknown";
+export type StreamProbeResult = "working" | "unknown" | "blocked" | "dead";
 
 async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Array | null> {
   try {
@@ -560,8 +560,9 @@ async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Arra
 
 /**
  * Single-step fast reachability check and format sniffer using Range GET.
- * Skips HEAD requests (many CDNs hang on or reject HEAD) and caches the
- * detected StreamContentType so playback starts immediately without probing.
+ * Only definite 404/410 or non-media/Dolby-Vision HTTP 200 payloads are marked "dead";
+ * 401/403/406 return "ua-blocked" and 400/405/416/451/5xx/timeouts return "unknown"
+ * because some CDNs reject Range GET probes in fetch() while still playing in ExoPlayer.
  */
 async function probeStreamOnce(
   url: string,
@@ -605,20 +606,13 @@ async function probeStreamOnce(
       }
       return "working";
     }
-    if (getResp.status === 416) return "unknown";
     if (getResp.status === 401 || getResp.status === 403 || getResp.status === 406) {
       return "ua-blocked";
     }
-    if (
-      getResp.status === 400 ||
-      getResp.status === 404 ||
-      getResp.status === 405 ||
-      getResp.status === 410 ||
-      getResp.status === 451 ||
-      (getResp.status >= 500 && getResp.status <= 504)
-    ) {
+    if (getResp.status === 404 || getResp.status === 410) {
       return "dead";
     }
+    // 400/405/416/451/5xx can happen when a CDN dislikes Range GET probes or rate-limits bursts
     return "unknown";
   } catch {
     return "unknown";
@@ -628,11 +622,19 @@ async function probeStreamOnce(
 }
 
 const WORKING_PROBE_TTL_MS = 45_000;
-const DEAD_PROBE_TTL_MS = 120_000;
+const DEAD_PROBE_TTL_MS = 45_000;
 const probeVerdictCache = new Map<
   string,
   { status: "working" | "dead"; expiresAt: number }
 >();
+
+export function clearStreamProbeCache(url?: string): void {
+  if (url) {
+    probeVerdictCache.delete(url);
+  } else {
+    probeVerdictCache.clear();
+  }
+}
 
 function getCachedProbeVerdict(url: string): "working" | "dead" | null {
   const entry = probeVerdictCache.get(url);
@@ -663,11 +665,14 @@ export async function probeStreamReachable(
   url: string,
   headers?: Record<string, string>,
   timeoutMs = 850,
-  isLive = false
+  isLive = false,
+  skipCache = false
 ): Promise<StreamProbeResult> {
   if (isUnsupportedProtocolUrl(url) || isStreamMarkedUnplayable(url)) return "dead";
-  const cachedVerdict = getCachedProbeVerdict(url);
-  if (cachedVerdict) return cachedVerdict;
+  if (!skipCache) {
+    const cachedVerdict = getCachedProbeVerdict(url);
+    if (cachedVerdict) return cachedVerdict;
+  }
   const first = await probeStreamOnce(url, headers, timeoutMs, isLive);
   if (first !== "ua-blocked") {
     if (first === "working" || first === "dead") {
@@ -678,8 +683,8 @@ export async function probeStreamReachable(
 
   const hasCustomUa = Boolean(headers && getHeaderValueInsensitive(headers, "user-agent"));
   if (hasCustomUa) {
-    cacheProbeVerdict(url, "dead");
-    return "dead";
+    // Do NOT cache 401/403/406 as hard dead; ExoPlayer may still succeed with native DataSource
+    return "blocked";
   }
 
   const inferred = inferInitialContentType(url);
@@ -693,9 +698,15 @@ export async function probeStreamReachable(
     isLive,
     altUa
   );
-  const finalResult: StreamProbeResult = second === "working" ? "working" : "dead";
-  cacheProbeVerdict(url, finalResult);
-  return finalResult;
+  if (second === "working") {
+    cacheProbeVerdict(url, "working");
+    return "working";
+  }
+  if (second === "dead") {
+    cacheProbeVerdict(url, "dead");
+    return "dead";
+  }
+  return "blocked";
 }
 
 /**

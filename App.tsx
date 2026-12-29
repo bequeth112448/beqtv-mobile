@@ -654,6 +654,7 @@ export default function App() {
       let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
       const seen = new Set<string>();
       const deadUrls = new Set<string>();
+      const blockedUrls = new Set<string>();
       const collected: PlaybackSource[] = [];
       const workingCollected: PlaybackSource[] = [];
       let pendingProbes = 0;
@@ -664,7 +665,7 @@ export default function App() {
           probeWaiters.shift()?.();
         }
       };
-      const waitForProbes = (maxWaitMs = 1200): Promise<void> => {
+      const waitForProbes = (maxWaitMs = 900): Promise<void> => {
         if (pendingProbes <= 0) return Promise.resolve();
         return new Promise<void>(resolve => {
           let done = false;
@@ -686,22 +687,25 @@ export default function App() {
         }
       };
 
-      const pickNonDead = (list: PlaybackSource[]) =>
-        rankSourcesForPlayback(
-          list.filter(
-            s =>
-              !deadUrls.has(s.url) &&
-              !isUnsupportedProtocolUrl(s.url) &&
-              !isStreamMarkedUnplayable(s.url)
-          )
+      const pickNonDead = (list: PlaybackSource[]) => {
+        const eligible = list.filter(
+          s =>
+            !deadUrls.has(s.url) &&
+            !isUnsupportedProtocolUrl(s.url) &&
+            !isStreamMarkedUnplayable(s.url)
         );
+        const nonBlocked = eligible.filter(s => !blockedUrls.has(s.url));
+        return rankSourcesForPlayback(nonBlocked.length > 0 ? nonBlocked : eligible);
+      };
 
-      const startEpisodeWithList = (list: PlaybackSource[]) => {
+      const startEpisodeWithList = (list: PlaybackSource[], cacheable = false) => {
         clearFallbackTimer();
         if (started || sourceRaceIdRef.current !== raceId || list.length === 0) return;
         started = true;
         const ranked = rankSourcesForPlayback(list);
-        cacheEpisodeLinks(cacheKey, ranked);
+        if (cacheable) {
+          cacheEpisodeLinks(cacheKey, ranked);
+        }
         setAvailableSources(ranked);
         setPlayerStatusHint("");
         setPlaybackSource(ranked[0]);
@@ -740,10 +744,11 @@ export default function App() {
 
         if (!started && !fallbackTimer) {
           fallbackTimer = setTimeout(() => {
+            fallbackTimer = null;
             if (workingCollected.length > 0) {
-              startEpisodeWithList(workingCollected);
+              startEpisodeWithList(workingCollected, true);
             } else {
-              startEpisodeWithList(pickNonDead(collected));
+              startEpisodeWithList(pickNonDead(collected), false);
             }
           }, 900);
         }
@@ -756,6 +761,10 @@ export default function App() {
               deadUrls.add(mapped.url);
               return;
             }
+            if (status === "blocked") {
+              blockedUrls.add(mapped.url);
+              return;
+            }
             if (status === "working") {
               workingCollected.push(mapped);
               cacheEpisodeLinks(
@@ -763,7 +772,7 @@ export default function App() {
                 rankSourcesForPlayback(workingCollected)
               );
               if (!started) {
-                startEpisodeWithList([mapped]);
+                startEpisodeWithList([mapped], true);
               } else {
                 setAvailableSources(prev => {
                   const existing = new Set(prev.map(s => s.url));
@@ -933,7 +942,6 @@ export default function App() {
       startupWatchdogRef.current = setTimeout(() => {
         const currentSrc = playbackSourceRef.current;
         if (!currentSrc || currentSrc.url !== src.url) return;
-        markStreamUnplayable(currentSrc.url);
         triedSourceUrlsRef.current.add(currentSrc.url);
         setFailedSourceUrls(prev =>
           prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
@@ -1241,9 +1249,12 @@ export default function App() {
         }
       }
 
-      // Mark this source URL as permanently unplayable for the session so it is hidden everywhere
+      // Permanently blacklist only definite hardware codec/Dolby Vision or 404/410 failures;
+      // transient network/403 hiccups are only skipped for the current playback attempt.
       if (currentSrc && currentSrc.url) {
-        markStreamUnplayable(currentSrc.url);
+        if (isCodecErr || isHardNotFoundError(errMsg)) {
+          markStreamUnplayable(currentSrc.url);
+        }
         triedSourceUrlsRef.current.add(currentSrc.url);
         setFailedSourceUrls(prev =>
           prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
