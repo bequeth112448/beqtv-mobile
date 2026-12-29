@@ -158,3 +158,186 @@ export function scoreSearchRelevance(
   const lengthBonus = Math.max(0, 40 - lengthDelta);
   return base + lengthBonus;
 }
+
+const STREAM_NOISE_RE =
+  /(?:^|[\s|•:–—\-/()[\]]+)(?:türkçe|turkce|dublaj|altyazılı|altyazili|altyazı|altyazi|full\s*hd|hd|4k|uhd|1080p|720p|480p|izle|film|dizi|tek\s*parça|tek\s*parca|yerli|yabancı|yabanci|sezon\s*\d+|season\s*\d+|bölüm\s*\d+|bolum\s*\d+)(?=$|[\s|•:–—\-/()[\]]+)/gi;
+
+function stripStreamNoiseForMatch(raw: string): string {
+  let out = raw
+    .replace(/\(\s*(?:19\d{2}|20\d{2})\s*\)/g, " ")
+    .replace(/\[\s*(?:19\d{2}|20\d{2})\s*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(STREAM_NOISE_RE, " ").replace(/\s+/g, " ").trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function stripLeadingArticle(norm: string): string {
+  return norm.replace(/^(?:the|a|an)\s+/i, "").trim();
+}
+
+function extractSequelToken(norm: string): string {
+  const padded = ` ${norm} `;
+  const partMatch = padded.match(/\b(?:part|bolum|vol|volume|chapter|book)\s+(\d+|one|two|three|four|five|six|seven|eight|ii|iii|iv|v|vi|vii|viii)\b/);
+  if (partMatch) {
+    const map: Record<string, string> = {
+      one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8",
+      ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8"
+    };
+    const v = map[partMatch[1]] ?? partMatch[1];
+    return v === "1" ? "" : v;
+  }
+  const endNum = norm.match(/\s+([2-9])$/);
+  if (endNum) return endNum[1];
+  const endRoman = norm.match(/\s+(ii|iii|iv|vi|vii|viii)$/);
+  if (endRoman) {
+    const rMap: Record<string, string> = { ii: "2", iii: "3", iv: "4", vi: "6", vii: "7", viii: "8" };
+    return rMap[endRoman[1]] ?? "";
+  }
+  return "";
+}
+
+function extractFranchiseRootRaw(raw: string): string {
+  const cleaned = stripStreamNoiseForMatch(raw)
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\[[^\]]*\]/g, " ")
+    .trim();
+  const byColon = cleaned.split(/\s*(?::|–|—|\s-\s)\s*/)[0]?.trim() || cleaned;
+  const conjSplit = byColon.match(/^(.+?)\s+(?:ve|and)\s+(.+)$/i);
+  if (conjSplit) {
+    const prefix = conjSplit[1].trim();
+    // Only trim "ve"/"and" subtitle when the franchise prefix itself has 2+ words (e.g. "Harry Potter ve Felsefe Taşı" -> "Harry Potter")
+    if (prefix.split(/\s+/).length >= 2 && prefix.length >= 6) {
+      return prefix;
+    }
+  }
+  return byColon;
+}
+
+function extractCandidateTitleVariants(raw: string): string[] {
+  const out = new Set<string>();
+  const add = (s: string) => {
+    const cleaned = stripLeadingArticle(normalizeSearchText(stripStreamNoiseForMatch(s)));
+    if (cleaned.length >= 2) out.add(cleaned);
+  };
+  add(raw);
+  for (const part of raw.split(/\s*(?:\/|\|)\s*/)) {
+    add(part);
+  }
+  for (const m of raw.matchAll(/\(([^)]+)\)|\[([^\]]+)\]/g)) {
+    const inner = (m[1] || m[2] || "").trim();
+    if (inner && !/^\d{4}$/.test(inner)) add(inner);
+  }
+  // Also try bare title with parentheticals removed (e.g. "Harry Potter (2026) (TR)" -> "Harry Potter")
+  const withoutParens = raw.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ");
+  add(withoutParens);
+  for (const part of withoutParens.split(/\s*(?:\/|\|)\s*/)) {
+    add(part);
+  }
+  return Array.from(out);
+}
+
+/**
+ * Flexible, Turkish- and bilingual-aware content title matcher that strips
+ * streaming noise/years/parentheticals and matches franchise subtitles safely
+ * while blocking sequel mismatches (e.g. "Dune" != "Dune: Part Two").
+ */
+export function matchesFlexibleTitle(
+  targets: Array<string | undefined | null>,
+  candidateRaw: string | undefined | null,
+  options?: {
+    targetType?: "Movie" | "TvSeries" | "Anime" | "Other" | "Live";
+    targetYear?: number;
+    candYear?: number;
+  }
+): boolean {
+  if (!candidateRaw) return false;
+  const targetCleanList: string[] = [];
+  const targetRoots: Array<{ root: string; sequel: string }> = [];
+  for (const t of targets) {
+    if (!t) continue;
+    for (const v of extractCandidateTitleVariants(t)) {
+      if (!targetCleanList.includes(v)) targetCleanList.push(v);
+      const r = stripLeadingArticle(normalizeSearchText(extractFranchiseRootRaw(t)));
+      if (r.length >= 4) {
+        targetRoots.push({ root: r, sequel: extractSequelToken(v) });
+      }
+    }
+  }
+  if (targetCleanList.length === 0) return false;
+
+  const candVariants = extractCandidateTitleVariants(candidateRaw);
+  for (const cv of candVariants) {
+    if (targetCleanList.includes(cv)) return true;
+  }
+
+  // Year mismatch guard for non-exact matches
+  const tYear = options?.targetYear;
+  const cYear = options?.candYear;
+  if (tYear && cYear && Math.abs(tYear - cYear) >= 3) {
+    return false;
+  }
+
+  const isSeriesTarget = options?.targetType === "TvSeries" || options?.targetType === "Anime";
+
+  for (const cv of candVariants) {
+    const cSequel = extractSequelToken(cv);
+    const cRoot = stripLeadingArticle(normalizeSearchText(extractFranchiseRootRaw(candidateRaw)));
+    for (const { root: tRoot, sequel: tSequel } of targetRoots) {
+      if (tSequel !== cSequel) continue;
+      const sameRoot = tRoot === cRoot && tRoot.length >= 4;
+      const wordPrefix =
+        tRoot.length >= 6 &&
+        tRoot.includes(" ") &&
+        (cv === tRoot || cv.startsWith(`${tRoot} `));
+      if (!sameRoot && !wordPrefix) continue;
+
+      // For exact franchise series like "Harry Potter" (2026 TV) vs "Harry Potter ve Felsefe Taşı",
+      // allow matching seamlessly. For sequel movies without a known candidate year, require exact match
+      // or a matching subtitle root when both share a sequel marker.
+      if (isSeriesTarget) return true;
+      if (tYear && cYear && Math.abs(tYear - cYear) <= 1) return true;
+      if (tSequel && cSequel && tSequel === cSequel) return true;
+      if (sameRoot && tRoot.length >= 4 && !tYear) return true;
+      // Allow "Dune" (2021) <-> "Dune: Çöl Gezegeni" when candidate includes no sequel number
+      if (sameRoot && !cSequel && !tSequel && tRoot === targetCleanList[0]) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Produces up to 2 short, high-recall remote provider search queries
+ * (preferring franchise root first so a single request hits Turkish & English variants).
+ */
+export function buildSearchRootQueries(
+  name: string,
+  originalTitle?: string
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (q?: string) => {
+    const trimmed = stripStreamNoiseForMatch(q || "")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const key = normalizeSearchText(trimmed);
+    if (!trimmed || trimmed.length < 2 || !key || seen.has(key)) return;
+    seen.add(key);
+    out.push(trimmed);
+  };
+
+  // Prefer short franchise root first (e.g. "Harry Potter" hits both TR & EN titles in 1 query)
+  push(extractFranchiseRootRaw(name));
+  if (originalTitle) push(extractFranchiseRootRaw(originalTitle));
+  push(name);
+  if (originalTitle) push(originalTitle);
+
+  return out.slice(0, 2);
+}

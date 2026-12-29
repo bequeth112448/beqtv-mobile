@@ -17,6 +17,8 @@ import {
 } from "../src/cloudstream/runtime.ts";
 import {
   buildProviderQueryVariants,
+  buildSearchRootQueries,
+  matchesFlexibleTitle,
   matchesSearchQuery,
   normalizeSearchText,
   scoreSearchRelevance
@@ -1422,4 +1424,83 @@ test("fetchPlatformCatalog falls back to JustWatch HTML SSR and Cinemeta/TVMaze/
     globalThis.fetch = originalFetch;
     clearPlatformCatalogCaches();
   }
+});
+
+test("matchesFlexibleTitle and buildSearchRootQueries handle Harry Potter 2026 series, Turkish noise, and block sequel mismatches", () => {
+  assert.deepEqual(
+    buildSearchRootQueries("Harry Potter ve Felsefe Taşı", "Harry Potter and the Philosopher's Stone"),
+    ["Harry Potter", "Harry Potter ve Felsefe Taşı"]
+  );
+  assert.deepEqual(
+    buildSearchRootQueries("Çekiç ve Gül: Bir Behzat Ç. Hikayesi", "Behzat Ç."),
+    ["Çekiç ve Gül", "Behzat Ç."]
+  );
+
+  // 2026 Harry Potter HBO Max TV series matches bare & noisy Turkish plugin titles
+  assert.equal(
+    matchesFlexibleTitle(
+      ["Harry Potter ve Felsefe Taşı", "Harry Potter and the Philosopher's Stone"],
+      "Harry Potter (2026) Türkçe Altyazılı İzle",
+      { targetType: "TvSeries", targetYear: 2026, candYear: 2026 }
+    ),
+    true
+  );
+  assert.equal(
+    matchesFlexibleTitle(
+      ["Harry Potter ve Felsefe Taşı", "Harry Potter and the Philosopher's Stone"],
+      "Harry Potter",
+      { targetType: "TvSeries", targetYear: 2026 }
+    ),
+    true
+  );
+
+  // Bilingual exact Dune matches vs sequel rejection
+  assert.equal(
+    matchesFlexibleTitle(
+      ["Dune: Part Two", "Dune: Çöl Gezegeni – Bölüm İki"],
+      "Dune: Çöl Gezegeni - Bölüm İki (2024) 1080p",
+      { targetType: "Movie", targetYear: 2024, candYear: 2024 }
+    ),
+    true
+  );
+  assert.equal(
+    matchesFlexibleTitle(
+      ["Dune"],
+      "Dune: Part Two",
+      { targetType: "Movie", targetYear: 2021, candYear: 2024 }
+    ),
+    false
+  );
+  assert.equal(
+    matchesFlexibleTitle(
+      ["Iron Man"],
+      "Iron Man 2",
+      { targetType: "Movie", targetYear: 2008 }
+    ),
+    false
+  );
+
+  // Different Harry Potter movies must not collide
+  assert.equal(
+    matchesFlexibleTitle(
+      ["Harry Potter and the Goblet of Fire", "Harry Potter ve Ateş Kadehi"],
+      "Harry Potter and the Philosopher's Stone",
+      { targetType: "Movie", targetYear: 2005, candYear: 2001 }
+    ),
+    false
+  );
+  assert.equal(
+    matchesFlexibleTitle(
+      ["Harry Potter and the Goblet of Fire", "Harry Potter ve Ateş Kadehi"],
+      "Harry Potter",
+      { targetType: "Movie", targetYear: 2005 }
+    ),
+    false
+  );
+
+  // Word boundary safety
+  assert.equal(
+    matchesFlexibleTitle(["Prens"], "Prenses", { targetType: "TvSeries", targetYear: 2023 }),
+    false
+  );
 });
