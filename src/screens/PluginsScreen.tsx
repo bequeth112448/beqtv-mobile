@@ -312,9 +312,30 @@ export const PluginsScreen = React.memo(function PluginsScreen({
   const [dexNotice, setDexNotice] = useState("");
   const didGrantInitialFocusRef = React.useRef(false);
 
+  const displayRepos = useMemo<CloudStreamRepo[]>(() => {
+    const customJsPlugins = installedPlugins.filter(
+      p =>
+        p.runtimeType === "js-provider" &&
+        (p.repoName === "Özel JS" ||
+          !repos.some(r => r.id === p.repoId || r.plugins.some(rp => rp.id.split("::")[0] === p.id.split("::")[0])))
+    );
+    if (customJsPlugins.length === 0) return repos;
+    const customRepo: CloudStreamRepo = {
+      id: "__custom_js__",
+      url: "custom://js-providers",
+      name: "Özel JS Sağlayıcılar",
+      description: `${customJsPlugins.length} doğrudan eklenen JS / Nuvio / Stremio sağlayıcısı`,
+      manifestVersion: 1,
+      pluginLists: [],
+      plugins: customJsPlugins,
+      updatedAt: customJsPlugins[0]?.installedAt || ""
+    };
+    return [customRepo, ...repos];
+  }, [installedPlugins, repos]);
+
   const activeRepo = useMemo(
-    () => repos.find(r => r.id === activeRepoId) || null,
-    [activeRepoId, repos]
+    () => displayRepos.find(r => r.id === activeRepoId) || null,
+    [activeRepoId, displayRepos]
   );
 
   const installedLookup = useMemo(() => {
@@ -333,7 +354,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
 
   const installedCountByRepo = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const repo of repos) {
+    for (const repo of displayRepos) {
       let c = 0;
       for (const p of repo.plugins) {
         const baseId = p.id.split("::")[0];
@@ -349,7 +370,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
       counts.set(repo.id, c);
     }
     return counts;
-  }, [installedLookup, repos]);
+  }, [displayRepos, installedLookup]);
 
   const modalPlugins = useMemo(() => {
     if (!activeRepo) return [];
@@ -569,7 +590,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
         <View style={styles.topRow}>
           <View style={styles.topCopy}>
             <Text style={[styles.topTitle, isTvLayout && { fontSize: tv.font(17, 24) }]}>
-              Repolar ({repos.length})
+              Repolar ({displayRepos.length})
             </Text>
             <Text
               style={[
@@ -578,13 +599,13 @@ export const PluginsScreen = React.memo(function PluginsScreen({
                 { color: theme.textMuted }
               ]}
             >
-              İçindeki eklentileri görmek ve yüklemek için bir repoya tıkla
+              CloudStream repo, Nuvio manifest.json veya JS sağlayıcı ekle
             </Text>
           </View>
           <FocusablePressable
             disableFocusScale
             focusRadius={RADII.pill}
-            hasTVPreferredFocus={isTvLayout && repos.length === 0}
+            hasTVPreferredFocus={isTvLayout && displayRepos.length === 0}
             onPress={() => setShowAddForm(prev => !prev)}
             style={[
               styles.addToggleBtn,
@@ -617,7 +638,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
               returnKeyType="go"
               onSubmitEditing={() => void handleSubmitRepo()}
               onChangeText={setInputUrl}
-              placeholder="repo.json, GitHub URL, cloudstreamrepo:// veya !kısakod"
+              placeholder="repo.json, Nuvio manifest.json, GitHub URL veya !kısakod"
               placeholderTextColor={COLORS.muted}
               containerStyle={[
                 styles.input,
@@ -667,7 +688,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
                 ]}
               >
                 <Text style={[styles.secondaryBtnText, isTvLayout && { fontSize: tv.font(12, 16) }, { color: theme.accent }]}>
-                  JS Sağlayıcı Ekle
+                  JS / Nuvio Ekle
                 </Text>
               </FocusablePressable>
             </View>
@@ -684,7 +705,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       <ScreenBackdrop />
       <FlatList
-        data={repos}
+        data={displayRepos}
         extraData={installedLookup}
         keyExtractor={item => item.id}
         renderItem={renderRepoCard}
@@ -701,7 +722,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
           >
             <Text style={styles.emptyTitle}>Henüz repo eklenmedi</Text>
             <Text style={styles.emptyText}>
-              Yukarıdaki "+ Repo Ekle" alanına bir CloudStream repo bağlantısı veya kısa kod yazarak başlayabilirsin.
+              Yukarıdaki "+ Repo Ekle" alanına bir CloudStream repo, Nuvio manifest.json veya JS sağlayıcı bağlantısı yazarak başlayabilirsin.
             </Text>
           </View>
         }
@@ -745,57 +766,61 @@ export const PluginsScreen = React.memo(function PluginsScreen({
                     </Text>
                   </View>
 
-                  <FocusablePressable
-                    disableFocusScale
-                    hasTVPreferredFocus={isTvLayout}
-                    disabled={!isTvLayout && busy}
-                    onPress={() => {
-                      if (busy) return;
-                      void onRefreshRepo(activeRepo);
-                    }}
-                    style={[
-                      styles.modalActionBtn,
-                      isTvLayout && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(9, 12) },
-                      { backgroundColor: theme.card },
-                      busy && styles.disabled
-                    ]}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <RefreshIcon size={isTvLayout ? tv.dim(14, 18) : 13} color={theme.accent} />
-                      <Text
+                  {activeRepo.id !== "__custom_js__" && (
+                    <>
+                      <FocusablePressable
+                        disableFocusScale
+                        hasTVPreferredFocus={isTvLayout}
+                        disabled={!isTvLayout && busy}
+                        onPress={() => {
+                          if (busy) return;
+                          void onRefreshRepo(activeRepo);
+                        }}
                         style={[
-                          styles.modalActionText,
-                          isTvLayout && { fontSize: tv.font(12, 15) },
-                          { color: theme.accent }
+                          styles.modalActionBtn,
+                          isTvLayout && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(9, 12) },
+                          { backgroundColor: theme.card },
+                          busy && styles.disabled
                         ]}
                       >
-                        Yenile
-                      </Text>
-                    </View>
-                  </FocusablePressable>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <RefreshIcon size={isTvLayout ? tv.dim(14, 18) : 13} color={theme.accent} />
+                          <Text
+                            style={[
+                              styles.modalActionText,
+                              isTvLayout && { fontSize: tv.font(12, 15) },
+                              { color: theme.accent }
+                            ]}
+                          >
+                            Yenile
+                          </Text>
+                        </View>
+                      </FocusablePressable>
 
-                  <FocusablePressable
-                    disableFocusScale
-                    disabled={!isTvLayout && busy}
-                    onPress={() => {
-                      if (busy) return;
-                      const removeId = activeRepo.id;
-                      setActiveRepoId(null);
-                      setModalSearch("");
-                      setDexNotice("");
-                      onRemoveRepo(removeId);
-                    }}
-                    style={[
-                      styles.modalActionBtn,
-                      styles.deleteBtn,
-                      isTvLayout && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(9, 12) },
-                      busy && styles.disabled
-                    ]}
-                  >
-                    <Text style={[styles.deleteBtnText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
-                      Sil
-                    </Text>
-                  </FocusablePressable>
+                      <FocusablePressable
+                        disableFocusScale
+                        disabled={!isTvLayout && busy}
+                        onPress={() => {
+                          if (busy) return;
+                          const removeId = activeRepo.id;
+                          setActiveRepoId(null);
+                          setModalSearch("");
+                          setDexNotice("");
+                          onRemoveRepo(removeId);
+                        }}
+                        style={[
+                          styles.modalActionBtn,
+                          styles.deleteBtn,
+                          isTvLayout && { paddingHorizontal: tv.pad(14, 20), paddingVertical: tv.pad(9, 12) },
+                          busy && styles.disabled
+                        ]}
+                      >
+                        <Text style={[styles.deleteBtnText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+                          Sil
+                        </Text>
+                      </FocusablePressable>
+                    </>
+                  )}
 
                   <FocusablePressable
                     disableFocusScale

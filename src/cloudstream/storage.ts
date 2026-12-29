@@ -6,11 +6,13 @@ const CLOUDSTREAM_STATE_FILE = new ExpoFile(Paths.document, "beqtv-cloudstream-s
 export type CloudStreamPersistedState = {
   repos: CloudStreamRepo[];
   installedPlugins: InstalledPlugin[];
+  defaultReposSeeded?: boolean;
 };
 
 const DEFAULT_STATE: CloudStreamPersistedState = {
   repos: [],
-  installedPlugins: []
+  installedPlugins: [],
+  defaultReposSeeded: false
 };
 
 export async function loadCloudStreamState(): Promise<CloudStreamPersistedState> {
@@ -24,10 +26,15 @@ export async function loadCloudStreamState(): Promise<CloudStreamPersistedState>
     const installedPlugins = Array.isArray(parsed.installedPlugins)
       ? parsed.installedPlugins.filter(p => p.id !== "builtin-open-media-js")
       : [];
+    const defaultReposSeeded =
+      parsed.defaultReposSeeded === true ||
+      repos.length > 0 ||
+      installedPlugins.length > 0;
 
     return {
       repos,
-      installedPlugins
+      installedPlugins,
+      defaultReposSeeded
     };
   } catch {
     return DEFAULT_STATE;
@@ -35,5 +42,10 @@ export async function loadCloudStreamState(): Promise<CloudStreamPersistedState>
 }
 
 export async function saveCloudStreamState(state: CloudStreamPersistedState): Promise<void> {
-  await CLOUDSTREAM_STATE_FILE.write(JSON.stringify(state));
+  await CLOUDSTREAM_STATE_FILE.write(
+    JSON.stringify({
+      ...state,
+      defaultReposSeeded: state.defaultReposSeeded ?? true
+    })
+  );
 }

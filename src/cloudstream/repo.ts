@@ -296,6 +296,189 @@ function extractBulkRepoUrls(rawData: unknown, baseUrl: string): string[] {
   return urls;
 }
 
+export function parseDefaultReposList(rawData: unknown): string[] {
+  const candidates: unknown[] = Array.isArray(rawData)
+    ? rawData
+    : rawData && typeof rawData === "object"
+      ? Array.isArray((rawData as Record<string, unknown>).repos)
+        ? ((rawData as Record<string, unknown>).repos as unknown[])
+        : Array.isArray((rawData as Record<string, unknown>).urls)
+          ? ((rawData as Record<string, unknown>).urls as unknown[])
+          : []
+      : [];
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of candidates) {
+    const rawStr =
+      typeof entry === "string"
+        ? entry.trim()
+        : entry && typeof entry === "object" && typeof (entry as Record<string, unknown>).url === "string"
+          ? String((entry as Record<string, unknown>).url).trim()
+          : "";
+    if (!rawStr) continue;
+    try {
+      const normalized = normalizeRepoUrl(rawStr);
+      const key = canonicalRepoIdentity(normalized) || normalized.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(normalized);
+    } catch {
+      // Ignore malformed entry in default-repos.json
+    }
+  }
+  return out;
+}
+
+function mapNuvioTypes(rawTypes: unknown): string[] {
+  if (!Array.isArray(rawTypes)) return ["Movie", "TvSeries"];
+  const mapped = new Set<string>();
+  for (const t of rawTypes) {
+    const lower = String(t || "").trim().toLowerCase();
+    if (!lower) continue;
+    if (lower === "movie" || lower === "movies" || lower === "film") mapped.add("Movie");
+    else if (lower === "tv" || lower === "series" || lower === "show" || lower === "tvseries") {
+      mapped.add("TvSeries");
+    } else if (lower === "anime") mapped.add("Anime");
+    else if (lower === "live" || lower === "channel" || lower === "iptv") mapped.add("Live");
+    else mapped.add(String(t));
+  }
+  return mapped.size > 0 ? Array.from(mapped) : ["Movie", "TvSeries"];
+}
+
+export function isNuvioManifest(rawData: unknown): boolean {
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) return false;
+  const obj = rawData as Record<string, unknown>;
+  return Array.isArray(obj.scrapers) && obj.scrapers.length > 0;
+}
+
+export function isStremioAddonManifest(rawData: unknown): boolean {
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) return false;
+  const obj = rawData as Record<string, unknown>;
+  return (
+    typeof obj.name === "string" &&
+    Array.isArray(obj.resources) &&
+    (Array.isArray(obj.types) || Array.isArray(obj.catalogs))
+  );
+}
+
+export function parseNuvioManifest(
+  rawData: unknown,
+  manifestUrl: string
+): CloudStreamRepo | null {
+  if (!isNuvioManifest(rawData)) return null;
+  const obj = rawData as Record<string, unknown>;
+  const scrapers = obj.scrapers as unknown[];
+  const repoHost = (() => {
+    try {
+      return new URL(manifestUrl).hostname;
+    } catch {
+      return "nuvio";
+    }
+  })();
+  const repoName =
+    typeof obj.name === "string" && obj.name.trim()
+      ? obj.name.trim()
+      : repoHost.includes("githubusercontent")
+        ? "Nuvio Sağlayıcıları"
+        : repoHost;
+  const repoDescription =
+    typeof obj.description === "string" && obj.description.trim()
+      ? obj.description.trim()
+      : "Nuvio JS sağlayıcı deposu";
+  const repoIcon =
+    typeof obj.icon === "string" && obj.icon.trim()
+      ? resolvePluginUrl(manifestUrl, obj.icon.trim())
+      : typeof obj.logo === "string" && obj.logo.trim()
+        ? resolvePluginUrl(manifestUrl, obj.logo.trim())
+        : undefined;
+
+  const plugins: CloudStreamPluginEntry[] = [];
+  for (let i = 0; i < scrapers.length; i += 1) {
+    const raw = scrapers[i];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const item = raw as Record<string, unknown>;
+    const rawFile =
+      (typeof item.filename === "string" && item.filename.trim()) ||
+      (typeof item.url === "string" && item.url.trim()) ||
+      (typeof item.file === "string" && item.file.trim()) ||
+      "";
+    if (!rawFile) continue;
+    const resolvedUrl = resolvePluginUrl(manifestUrl, rawFile);
+    const name =
+      (typeof item.name === "string" && item.name.trim()) ||
+      (typeof item.id === "string" && item.id.trim()) ||
+      `Sağlayıcı ${i + 1}`;
+    const internalName =
+      (typeof item.id === "string" && item.id.trim()) || name;
+    const rawVersion =
+      typeof item.version === "number"
+        ? item.version
+        : typeof item.version === "string"
+          ? Number.parseFloat(item.version) || 1
+          : 1;
+    const rawLang =
+      typeof item.contentLanguage === "string"
+        ? item.contentLanguage
+        : Array.isArray(item.contentLanguage) && item.contentLanguage.length > 0
+          ? String(item.contentLanguage[0])
+          : typeof item.language === "string"
+            ? item.language
+            : typeof item.lang === "string"
+              ? item.lang
+              : undefined;
+    const rawAuthor =
+      typeof item.author === "string"
+        ? [item.author]
+        : Array.isArray(item.authors)
+          ? item.authors.map(a => String(a))
+          : typeof obj.author === "string"
+            ? [obj.author]
+            : [repoHost];
+    const iconUrl =
+      typeof item.logo === "string" && item.logo.trim()
+        ? resolvePluginUrl(manifestUrl, item.logo.trim())
+        : typeof item.icon === "string" && item.icon.trim()
+          ? resolvePluginUrl(manifestUrl, item.icon.trim())
+          : repoIcon;
+    const isEnabled = item.enabled !== false;
+
+    plugins.push({
+      id: makeSlugId(internalName, stableUrlHash(resolvedUrl)),
+      name,
+      internalName,
+      description:
+        typeof item.description === "string" && item.description.trim()
+          ? item.description.trim()
+          : `Nuvio JS sağlayıcı (${repoName})`,
+      url: resolvedUrl,
+      iconUrl,
+      version: rawVersion,
+      apiVersion: 1,
+      status: isEnabled ? 1 : 0,
+      language: rawLang,
+      authors: rawAuthor,
+      tvTypes: mapNuvioTypes(item.supportedTypes ?? item.types),
+      repositoryUrl: manifestUrl,
+      runtimeType: "js-provider"
+    });
+  }
+
+  if (plugins.length === 0) return null;
+
+  return {
+    id: makeSlugId(repoName, stableUrlHash(manifestUrl)),
+    url: manifestUrl,
+    name: repoName,
+    description: repoDescription,
+    iconUrl: repoIcon || plugins.find(p => Boolean(p.iconUrl))?.iconUrl,
+    manifestVersion: 1,
+    pluginLists: [manifestUrl],
+    plugins,
+    updatedAt: new Date().toISOString()
+  };
+}
+
 async function fetchSingleResolvedRepo(repoUrl: string, rootJson: unknown): Promise<CloudStreamRepo> {
   if (Array.isArray(rootJson)) {
     const plugins = parsePluginList(rootJson, repoUrl);
@@ -313,6 +496,11 @@ async function fetchSingleResolvedRepo(repoUrl: string, rootJson: unknown): Prom
       plugins,
       updatedAt: new Date().toISOString()
     };
+  }
+
+  const nuvioRepo = parseNuvioManifest(rootJson, repoUrl);
+  if (nuvioRepo) {
+    return nuvioRepo;
   }
 
   const manifest = parseRepoManifest(rootJson, repoUrl);

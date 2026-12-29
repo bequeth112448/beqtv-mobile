@@ -12,6 +12,7 @@ export type AppSettings = {
   autoCheckUpdates: boolean;
   unifiedSearchEnabled: boolean;
   detailPreviewEnabled: boolean;
+  preferredSubtitleLang: string;
   hudTimeoutSeconds: 3 | 4 | 6;
   bufferDurationSeconds: 10 | 20 | 30 | 60;
   themeColor: ThemePresetKey;
@@ -26,6 +27,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   unifiedSearchEnabled: true,
   detailPreviewEnabled: false,
+  preferredSubtitleLang: "",
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
   themeColor: "neon-night"
@@ -99,6 +101,10 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.detailPreviewEnabled === "boolean"
           ? parsed.detailPreviewEnabled
           : DEFAULT_APP_SETTINGS.detailPreviewEnabled,
+      preferredSubtitleLang:
+        typeof parsed.preferredSubtitleLang === "string"
+          ? parsed.preferredSubtitleLang
+          : DEFAULT_APP_SETTINGS.preferredSubtitleLang,
       hudTimeoutSeconds:
         parsed.hudTimeoutSeconds === 3 ||
         parsed.hudTimeoutSeconds === 4 ||

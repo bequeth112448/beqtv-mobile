@@ -41,6 +41,8 @@ import {
   fetchCloudStreamRepos,
   isSamePlugin,
   normalizeRepoUrl,
+  parseDefaultReposList,
+  parseNuvioManifest,
   pruneOrphanedAndDuplicatePlugins
 } from "./src/cloudstream/repo";
 import {
@@ -111,6 +113,7 @@ import {
   isExtractorFormatError,
   isHardNotFoundError,
   isLikelyPromoClipDuration,
+  isLikelyPromoSourceLabel,
   isStreamMarkedUnplayable,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
@@ -173,6 +176,8 @@ const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
 const PLAYLIST_KEY = "beqtv.playlist-url";
 const DEFAULT_CLOUDSTREAM_REPO_URL =
   "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json";
+const DEFAULT_REPOS_MANIFEST_URL =
+  "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/default-repos.json";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
 const DEFAULT_GITHUB_PLAYLIST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u8";
@@ -362,6 +367,11 @@ export default function App() {
   const detectedLiveStreamRef = React.useRef<boolean>(false);
   const firstFrameRenderedRef = React.useRef<boolean>(false);
   const firstFrameWaitStartedAtRef = React.useRef<number>(0);
+  const defaultReposSeededRef = React.useRef<boolean>(false);
+  const isVideoPortraitRef = React.useRef<boolean>(false);
+  const [videoAspectMode, setVideoAspectMode] = useState<"unknown" | "landscape" | "portrait">(
+    "unknown"
+  );
 
   const visibleAvailableSources = useMemo(() => {
     const failedSet = failedSourceUrls.length > 0 ? new Set(failedSourceUrls) : null;
@@ -425,7 +435,17 @@ export default function App() {
   const persistProgressForSource = React.useCallback(
     (src: PlaybackSource | null, pos: number, dur: number, commitState = true) => {
       if (!src || src.isLive || !src.url || dur <= 0) return;
-      if (isLikelyPromoClipDuration(dur, Boolean(src.episodeData))) return;
+      if (
+        isLikelyPromoClipDuration(dur, Boolean(src.episodeData), {
+          isPortrait: isVideoPortraitRef.current,
+          hasExplicitPromoLabel: isLikelyPromoSourceLabel(src),
+          isSingleSource: availableSourcesRef.current.length <= 1,
+          title: `${src.title || ""} ${src.showTitle || ""}`,
+          sourceLabel: `${src.serverName || ""} ${src.quality || ""}`
+        })
+      ) {
+        return;
+      }
       const entry: WatchHistoryItem = {
         id: src.id,
         title: src.title,
@@ -515,7 +535,52 @@ export default function App() {
         detectedLiveStreamRef.current = true;
         return false;
       }
-      if (!isLikelyPromoClipDuration(dur, Boolean(src.episodeData))) {
+      try {
+        const trackSize =
+          player.videoTrack?.size ?? player.availableVideoTracks?.[0]?.size;
+        if (trackSize && trackSize.width > 0 && trackSize.height > 0) {
+          const isPortraitNow = trackSize.height > trackSize.width;
+          if (isPortraitNow !== isVideoPortraitRef.current) {
+            isVideoPortraitRef.current = isPortraitNow;
+            setVideoAspectMode(isPortraitNow ? "portrait" : "landscape");
+          }
+        }
+      } catch {
+        // Ignore if track metadata isn't ready yet
+      }
+      const list = availableSourcesRef.current;
+      const hasExplicitPromoLabel = isLikelyPromoSourceLabel(src);
+      // Wait for track dimensions before deciding on short VOD videos unless explicitly labeled as promo
+      if (
+        !hasExplicitPromoLabel &&
+        !isVideoPortraitRef.current &&
+        dur > 0 &&
+        dur <= 120
+      ) {
+        try {
+          const knownSize = player.videoTrack?.size;
+          if (!knownSize || knownSize.width <= 0 || knownSize.height <= 0) {
+            return false;
+          }
+        } catch {
+          return false;
+        }
+      }
+      const hasAltSource = list.some(
+        s =>
+          s.url !== src.url &&
+          !triedSourceUrlsRef.current.has(s.url) &&
+          !isStreamMarkedUnplayable(s.url)
+      );
+      if (
+        !isLikelyPromoClipDuration(dur, Boolean(src.episodeData), {
+          isPortrait: isVideoPortraitRef.current,
+          hasExplicitPromoLabel,
+          isSingleSource: !hasAltSource,
+          title: `${src.title || ""} ${src.showTitle || ""}`,
+          sourceLabel: `${src.serverName || ""} ${src.quality || ""}`
+        })
+      ) {
         return false;
       }
       if (promoSkippedForUrlRef.current === src.url) {
@@ -533,7 +598,6 @@ export default function App() {
       triedSourceUrlsRef.current.add(src.url);
       setFailedSourceUrls(prev => (prev.includes(src.url) ? prev : [...prev, src.url]));
 
-      const list = availableSourcesRef.current;
       const nextIdx = list.findIndex(
         s =>
           s.url !== src.url &&
@@ -964,11 +1028,19 @@ export default function App() {
     }
     const dur = player.duration || 0;
     const cur = player.currentTime || 0;
-    // Ignore spurious early playToEnd events or short fake promo/paywall clips
-    if (!Number.isFinite(dur) || dur < 15 || cur < Math.max(5, dur - 10)) {
+    // Ignore spurious early playToEnd events; allow short vertical/shorts drama episodes (>= 8s) to advance
+    if (!Number.isFinite(dur) || dur < 8 || cur < Math.max(3, dur - 8)) {
       return;
     }
-    if (isLikelyPromoClipDuration(dur, true)) {
+    if (
+      isLikelyPromoClipDuration(dur, true, {
+        isPortrait: isVideoPortraitRef.current,
+        hasExplicitPromoLabel: isLikelyPromoSourceLabel(currentSrc),
+        isSingleSource: availableSourcesRef.current.length <= 1,
+        title: `${currentSrc.title || ""} ${currentSrc.showTitle || ""}`,
+        sourceLabel: `${currentSrc.serverName || ""} ${currentSrc.quality || ""}`
+      })
+    ) {
       return;
     }
     requestNextEpisodeFromCurrent(currentSrc.episodeData);
@@ -990,6 +1062,8 @@ export default function App() {
       detectedLiveStreamRef.current = Boolean(src.isLive);
       firstFrameRenderedRef.current = false;
       firstFrameWaitStartedAtRef.current = 0;
+      isVideoPortraitRef.current = false;
+      setVideoAspectMode("unknown");
       resetNativeFrameMonitor();
       clearStartupWatchdog();
       const headers = buildStreamHeaders(src.url, src.isLive, src.headers, forceUaMode);
@@ -1126,6 +1200,39 @@ export default function App() {
     [clearLiveFailoverTimer, clearStartupWatchdog, loadStreamWithType]
   );
 
+  const syncAspectModeFromSize = React.useCallback(
+    (size?: { width?: number; height?: number } | null) => {
+      if (!size || !size.width || !size.height || size.width <= 0 || size.height <= 0) {
+        return;
+      }
+      const isPortraitNow = size.height > size.width;
+      if (isPortraitNow !== isVideoPortraitRef.current) {
+        isVideoPortraitRef.current = isPortraitNow;
+      }
+      setVideoAspectMode(prev => {
+        const next = isPortraitNow ? "portrait" : "landscape";
+        return prev === next ? prev : next;
+      });
+    },
+    []
+  );
+
+  useEventListener(player, "videoTrackChange", event => {
+    const sz = event.videoTrack?.size;
+    if (sz && sz.width > 0 && sz.height > 0) {
+      syncAspectModeFromSize(sz);
+    }
+  });
+
+  useEventListener(player, "sourceLoad", event => {
+    const track = event.availableVideoTracks?.find(
+      t => t?.size && t.size.width > 0 && t.size.height > 0
+    );
+    if (track?.size) {
+      syncAspectModeFromSize(track.size);
+    }
+  });
+
   useEventListener(player, "statusChange", event => {
     if (event.status === "loading") {
       setIsBuffering(true);
@@ -1135,6 +1242,13 @@ export default function App() {
         scheduleLiveFailover(activeSrc, "Yayın kesildi");
       }
     } else if (event.status === "readyToPlay") {
+      try {
+        syncAspectModeFromSize(
+          player.videoTrack?.size ?? player.availableVideoTracks?.[0]?.size
+        );
+      } catch {
+        // Ignore if track metadata isn't ready yet
+      }
       const activeSrc = playbackSourceRef.current;
       const initialDur = player.duration || 0;
       const isMatchingEpisode =
@@ -1394,6 +1508,8 @@ export default function App() {
     promoSkippedForUrlRef.current = null;
     detectedLiveStreamRef.current = false;
     loadedEpisodeDataForPlayerRef.current = null;
+    isVideoPortraitRef.current = false;
+    setVideoAspectMode("unknown");
     currentTimeRef.current = 0;
     durationRef.current = 0;
     flushCurrentProgress();
@@ -2019,7 +2135,7 @@ export default function App() {
     };
   }, []);
 
-  // Global auto-landscape lock whenever player is open (unless PiP or native/landscape TV)
+  // Dynamic orientation lock matching video aspect ratio ("Videoya göre oynatıcıyı kilitle")
   useEffect(() => {
     if (Platform.isTV) return;
     const clearRestoreTimer = () => {
@@ -2034,13 +2150,38 @@ export default function App() {
         enteredPlayerFromPortraitRef.current =
           currentDimsRef.current.height > currentDimsRef.current.width;
       }
-      if (!isTvLayout || lockedLandscapeForPlayerRef.current) {
-        clearRestoreTimer();
-        lockedLandscapeForPlayerRef.current = true;
+      clearRestoreTimer();
+      lockedLandscapeForPlayerRef.current = true;
+
+      if (videoAspectMode === "portrait") {
         void ScreenOrientation.lockAsync(
-          ScreenOrientation.OrientationLock.LANDSCAPE
+          ScreenOrientation.OrientationLock.PORTRAIT_UP
         ).catch(() => {});
+        return;
       }
+
+      if (videoAspectMode === "landscape" || playbackSource?.isLive) {
+        if (!isTvLayout || currentDimsRef.current.height > currentDimsRef.current.width) {
+          void ScreenOrientation.lockAsync(
+            ScreenOrientation.OrientationLock.LANDSCAPE
+          ).catch(() => {});
+        }
+        return;
+      }
+
+      // Unknown VOD dimensions: wait briefly so vertical shorts do not flicker sideways first
+      const fallbackTimer = setTimeout(() => {
+        if (isVideoPortraitRef.current) {
+          void ScreenOrientation.lockAsync(
+            ScreenOrientation.OrientationLock.PORTRAIT_UP
+          ).catch(() => {});
+        } else if (!isTvLayout) {
+          void ScreenOrientation.lockAsync(
+            ScreenOrientation.OrientationLock.LANDSCAPE
+          ).catch(() => {});
+        }
+      }, 900);
+      return () => clearTimeout(fallbackTimer);
     } else if (lockedLandscapeForPlayerRef.current) {
       const shouldReturnPortrait = enteredPlayerFromPortraitRef.current;
       lockedLandscapeForPlayerRef.current = false;
@@ -2063,7 +2204,14 @@ export default function App() {
     } else if (!isTvLayout) {
       void ScreenOrientation.unlockAsync().catch(() => {});
     }
-  }, [isTvLayout, hasPlaybackSource, isPip, settings.autoLandscapePlayer]);
+  }, [
+    isTvLayout,
+    hasPlaybackSource,
+    isPip,
+    playbackSource?.isLive,
+    settings.autoLandscapePlayer,
+    videoAspectMode
+  ]);
 
   const autoPlayedLiveEntryRef = React.useRef(false);
   useEffect(() => {
@@ -2218,13 +2366,21 @@ export default function App() {
         for (const oldBaseId of removedBaseIds) {
           void removeNativeCs3(oldBaseId);
         }
+        const alreadySeeded =
+          Boolean(csState.defaultReposSeeded) ||
+          dedupedRepos.length > 0 ||
+          syncedPlugins.length > 0;
+        defaultReposSeededRef.current = alreadySeeded;
+
         if (
           dedupedRepos.length !== csState.repos.length ||
-          syncedPlugins.length !== csState.installedPlugins.length
+          syncedPlugins.length !== csState.installedPlugins.length ||
+          (alreadySeeded && !csState.defaultReposSeeded)
         ) {
           await saveCloudStreamState({
             repos: dedupedRepos,
-            installedPlugins: syncedPlugins
+            installedPlugins: syncedPlugins,
+            defaultReposSeeded: alreadySeeded
           });
         }
 
@@ -2235,269 +2391,71 @@ export default function App() {
           setRepos(dedupedRepos);
           setInstalledPlugins(syncedPlugins);
 
-          // First-time install ONLY: automatically add the default repo (WioLand),
-          // install its first plugin (e.g. MegaWio), and install the first runnable
-          // plugin of each sub-repo expanded from that default repo.
-          // User-added repos NEVER auto-install plugins.
-          if (dedupedRepos.length === 0) {
+          // First-time install ONLY: read GitHub-hosted default-repos.json and add ONLY
+          // those repo URLs (ZERO automatic plugin installs, NEVER re-added after removal).
+          if (!defaultReposSeededRef.current) {
+            defaultReposSeededRef.current = true;
+            void saveCloudStreamState({
+              repos: dedupedRepos,
+              installedPlugins: syncedPlugins,
+              defaultReposSeeded: true
+            });
             void (async () => {
-              const isPluginRunnable = (p: CloudStreamPluginEntry) =>
-                p.runtimeType === "js-provider" ||
-                (isNativeCs3Supported() && p.runtimeType === "cs3-dex");
-              const isBulkRepoInstaller = (p: CloudStreamPluginEntry, hasMainApi = true) =>
-                !hasMainApi ||
-                p.tvTypes.some(t => t.toLowerCase() === "others") ||
-                p.internalName.toLowerCase().includes("mega");
-
-              const installDefaultRepoPluginQuietly = async (
-                plugin: CloudStreamPluginEntry,
-                parentRepo: CloudStreamRepo
-              ): Promise<{ entries: InstalledPlugin[]; subRepoUrls: string[]; hasMainApi: boolean }> => {
-                const baseId = plugin.id.split("::")[0];
-                const nowIso = new Date().toISOString();
-                let hasMainApi = true;
-                const subRepoUrls: string[] = [];
-                let newEntries: InstalledPlugin[] = [];
-
-                if (plugin.runtimeType === "cs3-dex") {
-                  if (isNativeCs3Supported()) {
-                    const installResult = await installNativeCs3(baseId, plugin.url);
-                    hasMainApi = installResult.hasMainApi !== false;
-                    if (installResult.addedRepos?.length) {
-                      for (const r of installResult.addedRepos) {
-                        if (r.url) subRepoUrls.push(r.url);
-                      }
-                    }
-                    const allProviders = installResult.providers || [];
-                    const mainPageProviders = allProviders.filter(p => p.hasMainPage);
-                    const userProviders =
-                      mainPageProviders.length > 1
-                        ? mainPageProviders
-                        : allProviders.slice(0, 1);
-
-                    if (userProviders.length > 1) {
-                      newEntries = userProviders.map((prov, idx) => ({
-                        ...plugin,
-                        id: idx === 0 ? baseId : `${baseId}::${prov.name}`,
-                        name: prov.name || plugin.name,
-                        language: prov.lang || plugin.language,
-                        tvTypes: prov.tvTypes?.length ? prov.tvTypes : plugin.tvTypes,
-                        installedAt: nowIso,
-                        enabled: true,
-                        repoName: parentRepo.name,
-                        repoId: parentRepo.id,
-                        repoUrl: parentRepo.url || plugin.repositoryUrl,
-                        hasMainApi: true
-                      }));
-                    }
-                  } else {
-                    hasMainApi = false;
-                  }
-
-                  if (isBulkRepoInstaller(plugin, hasMainApi)) {
-                    const discovered = await discoverSubRepoUrlsForPlugin(plugin);
-                    for (const u of discovered) {
-                      subRepoUrls.push(u);
-                    }
-                  }
-                }
-
-                if (newEntries.length === 0 && isPluginRunnable(plugin)) {
-                  newEntries = [
-                    {
-                      ...plugin,
-                      id: baseId,
-                      installedAt: nowIso,
-                      enabled: true,
-                      repoName: parentRepo.name,
-                      repoId: parentRepo.id,
-                      repoUrl: parentRepo.url || plugin.repositoryUrl,
-                      hasMainApi
-                    }
-                  ];
-                }
-
-                return { entries: newEntries, subRepoUrls, hasMainApi };
-              };
-
-              const mergeAndPersistInstalled = async (
-                newEntries: InstalledPlugin[],
-                baseId: string,
-                pluginProbe: CloudStreamPluginEntry
-              ) => {
-                if (newEntries.length === 0) return;
-                const prev = installedPluginsRef.current;
-                const next = [
-                  ...newEntries,
-                  ...prev.filter(
-                    p =>
-                      !isSamePlugin(p, pluginProbe) &&
-                      p.id !== baseId &&
-                      !p.id.startsWith(`${baseId}::`)
-                  )
-                ];
-                installedPluginsRef.current = next;
-                if (mounted) {
-                  setInstalledPlugins(next);
-                }
-                await saveCloudStreamState({
-                  repos: reposRef.current,
-                  installedPlugins: next
-                });
-              };
-
+              let seedUrls: string[] = [];
               try {
-                const defaultRepo = await fetchCloudStreamRepo(
-                  DEFAULT_CLOUDSTREAM_REPO_URL
+                const controller =
+                  typeof AbortController === "function" ? new AbortController() : null;
+                const timer = controller
+                  ? setTimeout(() => controller.abort(), 5000)
+                  : null;
+                try {
+                  const res = await fetch(DEFAULT_REPOS_MANIFEST_URL, {
+                    headers: { Accept: "application/json, text/plain, */*" },
+                    signal: controller?.signal
+                  });
+                  if (res.ok) {
+                    const parsed = parseDefaultReposList(await res.json());
+                    if (parsed.length > 0) seedUrls = parsed;
+                  }
+                } finally {
+                  if (timer) clearTimeout(timer);
+                }
+              } catch {
+                // Fall back to default WioLand repo URL if offline during first launch
+              }
+              if (seedUrls.length === 0) {
+                seedUrls = [DEFAULT_CLOUDSTREAM_REPO_URL];
+              }
+              try {
+                const settled = await Promise.allSettled(
+                  seedUrls.map(url => fetchCloudStreamRepos(url))
                 );
                 if (!mounted) return;
-                const nextRepos = deduplicateRepos([defaultRepo]);
-                reposRef.current = nextRepos;
-                setRepos(nextRepos);
-                setPreferredRepoId(defaultRepo.id);
-                await saveCloudStreamState({
-                  repos: nextRepos,
-                  installedPlugins: installedPluginsRef.current
-                });
-
-                const firstDefaultPlugin = defaultRepo.plugins[0];
-                if (!firstDefaultPlugin) return;
-
-                let discoveredUrls: string[] = [];
-                let firstActiveAssigned = false;
-
-                try {
-                  const res = await installDefaultRepoPluginQuietly(
-                    firstDefaultPlugin,
-                    defaultRepo
-                  );
-                  if (!mounted) return;
-                  discoveredUrls = res.subRepoUrls;
-                  if (res.entries.length > 0) {
-                    await mergeAndPersistInstalled(
-                      res.entries,
-                      firstDefaultPlugin.id.split("::")[0],
-                      firstDefaultPlugin
-                    );
-                    if (res.hasMainApi && mounted) {
-                      setActivePluginId(prev => prev || res.entries[0].id);
-                      firstActiveAssigned = true;
-                    }
-                  }
-                } catch {
-                  // Still attempt pure-TS sub-repo discovery if native install fails
-                  if (isBulkRepoInstaller(firstDefaultPlugin)) {
-                    discoveredUrls = await discoverSubRepoUrlsForPlugin(firstDefaultPlugin).catch(
-                      () => []
-                    );
+                const fetchedRepos: CloudStreamRepo[] = [];
+                for (const item of settled) {
+                  if (item.status === "fulfilled") {
+                    fetchedRepos.push(...item.value);
                   }
                 }
-
-                if (!mounted || discoveredUrls.length === 0) return;
-
-                const existingRepoKeys = new Set(
-                  reposRef.current.map(r => canonicalRepoIdentity(r.url))
-                );
-                const uniqueSubUrls: string[] = [];
-                for (const u of discoveredUrls) {
-                  const key = canonicalRepoIdentity(u);
-                  if (key && !existingRepoKeys.has(key)) {
-                    existingRepoKeys.add(key);
-                    uniqueSubUrls.push(u);
-                  }
-                }
-                if (uniqueSubUrls.length === 0) return;
-
-                const settled = await Promise.allSettled(
-                  uniqueSubUrls.map(u => fetchCloudStreamRepo(u))
-                );
-                const validSubRepos = deduplicateRepos(
-                  settled
-                    .filter(
-                      (r): r is PromiseFulfilledResult<CloudStreamRepo> =>
-                        r.status === "fulfilled"
-                    )
-                    .map(r => r.value)
-                );
-                if (!mounted || validSubRepos.length === 0) return;
-
+                if (fetchedRepos.length === 0) return;
                 const mergedRepos = deduplicateRepos([
                   ...reposRef.current,
-                  ...validSubRepos
+                  ...fetchedRepos
                 ]);
                 reposRef.current = mergedRepos;
                 setRepos(mergedRepos);
-                setPreferredRepoId(validSubRepos[0].id);
+                setPreferredRepoId(fetchedRepos[0].id);
                 await saveCloudStreamState({
                   repos: mergedRepos,
-                  installedPlugins: installedPluginsRef.current
+                  installedPlugins: installedPluginsRef.current,
+                  defaultReposSeeded: true
                 });
-
-                // Auto-install the first runnable plugin of each sub-repo from the default repo
-                const subInstallQueue: Array<{
-                  repo: CloudStreamRepo;
-                  plugin: CloudStreamPluginEntry;
-                }> = [];
-                for (const subRepo of validSubRepos) {
-                  const candidate =
-                    subRepo.plugins.find(
-                      p => isPluginRunnable(p) && !isBulkRepoInstaller(p)
-                    ) || subRepo.plugins.find(isPluginRunnable);
-                  if (candidate) {
-                    subInstallQueue.push({ repo: subRepo, plugin: candidate });
-                  }
-                }
-
-                const runSubInstall = async (item: {
-                  repo: CloudStreamRepo;
-                  plugin: CloudStreamPluginEntry;
-                }) => {
-                  if (!mounted) return;
-                  // Skip if user already removed this repo or installed a plugin from it
-                  if (!reposRef.current.some(r => r.id === item.repo.id)) return;
-                  const baseId = item.plugin.id.split("::")[0];
-                  if (
-                    installedPluginsRef.current.some(
-                      p =>
-                        p.id === baseId ||
-                        p.id.startsWith(`${baseId}::`) ||
-                        isSamePlugin(p, item.plugin)
-                    )
-                  ) {
-                    return;
-                  }
-                  try {
-                    const subRes = await installDefaultRepoPluginQuietly(
-                      item.plugin,
-                      item.repo
-                    );
-                    if (!mounted || subRes.entries.length === 0) return;
-                    await mergeAndPersistInstalled(subRes.entries, baseId, item.plugin);
-                    if (subRes.hasMainApi && !firstActiveAssigned && mounted) {
-                      firstActiveAssigned = true;
-                      setActivePluginId(prev => prev || subRes.entries[0].id);
-                    }
-                  } catch {
-                    // Skip broken individual plugin without disrupting remaining sub-repos
-                  }
-                };
-
-                // Install the first sub-repo's plugin right away so Film ve Diziler is ready fast
-                if (subInstallQueue.length > 0) {
-                  await runSubInstall(subInstallQueue[0]);
-                }
-                // Install remaining sub-repos' first plugins in gentle batches of 2
-                for (let i = 1; i < subInstallQueue.length; i += 2) {
-                  if (!mounted) break;
-                  await Promise.all(
-                    subInstallQueue.slice(i, i + 2).map(runSubInstall)
-                  );
-                }
               } catch {
-                // Ignore if offline during first launch
+                // Ignore if offline during first launch; user can add repos manually
               }
             })();
           }
+
           const firstRunnable = syncedPlugins.find(
             p =>
               p.enabled &&
@@ -2506,46 +2464,6 @@ export default function App() {
                 (isNativeCs3Supported() && p.runtimeType === "cs3-dex"))
           );
           if (firstRunnable) setActivePluginId(firstRunnable.id);
-
-          // Auto-expand sub-repositories if a bulk repo installer (e.g. MegaWio) was already installed
-          const existingInstaller = syncedPlugins.find(
-            p =>
-              p.hasMainApi === false ||
-              p.internalName.toLowerCase() === "megawio"
-          );
-          if (existingInstaller) {
-            void (async () => {
-              try {
-                const subUrls = await discoverSubRepoUrlsForPlugin(existingInstaller);
-                if (subUrls.length === 0) return;
-                const existingKeys = new Set(
-                  dedupedRepos.map(r => canonicalRepoIdentity(r.url))
-                );
-                const settled = await Promise.allSettled(
-                  subUrls
-                    .filter(u => !existingKeys.has(canonicalRepoIdentity(u)))
-                    .map(u => fetchCloudStreamRepo(u))
-                );
-                const fetched = settled
-                  .filter(
-                    (r): r is PromiseFulfilledResult<CloudStreamRepo> =>
-                      r.status === "fulfilled"
-                  )
-                  .map(r => r.value);
-                if (fetched.length > 0 && mounted) {
-                  const merged = deduplicateRepos([...dedupedRepos, ...fetched]);
-                  setRepos(merged);
-                  setPreferredRepoId(fetched[0].id);
-                  await saveCloudStreamState({
-                    repos: merged,
-                    installedPlugins: syncedPlugins
-                  });
-                }
-              } catch {
-                // Ignore background sub-repo expansion failure
-              }
-            })();
-          }
 
           // Ensure embedded default channel list is always present (no 404 dependency)
           const existingEmbedded = initialPlaylists.find(
@@ -3058,6 +2976,17 @@ export default function App() {
           const isPausedByUser =
             isPlayerPausedRef.current && player.status === "readyToPlay";
           if (isPausedByUser) return;
+          // Vertical videos have black sidebars (pillarboxing) that can skew average luma;
+          // short VOD clips (<120s) should also never trigger live black-screen failover.
+          if (
+            event.reason === "black" &&
+            (isVideoPortraitRef.current ||
+              (!playbackSourceRef.current?.isLive &&
+                durationRef.current > 0 &&
+                durationRef.current <= 120))
+          ) {
+            return;
+          }
           triggerFailover(
             event.reason === "black"
               ? "Yayın siyah ekranda kaldı"
@@ -3075,6 +3004,7 @@ export default function App() {
       const shouldRun = Boolean(
         isLiveLike &&
           !isPausedByUser &&
+          !isVideoPortraitRef.current &&
           firstFrameRenderedRef.current &&
           freezeTriggeredForUrlRef.current !== activeUrl
       );
@@ -3113,8 +3043,15 @@ export default function App() {
 
       syncNativeMonitor();
 
-      // True black-screen check: readyToPlay fired, yet no frame rendered in 5s (even if time ticks)
+      // True black-screen check: never flag vertical videos, short VODs (<90s),
+      // or VOD streams whose currentTime is actively advancing (some Android decoders skip onFirstFrameRender).
+      const isShortVod = !isLiveLike && durationRef.current > 0 && durationRef.current <= 90;
+      const isAdvancingVod =
+        !isLiveLike && (hasVideoFrameProgressRef.current || (player.currentTime || 0) > 0.3);
       if (
+        !isVideoPortraitRef.current &&
+        !isShortVod &&
+        !isAdvancingVod &&
         !firstFrameRenderedRef.current &&
         firstFrameWaitStartedAtRef.current > 0 &&
         Date.now() - firstFrameWaitStartedAtRef.current >= 5000
@@ -3168,7 +3105,12 @@ export default function App() {
   ) {
     setRepos(nextRepos);
     setInstalledPlugins(nextPlugins);
-    await saveCloudStreamState({ repos: nextRepos, installedPlugins: nextPlugins });
+    defaultReposSeededRef.current = true;
+    await saveCloudStreamState({
+      repos: nextRepos,
+      installedPlugins: nextPlugins,
+      defaultReposSeeded: true
+    });
   }
 
   async function persistPlaylists(nextPlaylists: SavedPlaylist[]) {
@@ -3517,14 +3459,60 @@ export default function App() {
         throw new Error(`HTTP ${response.status}`);
       }
       const scriptText = await response.text();
+      const trimmed = scriptText.trim();
       const host = new URL(normalizedUrl).hostname;
-      const compiled = compileJsProvider(scriptText, host);
 
+      // Support Nuvio plugin repository manifest.json directly!
+      if (trimmed.startsWith("{")) {
+        try {
+          const parsedJson = JSON.parse(trimmed) as unknown;
+          const nuvioRepo = parseNuvioManifest(parsedJson, normalizedUrl);
+          if (nuvioRepo) {
+            const nowIso = new Date().toISOString();
+            const newEntries: InstalledPlugin[] = nuvioRepo.plugins
+              .filter(p => p.status !== 0)
+              .map(p => ({
+                ...p,
+                installedAt: nowIso,
+                enabled: true,
+                repoName: nuvioRepo.name,
+                repoId: nuvioRepo.id,
+                repoUrl: nuvioRepo.url,
+                hasMainApi: true
+              }));
+            const nextRepos = deduplicateRepos([nuvioRepo, ...repos]);
+            const nextPlugins = [
+              ...newEntries,
+              ...installedPlugins.filter(
+                p =>
+                  p.repoId !== nuvioRepo.id &&
+                  !newEntries.some(np => np.url === p.url)
+              )
+            ];
+            await persistCloudStream(nextRepos, nextPlugins);
+            setPreferredRepoId(nuvioRepo.id);
+            if (newEntries[0]) {
+              setActivePluginId(newEntries[0].id);
+            }
+            setPluginNotice(
+              `${nuvioRepo.name} eklendi (${newEntries.length} Nuvio JS sağlayıcı kurulu ve Film ve Diziler'de hazır).`
+            );
+            return;
+          }
+        } catch (jsonErr) {
+          if (jsonErr instanceof Error && jsonErr.message.includes("Nuvio")) {
+            throw jsonErr;
+          }
+          // Fall through to compileJsProvider for other JSON / JS formats
+        }
+      }
+
+      const compiled = compileJsProvider(scriptText, host, normalizedUrl);
       const newPlugin: InstalledPlugin = {
         id: `js-${Date.now()}`,
         name: compiled.name || host,
         internalName: compiled.name || host,
-        description: `Doğrudan eklenen JS/JSON sağlayıcı (${host})`,
+        description: `Doğrudan eklenen JS / Nuvio / Stremio sağlayıcı (${host})`,
         url: normalizedUrl,
         version: 1,
         apiVersion: 1,
@@ -3536,7 +3524,8 @@ export default function App() {
         runtimeType: "js-provider",
         installedAt: new Date().toISOString(),
         enabled: true,
-        repoName: "Özel JS"
+        repoName: "Özel JS",
+        hasMainApi: true
       };
 
       const nextPlugins = [
@@ -3545,9 +3534,11 @@ export default function App() {
       ];
       await persistCloudStream(repos, nextPlugins);
       setActivePluginId(newPlugin.id);
-      setPluginNotice(`${newPlugin.name} yüklendi ve Film ve Diziler sekmesinde hazır.`);
+      setPluginNotice(
+        `${newPlugin.name} yüklendi. "Özel JS Sağlayıcılar" altında ve Film ve Diziler sekmesinde hazır.`
+      );
     } catch (err) {
-      setPluginError(err instanceof Error ? err.message : "JS sağlayıcı eklenemedi.");
+      setPluginError(err instanceof Error ? err.message : "JS/Nuvio sağlayıcı eklenemedi.");
     } finally {
       setPluginBusy(false);
     }
@@ -4268,6 +4259,9 @@ export default function App() {
       },
       registerDiscoverBackHandler: (fn: (() => boolean) | null) => {
         discoverBackHandlerRef.current = fn;
+      },
+      changePreferredSubtitleLang: (lang: string) => {
+        appHandlersRef.current.handleUpdateSettings({ preferredSubtitleLang: lang });
       }
     }),
     []
@@ -4519,6 +4513,8 @@ export default function App() {
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
               hudTimeoutSeconds={settings.hudTimeoutSeconds}
+              preferredSubtitleLang={settings.preferredSubtitleLang}
+              onChangePreferredSubtitleLang={stableCbs.changePreferredSubtitleLang}
               error={playerError}
               onTogglePlaylist={stableCbs.togglePlaylist}
               onSetDrawerOpen={stableCbs.setDrawerOpenIfLive}

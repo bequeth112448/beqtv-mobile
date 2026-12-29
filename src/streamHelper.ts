@@ -542,16 +542,57 @@ export function parseShortHlsVodDurationSec(
   return hits > 0 ? total : null;
 }
 
+export type PromoClipCheckContext = {
+  isPortrait?: boolean;
+  hasExplicitPromoLabel?: boolean;
+  isSingleSource?: boolean;
+  title?: string;
+  sourceLabel?: string;
+};
+
+function isLikelyShortFormTitleOrLabel(text: string): boolean {
+  if (!text) return false;
+  const norm = text
+    .replace(/\u0130/g, "i")
+    .replace(/\u0131/g, "i")
+    .toLowerCase()
+    .replace(/\u015f/g, "s")
+    .replace(/\u011f/g, "g")
+    .replace(/\u00fc/g, "u")
+    .replace(/\u00f6/g, "o")
+    .replace(/\u00e7/g, "c");
+  return /(?:^|[\s._\-\[\]()/|])(?:shorts?|reels?|tiktok|vertical|dikey|mikro[\s._-]*dizi|mini[\s._-]*dizi|kisa[\s._-]*dizi|kisa[\s._-]*film|short[\s._-]*drama|dramabox|reelshort|shortmax|kalostv|moboreels|clip|klip)(?:$|[\s._\-\[\]()/|])/.test(
+    norm
+  );
+}
+
 /**
- * Returns true when a reported VOD duration is too short to be a real movie or
- * TV episode (typical 15s–120s paywall/promo/teaser placeholder videos).
+ * Returns true only when a reported VOD duration strongly indicates a fake
+ * paywall/promo placeholder clip instead of legitimate vertical/shorts drama content.
  */
 export function isLikelyPromoClipDuration(
   durationSeconds: number,
-  isEpisode: boolean
+  isEpisode: boolean,
+  context?: PromoClipCheckContext
 ): boolean {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return false;
-  return durationSeconds <= (isEpisode ? 120 : 180);
+  if (context?.hasExplicitPromoLabel && durationSeconds <= 180) {
+    return true;
+  }
+  // Vertical videos (9:16 shorts/dramas) and explicitly short-form titles must NEVER be auto-skipped
+  if (context?.isPortrait) return false;
+  if (isLikelyShortFormTitleOrLabel(`${context?.title || ""} ${context?.sourceLabel || ""}`)) {
+    return false;
+  }
+  // Never block playback if there is no alternative source available
+  if (context?.isSingleSource) return false;
+  // Short episodes (e.g. 30–110s drama shorts) must not be killed purely by duration;
+  // only flag ultra-short <= 25s non-portrait clips when another source exists.
+  if (isEpisode) {
+    return durationSeconds <= 25;
+  }
+  // Landscape full movies <= 45s with an alternative source are almost certainly paywall/promo stubs
+  return durationSeconds <= 45;
 }
 
 /**
@@ -656,8 +697,8 @@ async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Arra
 
 /**
  * Single-step fast reachability check and format sniffer using Range GET.
- * Only definite 404/410, non-media/Dolby-Vision HTTP 200 payloads, or short
- * complete VOD HLS promo clips (<= 120s) are marked "dead";
+ * Definite 404/410 and non-media/Dolby-Vision HTTP 200 payloads are marked "dead";
+ * short complete HLS VOD playlists (e.g. vertical shorts/dramas) are NOT rejected by duration;
  * 401/403/406 return "ua-blocked" and 400/405/416/451/5xx/timeouts return "unknown"
  * because some CDNs reject Range GET probes in fetch() while still playing in ExoPlayer.
  */
@@ -669,14 +710,12 @@ async function probeStreamOnce(
   forceUaMode?: "chrome" | "vlc"
 ): Promise<StreamProbeResult | "ua-blocked"> {
   const mergedHeaders = buildStreamHeaders(url, isLive, headers, forceUaMode);
-  const looksLikeVodHls = !isLive && inferInitialContentType(url) === "hls";
-  const rangeHeader = looksLikeVodHls ? "bytes=0-4095" : "bytes=0-511";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const getResp = await fetch(url, {
       method: "GET",
-      headers: { ...mergedHeaders, Range: rangeHeader },
+      headers: { ...mergedHeaders, Range: "bytes=0-511" },
       signal: controller.signal
     });
     if (getResp.status >= 200 && getResp.status < 400) {
@@ -688,22 +727,12 @@ async function probeStreamOnce(
         return "dead";
       }
       let detected = detectStreamContentTypeFromResponse(ct, null);
-      const shouldInspectHlsDuration =
-        !isLive && (detected === "hls" || looksLikeVodHls);
-      if (!detected || shouldInspectHlsDuration) {
-        const bytes = await readFirstBytes(getResp, shouldInspectHlsDuration ? 4096 : 512);
+      if (!detected) {
+        const bytes = await readFirstBytes(getResp, 512);
         if (isHtmlOrInvalidStreamResponse(ct, bytes)) {
           return "dead";
         }
-        if (shouldInspectHlsDuration) {
-          const vodDur = parseShortHlsVodDurationSec(bytes);
-          if (vodDur !== null && vodDur > 0 && vodDur <= 120) {
-            return "dead";
-          }
-        }
-        if (!detected) {
-          detected = detectStreamContentTypeFromResponse(ct, bytes);
-        }
+        detected = detectStreamContentTypeFromResponse(ct, bytes);
       } else if (getResp.body && typeof getResp.body.cancel === "function") {
         void getResp.body.cancel().catch(() => {});
       }

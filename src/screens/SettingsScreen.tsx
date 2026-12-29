@@ -306,8 +306,8 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         <Text style={[styles.cardTitle, titleTvStyle]}>Yayın & Oynatıcı Ayarları</Text>
 
         <SettingToggleRow
-          label="Oynatıcı Yatay Modda Otomatik Başlatılsın"
-          sub="Oynatıcı nereden açılırsa açılsın (Canlı TV, Film, Dizi) otomatik yatay tam ekrana geçer"
+          label="Videoya göre oynatıcıyı kilitle"
+          sub="Yatay videolar yatay tam ekranda, dikey videolar dikey tam ekranda otomatik kilitlenir"
           value={settings.autoLandscapePlayer}
           onToggle={value => onUpdateSettings({ autoLandscapePlayer: value })}
           labelStyle={labelTvStyle}

@@ -6,7 +6,11 @@ import {
   doesPluginBelongToRepo,
   isSamePlugin,
   isSameRepo,
+  isNuvioManifest,
+  isStremioAddonManifest,
   normalizeRepoUrl,
+  parseDefaultReposList,
+  parseNuvioManifest,
   parsePluginList,
   parseRepoManifest,
   pruneOrphanedAndDuplicatePlugins
@@ -887,9 +891,21 @@ test("detects short promo/paywall labels, complete short VOD HLS manifests, and 
   ].join("\n");
   assert.equal(parseShortHlsVodDurationSec(liveOrIncompletePlaylist), null);
 
+  // Landscape movies <= 45s and non-portrait episodes <= 25s (when alternatives exist) are flagged
   assert.equal(isLikelyPromoClipDuration(30, false), true);
-  assert.equal(isLikelyPromoClipDuration(30, true), true);
-  assert.equal(isLikelyPromoClipDuration(150, false), true);
+  assert.equal(isLikelyPromoClipDuration(20, true), true);
+  // Short drama / vertical shorts episodes (35s–110s) and portrait videos must NOT be skipped
+  assert.equal(isLikelyPromoClipDuration(45, true), false);
+  assert.equal(isLikelyPromoClipDuration(30, true, { isPortrait: true }), false);
+  assert.equal(isLikelyPromoClipDuration(20, false, { isPortrait: true }), false);
+  assert.equal(isLikelyPromoClipDuration(30, true, { title: "Reels Mini Dizi - Bölüm 1" }), false);
+  assert.equal(isLikelyPromoClipDuration(25, false, { isSingleSource: true }), false);
+  // Explicit promo/paywall labels up to 180s are still flagged
+  assert.equal(
+    isLikelyPromoClipDuration(120, true, { hasExplicitPromoLabel: true }),
+    true
+  );
+  assert.equal(isLikelyPromoClipDuration(150, false), false);
   assert.equal(isLikelyPromoClipDuration(150, true), false);
   assert.equal(isLikelyPromoClipDuration(2400, true), false);
   assert.equal(isLikelyPromoClipDuration(0, false), false);
@@ -917,15 +933,15 @@ test("detects short promo/paywall labels, complete short VOD HLS manifests, and 
   };
   try {
     clearStreamProbeCache();
+    // Short complete VOD HLS playlists (e.g. vertical shorts/dramas) are no longer killed during HTTP probe
     assert.equal(
       await probeStreamReachable("https://promo.example/fake-paywall-30s.m3u8", undefined, 500, false),
-      "dead"
+      "working"
     );
     assert.equal(
       await probeStreamReachable("https://promo.example/real-master.m3u8", undefined, 500, false),
       "working"
     );
-    // Live streams must skip VOD short-duration rejection
     assert.equal(
       await probeStreamReachable("https://promo.example/fake-paywall-30s.m3u8", undefined, 500, true, true),
       "working"
@@ -934,6 +950,100 @@ test("detects short promo/paywall labels, complete short VOD HLS manifests, and 
     globalThis.fetch = originalFetch;
     clearStreamProbeCache();
   }
+});
+
+test("parses default-repos.json and Nuvio/Stremio manifests and executes Nuvio getStreams scrapers", async () => {
+  const fs = await import("node:fs");
+  const defaultReposRaw = JSON.parse(
+    fs.readFileSync(new URL("../default-repos.json", import.meta.url), "utf8")
+  );
+  const parsedDefaults = parseDefaultReposList(defaultReposRaw);
+  assert.deepEqual(parsedDefaults, [
+    "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json"
+  ]);
+  assert.deepEqual(
+    parseDefaultReposList(["https://github.com/u/r/blob/main/repo.json", "invalid", "https://raw.githubusercontent.com/u/r/main/repo.json"]),
+    ["https://raw.githubusercontent.com/u/r/main/repo.json"]
+  );
+
+  const nuvioManifest = {
+    name: "Turkish Nuvio",
+    description: "TR Nuvio scrapers",
+    scrapers: [
+      {
+        id: "tr-demo",
+        name: "TR Demo",
+        filename: "providers/tr-demo.js",
+        supportedTypes: ["movie", "tv"],
+        contentLanguage: "tr",
+        version: "1.2",
+        enabled: true
+      }
+    ]
+  };
+  assert.equal(isNuvioManifest(nuvioManifest), true);
+  assert.equal(isStremioAddonManifest(nuvioManifest), false);
+  const nuvioRepo = parseNuvioManifest(
+    nuvioManifest,
+    "https://raw.githubusercontent.com/example/turkish-nuvio/main/manifest.json"
+  );
+  assert.ok(nuvioRepo);
+  assert.equal(nuvioRepo.name, "Turkish Nuvio");
+  assert.equal(nuvioRepo.plugins.length, 1);
+  assert.equal(nuvioRepo.plugins[0].runtimeType, "js-provider");
+  assert.equal(
+    nuvioRepo.plugins[0].url,
+    "https://raw.githubusercontent.com/example/turkish-nuvio/main/providers/tr-demo.js"
+  );
+  assert.deepEqual(nuvioRepo.plugins[0].tvTypes, ["Movie", "TvSeries"]);
+
+  // compileJsProvider must reject raw Nuvio repo manifest & empty unrelated JSON objects
+  assert.throws(() => compileJsProvider(JSON.stringify(nuvioManifest), "Nuvio"));
+  assert.throws(() => compileJsProvider(JSON.stringify({ hello: "world" }), "Empty"));
+
+  // Nuvio single-file scraper exporting getStreams()
+  const nuvioScript = `
+    module.exports = {
+      name: "Nuvio Test",
+      lang: "tr",
+      async getStreams(tmdbId, mediaType, season, episode) {
+        return [{
+          name: "1080p",
+          title: "Türkçe " + mediaType + " " + tmdbId + (season ? " S" + season + "E" + episode : ""),
+          url: "https://cdn.example/nuvio-stream.m3u8",
+          quality: "1080p",
+          provider: "TestCDN",
+          type: "m3u8"
+        }];
+      }
+    };
+  `;
+  const bridge = createCloudStreamBridge();
+  const compiledNuvio = compileJsProvider(nuvioScript, "Fallback");
+  assert.equal(compiledNuvio.name, "Nuvio Test");
+  const links = await compiledNuvio.loadLinks(
+    JSON.stringify({ tmdbId: "603", mediaType: "movie" }),
+    bridge
+  );
+  assert.equal(links.length, 1);
+  assert.equal(links[0].url, "https://cdn.example/nuvio-stream.m3u8");
+  assert.equal(links[0].isM3u8, true);
+
+  // Stremio addon manifest detection + compilation
+  const stremioManifest = {
+    id: "com.example.addon",
+    name: "Test Stremio Addon",
+    resources: ["catalog", "meta", "stream"],
+    types: ["movie", "series"],
+    catalogs: [{ type: "movie", id: "top", name: "Popüler" }]
+  };
+  assert.equal(isStremioAddonManifest(stremioManifest), true);
+  const compiledStremio = compileJsProvider(
+    JSON.stringify(stremioManifest),
+    "Fallback",
+    "https://addon.example/manifest.json"
+  );
+  assert.equal(compiledStremio.name, "Test Stremio Addon");
 });
 
 test("builds expanded Netflix-style curated showcase with Top 10, wide releases, featured carousel, and genre rows", () => {

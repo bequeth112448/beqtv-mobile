@@ -19,7 +19,7 @@ import {
   useWindowDimensions
 } from "react-native";
 import { useEventListener } from "expo";
-import { useVideoPlayer, VideoView, type VideoPlayer, type VideoTrack } from "expo-video";
+import { useVideoPlayer, VideoView, type SubtitleTrack, type VideoPlayer, type VideoTrack } from "expo-video";
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
 import type { EpisodeItem } from "../cloudstream/types";
@@ -39,6 +39,7 @@ import {
   ChannelsIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CloseIcon,
   EpisodesIcon,
   ExpandIcon,
@@ -50,9 +51,11 @@ import {
   RefreshIcon,
   Replay15Icon,
   SearchIcon,
+  SettingsGearIcon,
   SkipBackIcon,
   SkipForwardIcon,
-  SlidersIcon
+  SlidersIcon,
+  SubtitleIcon
 } from "./PlayerIcons";
 
 export type PlaybackSource = {
@@ -92,6 +95,8 @@ type VideoPlayerBarProps = {
   currentTime?: number;
   duration?: number;
   hudTimeoutSeconds: number;
+  preferredSubtitleLang?: string;
+  onChangePreferredSubtitleLang?: (lang: string) => void;
   error: string;
   onTogglePlaylist: (playlistId: string) => void;
   onSetDrawerOpen: (open: boolean) => void;
@@ -278,6 +283,431 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
         </View>
       )}
     </View>
+  );
+});
+
+function formatSubtitleTrackLabel(track: SubtitleTrack | null | undefined): string {
+  if (!track) return "Kapalı";
+  const lang = (track.language || "").toLowerCase().trim();
+  const langMap: Record<string, string> = {
+    tr: "Türkçe",
+    tur: "Türkçe",
+    en: "İngilizce",
+    eng: "İngilizce",
+    de: "Almanca",
+    ger: "Almanca",
+    deu: "Almanca",
+    fr: "Fransızca",
+    fre: "Fransızca",
+    fra: "Fransızca",
+    es: "İspanyolca",
+    spa: "İspanyolca",
+    it: "İtalyanca",
+    ita: "İtalyanca",
+    ru: "Rusça",
+    rus: "Rusça",
+    ar: "Arapça",
+    ara: "Arapça",
+    ja: "Japonca",
+    jpn: "Japonca",
+    ko: "Korece",
+    kor: "Korece"
+  };
+  const label = (track.label || track.name || "").trim();
+  if (label) return label;
+  const shortLang = lang.split("-")[0];
+  return langMap[lang] || langMap[shortLang] || (lang ? lang.toUpperCase() : "Altyazı");
+}
+
+function isSameSubtitleTrack(
+  a: SubtitleTrack | null | undefined,
+  b: SubtitleTrack | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  if (a.id && b.id) return a.id === b.id;
+  return (
+    a.language === b.language &&
+    a.label === b.label &&
+    (a.name || "") === (b.name || "")
+  );
+}
+
+const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
+
+const PlayerSettingsModal = React.memo(function PlayerSettingsModal({
+  visible,
+  page,
+  isTvUi,
+  isLive,
+  activeSubtitle,
+  subtitleTracks,
+  sourceCount,
+  activeSourceLabel,
+  activeQualityLabel,
+  contentFit,
+  playbackRate,
+  onChangePage,
+  onSelectSubtitle,
+  onOpenSources,
+  onOpenQuality,
+  onToggleContentFit,
+  onSelectPlaybackRate,
+  onClose
+}: {
+  visible: boolean;
+  page: "main" | "subtitles";
+  isTvUi: boolean;
+  isLive: boolean;
+  activeSubtitle: SubtitleTrack | null;
+  subtitleTracks: SubtitleTrack[];
+  sourceCount: number;
+  activeSourceLabel: string;
+  activeQualityLabel: string;
+  contentFit: "contain" | "cover";
+  playbackRate: number;
+  onChangePage: (page: "main" | "subtitles") => void;
+  onSelectSubtitle: (track: SubtitleTrack | null) => void;
+  onOpenSources?: () => void;
+  onOpenQuality: () => void;
+  onToggleContentFit: () => void;
+  onSelectPlaybackRate: (rate: number) => void;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  if (!visible) return null;
+
+  return (
+    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
+      <View style={styles.pickerBackdrop}>
+        <Pressable
+          focusable={false}
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+        />
+        <View
+          style={[
+            styles.pickerCard,
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          ]}
+        >
+          <View style={styles.pickerHeader}>
+            <View style={styles.pickerTitleWrap}>
+              {page === "subtitles" ? (
+                <FocusablePressable
+                  accessibilityLabel="Geri"
+                  onPress={() => onChangePage("main")}
+                  style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
+                >
+                  <ArrowLeftIcon size={16} color={COLORS.text} />
+                </FocusablePressable>
+              ) : (
+                <View style={[styles.pickerTitleIcon, { backgroundColor: theme.accentSoft }]}>
+                  <SettingsGearIcon size={16} color={theme.accent} />
+                </View>
+              )}
+              <View>
+                <Text style={styles.pickerTitle}>
+                  {page === "subtitles" ? "Altyazılar" : "Oynatıcı Ayarları"}
+                </Text>
+                <Text style={styles.pickerSubtitle}>
+                  {page === "subtitles"
+                    ? subtitleTracks.length > 0
+                      ? `${subtitleTracks.length} altyazı seçeneği`
+                      : "Gömülü altyazı bulunamadı"
+                    : "Altyazı, kaynak, çözünürlük ve oynatma"}
+                </Text>
+              </View>
+            </View>
+            <FocusablePressable
+              accessibilityLabel="Kapat"
+              onPress={onClose}
+              style={[styles.modalIconBtn, { backgroundColor: theme.card }]}
+            >
+              <CloseIcon size={16} color={COLORS.text} />
+            </FocusablePressable>
+          </View>
+
+          {page === "main" ? (
+            <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
+              {/* Subtitles */}
+              <FocusablePressable
+                hasTVPreferredFocus={isTvUi}
+                onPress={() => onChangePage("subtitles")}
+                style={[styles.pickerRow, { backgroundColor: theme.card }]}
+              >
+                {({ focused }) => (
+                  <>
+                    <SubtitleIcon
+                      size={18}
+                      color={focused || activeSubtitle ? theme.accent : COLORS.textSecondary}
+                    />
+                    <View style={styles.sourceOptionCopy}>
+                      <Text
+                        style={[
+                          styles.pickerRowText,
+                          focused && { color: theme.accent }
+                        ]}
+                      >
+                        Altyazılar
+                      </Text>
+                      <Text style={styles.sourceOptionMeta}>
+                        {activeSubtitle
+                          ? formatSubtitleTrackLabel(activeSubtitle)
+                          : subtitleTracks.length > 0
+                            ? `Kapalı • ${subtitleTracks.length} dil mevcut`
+                            : "Bu kaynakta altyazı yok"}
+                      </Text>
+                    </View>
+                    <ChevronRightIcon size={16} color={COLORS.textSecondary} />
+                  </>
+                )}
+              </FocusablePressable>
+
+              {/* Sources */}
+              {sourceCount > 0 && onOpenSources && (
+                <FocusablePressable
+                  onPress={() => {
+                    onClose();
+                    onOpenSources();
+                  }}
+                  style={[styles.pickerRow, { backgroundColor: theme.card }]}
+                >
+                  {({ focused }) => (
+                    <>
+                      <SlidersIcon
+                        size={18}
+                        color={focused ? theme.accent : COLORS.textSecondary}
+                      />
+                      <View style={styles.sourceOptionCopy}>
+                        <Text
+                          style={[
+                            styles.pickerRowText,
+                            focused && { color: theme.accent }
+                          ]}
+                        >
+                          Kaynaklar ({sourceCount})
+                        </Text>
+                        <Text numberOfLines={1} style={styles.sourceOptionMeta}>
+                          {activeSourceLabel || "Kaynak değiştir"}
+                        </Text>
+                      </View>
+                      <ChevronRightIcon size={16} color={COLORS.textSecondary} />
+                    </>
+                  )}
+                </FocusablePressable>
+              )}
+
+              {/* Quality / Resolution */}
+              <FocusablePressable
+                onPress={() => {
+                  onClose();
+                  onOpenQuality();
+                }}
+                style={[styles.pickerRow, { backgroundColor: theme.card }]}
+              >
+                {({ focused }) => (
+                  <>
+                    <SlidersIcon
+                      size={18}
+                      color={focused ? theme.accent : COLORS.textSecondary}
+                    />
+                    <View style={styles.sourceOptionCopy}>
+                      <Text
+                        style={[
+                          styles.pickerRowText,
+                          focused && { color: theme.accent }
+                        ]}
+                      >
+                        Çözünürlük
+                      </Text>
+                      <Text style={styles.sourceOptionMeta}>
+                        {activeQualityLabel || "Otomatik (En Yüksek)"}
+                      </Text>
+                    </View>
+                    <ChevronRightIcon size={16} color={COLORS.textSecondary} />
+                  </>
+                )}
+              </FocusablePressable>
+
+              {/* Video Fit */}
+              <FocusablePressable
+                onPress={onToggleContentFit}
+                style={[styles.pickerRow, { backgroundColor: theme.card }]}
+              >
+                {({ focused }) => (
+                  <>
+                    <ExpandIcon
+                      size={17}
+                      color={focused ? theme.accent : COLORS.textSecondary}
+                    />
+                    <View style={styles.sourceOptionCopy}>
+                      <Text
+                        style={[
+                          styles.pickerRowText,
+                          focused && { color: theme.accent }
+                        ]}
+                      >
+                        Görüntü Boyutu
+                      </Text>
+                      <Text style={styles.sourceOptionMeta}>
+                        {contentFit === "cover"
+                          ? "Ekranı Doldur (Yakınlaştır)"
+                          : "Orijinal Oran (Sığdır)"}
+                      </Text>
+                    </View>
+                  </>
+                )}
+              </FocusablePressable>
+
+              {/* Playback Speed (VOD only) */}
+              {!isLive && (
+                <View style={[styles.pickerRow, { backgroundColor: theme.card, flexDirection: "column", alignItems: "flex-start", gap: 8 }]}>
+                  <Text style={styles.pickerRowText}>Oynatma Hızı</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                    {PLAYBACK_RATES.map(rate => {
+                      const active = Math.abs(playbackRate - rate) < 0.01;
+                      return (
+                        <FocusablePressable
+                          key={`rate-${rate}`}
+                          onPress={() => onSelectPlaybackRate(rate)}
+                          style={[
+                            styles.seasonChip,
+                            {
+                              backgroundColor: active ? theme.accentSoft : theme.surface,
+                              borderColor: active ? theme.accentBorder : COLORS.border
+                            }
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.seasonChipText,
+                              active && { color: theme.accent }
+                            ]}
+                          >
+                            {rate}x
+                          </Text>
+                        </FocusablePressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+          ) : (
+            <ScrollView contentContainerStyle={styles.pickerList} showsVerticalScrollIndicator={false}>
+              <FocusablePressable
+                hasTVPreferredFocus={isTvUi && !activeSubtitle}
+                onPress={() => {
+                  onSelectSubtitle(null);
+                  onClose();
+                }}
+                style={[
+                  styles.pickerRow,
+                  { backgroundColor: theme.card },
+                  !activeSubtitle && {
+                    backgroundColor: theme.active,
+                    borderColor: theme.accentBorder
+                  }
+                ]}
+              >
+                {({ focused }) => (
+                  <>
+                    <View
+                      style={[
+                        styles.pickerCheck,
+                        !activeSubtitle && {
+                          backgroundColor: theme.accent,
+                          borderColor: theme.accent
+                        }
+                      ]}
+                    >
+                      {!activeSubtitle && <CheckIcon size={12} color="#050506" />}
+                    </View>
+                    <View style={styles.sourceOptionCopy}>
+                      <Text
+                        style={[
+                          styles.pickerRowText,
+                          (!activeSubtitle || focused) && {
+                            color: theme.accent,
+                            fontWeight: !activeSubtitle ? "800" : "700"
+                          }
+                        ]}
+                      >
+                        Kapalı
+                      </Text>
+                      <Text style={styles.sourceOptionMeta}>Altyazıyı devre dışı bırak</Text>
+                    </View>
+                  </>
+                )}
+              </FocusablePressable>
+
+              {subtitleTracks.map((track, idx) => {
+                const active = isSameSubtitleTrack(activeSubtitle, track);
+                return (
+                  <FocusablePressable
+                    key={`sub-${track.id || track.language || idx}`}
+                    hasTVPreferredFocus={isTvUi && active}
+                    onPress={() => {
+                      onSelectSubtitle(track);
+                      onClose();
+                    }}
+                    style={[
+                      styles.pickerRow,
+                      { backgroundColor: theme.card },
+                      active && {
+                        backgroundColor: theme.active,
+                        borderColor: theme.accentBorder
+                      }
+                    ]}
+                  >
+                    {({ focused }) => (
+                      <>
+                        <View
+                          style={[
+                            styles.pickerCheck,
+                            active && {
+                              backgroundColor: theme.accent,
+                              borderColor: theme.accent
+                            }
+                          ]}
+                        >
+                          {active && <CheckIcon size={12} color="#050506" />}
+                        </View>
+                        <View style={styles.sourceOptionCopy}>
+                          <Text
+                            style={[
+                              styles.pickerRowText,
+                              (active || focused) && {
+                                color: theme.accent,
+                                fontWeight: active ? "800" : "700"
+                              }
+                            ]}
+                          >
+                            {formatSubtitleTrackLabel(track)}
+                          </Text>
+                          {!!track.language && (
+                            <Text style={styles.sourceOptionMeta}>
+                              Dil kodu: {track.language.toUpperCase()}
+                            </Text>
+                          )}
+                        </View>
+                      </>
+                    )}
+                  </FocusablePressable>
+                );
+              })}
+
+              {subtitleTracks.length === 0 && (
+                <Text style={[styles.sourceOptionMeta, { paddingHorizontal: 6, paddingTop: 6 }]}>
+                  Bu kaynakta gömülü altyazı parçası bulunmuyor. Başka bir kaynak seçerek altyazılı sürüm deneyebilirsin.
+                </Text>
+              )}
+            </ScrollView>
+          )}
+        </View>
+      </View>
+    </Modal>
   );
 });
 
@@ -1126,6 +1556,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   currentTime: currentTimeProp,
   duration: durationProp,
   hudTimeoutSeconds,
+  preferredSubtitleLang = "",
+  onChangePreferredSubtitleLang,
   error,
   onTogglePlaylist,
   onSetDrawerOpen,
@@ -1195,6 +1627,26 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
   const [sourcePickerVisible, setSourcePickerVisible] = useState(false);
   const [qualityPickerVisible, setQualityPickerVisible] = useState(false);
+  const [playerSettingsVisible, setPlayerSettingsVisible] = useState(false);
+  const [playerSettingsPage, setPlayerSettingsPage] = useState<"main" | "subtitles">("main");
+  const [videoContentFit, setVideoContentFit] = useState<"contain" | "cover">("contain");
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [activeSubtitleTrack, setActiveSubtitleTrack] = useState<SubtitleTrack | null>(() => {
+    try {
+      return player.subtitleTrack ?? null;
+    } catch {
+      return null;
+    }
+  });
+  const [availableSubtitleTracks, setAvailableSubtitleTracks] = useState<SubtitleTrack[]>(() => {
+    try {
+      return player.availableSubtitleTracks ?? [];
+    } catch {
+      return [];
+    }
+  });
+  const preferredSubtitleLangRef = useRef(preferredSubtitleLang);
+  preferredSubtitleLangRef.current = preferredSubtitleLang;
   const [activeVideoTrack, setActiveVideoTrack] = useState<VideoTrack | null>(() => {
     try {
       return player.videoTrack ?? null;
@@ -1279,6 +1731,47 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     }
   }, [currentTimeProp, hudVisible, player]);
 
+  const applyPreferredSubtitle = useCallback(
+    (tracks: SubtitleTrack[]) => {
+      const pref = (preferredSubtitleLangRef.current || "").toLowerCase().trim();
+      if (!pref) return;
+      try {
+        if (pref === "off") {
+          player.subtitleTrack = null;
+          setActiveSubtitleTrack(null);
+          return;
+        }
+        const match = tracks.find(t => {
+          const lang = (t.language || "").toLowerCase().trim();
+          return lang === pref || lang.startsWith(`${pref}-`) || (pref.length >= 2 && lang.startsWith(pref));
+        });
+        if (match) {
+          player.subtitleTrack = match;
+          setActiveSubtitleTrack(match);
+        }
+      } catch {
+        // Ignore if subtitle selection isn't supported
+      }
+    },
+    [player]
+  );
+
+  useEventListener(player, "subtitleTrackChange", event => {
+    setActiveSubtitleTrack(event.subtitleTrack ?? null);
+  });
+
+  useEventListener(player, "availableSubtitleTracksChange", event => {
+    const nextSubs = event.availableSubtitleTracks ?? [];
+    setAvailableSubtitleTracks(nextSubs);
+    applyPreferredSubtitle(nextSubs);
+  });
+
+  useEventListener(player, "sourceLoad", event => {
+    const nextSubs = event.availableSubtitleTracks ?? [];
+    setAvailableSubtitleTracks(nextSubs);
+    applyPreferredSubtitle(nextSubs);
+  });
+
   useEventListener(player, "videoTrackChange", event => {
     setActiveVideoTrack(event.videoTrack ?? null);
     try {
@@ -1307,14 +1800,20 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
   useEffect(() => {
     setSelectedMaxHeight(null);
+    setPlaybackRate(1);
     try {
       player.maxResolution = null;
+      player.playbackRate = 1;
       setActiveVideoTrack(player.videoTrack ?? null);
       setAvailableTracks(player.availableVideoTracks ?? []);
+      const subs = player.availableSubtitleTracks ?? [];
+      setAvailableSubtitleTracks(subs);
+      setActiveSubtitleTrack(player.subtitleTrack ?? null);
+      applyPreferredSubtitle(subs);
     } catch {
       // Ignore
     }
-  }, [player, source?.url]);
+  }, [applyPreferredSubtitle, player, source?.url]);
 
   useEffect(() => {
     if (hudAnimRef.current) {
@@ -2108,6 +2607,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     scrubLocked,
     drawerOpen,
     hudVisible,
+    playerSettingsVisible,
+    playerSettingsPage,
     cancelScrubLock,
     closeDrawer,
     hideHud,
@@ -2117,6 +2618,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     scrubLocked,
     drawerOpen,
     hudVisible,
+    playerSettingsVisible,
+    playerSettingsPage,
     cancelScrubLock,
     closeDrawer,
     hideHud,
@@ -2127,6 +2630,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     if (!onRegisterBackHandler) return;
     onRegisterBackHandler(() => {
       const s = backStateRef.current;
+      if (s.playerSettingsVisible) {
+        if (s.playerSettingsPage === "subtitles") {
+          setPlayerSettingsPage("main");
+        } else {
+          setPlayerSettingsVisible(false);
+          s.scheduleHudHide();
+        }
+        return true;
+      }
       if (s.scrubLocked) {
         s.cancelScrubLock();
         return true;
@@ -2153,9 +2665,57 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const formatLabel = getSourceFormatLabel(source);
   const subtitleText = buildSourceSubtitle(source);
   const actualTrackLabel = formatTrackLabel(activeVideoTrack);
+  const activeSourceLabel = source.serverName || source.subtitle || "";
 
   const sharedModals = (
     <>
+      <PlayerSettingsModal
+        visible={playerSettingsVisible}
+        page={playerSettingsPage}
+        isTvUi={isTvUi}
+        isLive={Boolean(source.isLive)}
+        activeSubtitle={activeSubtitleTrack}
+        subtitleTracks={availableSubtitleTracks}
+        sourceCount={onSelectSource ? availableSources.length : 0}
+        activeSourceLabel={activeSourceLabel}
+        activeQualityLabel={actualTrackLabel || ""}
+        contentFit={videoContentFit}
+        playbackRate={playbackRate}
+        onChangePage={setPlayerSettingsPage}
+        onSelectSubtitle={track => {
+          setActiveSubtitleTrack(track);
+          try {
+            player.subtitleTrack = track;
+          } catch {
+            // Ignore on unsupported platforms
+          }
+          onChangePreferredSubtitleLang?.(track ? (track.language || "").toLowerCase() : "off");
+        }}
+        onOpenSources={
+          availableSources.length > 0 && onSelectSource
+            ? () => {
+                setSourcePickerVisible(true);
+              }
+            : undefined
+        }
+        onOpenQuality={() => setQualityPickerVisible(true)}
+        onToggleContentFit={() =>
+          setVideoContentFit(prev => (prev === "contain" ? "cover" : "contain"))
+        }
+        onSelectPlaybackRate={rate => {
+          setPlaybackRate(rate);
+          try {
+            player.playbackRate = rate;
+          } catch {
+            // Ignore on unsupported platforms
+          }
+        }}
+        onClose={() => {
+          setPlayerSettingsVisible(false);
+          setPlayerSettingsPage("main");
+          scheduleHudHide();
+        }}
+      />
       <QualityPickerModal
         visible={qualityPickerVisible}
         isTvUi={isTvUi}
@@ -2654,56 +3214,19 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               </View>
 
               <View style={[styles.fullscreenTopActions, isTvUi && { gap: tv.pad(6, 7) }]}>
-                {availableSources.length > 0 && onSelectSource && (
-                  <FocusablePressable
-                    focusable={!scrubLocked}
-                    disabled={scrubLocked}
-                    accessibilityLabel="Kaynak değiştir"
-                    onFocus={showHudTemporarily}
-                    onPress={
-                      scrubLocked
-                        ? undefined
-                        : () => {
-                            clearHideTimer();
-                            setSourcePickerVisible(true);
-                          }
-                    }
-                    style={[
-                      styles.hudActionBtn,
-                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) }
-                    ]}
-                  >
-                    {({ focused }) => (
-                      <>
-                        <SlidersIcon
-                          size={isTvUi ? tv.dim(13, 14) : 13}
-                          color={focused ? theme.accent : COLORS.text}
-                        />
-                        <Text
-                          style={[
-                            styles.hudActionText,
-                            isTvUi && { fontSize: tv.font(11, 13) },
-                            { color: focused ? theme.accent : COLORS.text }
-                          ]}
-                        >
-                          Kaynak ({availableSources.length})
-                        </Text>
-                      </>
-                    )}
-                  </FocusablePressable>
-                )}
                 {source.url ? (
                   <FocusablePressable
                     focusable={!scrubLocked}
                     disabled={scrubLocked}
-                    accessibilityLabel="Görüntü kalitesini seç"
+                    accessibilityLabel="Oynatıcı ayarları"
                     onFocus={showHudTemporarily}
                     onPress={
                       scrubLocked
                         ? undefined
                         : () => {
                             clearHideTimer();
-                            setQualityPickerVisible(true);
+                            setPlayerSettingsPage("main");
+                            setPlayerSettingsVisible(true);
                           }
                     }
                     style={[
@@ -2713,8 +3236,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   >
                     {({ focused }) => (
                       <>
-                        <SlidersIcon
-                          size={isTvUi ? tv.dim(13, 14) : 13}
+                        <SettingsGearIcon
+                          size={isTvUi ? tv.dim(14, 15) : 14}
                           color={focused ? theme.accent : COLORS.text}
                         />
                         <Text
@@ -2724,7 +3247,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                             { color: focused ? theme.accent : COLORS.text }
                           ]}
                         >
-                          {actualTrackLabel || "Kalite"}
+                          Ayarlar
                         </Text>
                       </>
                     )}
@@ -3822,7 +4345,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             ref={videoViewRef}
             player={player}
             style={isFullscreen ? styles.fullscreenVideo : styles.inlineVideo}
-            contentFit="contain"
+            contentFit={videoContentFit}
             nativeControls={false}
             allowsPictureInPicture={!isTvUi}
             startsPictureInPictureAutomatically={!isTvUi}
@@ -4087,6 +4610,24 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               style={[styles.stripBtn, { backgroundColor: theme.card }]}
             >
               <PipIcon size={14} color={COLORS.text} />
+            </FocusablePressable>
+          ) : null}
+
+          {source.url ? (
+            <FocusablePressable
+              disableFocusScale
+              accessibilityLabel="Oynatıcı ayarları"
+              onPress={() => {
+                setPlayerSettingsPage("main");
+                setPlayerSettingsVisible(true);
+              }}
+              style={[
+                styles.stripBtn,
+                isTvUi && { width: tv.dim(36, 44), height: tv.dim(36, 44) },
+                { backgroundColor: theme.card }
+              ]}
+            >
+              <SettingsGearIcon size={isTvUi ? 16 : 14} color={COLORS.text} />
             </FocusablePressable>
           ) : null}
 
