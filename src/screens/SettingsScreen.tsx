@@ -20,6 +20,9 @@ type SettingsScreenProps = {
   pluginCount: number;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClearCloudStreamCache: () => void;
+  catalogCacheStats?: { pluginCount: number; itemCount: number };
+  onRefreshCatalogCache?: () => void;
+  onClearCatalogCache?: () => void;
   onTogglePlaylist: (playlistId: string) => void;
   onEditPlaylist: (playlist: SavedPlaylist) => void;
   onRemoveSinglePlaylist: (playlistId: string) => void;
@@ -90,6 +93,9 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   pluginCount,
   onUpdateSettings,
   onClearCloudStreamCache,
+  catalogCacheStats,
+  onRefreshCatalogCache,
+  onClearCatalogCache,
   onTogglePlaylist,
   onEditPlaylist,
   onRemoveSinglePlaylist,
@@ -258,7 +264,21 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         <Text style={[styles.cardTitle, titleTvStyle]}>Önbellek & Depolama</Text>
         <Text style={[styles.cardDesc, descTvStyle]}>
           Logo önbelleği: {logoCount} öğe • Repo: {repoCount} • Eklenti: {pluginCount}
+          {catalogCacheStats
+            ? ` • Katalog: ${catalogCacheStats.pluginCount} eklenti / ${catalogCacheStats.itemCount} başlık`
+            : ""}
         </Text>
+
+        <SettingToggleRow
+          label="Akıllı Katalog Önbelleği"
+          sub="Vitrin, kategoriler ve aramalar disk önbelleğinden anında açılır; arka planda sistemi yormadan (6 saatte bir) yenilenir"
+          value={settings.catalogCacheEnabled}
+          onToggle={value => onUpdateSettings({ catalogCacheEnabled: value })}
+          labelStyle={labelTvStyle}
+          subStyle={subTvStyle}
+          accent={theme.accent}
+          accentSoft={theme.accentSoft}
+        />
 
         <SettingToggleRow
           label="Otomatik Logo Bulma"
@@ -272,6 +292,42 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         />
 
         <View style={styles.btnRow}>
+          {onRefreshCatalogCache && settings.catalogCacheEnabled && (
+            <FocusablePressable
+              onPress={() => {
+                onRefreshCatalogCache();
+                setCacheNotice("Katalog önbelleği arka planda yenileniyor…");
+              }}
+              style={[
+                styles.secondaryBtn,
+                btnTvStyle,
+                { backgroundColor: theme.card, borderColor: theme.accentBorder }
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
+                Katalog Önbelleğini Yenile
+              </Text>
+            </FocusablePressable>
+          )}
+
+          {onClearCatalogCache && (
+            <FocusablePressable
+              onPress={() => {
+                onClearCatalogCache();
+                setCacheNotice("Katalog önbelleği temizlendi.");
+              }}
+              style={[
+                styles.secondaryBtn,
+                btnTvStyle,
+                { backgroundColor: theme.card, borderColor: theme.accentBorder }
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
+                Katalog Önbelleğini Temizle
+              </Text>
+            </FocusablePressable>
+          )}
+
           <FocusablePressable
             onPress={handleClearLogoCache}
             style={[

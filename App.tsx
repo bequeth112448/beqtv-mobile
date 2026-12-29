@@ -160,6 +160,8 @@ import {
   type WatchlistItem
 } from "./src/libraryLogic";
 import { loadLibraryState, saveLibraryState } from "./src/libraryStorage";
+import { getCatalogCacheStats } from "./src/catalogCacheLogic";
+import { deleteCatalogCache, loadCatalogCache } from "./src/catalogCacheStorage";
 import {
   COLORS,
   RADII,
@@ -315,6 +317,18 @@ export default function App() {
   const settingsRef = React.useRef<AppSettings>(DEFAULT_APP_SETTINGS);
   settingsRef.current = settings;
   const [settingsReady, setSettingsReady] = useState(false);
+  const [catalogCacheStats, setCatalogCacheStats] = useState<{
+    pluginCount: number;
+    itemCount: number;
+  }>({ pluginCount: 0, itemCount: 0 });
+  const [catalogRefreshNonce, setCatalogRefreshNonce] = useState(0);
+  const [catalogClearNonce, setCatalogClearNonce] = useState(0);
+  useEffect(() => {
+    void loadCatalogCache().then(snap => {
+      const s = getCatalogCacheStats(snap);
+      setCatalogCacheStats({ pluginCount: s.pluginCount, itemCount: s.itemCount });
+    });
+  }, []);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -4455,7 +4469,27 @@ export default function App() {
       },
       updateSettings: (patch: Partial<AppSettings>) =>
         appHandlersRef.current.handleUpdateSettings(patch),
-      clearCloudStreamCache: () => appHandlersRef.current.handleClearCloudStreamCache(),
+      clearCloudStreamCache: () => {
+        void deleteCatalogCache();
+        setCatalogCacheStats({ pluginCount: 0, itemCount: 0 });
+        setCatalogClearNonce(n => n + 1);
+        appHandlersRef.current.handleClearCloudStreamCache();
+      },
+      refreshCatalogCache: () => {
+        setCatalogRefreshNonce(n => n + 1);
+      },
+      clearCatalogCache: () => {
+        void deleteCatalogCache();
+        setCatalogCacheStats({ pluginCount: 0, itemCount: 0 });
+        setCatalogClearNonce(n => n + 1);
+      },
+      reportCatalogCacheStats: (stats: { pluginCount: number; itemCount: number }) => {
+        setCatalogCacheStats(prev =>
+          prev.pluginCount === stats.pluginCount && prev.itemCount === stats.itemCount
+            ? prev
+            : stats
+        );
+      },
       editPlaylist: (pl: SavedPlaylist) => {
         setEditError("");
         setEditingPlaylist(pl);
@@ -4774,8 +4808,13 @@ export default function App() {
                 <DiscoverScreen
                   isTvLayout={isTvLayout}
                   isHidden={isFullscreen}
+                  isPlayerActive={Boolean(playbackSource)}
                   repos={repos}
                   unifiedSearchEnabled={settings.unifiedSearchEnabled}
+                  catalogCacheEnabled={settings.catalogCacheEnabled}
+                  catalogRefreshNonce={catalogRefreshNonce}
+                  catalogClearNonce={catalogClearNonce}
+                  onCatalogCacheStats={stableCbs.reportCatalogCacheStats}
                   detailPreviewEnabled={settings.detailPreviewEnabled}
                   preferredVideoLang={settings.preferredVideoLang}
                   installedPlugins={installedPlugins}
@@ -4856,6 +4895,9 @@ export default function App() {
                 pluginCount={installedPlugins.length}
                 onUpdateSettings={stableCbs.updateSettings}
                 onClearCloudStreamCache={stableCbs.clearCloudStreamCache}
+                catalogCacheStats={catalogCacheStats}
+                onRefreshCatalogCache={stableCbs.refreshCatalogCache}
+                onClearCatalogCache={stableCbs.clearCatalogCache}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onEditPlaylist={stableCbs.editPlaylist}
                 onRemoveSinglePlaylist={stableCbs.removeSinglePlaylist}

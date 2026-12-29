@@ -15,6 +15,7 @@ export type AppSettings = {
   autoResolveLogos: boolean;
   autoCheckUpdates: boolean;
   unifiedSearchEnabled: boolean;
+  catalogCacheEnabled: boolean;
   detailPreviewEnabled: boolean;
   preferredVideoLang: PreferredVideoLang;
   preferredSubtitleLang: string;
@@ -32,6 +33,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoResolveLogos: true,
   autoCheckUpdates: true,
   unifiedSearchEnabled: true,
+  catalogCacheEnabled: true,
   detailPreviewEnabled: false,
   preferredVideoLang: "tr",
   preferredSubtitleLang: "",
@@ -112,6 +114,10 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.unifiedSearchEnabled === "boolean"
           ? parsed.unifiedSearchEnabled
           : DEFAULT_APP_SETTINGS.unifiedSearchEnabled,
+      catalogCacheEnabled:
+        typeof parsed.catalogCacheEnabled === "boolean"
+          ? parsed.catalogCacheEnabled
+          : DEFAULT_APP_SETTINGS.catalogCacheEnabled,
       detailPreviewEnabled:
         typeof parsed.detailPreviewEnabled === "boolean"
           ? parsed.detailPreviewEnabled

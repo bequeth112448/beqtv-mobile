@@ -20,6 +20,16 @@ import {
   createCloudStreamBridge
 } from "../src/cloudstream/runtime.ts";
 import {
+  CATALOG_CACHE_TTL_MS,
+  createEmptyCatalogCache,
+  getCatalogCacheStats,
+  isCachedPluginStale,
+  queryCatalogCacheSearch,
+  sanitizeCatalogCache,
+  upsertCachedPluginHome,
+  upsertCachedSearchItems
+} from "../src/catalogCacheLogic.ts";
+import {
   buildProviderQueryVariants,
   buildSearchRootQueries,
   extractYearFromTitle,
@@ -2036,4 +2046,69 @@ test("prioritizePreferredSource keeps watched URL, plugin, and server first whil
     samePluginOrdered.map(s => s.url),
     [s1.url, s4.url, s2.url]
   );
+});
+
+test("catalogCacheLogic stores metadata, honors TTL, skips Live items, and searches instantly by language", () => {
+  const now = 1_700_000_000_000;
+  let cache = createEmptyCatalogCache();
+  cache = upsertCachedPluginHome(
+    cache,
+    { id: "tr-1", name: "Dizipal", language: "tr", repoName: "WioLand", tvTypes: ["TvSeries", "Movie"] },
+    [
+      {
+        name: "Trendler",
+        list: [
+          { name: "Kurtlar Vadisi", url: "https://tr.example/kv", type: "TvSeries", year: 2003, posterUrl: "https://img.example/kv.jpg" },
+          { name: "Canlı Maç Yayını", url: "https://tr.example/live.m3u8", type: "Live" }
+        ]
+      }
+    ],
+    now
+  );
+  cache = upsertCachedSearchItems(
+    cache,
+    [
+      {
+        name: "Inception",
+        url: "https://en.example/inception",
+        type: "Movie",
+        year: 2010,
+        pluginId: "en-1",
+        pluginName: "StreamHub",
+        pluginLanguage: "en",
+        updatedAt: now
+      },
+      {
+        name: "Başlangıç Inception",
+        url: "https://tr.example/inception",
+        type: "Movie",
+        year: 2010,
+        pluginId: "tr-1",
+        pluginName: "Dizipal",
+        pluginLanguage: "tr",
+        updatedAt: now
+      }
+    ],
+    now
+  );
+
+  const stats = getCatalogCacheStats(cache);
+  assert.equal(stats.pluginCount, 1);
+  assert.equal(stats.itemCount, 3); // Live item excluded
+
+  assert.equal(isCachedPluginStale(cache.homes["tr-1"], now + 1000), false);
+  assert.equal(isCachedPluginStale(cache.homes["tr-1"], now + CATALOG_CACHE_TTL_MS), true);
+
+  const trHits = queryCatalogCacheSearch(cache, "inception", { preferredVideoLang: "tr" });
+  assert.equal(trHits.length, 1);
+  assert.equal(trHits[0].pluginId, "tr-1");
+
+  const enHits = queryCatalogCacheSearch(cache, "inception", { preferredVideoLang: "en" });
+  assert.equal(enHits.length, 1);
+  assert.equal(enHits[0].pluginId, "en-1");
+
+  const roundTrip = sanitizeCatalogCache(JSON.parse(JSON.stringify(cache)));
+  assert.equal(roundTrip.homes["tr-1"].pages[0].list.length, 2);
+  assert.equal(queryCatalogCacheSearch(roundTrip, "kurtlar").length, 1);
+  assert.equal(sanitizeCatalogCache({ version: 999 }).searchIndex.length, 0);
 });

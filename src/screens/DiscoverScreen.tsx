@@ -161,12 +161,30 @@ import {
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 import { type TvScale, useTvScale } from "../tvScale";
 import type { WatchHistoryItem } from "../watchHistoryStorage";
+import {
+  createEmptyCatalogCache,
+  getCatalogCacheStats,
+  isCachedPluginStale,
+  queryCatalogCacheSearch,
+  upsertCachedPluginHome,
+  upsertCachedSearchItems,
+  type CatalogCacheSnapshot
+} from "../catalogCacheLogic";
+import {
+  loadCatalogCache,
+  scheduleSaveCatalogCache
+} from "../catalogCacheStorage";
 
 type DiscoverScreenProps = {
   isTvLayout?: boolean;
   isHidden?: boolean;
+  isPlayerActive?: boolean;
   repos?: CloudStreamRepo[];
   unifiedSearchEnabled?: boolean;
+  catalogCacheEnabled?: boolean;
+  catalogRefreshNonce?: number;
+  catalogClearNonce?: number;
+  onCatalogCacheStats?: (stats: { pluginCount: number; itemCount: number }) => void;
   detailPreviewEnabled?: boolean;
   preferredVideoLang?: VideoLangPref;
   installedPlugins: InstalledPlugin[];
@@ -1141,8 +1159,13 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
 export const DiscoverScreen = React.memo(function DiscoverScreen({
   isTvLayout = false,
   isHidden = false,
+  isPlayerActive = false,
   repos = [],
   unifiedSearchEnabled = false,
+  catalogCacheEnabled = true,
+  catalogRefreshNonce = 0,
+  catalogClearNonce = 0,
+  onCatalogCacheStats,
   detailPreviewEnabled = false,
   preferredVideoLang = "tr",
   installedPlugins,
@@ -1165,6 +1188,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 }: DiscoverScreenProps) {
   const preferredVideoLangRef = useRef<VideoLangPref>(preferredVideoLang);
   preferredVideoLangRef.current = preferredVideoLang;
+  const isPlayerActiveRef = useRef(isPlayerActive);
+  isPlayerActiveRef.current = isPlayerActive;
+  const catalogCacheEnabledRef = useRef(catalogCacheEnabled);
+  catalogCacheEnabledRef.current = catalogCacheEnabled;
+  const onCatalogCacheStatsRef = useRef(onCatalogCacheStats);
+  onCatalogCacheStatsRef.current = onCatalogCacheStats;
+  const catalogCacheRef = useRef<CatalogCacheSnapshot>(createEmptyCatalogCache());
+  const catalogCacheHydratedRef = useRef(false);
+  const bundledCompatAltSourcesRef = useRef<UnifiedAltSourceEntry[]>([]);
+  const detailVisibleRef = useRef(false);
+  const [catalogCacheReady, setCatalogCacheReady] = useState(false);
   const episodeProgressRef = useRef(episodeProgress);
   episodeProgressRef.current = episodeProgress;
   const onStartResolvingStreamRef = useRef(onStartResolvingStream);
@@ -1416,6 +1450,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
   // Detail modal state
   const [detailVisible, setDetailVisible] = useState(false);
+  detailVisibleRef.current = detailVisible;
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailData, setDetailData] = useState<LoadResponse | null>(null);
   const [detailPluginName, setDetailPluginName] = useState("");
@@ -1757,15 +1792,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     Map<string, { posterUrl: string; posterHeaders?: Record<string, string> }>
   >(new Map());
 
-  const cacheHomePages = useCallback((pluginId: string, pages: HomePageList[]) => {
-    const cache = homeCacheRef.current;
-    if (cache.has(pluginId)) {
-      cache.delete(pluginId);
-    } else if (cache.size >= MAX_HOME_CACHE) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey) cache.delete(oldestKey);
-    }
-    cache.set(pluginId, pages);
+  const reportCatalogStats = useCallback((snapshot: CatalogCacheSnapshot) => {
+    const s = getCatalogCacheStats(snapshot);
+    onCatalogCacheStatsRef.current?.({ pluginCount: s.pluginCount, itemCount: s.itemCount });
+  }, []);
+
+  const indexHomePosters = useCallback((pages: HomePageList[]) => {
     const idx = homePosterIndexRef.current;
     for (const cat of pages) {
       for (const it of cat.list) {
@@ -1780,6 +1812,308 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
     }
   }, []);
+
+  const seedVodShowcaseFromHome = useCallback(
+    (
+      meta: {
+        id: string;
+        name: string;
+        repoName?: string;
+        tvTypes?: string[];
+      },
+      pages: HomePageList[],
+      replaceExisting = false
+    ): boolean => {
+      if (
+        !isMovieOrSeriesPlugin({
+          name: meta.name,
+          internalName: meta.name,
+          tvTypes: meta.tvTypes || []
+        })
+      ) {
+        return false;
+      }
+      if (!replaceExisting && vodShowcaseLoadedIdsRef.current.has(meta.id)) {
+        return false;
+      }
+      if (replaceExisting) {
+        vodShowcaseSectionsRef.current = vodShowcaseSectionsRef.current.filter(
+          sec => sec.pluginId !== meta.id
+        );
+      }
+      vodShowcaseLoadedIdsRef.current.add(meta.id);
+      let added = false;
+      for (const cat of pages || []) {
+        if (!cat?.list?.length) continue;
+        const enrichedItems: DiscoverCardItem[] = [];
+        for (const item of cat.list) {
+          if (!item?.name || !item?.url || item.type === "Live") continue;
+          enrichedItems.push({
+            ...item,
+            pluginId: meta.id,
+            pluginName: meta.name,
+            repoName: meta.repoName || "",
+            pluginTvTypes: meta.tvTypes
+          });
+        }
+        if (enrichedItems.length === 0) continue;
+        vodShowcaseSectionsRef.current.push({
+          pluginId: meta.id,
+          pluginName: meta.name,
+          repoName: meta.repoName || "",
+          pluginTvTypes: meta.tvTypes,
+          sectionName: cat.name || meta.name,
+          items: enrichedItems
+        });
+        added = true;
+      }
+      return added;
+    },
+    []
+  );
+
+  const cacheHomePages = useCallback(
+    (pluginId: string, pages: HomePageList[], pluginMeta?: InstalledPlugin) => {
+      const cache = homeCacheRef.current;
+      if (cache.has(pluginId)) {
+        cache.delete(pluginId);
+      } else if (cache.size >= MAX_HOME_CACHE) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) cache.delete(oldestKey);
+      }
+      cache.set(pluginId, pages);
+      indexHomePosters(pages);
+      if (catalogCacheEnabledRef.current && pages.length > 0) {
+        const meta = pluginMeta || findPluginById(pluginId);
+        if (meta) {
+          const next = upsertCachedPluginHome(
+            catalogCacheRef.current,
+            {
+              id: meta.id,
+              name: meta.name,
+              language: meta.language,
+              repoName: meta.repoName,
+              tvTypes: meta.tvTypes
+            },
+            pages
+          );
+          catalogCacheRef.current = next;
+          scheduleSaveCatalogCache(next);
+          reportCatalogStats(next);
+        }
+      }
+    },
+    [findPluginById, indexHomePosters, reportCatalogStats]
+  );
+
+  // Instant 0ms disk hydration on startup so Discover, categories, and search open immediately
+  useEffect(() => {
+    if (!catalogCacheEnabled) {
+      setCatalogCacheReady(true);
+      return;
+    }
+    if (catalogCacheHydratedRef.current) return;
+    catalogCacheHydratedRef.current = true;
+    let cancelled = false;
+    void loadCatalogCache().then(snapshot => {
+      if (cancelled) return;
+      catalogCacheRef.current = snapshot;
+      reportCatalogStats(snapshot);
+      let seededShowcase = false;
+      const entries = Object.values(snapshot.homes).sort(
+        (a, b) => b.updatedAt - a.updatedAt
+      );
+      for (const entry of entries) {
+        if (!entry.pages?.length) continue;
+        if (!homeCacheRef.current.has(entry.pluginId)) {
+          homeCacheRef.current.set(entry.pluginId, entry.pages);
+        }
+        indexHomePosters(entry.pages);
+        if (
+          seedVodShowcaseFromHome(
+            {
+              id: entry.pluginId,
+              name: entry.pluginName,
+              repoName: entry.repoName,
+              tvTypes: entry.pluginTvTypes
+            },
+            entry.pages
+          )
+        ) {
+          seededShowcase = true;
+        }
+      }
+      if (seededShowcase) {
+        setVodShowcaseVersion(v => v + 1);
+      }
+      if (activePlugin && homeCacheRef.current.has(activePlugin.id)) {
+        const cached = homeCacheRef.current.get(activePlugin.id);
+        if (cached) {
+          setHomeLists(prev => (prev.length === 0 ? cached : prev));
+        }
+      }
+      setCatalogCacheReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activePlugin,
+    catalogCacheEnabled,
+    indexHomePosters,
+    reportCatalogStats,
+    seedVodShowcaseFromHome
+  ]);
+
+  // Clear all in-memory + disk-synced catalog cache state when requested from Settings
+  useEffect(() => {
+    if (catalogClearNonce === 0) return;
+    catalogCacheRef.current = createEmptyCatalogCache();
+    homeCacheRef.current.clear();
+    sourceCatCacheRef.current.clear();
+    vodShowcaseLoadedIdsRef.current.clear();
+    vodShowcaseSectionsRef.current = [];
+    setVodShowcaseVersion(v => v + 1);
+    setSourceCategoryRows([]);
+  }, [catalogClearNonce]);
+
+  // Gentle low-priority background refresh: updates only stale (>= 6h) or missing plugins,
+  // pausing whenever playback, search, or detail modal is active so TV/phone UI never stutters.
+  const catalogRefreshRunningRef = useRef(false);
+  useEffect(() => {
+    if (!catalogCacheEnabled || !catalogCacheReady) return;
+    const forceAll = catalogRefreshNonce > 0;
+    let cancelled = false;
+    const startDelayMs = forceAll ? 250 : 2500;
+
+    const timer = setTimeout(() => {
+      if (cancelled || catalogRefreshRunningRef.current) return;
+      catalogRefreshRunningRef.current = true;
+      void (async () => {
+        try {
+          const waitUntilIdle = async () => {
+            let guard = 0;
+            while (
+              !cancelled &&
+              guard < 24 &&
+              (isPlayerActiveRef.current ||
+                isHiddenRef.current ||
+                isSearchingRef.current ||
+                detailVisibleRef.current)
+            ) {
+              guard += 1;
+              await new Promise<void>(r => setTimeout(r, 1500));
+            }
+          };
+
+          const installedVod = filterPluginsByVideoLang(
+            runnablePlugins.filter(p => !isInstallerOrMetaPlugin(p) && isMovieOrSeriesPlugin(p)),
+            p => p,
+            preferredVideoLangRef.current
+          );
+          const repoVod = filterPluginsByVideoLang(
+            uninstalledRepoTargets.filter(t => isMovieOrSeriesPlugin(t.plugin)),
+            t => t.plugin,
+            preferredVideoLangRef.current
+          );
+          const maxRefresh = isTvLayout ? 8 : 14;
+          const candidates: Array<
+            | { kind: "installed"; plugin: InstalledPlugin }
+            | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
+          > = [
+            ...installedVod.map(plugin => ({ kind: "installed" as const, plugin })),
+            ...repoVod.map(t => ({ kind: "uninstalled" as const, plugin: t.plugin, repo: t.repo }))
+          ]
+            .filter(target => {
+              if (forceAll) return true;
+              const id = target.plugin.id;
+              const entry =
+                catalogCacheRef.current.homes[id] ||
+                Object.values(catalogCacheRef.current.homes).find(
+                  h => h.pluginId.split("::")[0] === id.split("::")[0]
+                );
+              return isCachedPluginStale(entry);
+            })
+            .slice(0, maxRefresh);
+
+          if (candidates.length === 0) return;
+
+          let cursor = 0;
+          let showcaseDirty = false;
+          const workers = Math.min(isTvLayout ? 1 : 2, candidates.length);
+          await Promise.all(
+            Array.from({ length: workers }, async () => {
+              while (cursor < candidates.length && !cancelled) {
+                await waitUntilIdle();
+                if (
+                  cancelled ||
+                  isPlayerActiveRef.current ||
+                  isHiddenRef.current ||
+                  isSearchingRef.current ||
+                  detailVisibleRef.current
+                ) {
+                  return;
+                }
+                const target = candidates[cursor++];
+                try {
+                  const pluginsToLoad =
+                    target.kind === "installed"
+                      ? [target.plugin]
+                      : await loadTempRepoProviders(target.plugin, target.repo, {
+                          timeoutMs: 4500
+                        });
+                  for (const p of pluginsToLoad.slice(0, 2)) {
+                    if (cancelled || isPlayerActiveRef.current || isSearchingRef.current) return;
+                    if (!isMovieOrSeriesPlugin(p)) continue;
+                    if (
+                      !forceAll &&
+                      !isCachedPluginStale(catalogCacheRef.current.homes[p.id])
+                    ) {
+                      continue;
+                    }
+                    const prov = await withTimeout(getOrLoadProvider(p), 5000);
+                    const pages = await withTimeout(prov.getMainPage(bridge), 5500);
+                    if (cancelled || !pages?.length) continue;
+                    cacheHomePages(p.id, pages, p);
+                    if (seedVodShowcaseFromHome(p, pages, true)) {
+                      showcaseDirty = true;
+                    }
+                  }
+                } catch {
+                  // Skip unreachable plugin silently during background refresh
+                }
+                if (!cancelled) {
+                  await new Promise<void>(r => setTimeout(r, isTvLayout ? 260 : 180));
+                }
+              }
+            })
+          );
+          if (!cancelled && showcaseDirty) {
+            sourceCatCacheRef.current.clear();
+            setVodShowcaseVersion(v => v + 1);
+          }
+        } finally {
+          catalogRefreshRunningRef.current = false;
+        }
+      })();
+    }, startDelayMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    cacheHomePages,
+    catalogCacheEnabled,
+    catalogCacheReady,
+    catalogRefreshNonce,
+    getOrLoadProvider,
+    isTvLayout,
+    loadTempRepoProviders,
+    runnablePlugins,
+    seedVodShowcaseFromHome,
+    uninstalledRepoTargets
+  ]);
 
   const [curatedCatalog, setCuratedCatalog] = useState<CuratedCatalogPayload | null>(
     () => getCachedCuratedCatalog()
@@ -3104,25 +3438,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       return Boolean(valid && !isKnownFailedPosterUrl(valid));
     };
 
-    // Keep images deferred during Phase 1 so 100% of network/CPU goes to simultaneous live searches!
-    latestSearchResultCountRef.current = 0;
-    setPosterRevealCount(0);
-    setSubmittedSearchQuery(q);
-    setSearching(true);
-    setHomeError("");
-    setSearchResults([]);
-    setSearchProgress(
-      totalCount > 1
-        ? fastTargets.length > 0
-          ? `Tüm kaynaklarda aynı anda aranıyor (${fastTargets.length}${sortedColdTargets.length > 0 ? ` + ${sortedColdTargets.length} yeni` : ""})…`
-          : `Yeni kaynaklar hazırlanıyor (${sortedColdTargets.length})…`
-        : "Aranıyor…"
-    );
-
-    // Yield a frame so keyboard dismissal and loading spinner paint smoothly before bridge calls
-    await new Promise<void>(resolve => setTimeout(resolve, isTvLayout ? 32 : 16));
-    if (searchReqIdRef.current !== reqId) return;
-
     const seenKeys = new Set<string>();
     const seenBuckets = new Set<string>();
     const mergeIndex = createUnifiedMergeIndex();
@@ -3132,6 +3447,85 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     let flushedFirst = false;
     let fastFinished = false;
     let lastFlushedAccumCount = 0;
+
+    // Instant 0ms pre-results from persistent disk catalog cache while live searches run
+    if (catalogCacheEnabledRef.current) {
+      const allowedSet = isUnified
+        ? undefined
+        : new Set(fastTargets.map(p => p.id));
+      const instantHits = queryCatalogCacheSearch(catalogCacheRef.current, q, {
+        preferredVideoLang: preferredVideoLangRef.current,
+        allowedPluginIds: allowedSet,
+        maxResults: 60
+      });
+      if (instantHits.length > 0) {
+        for (const hit of instantHits) {
+          const dedupKey = `${hit.pluginId}@@${hit.url}`;
+          if (seenKeys.has(dedupKey)) continue;
+          seenKeys.add(dedupKey);
+          accumulated.push({
+            name: hit.name,
+            url: hit.url,
+            type: hit.type,
+            posterUrl: hit.posterUrl,
+            posterHeaders: hit.posterHeaders,
+            quality: hit.quality,
+            year: hit.year,
+            rating: hit.rating,
+            pluginId: hit.pluginId,
+            pluginName: hit.pluginName,
+            pluginLanguage: hit.pluginLanguage,
+            repoName: hit.repoName || "",
+            pluginTvTypes: hit.pluginTvTypes
+          });
+        }
+      }
+    }
+
+    // Keep images deferred during Phase 1 unless instant cache hits already exist
+    latestSearchResultCountRef.current = accumulated.length;
+    setPosterRevealCount(accumulated.length > 0 ? Math.min(24, accumulated.length) : 0);
+    setSubmittedSearchQuery(q);
+    setSearching(true);
+    setHomeError("");
+    if (accumulated.length > 0) {
+      const seededList = isUnified
+        ? buildUnifiedSearchList(accumulated, scoreItem, hasValidItemPoster, {
+            includeLive: true,
+            preferredVideoLang: preferredVideoLangRef.current
+          })
+        : [...accumulated];
+      displayedList = seededList;
+      lastFlushedAccumCount = accumulated.length;
+      flushedFirst = true;
+      if (isUnified) {
+        rebuildUnifiedMergeIndex(seededList, mergeIndex);
+        for (const it of seededList) {
+          const k = unifiedItemBucketKey(it);
+          if (k) seenBuckets.add(k);
+        }
+      }
+      latestSearchResultCountRef.current = seededList.length;
+      setSearchResults(seededList);
+      setSearchProgress(
+        totalCount > 1
+          ? `Önbellekten ${seededList.length} sonuç • canlı kaynaklar taranıyor (${fastTargets.length})…`
+          : `Önbellekten ${seededList.length} sonuç • yenileniyor…`
+      );
+    } else {
+      setSearchResults([]);
+      setSearchProgress(
+        totalCount > 1
+          ? fastTargets.length > 0
+            ? `Tüm kaynaklarda aynı anda aranıyor (${fastTargets.length}${sortedColdTargets.length > 0 ? ` + ${sortedColdTargets.length} yeni` : ""})…`
+            : `Yeni kaynaklar hazırlanıyor (${sortedColdTargets.length})…`
+          : "Aranıyor…"
+      );
+    }
+
+    // Yield a frame so keyboard dismissal and instant results paint smoothly before bridge calls
+    await new Promise<void>(resolve => setTimeout(resolve, isTvLayout ? 32 : 16));
+    if (searchReqIdRef.current !== reqId) return;
 
     // Automatically deliver ALL matching names:
     // - While user hasn't scrolled or moved focus, sort merged hits once on initial flush.
@@ -3426,6 +3820,35 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
 
     flushTempBundleIndex();
+
+    if (catalogCacheEnabledRef.current && accumulated.length > 0) {
+      const now = Date.now();
+      const indexable = accumulated
+        .filter(item => item.type !== "Live" && item.name && item.url && item.pluginId)
+        .slice(0, 80)
+        .map(item => ({
+          name: item.name,
+          url: item.url,
+          type: item.type,
+          posterUrl: item.posterUrl,
+          posterHeaders: item.posterHeaders,
+          quality: item.quality,
+          year: item.year,
+          rating: item.rating,
+          pluginId: item.pluginId,
+          pluginName: item.pluginName,
+          pluginLanguage: item.pluginLanguage,
+          repoName: item.repoName,
+          pluginTvTypes: item.pluginTvTypes,
+          updatedAt: now
+        }));
+      if (indexable.length > 0) {
+        const nextSnap = upsertCachedSearchItems(catalogCacheRef.current, indexable, now);
+        catalogCacheRef.current = nextSnap;
+        scheduleSaveCatalogCache(nextSnap);
+        reportCatalogStats(nextSnap);
+      }
+    }
 
     if (flushTimer) {
       clearTimeout(flushTimer);
@@ -4343,6 +4766,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             ? incomingAlts
             : [primaryEntry, ...rawAltSources]
           : [primaryEntry];
+      if (!fromManualSwitch) {
+        bundledCompatAltSourcesRef.current = allBundledSources;
+      } else if (allBundledSources.length > bundledCompatAltSourcesRef.current.length) {
+        bundledCompatAltSourcesRef.current = allBundledSources;
+      }
 
       detailPluginIdRef.current = targetPlugin.id;
       detailPluginNameRef.current = targetPlugin.name;
@@ -5751,6 +6179,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       detailPluginIdRef.current = "__curated__";
       detailProviderRef.current = null;
       curatedTargetRef.current = item;
+      bundledCompatAltSourcesRef.current = [];
       setDetailAltSources([]);
       setDetailActiveSourceKey("");
       failedDetailSourceKeysRef.current = [];
@@ -7331,7 +7760,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         pluginLanguage: entry.pluginLanguage,
         repoName: entry.repoName,
         pluginTvTypes: entry.pluginTvTypes,
-        altSources: detailAltSourcesRef.current
+        altSources: (() => {
+          const seen = new Set<string>();
+          const merged: UnifiedAltSourceEntry[] = [];
+          for (const e of [...detailAltSourcesRef.current, ...bundledCompatAltSourcesRef.current]) {
+            const k = `${e.pluginId}@@${e.url}`;
+            if (!e.pluginId || !e.url || seen.has(k)) continue;
+            if (failedDetailSourceKeysRef.current.includes(k)) continue;
+            seen.add(k);
+            merged.push(e);
+          }
+          return merged;
+        })()
       },
       true
     );
@@ -7341,6 +7781,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     detailReqIdRef.current += 1;
     linksReqIdRef.current += 1;
     userSwitchedDetailProviderRef.current = false;
+    bundledCompatAltSourcesRef.current = [];
     cancelNativeRequestsByPrefix("cs-cur-");
     setHeroPreviewPlaying(false);
     setSeriesPreviewLinks([]);
@@ -9639,6 +10080,29 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const visibleAltSources = detailAltSources.filter(
             e => !failedDetailSourceKeys.includes(`${e.pluginId}@@${e.url}`)
           );
+          const activeProviderFailed =
+            Boolean(detailError) ||
+            (Boolean(detailActiveSourceKey) &&
+              failedDetailSourceKeys.includes(detailActiveSourceKey));
+          const providerBarSources = (() => {
+            if (!activeProviderFailed) return visibleAltSources;
+            const seen = new Set<string>();
+            const merged: UnifiedAltSourceEntry[] = [];
+            for (const e of [...visibleAltSources, ...bundledCompatAltSourcesRef.current]) {
+              const k = `${e.pluginId}@@${e.url}`;
+              if (!e.pluginId || !e.url || seen.has(k)) continue;
+              if (failedDetailSourceKeys.includes(k)) continue;
+              seen.add(k);
+              merged.push(e);
+            }
+            return merged;
+          })();
+          const otherSwitchableSources = providerBarSources.filter(
+            e => `${e.pluginId}@@${e.url}` !== detailActiveSourceKey
+          );
+          const showProviderBar =
+            providerBarSources.length > 1 ||
+            (activeProviderFailed && otherSwitchableSources.length > 0);
           const maxInnerW = 1080;
 
           return (
@@ -9921,7 +10385,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                   {formatContentTypeLabel(detailData.type)}
                                 </Text>
                               </View>
-                              {visibleAltSources.length > 1 && (
+                              {providerBarSources.length > 1 && (
                                 <View
                                   style={[
                                     styles.typeBadge,
@@ -9939,7 +10403,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                       { color: theme.accent }
                                     ]}
                                   >
-                                    {visibleAltSources.length} sağlayıcı
+                                    {providerBarSources.length} sağlayıcı
                                   </Text>
                                 </View>
                               )}
@@ -10129,10 +10593,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           )}
                         </View>
 
-                        {visibleAltSources.length > 1 && (
+                        {showProviderBar && (
                           <View style={styles.altProvidersWrap}>
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                              <Text style={styles.altProvidersLabel}>Sağlayıcılar:</Text>
+                              <Text style={styles.altProvidersLabel}>
+                                {activeProviderFailed ? "Diğer Sağlayıcılar:" : "Sağlayıcılar:"}
+                              </Text>
                               {verifyingAltSources && (
                                 <ActivityIndicator size="small" color={theme.accent} />
                               )}
@@ -10142,7 +10608,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                               showsHorizontalScrollIndicator={false}
                               contentContainerStyle={styles.altProvidersRow}
                             >
-                              {visibleAltSources.map((entry, idx) => {
+                              {providerBarSources.map((entry, idx) => {
                                 const key = `${entry.pluginId}@@${entry.url}`;
                                 const isActive = key === detailActiveSourceKey;
                                 return (
@@ -10179,6 +10645,53 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                 );
                               })}
                             </ScrollView>
+                          </View>
+                        )}
+
+                        {Boolean(detailError) && !loadingDetail && !showSourcesBlock && (
+                          <View
+                            style={{
+                              padding: 12,
+                              borderRadius: RADII.md,
+                              backgroundColor: theme.surfaceElevated,
+                              borderWidth: 1,
+                              borderColor: theme.borderTint,
+                              gap: 10
+                            }}
+                          >
+                            <Text style={styles.hintText}>
+                              {detailError}
+                              {otherSwitchableSources.length > 0
+                                ? " Yukarıdaki diğer sağlayıcılardan birine geçebilirsin."
+                                : ""}
+                            </Text>
+                            {otherSwitchableSources.length === 0 && !verifyingAltSources && detailData && (
+                              <FocusablePressable
+                                disableFocusScale
+                                onPress={() => {
+                                  const title = detailData.name;
+                                  closeDetailModal();
+                                  setUnifiedCategoryFilter("all");
+                                  void handleSearchRef.current(true, title);
+                                }}
+                                style={[
+                                  styles.seasonChip,
+                                  {
+                                    alignSelf: "flex-start",
+                                    flexDirection: "row",
+                                    alignItems: "center",
+                                    gap: 7,
+                                    backgroundColor: theme.card,
+                                    borderColor: theme.borderTint
+                                  }
+                                ]}
+                              >
+                                <SearchIcon size={13} color={theme.accent} />
+                                <Text style={[styles.seasonChipText, { color: COLORS.text }]}>
+                                  Tüm Kaynaklarda Ara
+                                </Text>
+                              </FocusablePressable>
+                            )}
                           </View>
                         )}
 
