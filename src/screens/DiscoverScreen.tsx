@@ -146,8 +146,10 @@ import {
   getCachedStreamContentType,
   getSourceQualityScore,
   inferInitialContentType,
+  isExactPreferredPlugin,
   isLikelyDolbyVisionSource,
   isStreamMarkedUnplayable,
+  isStrictlyWrongVideoLangSource,
   isUnsupportedProtocolUrl,
   probeStreamReachable,
   rankSourcesForPlayback,
@@ -250,8 +252,10 @@ function filterPluginsByVideoLang<T>(
   pref: VideoLangPref
 ): T[] {
   if (pref === "all" || list.length === 0) return list;
-  const filtered = list.filter(item => shouldIncludePluginForVideoLang(getPlugin(item), pref));
-  return filtered.length > 0 ? filtered : list;
+  const exact = list.filter(item => isExactPreferredPlugin(getPlugin(item), pref));
+  if (exact.length > 0) return exact;
+  const compatible = list.filter(item => shouldIncludePluginForVideoLang(getPlugin(item), pref));
+  return compatible.length > 0 ? compatible : list;
 }
 
 function canonicalPlatformKey(
@@ -2976,7 +2980,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       : isGlobal
         ? checkedPlugins.length > 0
           ? checkedPlugins
-          : runnablePlugins
+          : filterPluginsByVideoLang(
+              runnablePlugins,
+              p => p,
+              preferredVideoLangRef.current
+            )
         : activePlugin
           ? [activePlugin]
           : [];
@@ -3753,7 +3761,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 if (!shouldAutoPlay) {
                   syncDetailLinks(workingLinks.length <= 3);
                 } else if (!startedPlayback) {
-                  startWithList([mapped]);
+                  if (
+                    !isStrictlyWrongVideoLangSource(
+                      mapped,
+                      preferredVideoLangRef.current
+                    )
+                  ) {
+                    startWithList([mapped]);
+                  }
                 } else {
                   onAppendSources?.([mapped]);
                 }
@@ -4078,6 +4093,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const primaryEntry: UnifiedAltSourceEntry = {
         pluginId: targetPlugin.id,
         pluginName: targetPlugin.name,
+        pluginLanguage: targetPlugin.language,
         repoName: targetPlugin.repoName || item.repoName || "",
         url: item.url,
         type: item.type,
@@ -4093,7 +4109,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const primaryIsSeries = item.type === "TvSeries" || item.type === "Anime";
       const primaryIsMovie = item.type === "Movie";
       const primaryYear = item.year ?? extractYearFromTitle(item.name);
-      const incomingAlts = fromManualSwitch
+      const compatAlts = fromManualSwitch
         ? (item.altSources || []).filter(alt => Boolean(alt.pluginId && alt.url))
         : (item.altSources || []).filter(alt => {
             if (!alt.pluginId || !alt.url) return false;
@@ -4104,6 +4120,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             if (primaryYear && altYear && Math.abs(primaryYear - altYear) >= 3) return false;
             return true;
           });
+      const incomingAlts = fromManualSwitch
+        ? compatAlts
+        : filterPluginsByVideoLang(
+            compatAlts,
+            alt => ({ language: alt.pluginLanguage, name: alt.pluginName }),
+            preferredVideoLangRef.current
+          );
       const rawAltSources = incomingAlts.filter(
         alt => `${alt.pluginId}@@${alt.url}` !== primaryKey
       );
@@ -4569,7 +4592,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           : 0;
         const deadline = Date.now() + 12000;
 
-        const pool: InstalledPlugin[] = [];
+        const rawPool: InstalledPlugin[] = [];
         const seenPoolIds = new Set<string>();
         const pushPool = (p: InstalledPlugin) => {
           if (seenPoolIds.has(p.id) || seenPluginIds.has(p.id)) return;
@@ -4578,12 +4601,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           if (cats.includes("live") && cats.length === 1) return;
           if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return;
           seenPoolIds.add(p.id);
-          pool.push(p);
+          rawPool.push(p);
         };
         for (const p of runnablePlugins) pushPool(p);
         for (const subs of loadedTempBundlesRef.current.values()) {
           for (const sub of subs) pushPool(sub);
         }
+        const pool = filterPluginsByVideoLang(
+          rawPool,
+          p => p,
+          preferredVideoLangRef.current
+        ).sort(
+          (a, b) =>
+            scorePluginVideoLanguage(b, preferredVideoLangRef.current) -
+            scorePluginVideoLanguage(a, preferredVideoLangRef.current)
+        );
         if (pool.length === 0) return;
 
         const matchesBucketStrict = (t?: string) => {
@@ -4645,6 +4677,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   const entry: UnifiedAltSourceEntry = {
                     pluginId: candPlugin.id,
                     pluginName: candPlugin.name,
+                    pluginLanguage: candPlugin.language,
                     repoName: candPlugin.repoName || "",
                     url: match.url,
                     type: altHasEps ? "TvSeries" : match.type || itemType,
@@ -5256,6 +5289,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         collectedAltSources.push({
           pluginId: plugin.id,
           pluginName: plugin.name,
+          pluginLanguage: plugin.language,
           repoName: plugin.repoName || "",
           url: match.url,
           type: hasLoadedEps

@@ -704,23 +704,38 @@ function scoreUnifiedItemVideoLang(
 ): number {
   if (pref === "all") return 0;
   const rawLang = (item.pluginLanguage || "").toLowerCase().trim();
-  const code = rawLang ? rawLang.split(/[-_\s/]/)[0] : "";
+  const codes = new Set<string>();
+  if (rawLang) {
+    for (const part of rawLang.split(/[,;|]+/)) {
+      const base = part.trim().split(/[-_\s/]/)[0];
+      if (base) codes.add(base);
+    }
+  }
   const titleLower = `${item.name || ""} ${item.pluginName || ""}`.toLowerCase();
+  const hasTrPlugName =
+    /(?:turkish|t[üu]rk[çc]e|\btr\b|dizipal|dizibox|dizigom|sezonlukdizi|yabancidizi|hdfilm|filmcehennem|fullhdfilm|filmmodu|webteizle|sinemacx|selcuk|rectv|inattv|exxen|tabii|gain|blutv)/i.test(
+      item.pluginName || ""
+    );
   const hasTrCue = /t[üu]rk[çc]e|dublaj|altyaz[iİıI]|turkish|\btr\b/i.test(titleLower);
   const hasEnCue = /english|ingilizce|\beng\b|original|orijinal/i.test(titleLower);
+  const hasTrCode = codes.has("tr") || codes.has("tur") || (codes.size === 0 && hasTrPlugName);
+  const hasEnCode = codes.has("en") || codes.has("eng");
+  const isMulti =
+    codes.has("multi") || codes.has("all") || codes.has("intl") || codes.has("und");
+
   let score = 0;
   if (pref === "tr") {
-    if (code === "tr" || code === "tur") score += 120;
-    else if (!code || code === "multi" || code === "all" || code === "intl") score += 20;
-    else if (code === "en" || code === "eng") score -= 40;
-    else score -= 120;
+    if (hasTrCode) score += 120;
+    else if (isMulti) score += 20;
+    else if (hasEnCode) score -= 80;
+    else if (codes.size > 0) score -= 140;
     if (hasTrCue) score += 35;
-    else if (hasEnCue && code !== "tr") score -= 25;
+    else if (hasEnCue && !hasTrCode) score -= 25;
   } else {
-    if (code === "en" || code === "eng") score += 120;
-    else if (!code || code === "multi" || code === "all" || code === "intl") score += 20;
-    else if (code === "tr" || code === "tur") score -= 40;
-    else score -= 120;
+    if (hasEnCode) score += 120;
+    else if (isMulti) score += 20;
+    else if (hasTrCode) score -= 80;
+    else if (codes.size > 0) score -= 140;
     if (hasEnCue) score += 35;
     else if (/dublaj/i.test(titleLower) && !hasEnCue) score -= 25;
   }
@@ -921,7 +936,13 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
       sourceCount: entry.item.altSources?.length ?? 0
     }));
 
-  decorated.sort((a, b) => {
+  const hasPreferredLangGroup =
+    preferredVideoLang !== "all" && decorated.some(d => d.lang > 0);
+  const finalDecorated = hasPreferredLangGroup
+    ? decorated.filter(d => d.lang >= 0)
+    : decorated;
+
+  finalDecorated.sort((a, b) => {
     const relDiff = b.rel - a.rel;
     if (relDiff !== 0) return relDiff;
     const posterDiff = b.hasPoster - a.hasPoster;
@@ -933,7 +954,7 @@ export function buildUnifiedSearchList<T extends UnifiedSearchLikeItem>(
     return b.year - a.year;
   });
 
-  return decorated.map(d => d.item);
+  return finalDecorated.map(d => d.item);
 }
 
 /**

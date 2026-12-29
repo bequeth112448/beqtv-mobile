@@ -428,7 +428,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         <View style={styles.timeoutBlock}>
           <Text style={[styles.settingLabel, labelTvStyle]}>Tercih edilen video dili</Text>
           <Text style={[styles.settingSub, subTvStyle]}>
-            Aramalar, kaynak sıralaması ve oynatıcıda açılan ses/kaynak seçimi bu tercihe göre önceliklendirilir
+            Türkçe veya İngilizce seçildiğinde yalnızca o dildeki eklenti ve kaynaklar gösterilir (uyumlu yoksa yedek kaynaklara düşülür)
           </Text>
           <View style={styles.pillRow}>
             {([

@@ -421,7 +421,7 @@ export function parseNuvioManifest(
       typeof item.contentLanguage === "string"
         ? item.contentLanguage
         : Array.isArray(item.contentLanguage) && item.contentLanguage.length > 0
-          ? String(item.contentLanguage[0])
+          ? item.contentLanguage.map(x => String(x).trim()).filter(Boolean).join(",")
           : typeof item.language === "string"
             ? item.language
             : typeof item.lang === "string"

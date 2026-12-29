@@ -630,23 +630,45 @@ const STRICT_FOREIGN_LANG_CODES = new Set([
   "he"
 ]);
 
-function normalizePluginLangCode(entry: {
+const TURKISH_PLUGIN_NAME_RE =
+  /(?:turkish|t[üu]rk[çc]e|\btr\b|dizipal|dizibox|dizigom|sezonlukdizi|yabancidizi|hdfilm|filmcehennem|fullhdfilm|filmmodu|webteizle|sinemacx|selcuk|rectv|inattv|exxen|tabii|gain|blutv)/i;
+
+function getPluginLangCodes(entry: {
   language?: string;
   name?: string;
-}): string {
+}): string[] {
   const raw = (entry.language || "").toLowerCase().trim();
+  const codes = new Set<string>();
   if (raw) {
-    const base = raw.split(/[-_\s/]/)[0];
-    if (base) return base;
+    for (const part of raw.split(/[,;|]+/)) {
+      const cleaned = part.trim();
+      if (!cleaned) continue;
+      const base = cleaned.split(/[-_\s/]/)[0];
+      if (base) codes.add(base);
+    }
   }
-  const name = (entry.name || "").toLowerCase();
-  if (/\b(?:turkish|t[üu]rk[çc]e|tr)\b/i.test(name)) return "tr";
-  if (/\b(?:english|ingilizce|eng)\b/i.test(name)) return "en";
-  return "";
+  if (codes.size === 0) {
+    const name = (entry.name || "").toLowerCase();
+    if (TURKISH_PLUGIN_NAME_RE.test(name)) codes.add("tr");
+    else if (/\b(?:english|ingilizce|eng)\b/i.test(name)) codes.add("en");
+  }
+  return Array.from(codes);
 }
 
 export function isStrictlyForeignLanguageCode(code: string): boolean {
   return Boolean(code) && STRICT_FOREIGN_LANG_CODES.has(code);
+}
+
+export function isExactPreferredPlugin(
+  entry: { language?: string; name?: string },
+  pref: VideoLangPref = "all"
+): boolean {
+  if (pref === "all") return true;
+  const codes = getPluginLangCodes(entry);
+  if (pref === "tr") {
+    return codes.includes("tr") || codes.includes("tur");
+  }
+  return codes.includes("en") || codes.includes("eng");
 }
 
 /**
@@ -657,40 +679,50 @@ export function scorePluginVideoLanguage(
   pref: VideoLangPref = "all"
 ): number {
   if (pref === "all") return 0;
-  const code = normalizePluginLangCode(entry);
-  if (!code || code === "multi" || code === "all" || code === "intl" || code === "und") {
-    return 20;
-  }
+  const codes = getPluginLangCodes(entry);
+  if (codes.length === 0) return 0;
+  const isMulti = codes.some(
+    c => c === "multi" || c === "all" || c === "intl" || c === "und"
+  );
+  const hasTr = codes.includes("tr") || codes.includes("tur");
+  const hasEn = codes.includes("en") || codes.includes("eng");
+  const hasForeign = codes.some(isStrictlyForeignLanguageCode);
+
   if (pref === "tr") {
-    if (code === "tr" || code === "tur") return 120;
-    if (code === "en" || code === "eng") return -40;
-    if (isStrictlyForeignLanguageCode(code)) return -120;
-    return -20;
+    if (hasTr) return 120;
+    if (isMulti) return 20;
+    if (hasEn) return -80;
+    if (hasForeign) return -140;
+    return -40;
   }
   // pref === "en"
-  if (code === "en" || code === "eng") return 120;
-  if (code === "tr" || code === "tur") return -40;
-  if (isStrictlyForeignLanguageCode(code)) return -120;
-  return -20;
+  if (hasEn) return 120;
+  if (isMulti) return 20;
+  if (hasTr) return -80;
+  if (hasForeign) return -140;
+  return -40;
 }
 
 /**
- * Filters out strictly unrelated single-language foreign plugins (e.g. de/es/fr/hi/ar/ru)
- * when the user explicitly selects Turkish or English, while preserving TR, EN, and multi plugins.
+ * Strict plugin language eligibility check:
+ * - "all": allow every plugin
+ * - "tr": allow TR and multi/neutral plugins; exclude EN-only and foreign-only plugins
+ * - "en": allow EN and multi/neutral plugins; exclude TR-only and foreign-only plugins
  */
 export function shouldIncludePluginForVideoLang(
   entry: { language?: string; name?: string },
   pref: VideoLangPref = "all"
 ): boolean {
   if (pref === "all") return true;
-  const code = normalizePluginLangCode(entry);
-  if (!code || code === "multi" || code === "all" || code === "intl" || code === "und") {
+  const codes = getPluginLangCodes(entry);
+  if (codes.length === 0) return true;
+  if (codes.some(c => c === "multi" || c === "all" || c === "intl" || c === "und")) {
     return true;
   }
-  if (code === "tr" || code === "tur" || code === "en" || code === "eng") {
-    return true;
+  if (pref === "tr") {
+    return codes.includes("tr") || codes.includes("tur");
   }
-  return !isStrictlyForeignLanguageCode(code);
+  return codes.includes("en") || codes.includes("eng");
 }
 
 /**
@@ -765,17 +797,65 @@ export function scoreSourceVideoLanguage(
   }
 
   // Fallback to declared plugin language when stream text carries no explicit language cue
-  const pluginCode = normalizePluginLangCode({ language: s.pluginLanguage });
-  if (pluginCode === "tr" || pluginCode === "tur") {
-    return pref === "tr" ? 60 : -35;
+  const pluginCodes = getPluginLangCodes({ language: s.pluginLanguage });
+  const hasTrPlug = pluginCodes.includes("tr") || pluginCodes.includes("tur");
+  const hasEnPlug = pluginCodes.includes("en") || pluginCodes.includes("eng");
+  if (pref === "tr") {
+    if (hasTrPlug) return 60;
+    if (hasEnPlug) return -55;
+  } else {
+    if (hasEnPlug) return 60;
+    if (hasTrPlug) return -55;
   }
-  if (pluginCode === "en" || pluginCode === "eng") {
-    return pref === "en" ? 60 : -35;
-  }
-  if (isStrictlyForeignLanguageCode(pluginCode)) {
+  if (pluginCodes.some(isStrictlyForeignLanguageCode)) {
     return -110;
   }
   return 0;
+}
+
+export function isStrictlyWrongVideoLangSource(
+  s: {
+    url?: string;
+    quality?: string;
+    serverName?: string;
+    subtitle?: string;
+    source?: string;
+    name?: string;
+    pluginLanguage?: string;
+  },
+  pref: VideoLangPref = "all"
+): boolean {
+  if (pref === "all") return false;
+  return scoreSourceVideoLanguage(s, pref) < 0;
+}
+
+/**
+ * Drops opposite-language and foreign streams whenever at least one
+ * preferred-language stream is available, preventing English/foreign clutter
+ * without ever breaking playback when only fallback sources exist.
+ */
+export function filterSourcesByVideoLang<
+  T extends {
+    url?: string;
+    quality?: string;
+    serverName?: string;
+    subtitle?: string;
+    source?: string;
+    name?: string;
+    pluginLanguage?: string;
+  }
+>(sources: T[], pref: VideoLangPref = "all"): T[] {
+  if (pref === "all" || sources.length <= 1) return sources;
+  const preferred = sources.filter(s => scoreSourceVideoLanguage(s, pref) > 0);
+  if (preferred.length === 0) return sources;
+  const hasExplicit = preferred.some(s => scoreSourceVideoLanguage(s, pref) >= 85);
+  const kept = sources.filter(s => {
+    const sc = scoreSourceVideoLanguage(s, pref);
+    if (sc < 0) return false;
+    if (hasExplicit && sc === 0) return false;
+    return true;
+  });
+  return kept.length > 0 ? kept : preferred;
 }
 
 /**
@@ -809,7 +889,7 @@ export function matchesAudioTrackVideoLang(
 /**
  * Ranks extracted playback sources so the user's preferred video language,
  * highest true quality (4K / 1440p / 1080p), and most reliable stream format
- * are attempted first.
+ * are attempted first, hiding wrong-language sources when preferred ones exist.
  */
 export function rankSourcesForPlayback<
   T extends {
@@ -866,7 +946,8 @@ export function rankSourcesForPlayback<
     return total;
   };
 
-  return [...sources].sort((a, b) => score(b) - score(a));
+  const filtered = filterSourcesByVideoLang(sources, preferredVideoLang);
+  return [...filtered].sort((a, b) => score(b) - score(a));
 }
 
 export type StreamProbeResult = "working" | "unknown" | "blocked" | "dead";

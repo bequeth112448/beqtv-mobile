@@ -36,12 +36,14 @@ import {
   cacheStreamUaMode,
   clearStreamProbeCache,
   detectStreamContentTypeFromResponse,
+  filterSourcesByVideoLang,
   formatPlaybackErrorMessage,
   getCachedStreamContentType,
   getCachedStreamUaMode,
   getFallbackContentTypes,
   inferInitialContentType,
   isCodecUnsupportedError,
+  isExactPreferredPlugin,
   isExtractorFormatError,
   isHardNotFoundError,
   isHtmlOrInvalidStreamResponse,
@@ -49,6 +51,7 @@ import {
   isLikelyPromoClipDuration,
   isLikelyPromoSourceLabel,
   isStreamMarkedUnplayable,
+  isStrictlyWrongVideoLangSource,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
   markStreamUnplayable,
@@ -1800,18 +1803,28 @@ test("buildUnifiedSearchList, appendNewUnifiedItems, and mergeShowcaseAndCurated
   assert.equal(showcase.filter(it => it.name === "Dune").length, 2);
 });
 
-test("preferredVideoLang scores plugins, filters strictly foreign plugins, ranks sources, matches audio tracks, and orders unified search", () => {
+test("preferredVideoLang strictly filters plugins, sources, and unified search cards while keeping safe fallbacks", () => {
   const trPlugin = { language: "tr", name: "Dizipal" };
+  const trInferredPlugin = { language: "", name: "SezonlukDizi" };
+  const enTrPlugin = { language: "en,tr", name: "NuvioTR" };
   const enPlugin = { language: "en", name: "StreamHub" };
   const multiPlugin = { language: "multi", name: "Nuvio" };
   const hiPlugin = { language: "hi", name: "HindiFlix" };
   const dePlugin = { language: "de", name: "KinoDE" };
 
+  assert.equal(isExactPreferredPlugin(trPlugin, "tr"), true);
+  assert.equal(isExactPreferredPlugin(trInferredPlugin, "tr"), true);
+  assert.equal(isExactPreferredPlugin(enTrPlugin, "tr"), true);
+  assert.equal(isExactPreferredPlugin(enPlugin, "tr"), false);
+
   assert.equal(shouldIncludePluginForVideoLang(hiPlugin, "all"), true);
   assert.equal(shouldIncludePluginForVideoLang(hiPlugin, "tr"), false);
+  assert.equal(shouldIncludePluginForVideoLang(enPlugin, "tr"), false);
+  assert.equal(shouldIncludePluginForVideoLang(trPlugin, "en"), false);
   assert.equal(shouldIncludePluginForVideoLang(dePlugin, "en"), false);
   assert.equal(shouldIncludePluginForVideoLang(trPlugin, "tr"), true);
-  assert.equal(shouldIncludePluginForVideoLang(enPlugin, "tr"), true);
+  assert.equal(shouldIncludePluginForVideoLang(enTrPlugin, "tr"), true);
+  assert.equal(shouldIncludePluginForVideoLang(enPlugin, "en"), true);
   assert.equal(shouldIncludePluginForVideoLang(multiPlugin, "tr"), true);
 
   assert.ok(
@@ -1854,13 +1867,18 @@ test("preferredVideoLang scores plugins, filters strictly foreign plugins, ranks
     }
   ];
 
-  // Under "tr": both Turkish variants beat English 1080p and Hindi 4K (within Turkish, 1080p sub beats 720p dub, and equal-res dub beats sub)
+  assert.equal(isStrictlyWrongVideoLangSource(sources[0], "tr"), true);
+  assert.equal(isStrictlyWrongVideoLangSource(sources[1], "tr"), false);
+  assert.equal(isStrictlyWrongVideoLangSource(sources[1], "en"), true);
+  assert.equal(isStrictlyWrongVideoLangSource(sources[2], "en"), false);
+
+  // Under "tr": English and Hindi sources are dropped when Turkish sources exist
   const rankedTr = rankSourcesForPlayback(sources, "tr");
+  assert.equal(rankedTr.length, 2);
   assert.equal(rankedTr[0].url, "https://cdn.example/tr-sub-1080.m3u8");
   assert.equal(rankedTr[1].url, "https://cdn.example/tr-dub-720.m3u8");
-  assert.equal(rankedTr[2].url, "https://cdn.example/en-1080.m3u8");
-  assert.equal(rankedTr[3].url, "https://cdn.example/hindi-4k.m3u8");
 
+  // Equal resolution prefers TR Dub over TR Sub
   const rankedTrEqRes = rankSourcesForPlayback(
     [
       sources[2],
@@ -1876,12 +1894,16 @@ test("preferredVideoLang scores plugins, filters strictly foreign plugins, ranks
   );
   assert.equal(rankedTrEqRes[0].url, "https://cdn.example/tr-dub-1080.m3u8");
 
-  // Under "en": English 1080p wins, TR Sub (original audio) beats TR Dub-only, Hindi stays last
+  // Under "en": TR Dub-only and Hindi are dropped when English & TR Sub (original audio) exist
   const rankedEn = rankSourcesForPlayback(sources, "en");
+  assert.equal(rankedEn.length, 2);
   assert.equal(rankedEn[0].url, "https://cdn.example/en-1080.m3u8");
   assert.equal(rankedEn[1].url, "https://cdn.example/tr-sub-1080.m3u8");
-  assert.equal(rankedEn[2].url, "https://cdn.example/tr-dub-720.m3u8");
-  assert.equal(rankedEn[3].url, "https://cdn.example/hindi-4k.m3u8");
+
+  // Fallback: if zero Turkish sources exist, keep English source so playback does not break
+  const onlyEn = [sources[0]];
+  assert.equal(filterSourcesByVideoLang(onlyEn, "tr").length, 1);
+  assert.equal(rankSourcesForPlayback([sources[0], sources[3]], "tr").length, 2);
 
   // Neutral unlabeled stream falls back to pluginLanguage
   assert.ok(
@@ -1896,7 +1918,7 @@ test("preferredVideoLang scores plugins, filters strictly foreign plugins, ranks
   assert.equal(matchesAudioTrackVideoLang({ language: "und", label: "Orijinal Ses" }, "en"), true);
   assert.equal(matchesAudioTrackVideoLang({ language: "tr", label: "Türkçe" }, "all"), false);
 
-  // Unified search primary selection and sorting
+  // Unified search primary selection and strict wrong-language group exclusion
   const scoreNeutral = () => 100;
   const hasPoster = it => Boolean(it.posterUrl);
   const enCard = {
@@ -1909,6 +1931,16 @@ test("preferredVideoLang scores plugins, filters strictly foreign plugins, ranks
     pluginLanguage: "en",
     posterUrl: "https://img.example/en.jpg"
   };
+  const enOnlyShow = {
+    name: "British Only Show",
+    url: "https://en.example/british-only",
+    type: "TvSeries",
+    year: 2024,
+    pluginId: "en-1",
+    pluginName: "StreamHub",
+    pluginLanguage: "en",
+    posterUrl: "https://img.example/en2.jpg"
+  };
   const trCard = {
     name: "Interstellar",
     url: "https://tr.example/interstellar",
@@ -1919,9 +1951,12 @@ test("preferredVideoLang scores plugins, filters strictly foreign plugins, ranks
     pluginLanguage: "tr",
     posterUrl: "https://img.example/tr.jpg"
   };
-  const mergedTr = buildUnifiedSearchList([enCard, trCard], scoreNeutral, hasPoster, {
-    preferredVideoLang: "tr"
-  });
+  const mergedTr = buildUnifiedSearchList(
+    [enCard, enOnlyShow, trCard],
+    scoreNeutral,
+    hasPoster,
+    { preferredVideoLang: "tr" }
+  );
   assert.equal(mergedTr.length, 1);
   assert.equal(mergedTr[0].pluginId, "tr-1");
 

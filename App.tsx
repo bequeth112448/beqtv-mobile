@@ -115,6 +115,7 @@ import {
   isLikelyPromoClipDuration,
   isLikelyPromoSourceLabel,
   isStreamMarkedUnplayable,
+  isStrictlyWrongVideoLangSource,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
   markStreamUnplayable,
@@ -912,7 +913,14 @@ export default function App() {
                 )
               );
               if (!started) {
-                startEpisodeWithList([mapped], true);
+                if (
+                  !isStrictlyWrongVideoLangSource(
+                    mapped,
+                    settingsRef.current.preferredVideoLang
+                  )
+                ) {
+                  startEpisodeWithList([mapped], true);
+                }
               } else {
                 setAvailableSources(prev => {
                   const existing = new Set(prev.map(s => s.url));
