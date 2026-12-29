@@ -942,4 +942,373 @@ export function appendNewUnifiedItems<T extends UnifiedSearchLikeItem>(
   return result;
 }
 
+export type ShowcaseGroupKind = "fresh" | "platform" | "regional" | "genre" | "collection";
+
+export type ShowcaseBucketDef = {
+  key: string;
+  label: string;
+  chipLabel?: string;
+  group: ShowcaseGroupKind;
+  layout?: "standard" | "wide";
+  priority: number;
+};
+
+export const SHOWCASE_PLATFORM_KEYS = [
+  "platform-netflix",
+  "platform-tabii",
+  "platform-exxen",
+  "platform-blutv",
+  "platform-disney",
+  "platform-prime",
+  "platform-gain",
+  "platform-apple",
+  "platform-mubi",
+  "platform-tod",
+  "platform-paramount"
+] as const;
+
+export const SHOWCASE_BUCKET_DEFS: ShowcaseBucketDef[] = [
+  { key: "source-new-releases", label: "Kaynaklarda Yeni Çıkanlar", chipLabel: "Yeni Çıkanlar", group: "fresh", layout: "wide", priority: 10 },
+  { key: "source-trending", label: "Kaynaklarda Popüler & Trend", group: "fresh", priority: 20 },
+  { key: "platform-netflix", label: "Netflix İçerikleri", chipLabel: "Netflix", group: "platform", priority: 30 },
+  { key: "platform-tabii", label: "Tabii İçerikleri", chipLabel: "Tabii", group: "platform", priority: 31 },
+  { key: "platform-exxen", label: "Exxen İçerikleri", chipLabel: "Exxen", group: "platform", priority: 32 },
+  { key: "platform-blutv", label: "BluTV & Max İçerikleri", chipLabel: "BluTV & Max", group: "platform", priority: 33 },
+  { key: "platform-disney", label: "Disney+ İçerikleri", chipLabel: "Disney+", group: "platform", priority: 34 },
+  { key: "platform-prime", label: "Prime Video İçerikleri", chipLabel: "Prime Video", group: "platform", priority: 35 },
+  { key: "platform-gain", label: "Gain İçerikleri", chipLabel: "Gain", group: "platform", priority: 36 },
+  { key: "platform-apple", label: "Apple TV+ İçerikleri", chipLabel: "Apple TV+", group: "platform", priority: 37 },
+  { key: "platform-mubi", label: "MUBI & Sanat Sineması", chipLabel: "MUBI", group: "platform", priority: 38 },
+  { key: "platform-tod", label: "TOD & TV+ İçerikleri", chipLabel: "TOD & TV+", group: "platform", priority: 39 },
+  { key: "platform-paramount", label: "Paramount+ & Hulu İçerikleri", chipLabel: "Paramount+", group: "platform", priority: 40 },
+  { key: "source-turkish", label: "Yerli Filmler & Diziler", chipLabel: "Yerli", group: "regional", priority: 50 },
+  { key: "source-imdb", label: "Kaynaklarda Yüksek IMDb", group: "regional", priority: 52 },
+  { key: "source-dub", label: "Türkçe Dublaj & Altyazılı", group: "regional", priority: 54 },
+  { key: "genre-action", label: "Aksiyon & Macera", group: "genre", priority: 60 },
+  { key: "genre-scifi", label: "Bilim Kurgu & Fantastik", group: "genre", priority: 61 },
+  { key: "genre-thriller", label: "Gerilim & Gizem", group: "genre", priority: 62 },
+  { key: "genre-crime-drama", label: "Suç & Dram", group: "genre", priority: 63 },
+  { key: "genre-comedy", label: "Komedi", group: "genre", priority: 64 },
+  { key: "genre-horror", label: "Korku", group: "genre", priority: 65 },
+  { key: "genre-romance", label: "Romantik", group: "genre", priority: 66 },
+  { key: "genre-animation", label: "Animasyon & Aile", group: "genre", priority: 67 },
+  { key: "genre-anime", label: "Anime", group: "genre", priority: 68 },
+  { key: "genre-asian", label: "Kore & Asya İçerikleri", group: "genre", priority: 69 },
+  { key: "genre-history", label: "Tarih, Savaş & Biyografi", group: "genre", priority: 70 },
+  { key: "genre-documentary", label: "Belgesel", group: "genre", priority: 71 }
+];
+
+const SHOWCASE_BUCKET_MAP = new Map<string, ShowcaseBucketDef>(
+  SHOWCASE_BUCKET_DEFS.map(d => [d.key, d])
+);
+
+const LIVE_SECTION_SKIP_RE =
+  /(?:^|[\s|/•:\-–—])(?:canli\s*(?:tv|yayin|mac|kanal|spor)|live\s*(?:tv|stream|channel|sport)|iptv|exxenspor|bein\s*sport|selcukspor|taraftarium|ssport|trgoals|super\s*lig|mac\s*izle|macizle|futbol|basketbol|voleybol|formula\s*1|spor\s*kanal|ulke\s*kanal|haber\s*kanal)(?:$|[\s|/•:\-–—])/;
+
+const PLATFORM_MATCHERS: Array<{ key: string; re: RegExp }> = [
+  { key: "platform-netflix", re: /\bnetflix\b/ },
+  { key: "platform-tabii", re: /\btabii\b|\btrt\s*tabii?\b|\btabi\s*(?:dizi|film|orijinal|icerik|yapim|platform)/ },
+  { key: "platform-exxen", re: /\bexxen\b(?!\s*spor)/ },
+  { key: "platform-blutv", re: /\bblutv\b|\bblu\s*tv\b|\bhbo\s*max\b|\bhbo\b|\bmax\s*(?:dizi|film|orijinal|icerik|platform|turkiye)\b|^max$/ },
+  { key: "platform-disney", re: /\bdisney\s*\+|\bdisney\s*plus\b|\bdisney\b/ },
+  { key: "platform-prime", re: /\bprime\s*video\b|\bamazon\s*prime\b|\bamazon\b|\bprime\s*(?:dizi|film|orijinal|icerik)\b/ },
+  { key: "platform-gain", re: /\bgain\b/ },
+  { key: "platform-apple", re: /\bapple\s*tv\b|\bappletv\b/ },
+  { key: "platform-mubi", re: /\bmubi\b/ },
+  { key: "platform-tod", re: /\btod\b|\bbein\s*connect\b|\bturkcell\s*tv\b|(?<!apple\s)\btv\s*\+/ },
+  { key: "platform-paramount", re: /\bparamount\b|\bpeacock\b|\bhulu\b|\bshowtime\b|\bstarz\b/ }
+];
+
+const SHOWCASE_GENRE_MATCHERS: Array<{ key: string; re: RegExp }> = [
+  { key: "genre-anime", re: /\banime\b|\bova\b|\bdonghua\b|\bfansub\b/ },
+  { key: "genre-asian", re: /\bkore\b|\bkorea\b|\basya\b|\basian\b|\bk-?\s*drama\b|\bj-?\s*drama\b|\bc-?\s*drama\b/ },
+  { key: "genre-documentary", re: /\bbelgesel\b|\bdocumentary\b|\bnatgeo\b|\bdiscovery\b/ },
+  { key: "genre-animation", re: /\banimasyon\b|\banimation\b|\baile\b|\bfamily\b|\bcizgi\b|\bcocuk\b|\bkids\b|\bcartoon\b/ },
+  { key: "genre-horror", re: /\bkorku\b|\bhorror\b/ },
+  { key: "genre-romance", re: /\bromantik\b|\bromance\b|\bask\s*film|\bask\s*dizi/ },
+  { key: "genre-comedy", re: /\bkomedi\b|\bcomedy\b|\bsitcom\b/ },
+  { key: "genre-scifi", re: /\bbilim\s*kurgu\b|\bsci-?\s*fi\b|\bscience\s*fiction\b|\bfantastik\b|\bfantasy\b/ },
+  { key: "genre-thriller", re: /\bgerilim\b|\bthriller\b|\bgizem\b|\bmystery\b/ },
+  { key: "genre-history", re: /\btarih\b|\bhistory\b|\bsavas\b|\bwar\b|\bwestern\b|\bbiyografi\b|\bbiography\b/ },
+  { key: "genre-crime-drama", re: /\bsuc\b|\bcrime\b|\bdram\b|\bdrama\b|\bpolisiye\b/ },
+  { key: "genre-action", re: /\baksiyon\b|\baction\b|\bmacera\b|\badventure\b/ }
+];
+
+const FRESHNESS_RE =
+  /\b(?:yeni\s*(?:eklenen|cikan|yayinlanan|yuklenen|bolum|dizi|film)|son\s*(?:eklenen|cikan|bolum|yuklenen|yayinlanan)|vizyon|guncel|recently\s*added|latest|new\s*releases?|2025|2026)/;
+const TRENDING_RE =
+  /\b(?:populer|trend|one\s*cikan|en\s*cok\s*izlenen|tavsiye|editor|haftanin|popular|trending|top\s*10|featured|hit\b)/;
+const TURKISH_REGIONAL_RE =
+  /\b(?:yerli|turk\s*(?:film|dizi|yapim|sinema)|yesilcam|turkiye)\b/;
+const IMDB_SECTION_RE = /\bimdb\b|\byuksek\s*puan|\btop\s*rated\b|\ben\s*iyi\b/;
+const DUB_SECTION_RE = /\bdublaj\b|\baltyazi\b|\baltyazili\b/;
+const GENERIC_COLLECTION_SKIP_RE =
+  /^(?:tumu|hepsi|all|home|ana\s*sayfa|anasayfa|genel|film|filmler|dizi|diziler|movies?|series|tv\s*series|diger|other|others|icerikler|kesfet|arama|search)$/;
+
+export function isSportsOrLiveSectionName(sectionName?: string): boolean {
+  if (!sectionName) return false;
+  const folded = foldForTitleKey(sectionName).trim();
+  if (!folded) return false;
+  return LIVE_SECTION_SKIP_RE.test(folded);
+}
+
+/**
+ * Classifies a live CloudStream HomePageList section into zero or more showcase
+ * bucket keys (streaming platforms, fresh releases, Turkish regional, genres).
+ */
+export function classifyShowcaseSectionKeys(
+  sectionName?: string,
+  pluginName?: string
+): string[] {
+  const secFolded = foldForTitleKey(sectionName || "").replace(/\s+/g, " ").trim();
+  const plugFolded = foldForTitleKey(pluginName || "").replace(/\s+/g, " ").trim();
+  if (secFolded && LIVE_SECTION_SKIP_RE.test(secFolded)) return [];
+
+  const keys: string[] = [];
+  const add = (k: string) => {
+    if (!keys.includes(k)) keys.push(k);
+  };
+
+  for (const m of PLATFORM_MATCHERS) {
+    if (secFolded && m.re.test(secFolded)) {
+      add(m.key);
+    }
+  }
+  if (keys.length === 0 && plugFolded) {
+    for (const m of PLATFORM_MATCHERS) {
+      if (m.re.test(plugFolded)) {
+        add(m.key);
+      }
+    }
+  }
+
+  if (secFolded && FRESHNESS_RE.test(secFolded)) add("source-new-releases");
+  if (secFolded && TRENDING_RE.test(secFolded)) add("source-trending");
+  if (secFolded && TURKISH_REGIONAL_RE.test(secFolded)) add("source-turkish");
+  if (secFolded && IMDB_SECTION_RE.test(secFolded)) add("source-imdb");
+  if (secFolded && DUB_SECTION_RE.test(secFolded)) add("source-dub");
+
+  for (const m of SHOWCASE_GENRE_MATCHERS) {
+    if (secFolded && m.re.test(secFolded)) {
+      add(m.key);
+    }
+  }
+  return keys;
+}
+
+export type SourceShowcaseInputSection = {
+  pluginId: string;
+  pluginName: string;
+  repoName: string;
+  pluginTvTypes?: string[];
+  sectionName: string;
+  items: UnifiedSearchLikeItem[];
+};
+
+export type BuiltShowcaseRow<T extends UnifiedSearchLikeItem = UnifiedSearchLikeItem> = {
+  id: string;
+  bucketKey: string;
+  name: string;
+  subtitle?: string;
+  group: ShowcaseGroupKind;
+  layout?: "standard" | "wide";
+  priority: number;
+  items: T[];
+};
+
+function matchesShowcaseTypeFilter(
+  item: UnifiedSearchLikeItem,
+  sectionName: string,
+  filter: UnifiedCategoryKey
+): boolean {
+  if (item.type === "Live" || isDirectLiveItem(item)) return false;
+  const cats = classifyUnifiedItemCategories(item);
+  if (cats.includes("sports") && !cats.includes("movie") && !cats.includes("series")) {
+    return false;
+  }
+  if (filter === "all") return true;
+  if (cats.includes(filter)) return true;
+
+  // Some plugins label movie/series section items as "Other"; infer from unambiguous section header
+  if (item.type === "Other" && (filter === "movie" || filter === "series")) {
+    const secFolded = foldForTitleKey(sectionName);
+    const mentionsFilm = /\b(?:film|filmler|movie|movies|sinema)\b/.test(secFolded);
+    const mentionsSeries = /\b(?:dizi|diziler|series|sezon|bolum|season|episode)\b/.test(secFolded);
+    if (filter === "movie" && mentionsFilm && !mentionsSeries) return true;
+    if (filter === "series" && mentionsSeries && !mentionsFilm) return true;
+  }
+  return false;
+}
+
+/**
+ * Aggregates live CloudStream getMainPage() sections from multiple plugins into
+ * deduplicated Netflix-style platform, freshness, regional, and genre showcase rows.
+ */
+export function buildSourceShowcaseRows<T extends UnifiedSearchLikeItem>(
+  rawSections: SourceShowcaseInputSection[],
+  hasValidPoster: (item: UnifiedSearchLikeItem) => boolean,
+  options?: {
+    typeFilter?: UnifiedCategoryKey;
+    maxItemsPerRow?: number;
+    maxUncategorizedRows?: number;
+  }
+): BuiltShowcaseRow<T>[] {
+  const typeFilter = options?.typeFilter ?? "all";
+  const maxItemsPerRow = options?.maxItemsPerRow ?? 30;
+  const maxUncategorizedRows = options?.maxUncategorizedRows ?? 4;
+
+  const bucketItems = new Map<string, T[]>();
+  const bucketPlugins = new Map<string, Set<string>>();
+  const uncategorized: Array<{ name: string; pluginName: string; items: T[] }> = [];
+
+  const pushToBucket = (key: string, pluginName: string, items: T[]) => {
+    if (items.length === 0) return;
+    let list = bucketItems.get(key);
+    if (!list) {
+      list = [];
+      bucketItems.set(key, list);
+    }
+    list.push(...items);
+    let pSet = bucketPlugins.get(key);
+    if (!pSet) {
+      pSet = new Set();
+      bucketPlugins.set(key, pSet);
+    }
+    if (pluginName) pSet.add(pluginName);
+  };
+
+  for (const sec of rawSections) {
+    if (!sec.items?.length) continue;
+    if (isSportsOrLiveSectionName(sec.sectionName)) continue;
+
+    const validItems = sec.items.filter(it =>
+      matchesShowcaseTypeFilter(it, sec.sectionName, typeFilter)
+    ) as T[];
+    if (validItems.length === 0) continue;
+
+    const keys = classifyShowcaseSectionKeys(sec.sectionName, sec.pluginName);
+    if (keys.length > 0) {
+      for (const k of keys) {
+        pushToBucket(k, sec.pluginName, validItems);
+      }
+      continue;
+    }
+
+    const secFolded = foldForTitleKey(sec.sectionName).replace(/\s+/g, " ").trim();
+    if (
+      secFolded.length >= 3 &&
+      !GENERIC_COLLECTION_SKIP_RE.test(secFolded) &&
+      validItems.length >= 3
+    ) {
+      uncategorized.push({
+        name: sec.sectionName.trim(),
+        pluginName: sec.pluginName,
+        items: validItems
+      });
+    }
+  }
+
+  const out: BuiltShowcaseRow<T>[] = [];
+  const scoreNeutral = () => 10;
+
+  for (const [key, rawList] of bucketItems.entries()) {
+    const def = SHOWCASE_BUCKET_MAP.get(key);
+    if (!def) continue;
+    const deduped = buildUnifiedSearchList(rawList, scoreNeutral, hasValidPoster, {
+      includeLive: false
+    }).slice(0, maxItemsPerRow) as T[];
+    if (deduped.length < 2) continue;
+    const pCount = bucketPlugins.get(key)?.size ?? 0;
+    out.push({
+      id: `live-showcase-${key}`,
+      bucketKey: key,
+      name: def.label,
+      subtitle: pCount > 1 ? `Kaynaklarda mevcut • ${pCount} eklenti` : "Kaynaklarda mevcut",
+      group: def.group,
+      layout: def.layout,
+      priority: def.priority,
+      items: deduped
+    });
+  }
+
+  // Keep up to N unique non-generic plugin collections (e.g. Marvel, Oscar, 4K)
+  const seenCollectionTitles = new Set<string>();
+  let keptCollections = 0;
+  for (const col of uncategorized) {
+    if (keptCollections >= maxUncategorizedRows) break;
+    const colKey = foldForTitleKey(col.name).replace(/\s+/g, " ").trim();
+    if (!colKey || seenCollectionTitles.has(colKey)) continue;
+    const deduped = buildUnifiedSearchList(col.items, scoreNeutral, hasValidPoster, {
+      includeLive: false
+    }).slice(0, maxItemsPerRow) as T[];
+    if (deduped.length < 3) continue;
+    seenCollectionTitles.add(colKey);
+    keptCollections += 1;
+    out.push({
+      id: `live-showcase-col-${colKey.replace(/[^a-z0-9]+/g, "-")}`,
+      bucketKey: `col-${colKey}`,
+      name: col.name,
+      subtitle: col.pluginName ? `Kaynaklarda mevcut • ${col.pluginName}` : "Kaynaklarda mevcut",
+      group: "collection",
+      priority: 58 + keptCollections * 0.1,
+      items: deduped
+    });
+  }
+
+  return out.sort((a, b) => a.priority - b.priority);
+}
+
+export type ShowcasePlatformChip = {
+  key: string;
+  label: string;
+  count: number;
+};
+
+/**
+ * Builds compact filter chips for the Movies & Series showcase bar showing only
+ * platforms / fresh / regional rows that actually have available content.
+ */
+export function buildShowcasePlatformChips(
+  rows: Array<Pick<BuiltShowcaseRow, "bucketKey" | "items">>
+): ShowcasePlatformChip[] {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    if (r.items.length === 0) continue;
+    counts.set(r.bucketKey, (counts.get(r.bucketKey) ?? 0) + r.items.length);
+  }
+  const chips: ShowcasePlatformChip[] = [];
+  for (const def of SHOWCASE_BUCKET_DEFS) {
+    if (!def.chipLabel) continue;
+    const count = counts.get(def.key);
+    if (!count) continue;
+    chips.push({ key: def.key, label: def.chipLabel, count });
+  }
+  if (chips.length === 0) return [];
+  return [{ key: "all", label: "Tüm Platformlar", count: 0 }, ...chips];
+}
+
+/**
+ * Merges live playable source items ahead of curated catalog items inside a
+ * shared genre row, removing duplicate titles by compact alias.
+ */
+export function mergeShowcaseAndCuratedItems<T extends UnifiedSearchLikeItem>(
+  liveItems: T[],
+  curatedItems: T[],
+  maxItems = 32
+): T[] {
+  const out: T[] = [];
+  const seenAliases = new Set<string>();
+  const pushUnique = (item: T) => {
+    if (out.length >= maxItems) return;
+    const aliases = extractCompactTitleAliases(item.name);
+    if (aliases.some(a => seenAliases.has(a))) return;
+    for (const a of aliases) seenAliases.add(a);
+    out.push(item);
+  };
+  for (const it of liveItems) pushUnique(it);
+  for (const it of curatedItems) pushUnique(it);
+  return out;
+}
+
+
 

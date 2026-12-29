@@ -10,6 +10,7 @@ export type CuratedCatalogItem = {
   ratingNum: number;
   description?: string;
   genres?: string[];
+  platform?: string;
 };
 
 export type CuratedMetaDetail = CuratedCatalogItem & {
@@ -51,15 +52,19 @@ const CINEMETA_GENRE_ENDPOINTS: Array<{
   { type: "Movie", genreTag: "Thriller", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Thriller.json" },
   { type: "Movie", genreTag: "Comedy", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json" },
   { type: "Movie", genreTag: "Horror", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json" },
+  { type: "Movie", genreTag: "Romance", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Romance.json" },
   { type: "Movie", genreTag: "Animation", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json" },
   { type: "Movie", genreTag: "Crime", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Crime.json" },
   { type: "Movie", genreTag: "Drama", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json" },
+  { type: "Movie", genreTag: "History", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=History.json" },
+  { type: "Movie", genreTag: "Documentary", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Documentary.json" },
   { type: "TvSeries", genreTag: "Action", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Action.json" },
   { type: "TvSeries", genreTag: "Sci-Fi", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Sci-Fi.json" },
   { type: "TvSeries", genreTag: "Crime", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Crime.json" },
   { type: "TvSeries", genreTag: "Drama", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Drama.json" },
   { type: "TvSeries", genreTag: "Comedy", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Comedy.json" },
-  { type: "TvSeries", genreTag: "Animation", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json" }
+  { type: "TvSeries", genreTag: "Animation", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json" },
+  { type: "TvSeries", genreTag: "Documentary", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Documentary.json" }
 ];
 
 const TVMAZE_SHOWS_URL = "https://api.tvmaze.com/shows?page=0";
@@ -312,7 +317,9 @@ export function buildCuratedPayloadFromMetas(
     { id: "curated-crime-drama", name: "Suç & Dram", keys: ["crime", "drama"] },
     { id: "curated-comedy", name: "Komedi", keys: ["comedy"] },
     { id: "curated-horror", name: "Korku", keys: ["horror"] },
+    { id: "curated-romance", name: "Romantik", keys: ["romance"], min: 3, limit: 24 },
     { id: "curated-animation", name: "Animasyon & Aile", keys: ["animation", "family"] },
+    { id: "curated-history", name: "Tarih, Savaş & Biyografi", keys: ["history", "war", "biography", "western"], min: 3, limit: 24 },
     { id: "curated-documentary", name: "Belgesel", keys: ["documentary"], min: 3, limit: 24 }
   ];
 
@@ -341,6 +348,23 @@ export function buildCuratedPayloadFromMetas(
   return { featured, featuredItems, sections };
 }
 
+function normalizeTvMazePlatform(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const s = raw.toLowerCase();
+  if (s.includes("netflix")) return "platform-netflix";
+  if (s.includes("tabii")) return "platform-tabii";
+  if (s.includes("exxen")) return "platform-exxen";
+  if (s.includes("blutv") || s.includes("hbo") || s === "max") return "platform-blutv";
+  if (s.includes("disney")) return "platform-disney";
+  if (s.includes("amazon") || s.includes("prime video")) return "platform-prime";
+  if (s.includes("gain")) return "platform-gain";
+  if (s.includes("apple tv")) return "platform-apple";
+  if (s.includes("paramount") || s.includes("hulu") || s.includes("peacock") || s.includes("showtime")) {
+    return "platform-paramount";
+  }
+  return undefined;
+}
+
 async function fetchTvMazeFallback(): Promise<CuratedCatalogPayload> {
   const data = await fetchJson(TVMAZE_SHOWS_URL, 6000);
   const arr = Array.isArray(data) ? data : [];
@@ -350,6 +374,10 @@ async function fetchTvMazeFallback(): Promise<CuratedCatalogPayload> {
     const rawImg = s?.image?.original || s?.image?.medium;
     if (!name || typeof rawImg !== "string" || !/^https?:\/\//i.test(rawImg)) continue;
     const ratingNum = parseRatingNum(s?.rating?.average);
+    const channelName =
+      (typeof s?.webChannel?.name === "string" && s.webChannel.name) ||
+      (typeof s?.network?.name === "string" && s.network.name) ||
+      undefined;
     mapped.push({
       id: `TvSeries-tvmaze-${s?.id ?? name}`,
       name,
@@ -360,7 +388,8 @@ async function fetchTvMazeFallback(): Promise<CuratedCatalogPayload> {
       rating: ratingNum > 0 ? ratingNum.toFixed(1) : undefined,
       ratingNum,
       description: stripHtmlTags(s?.summary),
-      genres: Array.isArray(s?.genres) ? s.genres : undefined
+      genres: Array.isArray(s?.genres) ? s.genres : undefined,
+      platform: normalizeTvMazePlatform(channelName)
     });
   }
   const highSeries = sortHighRatedRecent(mapped, 7.5).slice(0, 30);
@@ -378,14 +407,30 @@ async function fetchTvMazeFallback(): Promise<CuratedCatalogPayload> {
       items: highSeries
     });
   }
+  const platformDefs: Array<{ key: string; name: string }> = [
+    { key: "platform-netflix", name: "Netflix İçerikleri" },
+    { key: "platform-blutv", name: "BluTV & Max İçerikleri" },
+    { key: "platform-disney", name: "Disney+ İçerikleri" },
+    { key: "platform-prime", name: "Prime Video İçerikleri" },
+    { key: "platform-apple", name: "Apple TV+ İçerikleri" },
+    { key: "platform-paramount", name: "Paramount+ & Hulu İçerikleri" }
+  ];
+  for (const pd of platformDefs) {
+    const list = mapped.filter(it => it.platform === pd.key).slice(0, 24);
+    if (list.length >= 2) {
+      sections.push({ id: `curated-${pd.key}`, name: pd.name, items: list });
+    }
+  }
   const addGenre = (id: string, name: string, keys: string[]) => {
     const list = mapped.filter(it => hasAnyGenre(it, keys)).slice(0, 24);
     if (list.length >= 4) sections.push({ id, name, items: list });
   };
-  addGenre("curated-tvmaze-drama", "Dram Dizileri", ["drama"]);
+  addGenre("curated-tvmaze-drama", "Suç & Dram", ["crime", "drama"]);
   addGenre("curated-tvmaze-scifi", "Bilim Kurgu & Fantastik", ["science-fiction", "fantasy"]);
-  addGenre("curated-tvmaze-crime", "Suç & Gerilim", ["crime", "thriller"]);
+  addGenre("curated-tvmaze-thriller", "Gerilim & Gizem", ["thriller", "mystery"]);
   addGenre("curated-tvmaze-comedy", "Komedi", ["comedy"]);
+  addGenre("curated-tvmaze-romance", "Romantik", ["romance"]);
+  addGenre("curated-tvmaze-history", "Tarih, Savaş & Biyografi", ["history", "war"]);
   const featuredItems = highSeries.slice(0, 6);
   return {
     featured: featuredItems[0] || null,

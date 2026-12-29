@@ -81,6 +81,8 @@ import {
   appendNewUnifiedItems,
   buildHomeFilterChips,
   buildResultFilterChips,
+  buildShowcasePlatformChips,
+  buildSourceShowcaseRows,
   buildUnifiedSearchList,
   classifyPluginCategories,
   classifyUnifiedItemCategories,
@@ -88,8 +90,11 @@ import {
   createUnifiedMergeIndex,
   isDirectLiveItem,
   isInstallerOrMetaPlugin,
+  isMovieOrSeriesPlugin,
+  mergeShowcaseAndCuratedItems,
   rebuildUnifiedMergeIndex,
   unifiedItemBucketKey,
+  type SourceShowcaseInputSection,
   type UnifiedAltSourceEntry,
   type UnifiedCategoryKey
 } from "../unifiedSearchLogic";
@@ -219,7 +224,7 @@ const TV_CARD_WIDTH = 104;
 const TV_CARD_HEIGHT = 136;
 const CARD_GAP = 12;
 const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
-const MAX_HOME_CACHE = 12;
+const MAX_HOME_CACHE = 24;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
 const SEARCH_PLUGIN_TIMEOUT_MS = 3500;
@@ -1283,8 +1288,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   detailAltSourcesRef.current = detailAltSources;
 
   const [unifiedCategoryFilter, setUnifiedCategoryFilter] = useState<UnifiedCategoryKey>("all");
+  const [unifiedPlatformFilter, setUnifiedPlatformFilter] = useState<string>("all");
   const [sourceCategoryRows, setSourceCategoryRows] = useState<CategoryRowData[]>([]);
   const [loadingSourceCategory, setLoadingSourceCategory] = useState(false);
+  const [vodShowcaseVersion, setVodShowcaseVersion] = useState(0);
+  const [loadingVodShowcase, setLoadingVodShowcase] = useState(false);
+  const vodShowcaseSectionsRef = useRef<SourceShowcaseInputSection[]>([]);
+  const vodShowcaseLoadedIdsRef = useRef<Set<string>>(new Set());
   const sourceCatCacheRef = useRef<Map<UnifiedCategoryKey, CategoryRowData[]>>(new Map());
   const sourceCatReqIdRef = useRef(0);
   const tempBundleSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1613,6 +1623,188 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       cancelled = true;
     };
   }, [unifiedSearchEnabled]);
+
+  useEffect(() => {
+    if (
+      unifiedCategoryFilter !== "all" &&
+      unifiedCategoryFilter !== "movie" &&
+      unifiedCategoryFilter !== "series"
+    ) {
+      setUnifiedPlatformFilter("all");
+    }
+  }, [unifiedCategoryFilter]);
+
+  useEffect(() => {
+    if (!unifiedSearchEnabled || searchResults !== null) return;
+    if (
+      unifiedCategoryFilter !== "all" &&
+      unifiedCategoryFilter !== "movie" &&
+      unifiedCategoryFilter !== "series"
+    ) {
+      return;
+    }
+
+    const installedVod = runnablePlugins.filter(
+      p => !isInstallerOrMetaPlugin(p) && isMovieOrSeriesPlugin(p)
+    );
+    const scoreVodTarget = (entry: CloudStreamPluginEntry, isDiskWarm: boolean): number => {
+      let s = isDiskWarm ? 40 : 0;
+      const lower = `${entry.name || ""} ${entry.internalName || ""} ${entry.description || ""}`.toLowerCase();
+      if (
+        /(?:netflix|tabii|exxen|gain|blutv|disney|prime|sinema|rec|inat|dizipal|filmcehennem|dizibox|yabancidizi|fullhd|hdfilm|dizigom|webteizle|sezonlukdizi|selcuk)/.test(
+          lower
+        )
+      ) {
+        s += 25;
+      }
+      if ((entry.language || "").toLowerCase().startsWith("tr")) s += 15;
+      const types = (entry.tvTypes || []).map(t => t.toLowerCase());
+      if (types.includes("movie") && types.includes("tvseries")) s += 12;
+      else if (types.includes("movie") || types.includes("tvseries")) s += 8;
+      return s;
+    };
+
+    const repoVod = uninstalledRepoTargets
+      .filter(t => isMovieOrSeriesPlugin(t.plugin))
+      .sort((a, b) => {
+        const aBase = a.plugin.id.split("::")[0];
+        const bBase = b.plugin.id.split("::")[0];
+        const aWarm = persistedTempBundlesRef.current[aBase]?.kind === "provider";
+        const bWarm = persistedTempBundlesRef.current[bBase]?.kind === "provider";
+        return scoreVodTarget(b.plugin, bWarm) - scoreVodTarget(a.plugin, aWarm);
+      });
+
+    const maxPlugins = isTvLayout ? 6 : 10;
+    const targets: Array<
+      | { kind: "installed"; plugin: InstalledPlugin }
+      | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
+    > = [
+      ...installedVod.map(plugin => ({ kind: "installed" as const, plugin })),
+      ...repoVod.map(t => ({ kind: "uninstalled" as const, plugin: t.plugin, repo: t.repo }))
+    ].slice(0, maxPlugins);
+
+    const pendingTargets = targets.filter(t => {
+      const id = t.kind === "installed" ? t.plugin.id : t.plugin.id.split("::")[0];
+      return !vodShowcaseLoadedIdsRef.current.has(id);
+    });
+
+    if (pendingTargets.length === 0) return;
+
+    let cancelled = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let dirty = false;
+    setLoadingVodShowcase(true);
+
+    const scheduleFlush = () => {
+      dirty = true;
+      if (flushTimer || cancelled) return;
+      flushTimer = setTimeout(() => {
+        flushTimer = null;
+        if (!cancelled && dirty) {
+          dirty = false;
+          setVodShowcaseVersion(v => v + 1);
+        }
+      }, isTvLayout ? 300 : 220);
+    };
+
+    const appendPluginPages = (p: InstalledPlugin, pages: HomePageList[]) => {
+      const pKey = p.id;
+      if (vodShowcaseLoadedIdsRef.current.has(pKey)) return;
+      vodShowcaseLoadedIdsRef.current.add(pKey);
+      let added = false;
+      for (const cat of pages || []) {
+        if (!cat?.list?.length) continue;
+        const enrichedItems: DiscoverCardItem[] = [];
+        for (const item of cat.list) {
+          if (!item?.name || !item?.url) continue;
+          if (item.type === "Live") continue;
+          enrichedItems.push({
+            ...item,
+            pluginId: p.id,
+            pluginName: p.name,
+            repoName: p.repoName,
+            pluginTvTypes: p.tvTypes
+          });
+        }
+        if (enrichedItems.length === 0) continue;
+        vodShowcaseSectionsRef.current.push({
+          pluginId: p.id,
+          pluginName: p.name,
+          repoName: p.repoName || "",
+          pluginTvTypes: p.tvTypes,
+          sectionName: cat.name || p.name,
+          items: enrichedItems
+        });
+        added = true;
+      }
+      if (added) scheduleFlush();
+    };
+
+    let cursor = 0;
+    const concurrency = Math.min(isTvLayout ? 2 : 4, pendingTargets.length);
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (cursor < pendingTargets.length) {
+        if (cancelled) return;
+        const target = pendingTargets[cursor++];
+        const baseKey =
+          target.kind === "installed" ? target.plugin.id : target.plugin.id.split("::")[0];
+        try {
+          const pluginsToLoad =
+            target.kind === "installed"
+              ? [target.plugin]
+              : await loadTempRepoProviders(target.plugin, target.repo);
+          if (target.kind === "uninstalled") {
+            vodShowcaseLoadedIdsRef.current.add(baseKey);
+          }
+          for (const p of pluginsToLoad.slice(0, 2)) {
+            if (cancelled) return;
+            if (!isMovieOrSeriesPlugin(p)) continue;
+            let pages = homeCacheRef.current.get(p.id);
+            if (!pages) {
+              const prov = await withTimeout(getOrLoadProvider(p), 4500);
+              pages = await withTimeout(prov.getMainPage(bridge), 5000);
+              cacheHomePages(p.id, pages);
+            }
+            appendPluginPages(p, pages);
+          }
+        } catch {
+          vodShowcaseLoadedIdsRef.current.add(baseKey);
+        }
+      }
+    });
+
+    void Promise.all(workers).finally(() => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!cancelled) {
+        if (dirty) {
+          dirty = false;
+          setVodShowcaseVersion(v => v + 1);
+        }
+        setLoadingVodShowcase(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+    };
+  }, [
+    cacheHomePages,
+    getOrLoadProvider,
+    isTvLayout,
+    loadTempRepoProviders,
+    runnablePlugins,
+    searchResults,
+    unifiedCategoryFilter,
+    unifiedSearchEnabled,
+    uninstalledRepoTargets
+  ]);
 
   useEffect(() => {
     if (!unifiedSearchEnabled || searchResults !== null) return;
@@ -4914,16 +5106,216 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       .filter(row => row.items.length > 0);
   }, [curatedCatalog, unifiedCategoryFilter, unifiedSearchEnabled]);
 
+  const liveVodShowcaseRows = useMemo(() => {
+    if (!unifiedSearchEnabled) return [];
+    if (
+      unifiedCategoryFilter !== "all" &&
+      unifiedCategoryFilter !== "movie" &&
+      unifiedCategoryFilter !== "series"
+    ) {
+      return [];
+    }
+    const raw = vodShowcaseSectionsRef.current;
+    if (raw.length === 0) return [];
+    return buildSourceShowcaseRows<DiscoverCardItem>(
+      raw,
+      it => {
+        const norm = normalizePosterUrl(it.posterUrl, it.url);
+        return Boolean(norm && !isKnownFailedPosterUrl(norm));
+      },
+      { typeFilter: unifiedCategoryFilter, maxItemsPerRow: 30, maxUncategorizedRows: 4 }
+    );
+  }, [unifiedCategoryFilter, unifiedSearchEnabled, vodShowcaseVersion]);
+
+  const mergedVodHomeRows = useMemo<CategoryRowData[]>(() => {
+    if (
+      unifiedCategoryFilter !== "all" &&
+      unifiedCategoryFilter !== "movie" &&
+      unifiedCategoryFilter !== "series"
+    ) {
+      return [];
+    }
+    if (liveVodShowcaseRows.length === 0) return curatedCategoryRows;
+
+    const curatedById = new Map<string, CategoryRowData>();
+    for (const r of curatedCategoryRows) curatedById.set(r.id, r);
+    const liveByBucket = new Map<string, (typeof liveVodShowcaseRows)[number]>();
+    for (const r of liveVodShowcaseRows) liveByBucket.set(r.bucketKey, r);
+    const consumedCuratedIds = new Set<string>();
+    const consumedLiveKeys = new Set<string>();
+    const ordered: CategoryRowData[] = [];
+
+    const pushCurated = (id: string) => {
+      const r = curatedById.get(id);
+      if (r && !consumedCuratedIds.has(id)) {
+        consumedCuratedIds.add(id);
+        ordered.push(r);
+      }
+    };
+    const pushLive = (bucketKey: string, curatedMatchId?: string) => {
+      const lr = liveByBucket.get(bucketKey);
+      const cr = curatedMatchId ? curatedById.get(curatedMatchId) : undefined;
+      if (lr && cr) {
+        consumedLiveKeys.add(bucketKey);
+        consumedCuratedIds.add(cr.id);
+        ordered.push({
+          id: lr.id,
+          name: lr.name,
+          subtitle: lr.subtitle,
+          layout: lr.layout,
+          items: mergeShowcaseAndCuratedItems(lr.items, cr.items, 32)
+        });
+      } else if (lr) {
+        consumedLiveKeys.add(bucketKey);
+        ordered.push({
+          id: lr.id,
+          name: lr.name,
+          subtitle: lr.subtitle,
+          layout: lr.layout,
+          items: lr.items
+        });
+      } else if (cr) {
+        consumedCuratedIds.add(cr.id);
+        ordered.push(cr);
+      }
+    };
+
+    // 1. Top 10 trending hero shelf
+    pushCurated("curated-top10");
+    pushCurated("curated-tvmaze-top10");
+
+    // 2. Fresh & trending live releases guaranteed playable in sources
+    pushLive("source-new-releases");
+    pushLive("source-trending");
+
+    // 3. Streaming platforms (live source items first, enriched with TVMaze platform rows if present)
+    const platformKeys = [
+      "platform-netflix",
+      "platform-tabii",
+      "platform-exxen",
+      "platform-blutv",
+      "platform-disney",
+      "platform-prime",
+      "platform-gain",
+      "platform-apple",
+      "platform-mubi",
+      "platform-tod",
+      "platform-paramount"
+    ];
+    for (const pk of platformKeys) {
+      pushLive(pk, `curated-${pk}`);
+    }
+
+    // 4. Regional Turkish, IMDb-tagged, dub/sub, and special live collections (Marvel, Oscar, etc.)
+    pushLive("source-turkish");
+    pushLive("source-imdb");
+    pushLive("source-dub");
+    for (const lr of liveVodShowcaseRows) {
+      if (lr.group === "collection" && !consumedLiveKeys.has(lr.bucketKey)) {
+        consumedLiveKeys.add(lr.bucketKey);
+        ordered.push({
+          id: lr.id,
+          name: lr.name,
+          subtitle: lr.subtitle,
+          layout: lr.layout,
+          items: lr.items
+        });
+      }
+    }
+
+    // 5. Curated trending & high-IMDb spotlight shelves
+    for (const cid of [
+      "curated-pop-movies",
+      "curated-pop-series",
+      "curated-new-releases",
+      "curated-high-movies",
+      "curated-high-series",
+      "curated-tvmaze-series"
+    ]) {
+      pushCurated(cid);
+    }
+
+    // 6. All genre rows (live playable items first, curated picks appended without duplicates)
+    const genrePairs: Array<[string, string[]]> = [
+      ["genre-action", ["curated-action"]],
+      ["genre-scifi", ["curated-scifi", "curated-tvmaze-scifi"]],
+      ["genre-thriller", ["curated-thriller", "curated-tvmaze-thriller"]],
+      ["genre-crime-drama", ["curated-crime-drama", "curated-tvmaze-drama"]],
+      ["genre-comedy", ["curated-comedy", "curated-tvmaze-comedy"]],
+      ["genre-horror", ["curated-horror"]],
+      ["genre-romance", ["curated-romance", "curated-tvmaze-romance"]],
+      ["genre-animation", ["curated-animation"]],
+      ["genre-anime", []],
+      ["genre-asian", []],
+      ["genre-history", ["curated-history", "curated-tvmaze-history"]],
+      ["genre-documentary", ["curated-documentary"]]
+    ];
+    for (const [gk, cids] of genrePairs) {
+      const matchId = cids.find(id => curatedById.has(id));
+      pushLive(gk, matchId);
+      for (const extraId of cids) {
+        if (extraId !== matchId) pushCurated(extraId);
+      }
+    }
+
+    // Append any remaining rows cleanly
+    for (const lr of liveVodShowcaseRows) {
+      if (!consumedLiveKeys.has(lr.bucketKey)) {
+        ordered.push({
+          id: lr.id,
+          name: lr.name,
+          subtitle: lr.subtitle,
+          layout: lr.layout,
+          items: lr.items
+        });
+      }
+    }
+    for (const cr of curatedCategoryRows) {
+      if (!consumedCuratedIds.has(cr.id)) {
+        ordered.push(cr);
+      }
+    }
+    return ordered;
+  }, [curatedCategoryRows, liveVodShowcaseRows, unifiedCategoryFilter]);
+
+  const showcasePlatformChips = useMemo(() => {
+    if (!unifiedSearchEnabled || searchResults !== null) return [];
+    if (
+      unifiedCategoryFilter !== "all" &&
+      unifiedCategoryFilter !== "movie" &&
+      unifiedCategoryFilter !== "series"
+    ) {
+      return [];
+    }
+    const chipSource: Array<{ bucketKey: string; items: DiscoverCardItem[] }> = [
+      ...liveVodShowcaseRows.map(r => ({ bucketKey: r.bucketKey, items: r.items }))
+    ];
+    for (const cr of curatedCategoryRows) {
+      if (cr.id.startsWith("curated-platform-")) {
+        chipSource.push({ bucketKey: cr.id.replace(/^curated-/, ""), items: cr.items });
+      }
+    }
+    return buildShowcasePlatformChips(chipSource);
+  }, [curatedCategoryRows, liveVodShowcaseRows, searchResults, unifiedCategoryFilter, unifiedSearchEnabled]);
+
   const activeUnifiedHomeRows = useMemo<CategoryRowData[]>(() => {
     if (
       unifiedCategoryFilter === "all" ||
       unifiedCategoryFilter === "movie" ||
       unifiedCategoryFilter === "series"
     ) {
-      return curatedCategoryRows;
+      if (unifiedPlatformFilter !== "all") {
+        const filtered = mergedVodHomeRows.filter(
+          r =>
+            r.id === `live-showcase-${unifiedPlatformFilter}` ||
+            r.id === `curated-${unifiedPlatformFilter}`
+        );
+        if (filtered.length > 0) return filtered;
+      }
+      return mergedVodHomeRows;
     }
     return sourceCategoryRows;
-  }, [curatedCategoryRows, sourceCategoryRows, unifiedCategoryFilter]);
+  }, [mergedVodHomeRows, sourceCategoryRows, unifiedCategoryFilter, unifiedPlatformFilter]);
 
   const handlePressCuratedItem = useCallback(
     (item: DiscoverCardItem) => {
@@ -5487,23 +5879,75 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           </ScrollView>
         );
       })()}
+
+      {unifiedSearchEnabled && searchResults === null && showcasePlatformChips.length > 1 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ flexGrow: 0, marginTop: 6 }}
+          contentContainerStyle={{ gap: 6, paddingRight: 12, alignItems: "center" }}
+        >
+          {showcasePlatformChips.map(chip => {
+            const active = unifiedPlatformFilter === chip.key;
+            return (
+              <FocusablePressable
+                key={`platform-chip-${chip.key}`}
+                disableFocusScale
+                focusRadius={RADII.pill}
+                onPress={() =>
+                  setUnifiedPlatformFilter(prev =>
+                    chip.key === "all" ? "all" : prev === chip.key ? "all" : chip.key
+                  )
+                }
+                style={[
+                  styles.seasonChip,
+                  {
+                    height: isTvLayout ? tv.dim(28, 33) : 27,
+                    paddingHorizontal: isTvLayout ? tv.pad(10, 13) : 10,
+                    paddingVertical: 0,
+                    justifyContent: "center",
+                    backgroundColor: active ? `${theme.accent}24` : "rgba(255, 255, 255, 0.05)",
+                    borderColor: active ? theme.accent : "rgba(255, 255, 255, 0.14)"
+                  }
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.seasonChipText,
+                    isTvLayout && { fontSize: tv.font(10.5, 13) },
+                    {
+                      color: active ? theme.accent : COLORS.textSecondary,
+                      fontWeight: active ? "800" : "600",
+                      fontSize: isTvLayout ? tv.font(10.5, 13) : 11
+                    }
+                  ]}
+                >
+                  {chip.count > 0 ? `${chip.label} (${chip.count})` : chip.label}
+                </Text>
+              </FocusablePressable>
+            );
+          })}
+        </ScrollView>
+      )}
     </View>
   );
 
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   useEffect(() => {
     setHeroSlideIdx(0);
-  }, [unifiedCategoryFilter]);
+  }, [unifiedCategoryFilter, unifiedPlatformFilter]);
 
   const featuredHeroItems = useMemo<DiscoverCardItem[]>(() => {
     if (searchResults !== null) return [];
     if (unifiedSearchEnabled) {
       if (
-        unifiedCategoryFilter === "all" ||
-        unifiedCategoryFilter === "movie" ||
-        unifiedCategoryFilter === "series"
+        unifiedPlatformFilter === "all" &&
+        (unifiedCategoryFilter === "all" ||
+          unifiedCategoryFilter === "movie" ||
+          unifiedCategoryFilter === "series") &&
+        curatedCatalog
       ) {
-        if (loadingCurated || !curatedCatalog) return [];
         const rawList =
           curatedCatalog.featuredItems && curatedCatalog.featuredItems.length > 0
             ? curatedCatalog.featuredItems
@@ -5554,10 +5998,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     activeUnifiedHomeRows,
     categoryRows,
     curatedCatalog,
-    loadingCurated,
     loadingHome,
     searchResults,
     unifiedCategoryFilter,
+    unifiedPlatformFilter,
     unifiedSearchEnabled
   ]);
 
@@ -5916,7 +6360,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             (unifiedCategoryFilter === "all" ||
               unifiedCategoryFilter === "movie" ||
               unifiedCategoryFilter === "series") &&
-            loadingCurated
+            loadingCurated &&
+            activeUnifiedHomeRows.length === 0
               ? []
               : activeUnifiedHomeRows
           }
@@ -5924,10 +6369,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           renderItem={renderCuratedRow}
           ListHeaderComponent={catalogHeroHeader ?? undefined}
           ListFooterComponent={
-            loadingSourceCategory && activeUnifiedHomeRows.length > 0 ? (
+            (loadingSourceCategory || loadingVodShowcase) && activeUnifiedHomeRows.length > 0 ? (
               <View style={[styles.loadingBox, { paddingVertical: 18 }]}>
                 <ActivityIndicator color={theme.accent} size="small" />
-                <Text style={styles.loadingText}>Diğer kaynaklar yükleniyor…</Text>
+                <Text style={styles.loadingText}>
+                  {loadingVodShowcase
+                    ? "Kaynaklardan platform ve yeni içerikler ekleniyor…"
+                    : "Diğer kaynaklar yükleniyor…"}
+                </Text>
               </View>
             ) : undefined
           }
@@ -5942,13 +6391,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }}
           scrollEventThrottle={120}
           ListEmptyComponent={
-            loadingCurated || loadingSourceCategory ? (
+            loadingCurated || loadingSourceCategory || loadingVodShowcase ? (
               <View style={styles.loadingBox}>
                 <ActivityIndicator color={theme.accent} size="large" />
                 <Text style={styles.loadingText}>
                   {loadingSourceCategory
                     ? "Seçili kategoriye ait kaynaklar yükleniyor…"
-                    : "IMDb'si yüksek güncel filmler ve diziler yükleniyor…"}
+                    : loadingVodShowcase
+                      ? "Platformlar ve kaynaklardaki yeni içerikler yükleniyor…"
+                      : "IMDb'si yüksek güncel filmler ve diziler yükleniyor…"}
                 </Text>
               </View>
             ) : (

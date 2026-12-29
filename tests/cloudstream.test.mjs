@@ -50,9 +50,13 @@ import {
 import { buildCuratedPayloadFromMetas } from "../src/curatedCatalog.ts";
 import {
   appendNewUnifiedItems,
+  buildShowcasePlatformChips,
+  buildSourceShowcaseRows,
   buildUnifiedSearchList,
+  classifyShowcaseSectionKeys,
   createUnifiedMergeIndex,
   extractCompactTitleAliases,
+  mergeShowcaseAndCuratedItems,
   normalizeTitleKey,
   rebuildUnifiedMergeIndex
 } from "../src/unifiedSearchLogic.ts";
@@ -975,4 +979,150 @@ test("builds expanded Netflix-style curated showcase with Top 10, wide releases,
   assert.ok(payload.sections.some(s => s.name.includes("Aksiyon")));
   assert.ok(payload.sections.some(s => s.name.includes("Bilim Kurgu")));
   assert.ok(payload.sections.some(s => s.name.includes("Suç")));
+});
+
+test("classifies streaming platforms, fresh releases, Turkish regional, and genres cleanly without sports/live leaks", () => {
+  assert.deepEqual(classifyShowcaseSectionKeys("Netflix Dizileri", "WioSinema"), ["platform-netflix"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Tabii Orijinal", "RecTV"), ["platform-tabii"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Tabi Dizileri", "RecTV"), ["platform-tabii"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Exxen İçerikleri", "DiziBox"), ["platform-exxen"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Exxen Spor Canlı", "WioSpor"), []);
+  assert.deepEqual(classifyShowcaseSectionKeys("BluTV & HBO Max", "SiteA"), ["platform-blutv"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Max", "SiteA"), ["platform-blutv"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Mad Max Koleksiyonu", "SiteA"), []);
+  assert.deepEqual(classifyShowcaseSectionKeys("Gain", "SiteA"), ["platform-gain"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Disney+ Filmleri", "SiteA"), ["platform-disney"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Prime Video", "SiteA"), ["platform-prime"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Apple TV+ Dizileri", "SiteA"), ["platform-apple"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Son Eklenenler", "Tabii"), ["platform-tabii", "source-new-releases"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Yerli Diziler", "SiteA"), ["source-turkish"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Kore Dizileri", "SiteA"), ["genre-asian"]);
+  assert.deepEqual(classifyShowcaseSectionKeys("Canlı TV Kanalları", "WioLive"), []);
+});
+
+test("aggregates live plugin sections into deduplicated platform/new/genre showcase rows and chips", () => {
+  const rawSections = [
+    {
+      pluginId: "p1",
+      pluginName: "WioSinema",
+      repoName: "Repo1",
+      sectionName: "Netflix Dizileri",
+      items: [
+        { name: "Wednesday", url: "https://p1/wed", type: "TvSeries", posterUrl: "https://img/w1.jpg", pluginId: "p1", pluginName: "WioSinema", repoName: "Repo1" },
+        { name: "Dark", url: "https://p1/dark", type: "TvSeries", posterUrl: "https://img/d1.jpg", pluginId: "p1", pluginName: "WioSinema", repoName: "Repo1" }
+      ]
+    },
+    {
+      pluginId: "p2",
+      pluginName: "DiziBox",
+      repoName: "Repo2",
+      sectionName: "Netflix Filmleri",
+      items: [
+        { name: "Wednesday (2022) Türkçe Dublaj", url: "https://p2/wed", type: "TvSeries", pluginId: "p2", pluginName: "DiziBox", repoName: "Repo2" },
+        { name: "Extraction 2", url: "https://p2/ext2", type: "Other", posterUrl: "https://img/e2.jpg", pluginId: "p2", pluginName: "DiziBox", repoName: "Repo2" }
+      ]
+    },
+    {
+      pluginId: "p3",
+      pluginName: "RecTV",
+      repoName: "Repo1",
+      sectionName: "Yeni Eklenenler",
+      items: [
+        { name: "Gassal", url: "https://p3/gassal", type: "TvSeries", posterUrl: "https://img/g.jpg", pluginId: "p3", pluginName: "RecTV", repoName: "Repo1" },
+        { name: "Kızıl Goncalar", url: "https://p3/kg", type: "TvSeries", posterUrl: "https://img/kg.jpg", pluginId: "p3", pluginName: "RecTV", repoName: "Repo1" },
+        { name: "Canlı Maç", url: "https://p3/live", type: "Live", pluginId: "p3", pluginName: "RecTV", repoName: "Repo1" }
+      ]
+    },
+    {
+      pluginId: "p4",
+      pluginName: "Tabii",
+      repoName: "Repo1",
+      sectionName: "Anasayfa",
+      items: [
+        { name: "Gassal", url: "https://p4/gassal", type: "TvSeries", posterUrl: "https://img/g2.jpg", pluginId: "p4", pluginName: "Tabii", repoName: "Repo1" },
+        { name: "Mehmed Fetihler Sultanı", url: "https://p4/mehmed", type: "TvSeries", posterUrl: "https://img/m.jpg", pluginId: "p4", pluginName: "Tabii", repoName: "Repo1" }
+      ]
+    },
+    {
+      pluginId: "p5",
+      pluginName: "WioSpor",
+      repoName: "Repo1",
+      sectionName: "Canlı TV",
+      items: [
+        { name: "TRT 1 HD", url: "https://p5/trt1", type: "Live", pluginId: "p5", pluginName: "WioSpor", repoName: "Repo1" }
+      ]
+    },
+    {
+      pluginId: "p1",
+      pluginName: "WioSinema",
+      repoName: "Repo1",
+      sectionName: "Marvel Evreni",
+      items: [
+        { name: "Avengers Endgame", url: "https://p1/a1", type: "Movie", posterUrl: "https://img/a1.jpg", pluginId: "p1", pluginName: "WioSinema", repoName: "Repo1" },
+        { name: "Iron Man", url: "https://p1/a2", type: "Movie", posterUrl: "https://img/a2.jpg", pluginId: "p1", pluginName: "WioSinema", repoName: "Repo1" },
+        { name: "Thor Ragnarok", url: "https://p1/a3", type: "Movie", posterUrl: "https://img/a3.jpg", pluginId: "p1", pluginName: "WioSinema", repoName: "Repo1" }
+      ]
+    }
+  ];
+
+  const hasPoster = it => Boolean(it.posterUrl);
+  const allRows = buildSourceShowcaseRows(rawSections, hasPoster, { typeFilter: "all" });
+
+  const netflixRow = allRows.find(r => r.bucketKey === "platform-netflix");
+  assert.ok(netflixRow);
+  assert.equal(netflixRow.subtitle, "Kaynaklarda mevcut • 2 eklenti");
+  assert.equal(netflixRow.items.length, 3); // Wednesday deduped into 1 card
+  const wed = netflixRow.items.find(it => it.name.includes("Wednesday"));
+  assert.equal(wed?.altSources?.length, 1);
+
+  const tabiiRow = allRows.find(r => r.bucketKey === "platform-tabii");
+  assert.ok(tabiiRow);
+  assert.equal(tabiiRow.items.length, 2);
+
+  const freshRow = allRows.find(r => r.bucketKey === "source-new-releases");
+  assert.ok(freshRow);
+  assert.equal(freshRow.layout, "wide");
+  assert.equal(freshRow.items.length, 2); // Live item excluded
+
+  assert.ok(allRows.some(r => r.name === "Marvel Evreni"));
+  assert.equal(allRows.some(r => r.name === "Canlı TV"), false);
+
+  // Movie filter keeps "Other" item inside "Netflix Filmleri"
+  const movieRows = buildSourceShowcaseRows(rawSections, hasPoster, { typeFilter: "movie" });
+  const netflixMovies = movieRows.find(r => r.bucketKey === "platform-netflix");
+  assert.equal(netflixMovies, undefined); // only 1 movie left (< 2 min)
+  assert.ok(movieRows.some(r => r.name === "Marvel Evreni"));
+
+  const chips = buildShowcasePlatformChips(allRows);
+  assert.equal(chips[0].key, "all");
+  assert.ok(chips.some(c => c.key === "source-new-releases" && c.label === "Yeni Çıkanlar"));
+  assert.ok(chips.some(c => c.key === "platform-netflix" && c.label === "Netflix" && c.count === 3));
+  assert.ok(chips.some(c => c.key === "platform-tabii" && c.label === "Tabii" && c.count === 2));
+
+  // Merge places live playable items ahead of curated picks and drops duplicates
+  const mergedGenre = mergeShowcaseAndCuratedItems(
+    [{ name: "The Dark Knight", url: "https://p1/dk", type: "Movie", pluginId: "p1" }],
+    [
+      { name: "Dark Knight", url: "Movie-tt0468569", type: "Movie", pluginId: "__curated__" },
+      { name: "Inception", url: "Movie-tt1375666", type: "Movie", pluginId: "__curated__" }
+    ]
+  );
+  assert.equal(mergedGenre.length, 2);
+  assert.equal(mergedGenre[0].pluginId, "p1");
+  assert.equal(mergedGenre[1].name, "Inception");
+});
+
+test("builds Romance and History/War/Biography rows in curated catalog", () => {
+  const curYear = new Date().getFullYear();
+  const movies = [
+    { id: "r1", name: "Love One", year: String(curYear), imdbRating: "7.8", poster: "https://img/r1.jpg", genres: ["Romance", "Drama"] },
+    { id: "r2", name: "Love Two", year: String(curYear), imdbRating: "7.5", poster: "https://img/r2.jpg", genres: ["Romance"] },
+    { id: "r3", name: "Love Three", year: String(curYear), imdbRating: "7.4", poster: "https://img/r3.jpg", genres: ["Romance", "Comedy"] },
+    { id: "h1", name: "Empire One", year: String(curYear), imdbRating: "8.2", poster: "https://img/h1.jpg", genres: ["History", "War"] },
+    { id: "h2", name: "Empire Two", year: String(curYear), imdbRating: "8.0", poster: "https://img/h2.jpg", genres: ["Biography", "Drama"] },
+    { id: "h3", name: "Empire Three", year: String(curYear), imdbRating: "7.9", poster: "https://img/h3.jpg", genres: ["War"] }
+  ];
+  const payload = buildCuratedPayloadFromMetas(movies, [], [], []);
+  assert.ok(payload.sections.some(s => s.id === "curated-romance" && s.name === "Romantik"));
+  assert.ok(payload.sections.some(s => s.id === "curated-history" && s.name.includes("Tarih")));
 });
