@@ -5249,7 +5249,7 @@ export default function App() {
                   isHidden={isFullscreen}
                   isPlayerActive={Boolean(playbackSource)}
                   repos={repos}
-                  unifiedSearchEnabled={settings.unifiedSearchEnabled}
+                  unifiedSearchEnabled={true}
                   catalogCacheEnabled={settings.catalogCacheEnabled}
                   catalogRefreshNonce={catalogRefreshNonce}
                   catalogClearNonce={catalogClearNonce}

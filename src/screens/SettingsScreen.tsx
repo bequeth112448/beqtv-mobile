@@ -556,17 +556,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         </View>
 
         <SettingToggleRow
-          label="Tüm kaynakları tek bir yerde ara"
-          sub="Açıkken repo/eklenti seçimi gizlenir, yüksek IMDb'li güncel vitrin açılır ve tüm repolardaki kurulu/kurulu olmayan eklentilerde tek liste arama yapılır"
-          value={settings.unifiedSearchEnabled}
-          onToggle={value => onUpdateSettings({ unifiedSearchEnabled: value })}
-          labelStyle={labelTvStyle}
-          subStyle={subTvStyle}
-          accent={theme.accent}
-          accentSoft={theme.accentSoft}
-        />
-
-        <SettingToggleRow
           label="Detay ekranında video önizleme"
           sub="Film ve dizi detayları açıldığında üst kısımda sessiz video kesiti oynatır (kapalıyken daha hızlı açılır ve daha az veri harcar)"
           value={settings.detailPreviewEnabled}

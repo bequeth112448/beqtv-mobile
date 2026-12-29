@@ -1175,7 +1175,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   isHidden = false,
   isPlayerActive = false,
   repos = [],
-  unifiedSearchEnabled = false,
+  unifiedSearchEnabled: _unifiedSearchEnabledProp = true,
   catalogCacheEnabled = true,
   catalogRefreshNonce = 0,
   catalogClearNonce = 0,
@@ -1252,6 +1252,23 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ),
     [installedPlugins, nativeCs3Available]
   );
+
+  // "all" = unified homepage & search across all sources; plugin.id = dedicated page & search for that plugin
+  const [selectedSourceFilterId, setSelectedSourceFilterId] = useState<string>("all");
+  const [sourceFilterQuery, setSourceFilterQuery] = useState<string>("");
+  const selectedFilterPlugin = useMemo(
+    () =>
+      selectedSourceFilterId === "all"
+        ? null
+        : runnablePlugins.find(p => p.id === selectedSourceFilterId) || null,
+    [runnablePlugins, selectedSourceFilterId]
+  );
+  useEffect(() => {
+    if (selectedSourceFilterId !== "all" && !selectedFilterPlugin) {
+      setSelectedSourceFilterId("all");
+    }
+  }, [selectedFilterPlugin, selectedSourceFilterId]);
+  const unifiedSearchEnabled = !selectedFilterPlugin;
 
   // Group installed runnable plugins by repository name
   const repoGroups = useMemo(() => {
@@ -3319,7 +3336,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     closeSearchHistory();
     Keyboard.dismiss();
     const isUnified = Boolean(unifiedSearchEnabled);
-    const isGlobal = isUnified ? true : (overrideGlobal ?? searchGlobal);
+    const isGlobal = isUnified ? true : false;
     const checkedPlugins = runnablePlugins.filter(p =>
       selectedSearchPluginIds.includes(p.id)
     );
@@ -3444,8 +3461,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = fastTargets.length + sortedColdTargets.length;
-    const firstFlushDelayMs = isTvLayout ? 120 : 80;
-    const updateFlushIntervalMs = isTvLayout ? 650 : 380;
+    const firstFlushDelayMs = isTvLayout ? 150 : 100;
+    const updateFlushIntervalMs = isTvLayout ? 850 : 520;
     const scoreItem = (name: string) => scoreSearchRelevance(name, q, normQuery, tokens);
     const hasValidItemPoster = (item: DiscoverCardItem) => {
       const valid = normalizePosterUrl(item.posterUrl, item.url);
@@ -3574,7 +3591,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
 
       let nextList: DiscoverCardItem[];
-      if (hadDisplayed && userInteractedWithResultsRef.current) {
+      if (hadDisplayed) {
         nextList = appendNewUnifiedItems(displayedList, newSlice, scoreItem, hasValidItemPoster, {
           includeLive: true,
           seenBuckets,
@@ -3752,11 +3769,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       await Promise.all(workers);
     }
 
-    // With native OkHttp cancellation firing immediately on timeout, higher fast concurrency
-    // no longer piles up zombie requests. Cold .cs3 installs run strictly AFTER fastDone so
-    // Kotlin's global loadMutex (12s awaitTrackedJobs) never stalls installed/cached searches.
-    const fastLimit = isTvLayout ? 16 : 24;
-    const coldLimit = isTvLayout ? 2 : 4;
+    // Keep concurrency balanced so multiple .cs3 plugins parsing HTML/JSON in the same
+    // Android process never starve the JS/UI thread or freeze D-pad/touch scrolling.
+    const fastLimit = isTvLayout ? 4 : 6;
+    const coldLimit = isTvLayout ? 1 : 2;
 
     await runWithConcurrency(fastTargets, fastLimit, async plugin => {
       try {
@@ -3785,7 +3801,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let activeColdSearches = 0;
       const pumpColdSearches = () => {
         while (
-          activeColdSearches < (isTvLayout ? 6 : 10) &&
+          activeColdSearches < (isTvLayout ? 3 : 4) &&
           coldSearchQueue.length > 0 &&
           searchReqIdRef.current === reqId &&
           !isPastUnifiedDeadline()
@@ -3811,6 +3827,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             coldSearchQueue.push(sub);
           }
           pumpColdSearches();
+          await new Promise<void>(resolve => setTimeout(resolve, 12));
         } catch {
           // Ignore broken uninstalled plugin
         } finally {
@@ -8831,13 +8848,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   clearSearch();
                 }
               }}
-              onSubmitEditing={() => void handleSearch(true)}
+              onSubmitEditing={() => void handleSearch(unifiedSearchEnabled)}
               placeholder={
-                unifiedSearchEnabled
-                  ? `Tüm repolarda ve eklentilerde ara (${runnablePlugins.length + uninstalledRepoTargets.length})…`
-                  : selectedSearchPluginIds.length === runnablePlugins.length
-                    ? `Tüm eklentilerde (${runnablePlugins.length}) ara…`
-                    : `${selectedSearchPluginIds.length} eklentide ara…`
+                selectedFilterPlugin
+                  ? `${selectedFilterPlugin.name} içinde ara…`
+                  : `Tüm kaynaklarda ara (${runnablePlugins.length + uninstalledRepoTargets.length})…`
               }
               placeholderTextColor={COLORS.muted}
               returnKeyType="search"
@@ -8860,53 +8875,49 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             )}
           </View>
 
-          {!unifiedSearchEnabled && (
-            <FocusablePressable
-              accessibilityLabel="Eklenti filtresi"
-              onPress={() => {
-                closeSearchHistory();
-                setSearchFilterVisible(true);
-              }}
+          <FocusablePressable
+            accessibilityLabel={
+              selectedFilterPlugin
+                ? `Kaynak filtresi: ${selectedFilterPlugin.name}`
+                : "Kaynak filtresi: Tümü"
+            }
+            onPress={() => {
+              closeSearchHistory();
+              setSourceFilterQuery("");
+              setSearchFilterVisible(true);
+            }}
+            style={[
+              styles.filterPillBtn,
+              useCompactBar && styles.filterPillBtnCompact,
+              isTvLayout && { height: tv.dim(38, 46), paddingHorizontal: tv.pad(10, 16), gap: 7 },
+              {
+                backgroundColor: selectedFilterPlugin
+                  ? theme.accent
+                  : theme.surfaceElevated,
+                borderColor: selectedFilterPlugin
+                  ? theme.accent
+                  : theme.borderTint
+              }
+            ]}
+          >
+            <SlidersIcon
+              size={isTvLayout ? tv.dim(14, 18) : 14}
+              color={selectedFilterPlugin ? theme.onAccent : theme.accent}
+            />
+            <Text
+              numberOfLines={1}
               style={[
-                styles.filterPillBtn,
-                useCompactBar && styles.filterPillBtnCompact,
-                isTvLayout && { height: tv.dim(38, 46), paddingHorizontal: tv.pad(10, 16), gap: 7 },
+                styles.filterPillText,
+                isTvLayout && { fontSize: tv.font(12, 15), maxWidth: 160 },
+                !isTvLayout && { maxWidth: 108 },
                 {
-                  backgroundColor:
-                    selectedSearchPluginIds.length < runnablePlugins.length
-                      ? theme.accent
-                      : theme.surfaceElevated,
-                  borderColor:
-                    selectedSearchPluginIds.length < runnablePlugins.length
-                      ? theme.accent
-                      : theme.borderTint
+                  color: selectedFilterPlugin ? theme.onAccent : COLORS.text
                 }
               ]}
             >
-              <SlidersIcon
-                size={isTvLayout ? tv.dim(14, 18) : 14}
-                color={
-                  selectedSearchPluginIds.length < runnablePlugins.length
-                    ? theme.onAccent
-                    : theme.accent
-                }
-              />
-              <Text
-                style={[
-                  styles.filterPillText,
-                  isTvLayout && { fontSize: tv.font(12, 15) },
-                  {
-                    color:
-                      selectedSearchPluginIds.length < runnablePlugins.length
-                        ? theme.onAccent
-                        : COLORS.text
-                  }
-                ]}
-              >
-                Filtre
-              </Text>
-            </FocusablePressable>
-          )}
+              {selectedFilterPlugin ? selectedFilterPlugin.name : "Filtre"}
+            </Text>
+          </FocusablePressable>
         </View>
 
         {/* Unified Clean Repo / Plugin / Refresh Picker Row (hidden when unified search is ON) */}
@@ -9088,7 +9099,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 focusRadius={8}
                 onFocus={handleSearchAreaFocus}
                 onBlur={handleSearchAreaBlur}
-                onPress={() => void handleSearch(true, term)}
+                onPress={() => void handleSearch(unifiedSearchEnabled, term)}
                 style={[
                   styles.recentRowTouch,
                   isTvLayout && { paddingVertical: tv.pad(10, 12), gap: tv.pad(8, 12) }
@@ -10752,6 +10763,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                 onPress={() => {
                                   const title = detailData.name;
                                   closeDetailModal();
+                                  setSelectedSourceFilterId("all");
                                   setUnifiedCategoryFilter("all");
                                   void handleSearchRef.current(true, title);
                                 }}
@@ -11077,7 +11089,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           );
         })()}
       </Modal>
-      {/* Search Filter Popup Modal (Checkboxes for Repos & Plugins) */}
+      {/* Source / Plugin Filter Popup Modal ("Tümü" = Unified Home, or pick a specific plugin page) */}
       <Modal
         visible={searchFilterVisible}
         transparent
@@ -11101,7 +11113,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           >
             <View style={styles.tvPickerHeader}>
               <Text style={[styles.tvPickerTitle, isTvLayout && { fontSize: tv.font(17, 22) }]}>
-                Arama Filtresi ({selectedSearchPluginIds.length}/{runnablePlugins.length})
+                Kaynak / Eklenti Seç
               </Text>
               <FocusablePressable
                 disableFocusScale
@@ -11117,117 +11129,159 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </FocusablePressable>
             </View>
 
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <FocusablePressable
-                disableFocusScale
-                hasTVPreferredFocus={isTvLayout}
-                onPress={() => setSelectedSearchPluginIds(runnablePlugins.map(p => p.id))}
+            {runnablePlugins.length > 6 && (
+              <View
                 style={[
-                  styles.refreshMiniBtn,
+                  styles.searchBox,
                   {
                     backgroundColor: theme.card,
-                    paddingVertical: isTvLayout ? tv.pad(9, 12) : 7,
-                    paddingHorizontal: isTvLayout ? tv.pad(14, 18) : 12
+                    borderColor: theme.borderTint,
+                    flex: 0,
+                    height: isTvLayout ? tv.dim(40, 46) : 38
                   }
                 ]}
               >
-                <Text
-                  style={[
-                    styles.refreshMiniText,
-                    isTvLayout && { fontSize: tv.font(12, 15) },
-                    { color: theme.accent }
-                  ]}
-                >
-                  Tümünü Seç
-                </Text>
-              </FocusablePressable>
-              <FocusablePressable
-                disableFocusScale
-                onPress={() => setSelectedSearchPluginIds([])}
-                style={[
-                  styles.refreshMiniBtn,
-                  {
-                    backgroundColor: theme.card,
-                    paddingVertical: isTvLayout ? tv.pad(9, 12) : 7,
-                    paddingHorizontal: isTvLayout ? tv.pad(14, 18) : 12
-                  }
-                ]}
-              >
-                <Text style={[styles.refreshMiniText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
-                  Temizle
-                </Text>
-              </FocusablePressable>
-            </View>
+                <View style={styles.searchIconWrap}>
+                  <SearchIcon size={isTvLayout ? 16 : 14} color={COLORS.muted} />
+                </View>
+                <TvTextInput
+                  isTvLayout={isTvLayout}
+                  accessibilityLabel="Eklenti ara"
+                  placeholder="Eklenti veya repo ara…"
+                  placeholderTextColor={COLORS.muted}
+                  value={sourceFilterQuery}
+                  onChangeText={setSourceFilterQuery}
+                  style={[styles.searchInput, isTvLayout && { fontSize: tv.font(13, 15) }]}
+                />
+                {!!sourceFilterQuery && (
+                  <FocusablePressable
+                    disableFocusScale
+                    focusRadius={8}
+                    accessibilityLabel="Temizle"
+                    onPress={() => setSourceFilterQuery("")}
+                    style={styles.clearTouch}
+                  >
+                    <CloseIcon size={14} color={COLORS.muted} />
+                  </FocusablePressable>
+                )}
+              </View>
+            )}
 
             <ScrollView contentContainerStyle={styles.tvPickerList}>
-              {repoGroups.map(group => {
-                const groupIds = group.plugins.map(p => p.id);
-                const allGroupChecked = groupIds.every(id =>
-                  selectedSearchPluginIds.includes(id)
-                );
-                return (
-                  <View key={`filter-grp-${group.repoName}`} style={{ gap: 6, marginBottom: 8 }}>
-                    <FocusablePressable
-                      disableFocusScale
-                      onPress={() => {
-                        setSelectedSearchPluginIds(prev => {
-                          if (allGroupChecked) {
-                            return prev.filter(id => !groupIds.includes(id));
-                          }
-                          return Array.from(new Set([...prev, ...groupIds]));
-                        });
-                      }}
+              <FocusablePressable
+                disableFocusScale
+                hasTVPreferredFocus={isTvLayout && !selectedFilterPlugin}
+                onPress={() => {
+                  setSelectedSourceFilterId("all");
+                  setSearchFilterVisible(false);
+                  clearSearch();
+                }}
+                style={[
+                  styles.tvPickerRow,
+                  {
+                    backgroundColor: !selectedFilterPlugin ? theme.active : theme.card,
+                    borderColor: !selectedFilterPlugin ? theme.accentBorder : theme.borderTint,
+                    marginBottom: 8
+                  }
+                ]}
+              >
+                <View style={styles.tvPickerRowLeft}>
+                  <View
+                    style={[
+                      styles.filterCheckBox,
+                      !selectedFilterPlugin && {
+                        backgroundColor: theme.accent,
+                        borderColor: theme.accent
+                      }
+                    ]}
+                  >
+                    {!selectedFilterPlugin && (
+                      <CheckIcon size={isTvLayout ? 13 : 11} color={theme.onAccent} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text
                       style={[
-                        styles.tvPickerRow,
-                        {
-                          backgroundColor: allGroupChecked ? theme.active : theme.card,
-                          borderColor: allGroupChecked ? theme.accentBorder : theme.borderTint
-                        }
+                        styles.tvPickerRowText,
+                        isTvLayout && { fontSize: tv.font(14, 17) },
+                        !selectedFilterPlugin && { color: theme.accent, fontWeight: "800" }
                       ]}
                     >
-                      <View style={styles.tvPickerRowLeft}>
-                        <View
-                          style={[
-                            styles.filterCheckBox,
-                            allGroupChecked && {
-                              backgroundColor: theme.accent,
-                              borderColor: theme.accent
-                            }
-                          ]}
-                        >
-                          {allGroupChecked && <CheckIcon size={isTvLayout ? 13 : 11} color={theme.onAccent} />}
-                        </View>
-                        <Text
-                          style={[
-                            styles.tvPickerRowText,
-                            allGroupChecked && { color: theme.accent, fontWeight: "800" }
-                          ]}
-                        >
-                          {group.repoName} ({group.plugins.length})
-                        </Text>
-                      </View>
-                    </FocusablePressable>
+                      Tümü
+                    </Text>
+                    <Text style={{ fontSize: isTvLayout ? tv.font(11, 13) : 11, color: COLORS.muted }}>
+                      Tüm kaynaklar • Birleşik vitrin ve toplu arama
+                    </Text>
+                  </View>
+                </View>
+              </FocusablePressable>
+
+              {(() => {
+                const fq = normalizeSearchText(sourceFilterQuery);
+                const visibleGroups = fq
+                  ? repoGroups
+                      .map(g => ({
+                        ...g,
+                        plugins: g.plugins.filter(
+                          p =>
+                            normalizeSearchText(p.name).includes(fq) ||
+                            normalizeSearchText(g.repoName).includes(fq)
+                        )
+                      }))
+                      .filter(g => g.plugins.length > 0)
+                  : repoGroups;
+
+                if (visibleGroups.length === 0) {
+                  return (
+                    <Text
+                      style={{
+                        color: COLORS.muted,
+                        fontSize: isTvLayout ? tv.font(13, 15) : 13,
+                        textAlign: "center",
+                        paddingVertical: 18
+                      }}
+                    >
+                      {runnablePlugins.length === 0
+                        ? "Henüz kurulu bir eklenti yok. Eklentiler sekmesinden ekleyebilirsin."
+                        : "Aramana uyan eklenti bulunamadı."}
+                    </Text>
+                  );
+                }
+
+                return visibleGroups.map(group => (
+                  <View key={`src-grp-${group.repoName}`} style={{ gap: 6, marginBottom: 10 }}>
+                    <Text
+                      style={{
+                        fontSize: isTvLayout ? tv.font(11, 13) : 11,
+                        fontWeight: "700",
+                        color: COLORS.muted,
+                        paddingHorizontal: 4,
+                        textTransform: "uppercase",
+                        letterSpacing: 0.4
+                      }}
+                    >
+                      {group.repoName} ({group.plugins.length})
+                    </Text>
 
                     {group.plugins.map(plugin => {
-                      const checked = selectedSearchPluginIds.includes(plugin.id);
+                      const active = selectedFilterPlugin?.id === plugin.id;
                       return (
                         <FocusablePressable
-                          key={`filter-plg-${plugin.id}`}
+                          key={`src-plg-${plugin.id}`}
                           disableFocusScale
+                          hasTVPreferredFocus={isTvLayout && active}
                           onPress={() => {
-                            setSelectedSearchPluginIds(prev =>
-                              prev.includes(plugin.id)
-                                ? prev.filter(id => id !== plugin.id)
-                                : [...prev, plugin.id]
-                            );
+                            onSelectPlugin(plugin.id);
+                            setSelectedSourceFilterId(plugin.id);
+                            setSearchFilterVisible(false);
+                            clearSearch();
                           }}
                           style={[
                             styles.tvPickerRow,
                             {
-                              marginLeft: 18,
-                              paddingVertical: 10,
-                              backgroundColor: checked ? theme.active : theme.surface,
-                              borderColor: checked ? theme.accentBorder : theme.borderTint
+                              paddingVertical: isTvLayout ? tv.pad(10, 12) : 10,
+                              backgroundColor: active ? theme.active : theme.surface,
+                              borderColor: active ? theme.accentBorder : theme.borderTint
                             }
                           ]}
                         >
@@ -11235,20 +11289,23 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                             <View
                               style={[
                                 styles.filterCheckBox,
-                                checked && {
+                                active && {
                                   backgroundColor: theme.accent,
                                   borderColor: theme.accent
                                 }
                               ]}
                             >
-                              {checked && <CheckIcon size={isTvLayout ? 13 : 11} color={theme.onAccent} />}
+                              {active && (
+                                <CheckIcon size={isTvLayout ? 13 : 11} color={theme.onAccent} />
+                              )}
                             </View>
                             {!!plugin.language && <LanguageFlag language={plugin.language} />}
                             <Text
+                              numberOfLines={1}
                               style={[
                                 styles.tvPickerRowText,
-                                { fontSize: 13 },
-                                checked && { color: theme.accent, fontWeight: "800" }
+                                isTvLayout && { fontSize: tv.font(13, 16) },
+                                active && { color: theme.accent, fontWeight: "800" }
                               ]}
                             >
                               {plugin.name}
@@ -11258,27 +11315,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       );
                     })}
                   </View>
-                );
-              })}
+                ));
+              })()}
             </ScrollView>
-
-            <FocusablePressable
-              disableFocusScale
-              onPress={() => {
-                setSearchFilterVisible(false);
-                if (searchQuery.trim()) {
-                  void handleSearch(true);
-                }
-              }}
-              style={[
-                styles.searchBtn,
-                { backgroundColor: theme.accent, width: "100%", height: isTvLayout ? tv.dim(46, 54) : 44 }
-              ]}
-            >
-              <Text style={[styles.searchBtnText, isTvLayout && { fontSize: tv.font(14, 17) }, { color: theme.onAccent }]}>
-                {searchQuery.trim() ? "Filtreyi Uygula ve Ara" : "Tamam"}
-              </Text>
-            </FocusablePressable>
           </AnimatedModalCard>
         </View>
       </Modal>
