@@ -475,6 +475,7 @@ const POSTER_FALLBACK_STYLE = [{ flex: 1, width: "100%" as const, height: "100%"
 const PosterCard = React.memo(function PosterCard({
   item,
   showPluginBadge,
+  showSourceCount = false,
   isTvLayout = false,
   tv,
   cardWidth,
@@ -485,6 +486,7 @@ const PosterCard = React.memo(function PosterCard({
 }: {
   item: DiscoverCardItem;
   showPluginBadge?: boolean;
+  showSourceCount?: boolean;
   isTvLayout?: boolean;
   tv?: TvScale;
   cardWidth?: number;
@@ -549,7 +551,7 @@ const PosterCard = React.memo(function PosterCard({
             </Text>
           </View>
         )}
-        {!!item.altSources?.length && (
+        {showSourceCount && !!item.altSources?.length && (
           <View style={styles.sourceCountBadge}>
             <Text style={[styles.sourceCountBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 10) : 10 }]}>
               {item.altSources.length + 1} kaynak
@@ -1554,6 +1556,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const failedDetailSourceKeysRef = useRef<string[]>([]);
   failedDetailSourceKeysRef.current = failedDetailSourceKeys;
   const [verifyingAltSources, setVerifyingAltSources] = useState<boolean>(false);
+  const [detailHasConfirmedSource, setDetailHasConfirmedSource] = useState<boolean>(false);
   const detailAltSourcesRef = useRef<UnifiedAltSourceEntry[]>([]);
   detailAltSourcesRef.current = detailAltSources;
   const userSwitchedDetailProviderRef = useRef<boolean>(false);
@@ -4892,6 +4895,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         setCuratedSourceMessage("");
         setCuratedCastLine("");
         setLinks([]);
+        setDetailHasConfirmedSource(false);
         setLoadingLinks(false);
         setDetailVisible(true);
         setDetailData({
@@ -5357,6 +5361,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (detailReqIdRef.current !== reqId || startAsDirectLive) return;
         const altHasEps = Boolean(altLoaded.episodes && altLoaded.episodes.length > 0);
         anyVerifiedWorking = true;
+        if (playableLinks.length > 0) {
+          setDetailHasConfirmedSource(true);
+        }
         if (typeof matchQuality === "number" && matchQuality > bestSeriesQuality) {
           bestSeriesQuality = matchQuality;
           bestSeriesEpCount = altLoaded.episodes?.length || 0;
@@ -6218,6 +6225,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (validCached.length > 0) {
           primaryConfirmedWorking = true;
           anyVerifiedWorking = true;
+          setDetailHasConfirmedSource(true);
           clearDetailSourceFailed(detailKey);
           addVerifiedDetailAltSource(primaryEntry);
           linksByProvider.set(
@@ -6344,6 +6352,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 const playable = probe.links;
                 primaryConfirmedWorking = true;
                 anyVerifiedWorking = true;
+                if (playable.length > 0) {
+                  setDetailHasConfirmedSource(true);
+                }
                 const q = scoreTitleMatchQuality(
                   [item.name, item.originalTitle],
                   loaded.name || item.name,
@@ -6401,6 +6412,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           if (existingLinks && existingLinks.length > 0) {
             primaryConfirmedWorking = true;
             anyVerifiedWorking = true;
+            setDetailHasConfirmedSource(true);
             clearDetailSourceFailed(detailKey);
             addVerifiedDetailAltSource(primaryEntry);
             linksByProvider.set(
@@ -6443,6 +6455,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   if (nextList.length > 0) {
                     primaryConfirmedWorking = true;
                     anyVerifiedWorking = true;
+                    setDetailHasConfirmedSource(true);
                     clearDetailSourceFailed(detailKey);
                     addVerifiedDetailAltSource(primaryEntry);
                   }
@@ -6454,6 +6467,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               if (extracted.length > 0) {
                 primaryConfirmedWorking = true;
                 anyVerifiedWorking = true;
+                setDetailHasConfirmedSource(true);
                 clearDetailSourceFailed(detailKey);
                 addVerifiedDetailAltSource(primaryEntry);
                 cacheLinks(linksKey, extracted);
@@ -8766,6 +8780,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         <PosterCard
           item={item}
           showPluginBadge={false}
+          showSourceCount={true}
           isTvLayout={isTvLayout}
           tv={tv}
           cardWidth={gridMetrics.cardWidth}
@@ -10673,25 +10688,32 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             : movieResume && movieResume.durationSeconds > 0
               ? Math.min(1, movieResume.positionSeconds / movieResume.durationSeconds)
               : 0;
-          const canRetryCurated = Boolean(!isSeries && !curatedResolvingSource && curatedTargetRef.current && links.length === 0 && !detailData?.dataUrl);
-          const primaryBtnLabel = isSeries
-            ? smartSeries?.label || "İzle"
-            : curatedResolvingSource || (loadingLinks && links.length === 0)
-              ? "Kaynak aranıyor…"
-              : links.length > 0
-                ? movieResume
+          const activeProviderFailed =
+            Boolean(detailError) ||
+            (Boolean(detailActiveSourceKey) &&
+              failedDetailSourceKeys.includes(detailActiveSourceKey));
+          const hasPlayableConfirmed =
+            !activeProviderFailed &&
+            (links.length > 0 || detailHasConfirmedSource);
+          const primaryBusy =
+            loadingDetail ||
+            curatedResolvingSource ||
+            (!hasPlayableConfirmed && (loadingLinks || verifyingAltSources));
+          const primaryBtnLabel = primaryBusy
+            ? "Kaynak aranıyor…"
+            : !hasPlayableConfirmed
+              ? "Çalışan kaynak yok"
+              : isSeries
+                ? smartSeries?.label || "İzle"
+                : movieResume
                   ? "Kaldığın Yerden Devam Et"
                   : detailData?.type === "Live"
                     ? "Canlı İzle"
-                    : "Oynat"
-                : (!loadingDetail && detailData?.dataUrl) || canRetryCurated
-                  ? "Tekrar Dene"
-                  : "Kaynak bekleniyor…";
-          const primaryBusy = !isSeries && (loadingDetail || curatedResolvingSource || (loadingLinks && links.length === 0));
+                    : "Oynat";
           const primaryDisabled =
             !detailData ||
             primaryBusy ||
-            (!isSeries && links.length === 0 && !detailData.dataUrl && !canRetryCurated);
+            !hasPlayableConfirmed;
           const plotText = (detailData?.plot || "").trim();
           const showPlotToggle = plotText.length > 210;
           const showSourcesBlock =
@@ -10700,10 +10722,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const visibleAltSources = detailAltSources.filter(
             e => !failedDetailSourceKeys.includes(`${e.pluginId}@@${e.url}`)
           );
-          const activeProviderFailed =
-            Boolean(detailError) ||
-            (Boolean(detailActiveSourceKey) &&
-              failedDetailSourceKeys.includes(detailActiveSourceKey));
           const providerBarSources = (() => {
             const seen = new Set<string>();
             const merged: UnifiedAltSourceEntry[] = [];
