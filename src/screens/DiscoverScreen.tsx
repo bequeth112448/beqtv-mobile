@@ -2507,7 +2507,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         pluginName: primary.pluginName || pDef?.label || "",
         repoName: primary.repoName || "",
         pluginTvTypes: primary.pluginTvTypes,
-        altSources: sources
+        altSources: sources.length > 1 ? sources.slice(1) : undefined
       };
     };
 
@@ -2638,8 +2638,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const ck = canonicalPlatformKey(it);
         const foundSources: UnifiedAltSourceEntry[] = [];
         const existing = session!.matches.get(ck);
-        if (existing?.altSources?.length) {
-          for (const s of existing.altSources) pushSourceUnique(foundSources, s);
+        if (existing) {
+          pushLocalHit(it, foundSources, existing);
         }
         const aliases = Array.from(
           new Set([
@@ -2672,12 +2672,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               if (!isCompatibleCand(it, h.type, h.year, h.name)) continue;
               if (!matchesTargetTitle(it, h.name, h.year)) continue;
               pushLocalHit(it, foundSources, h);
-              if (foundSources.length >= 4) break;
+              if (foundSources.length >= 8) break;
             }
           }
         }
         if (foundSources.length > 0) {
-          session!.matches.set(ck, buildVerifiedCard(it, foundSources.slice(0, 6)));
+          session!.matches.set(ck, buildVerifiedCard(it, foundSources.slice(0, 12)));
         }
         // Yield every 16 items so UI stays completely responsive even with large catalogs
         if (i > 0 && i % 16 === 0) {
@@ -2736,7 +2736,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       // Phase 2: Gentle background search across platform-matched + top TR/warm plugins
       const initialUnmatched = allItems
-        .filter(it => !session!.matches.has(canonicalPlatformKey(it)))
+        .filter(it => {
+          const existing = session!.matches.get(canonicalPlatformKey(it));
+          if (!existing) return true;
+          const totalCount = 1 + (existing.altSources?.length || 0);
+          return totalCount < 3;
+        })
         .slice(0, 32);
 
       if (initialUnmatched.length === 0) {
@@ -2756,7 +2761,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         active: true
       });
 
-      const maxPoolSize = isTvLayout ? 6 : 8;
+      const maxPoolSize = Math.max(isTvLayout ? 6 : 10, adaptivePerfRef.current.platformPoolSize);
       const pool: InstalledPlugin[] = [];
       const addedPoolIds = new Set<string>();
       const pushPool = (p: InstalledPlugin) => {
@@ -2778,7 +2783,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
 
       // 3. Only warm cold repo bundles if we still have room in the pool (or for platform-specific matches)
-      const maxColdWarm = isTvLayout ? 2 : 3;
+      const maxColdWarm = isTvLayout ? 2 : 4;
       const healthyRepos = uninstalledRepoTargets
         .filter(
           t =>
@@ -2788,7 +2793,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         .sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin));
       const repoToWarm = [
         ...healthyRepos.filter(t => matchesPlatformPlugin(t.plugin)).slice(0, 2),
-        ...(pool.length < 4 ? healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 2) : [])
+        ...(pool.length < 6 ? healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 3) : [])
       ];
       const uniqueRepoTargets = Array.from(
         new Map(repoToWarm.map(t => [t.plugin.id, t])).values()
@@ -2801,7 +2806,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 2600 }),
             3200
           );
-          for (const sp of loadedSubs.slice(0, 2)) {
+          for (const sp of loadedSubs) {
             if (isVodCandidatePlugin(sp)) pushPool(sp);
           }
         } catch {
@@ -2922,6 +2927,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
           const foundSources: UnifiedAltSourceEntry[] = [];
           const matchedPluginIds = new Set<string>();
+          const prevMatch = session!.matches.get(ck);
+          if (prevMatch) {
+            pushLocalHit(item, foundSources, prevMatch);
+            for (const s of foundSources) matchedPluginIds.add(s.pluginId);
+          }
 
           for (let qIdx = 0; qIdx < queryVariants.length; qIdx++) {
             if (
@@ -2975,7 +2985,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           session!.checkedProviderCounts.set(ck, readyProviders.length);
           doneCount += 1;
           if (foundSources.length > 0) {
-            session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 6)));
+            session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 12)));
             flushUi(session!.matches.size <= 3);
           } else {
             flushUi(false);
@@ -5830,7 +5840,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const launchBackgroundSourceEnricher = (primaryLoaded: LoadResponse) => {
         if (fromManualSwitch || startAsDirectLive) return;
-        if (rawAltSources.length >= 3 && !primaryConfirmedFailed) return;
+        if (rawAltSources.length >= 8 && !primaryConfirmedFailed) return;
         if (enricherStarted) return;
         enricherStarted = true;
         const primaryHasEps = Boolean(primaryLoaded.episodes && primaryLoaded.episodes.length > 0);
@@ -5850,7 +5860,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const seenPluginIds = new Set<string>(
           allBundledSources.map(a => a.pluginId)
         );
-        const deadline = Date.now() + 18000;
+        const deadline = Date.now() + 22000;
 
         const rawPool: InstalledPlugin[] = [];
         const seenPoolIds = new Set<string>();
@@ -5888,16 +5898,29 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         void (async () => {
           try {
             let idx = 0;
-            const workers = Math.min(isTvLayout ? 2 : 3, pool.length);
+            const workers = Math.min(
+              Math.max(isTvLayout ? 3 : 4, adaptivePerfRef.current.altVerifyWorkers),
+              pool.length
+            );
             await Promise.all(
               Array.from({ length: workers }, async () => {
-                while (idx < pool.length && Date.now() < deadline && verifiedAltMap.size < 12) {
+                while (idx < pool.length && Date.now() < deadline && verifiedAltMap.size < 16) {
                   if (detailReqIdRef.current !== reqId) return;
                   const candPlugin = pool[idx++];
                   try {
-                    const candProv = await withTimeout(getOrLoadProvider(candPlugin), 5500);
+                    const candProv = await withTimeout(getOrLoadProvider(candPlugin), 4500);
                     if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
-                    const hits = await withTimeout(candProv.search(variant, bridge), 3500);
+                    const nativeReqId =
+                      candPlugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
+                        ? `cs-enr-${reqId}-${candPlugin.id}-${Math.random().toString(36).slice(2, 6)}`
+                        : "";
+                    const hits = await withTimeout(
+                      nativeReqId
+                        ? searchNativeCancellable(candPlugin.id, variant, nativeReqId)
+                        : candProv.search(variant, bridge),
+                      3500,
+                      nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
+                    );
                     if (detailReqIdRef.current !== reqId || !hits?.length) continue;
                     const match = hits.find(c => {
                       if (c.type === "Live" || !matchesBucketStrict(c.type)) return false;
@@ -5967,6 +5990,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                         continue;
                       }
                       if (probe.status === "timeout") {
+                        addVerifiedDetailAltSource(entry);
                         continue;
                       }
                       const playable = probe.links;
