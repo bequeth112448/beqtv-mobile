@@ -2490,201 +2490,239 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
     };
 
-    // Phase 1: Instant 0ms match against already-loaded plugin home pages (zero network)
-    const localAliasMap = new Map<string, DiscoverCardItem[]>();
-    const allLocalPool: DiscoverCardItem[] = [];
-    const seenLocalKeys = new Set<string>();
-    const indexLocalItem = (it: DiscoverCardItem) => {
-      if (!it?.pluginId || it.pluginId === "__curated__" || !it.url || it.type === "Live") return;
-      const lk = `${it.pluginId}@@${it.url}`;
-      if (seenLocalKeys.has(lk)) return;
-      seenLocalKeys.add(lk);
-      allLocalPool.push(it);
-      for (const alias of extractCompactTitleAliases(it.name)) {
-        if (alias.length < 2) continue;
-        const arr = localAliasMap.get(alias);
-        if (arr) {
-          if (arr.length < 10) arr.push(it);
-        } else {
-          localAliasMap.set(alias, [it]);
-        }
-      }
-    };
-    for (const sec of vodShowcaseSectionsRef.current) {
-      for (const rawIt of sec.items) indexLocalItem(rawIt as DiscoverCardItem);
+    let phaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // Immediately show any cached session matches (0ms, zero freeze) and paint the active platform pill first
+    if (session.matches.size > 0) {
+      setSelectedPlatformVerifiedMap(new Map(session.matches));
+    } else {
+      setSelectedPlatformVerifiedMap(prev => (prev.size === 0 ? prev : new Map()));
     }
-    for (const p of runnablePlugins) {
-      const cachedPages = homeCacheRef.current.get(p.id);
-      if (!cachedPages) continue;
-      for (const cat of cachedPages) {
-        for (const rowIt of cat.list || []) {
-          indexLocalItem({
-            ...rowIt,
-            pluginId: p.id,
-            pluginName: p.name,
-            repoName: p.repoName,
-            pluginTvTypes: p.tvTypes
-          });
-        }
-      }
-    }
-
-    const pushLocalHit = (
-      target: PlatformCatalogItem,
-      foundSources: UnifiedAltSourceEntry[],
-      h: DiscoverCardItem
-    ) => {
-      if (h.altSources?.length) {
-        for (const s of h.altSources) {
-          if (!isCompatibleCand(target, s.type, s.year, s.name)) continue;
-          if (s.name && !matchesTargetTitle(target, s.name, s.year)) continue;
-          pushSourceUnique(foundSources, s);
-        }
-      }
-      pushSourceUnique(foundSources, {
-        pluginId: h.pluginId,
-        pluginName: h.pluginName,
-        repoName: h.repoName,
-        url: h.url,
-        type: h.type,
-        name: h.name,
-        pluginTvTypes: h.pluginTvTypes,
-        posterUrl: h.posterUrl,
-        posterHeaders: h.posterHeaders,
-        quality: h.quality,
-        year: h.year ?? extractYearFromTitle(h.name),
-        rating: h.rating
-      });
-    };
-
-    for (const it of allItems) {
-      const ck = canonicalPlatformKey(it);
-      const foundSources: UnifiedAltSourceEntry[] = [];
-      const existing = session.matches.get(ck);
-      if (existing?.altSources?.length) {
-        for (const s of existing.altSources) pushSourceUnique(foundSources, s);
-      }
-      const aliases = Array.from(
-        new Set([
-          ...extractCompactTitleAliases(it.name),
-          ...(it.originalTitle ? extractCompactTitleAliases(it.originalTitle) : [])
-        ])
-      );
-      for (const alias of aliases) {
-        const hits = localAliasMap.get(alias);
-        if (!hits) continue;
-        for (const h of hits) {
-          if (!isCompatibleCand(it, h.type, h.year, h.name)) continue;
-          if (!matchesTargetTitle(it, h.name, h.year)) continue;
-          pushLocalHit(it, foundSources, h);
-        }
-      }
-      // Also sweep already-loaded items flexibly when exact alias missed (e.g. "Harry Potter (2026)")
-      if (foundSources.length === 0 && allLocalPool.length > 0) {
-        for (const h of allLocalPool) {
-          if (!isCompatibleCand(it, h.type, h.year, h.name)) continue;
-          if (!matchesTargetTitle(it, h.name, h.year)) continue;
-          pushLocalHit(it, foundSources, h);
-          if (foundSources.length >= 4) break;
-        }
-      }
-      if (foundSources.length > 0) {
-        session.matches.set(ck, buildVerifiedCard(it, foundSources.slice(0, 6)));
-      }
-    }
-
-    setSelectedPlatformVerifiedMap(new Map(session.matches));
-
-    const scorePlugin = (
-      entry: Pick<
-        CloudStreamPluginEntry,
-        "id" | "url" | "name" | "internalName" | "description" | "language" | "runtimeType"
-      >
-    ) => {
-      let s = 0;
-      if (
-        pDef?.pluginSearchRe?.test(
-          `${entry.name || ""} ${entry.internalName || ""} ${entry.description || ""}`
-        )
-      ) {
-        s += 120;
-      }
-      const baseId = entry.id.split("::")[0];
-      s += scorePluginVideoLanguage(entry, preferredVideoLangRef.current);
-      if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) s += 45;
-      if (loadedTempBundlesRef.current.has(baseId)) s += 38;
-      else if (persistedTempBundlesRef.current[baseId]?.kind === "provider") s += 20;
-      if (homeCacheRef.current.has(entry.id)) s += 20;
-      if (entry.runtimeType === "js-provider") s += 15;
-      const lat = pluginLatencyRef.current.get(entry.id);
-      if (typeof lat === "number") {
-        if (lat < 900) s += 30;
-        else if (lat < 1800) s += 15;
-        else if (lat >= 3200) s -= 40;
-      }
-      return s;
-    };
-
-    const isVodCandidatePlugin = (p: CloudStreamPluginEntry) => {
-      if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return false;
-      if (!shouldIncludePluginForVideoLang(p, preferredVideoLangRef.current)) return false;
-      const cats = classifyPluginCategories(p);
-      if (cats.includes("live") && cats.length === 1) return false;
-      if (cats.includes("sports") && cats.length === 1) return false;
-      return true;
-    };
-
-    const matchesPlatformPlugin = (p: CloudStreamPluginEntry) =>
-      Boolean(
-        pDef?.pluginSearchRe?.test(
-          `${p.name || ""} ${p.internalName || ""} ${p.description || ""}`
-        )
-      );
-
-    // Phase 2: Fast parallel background search across platform-matched + top TR/warm installed & repo plugins
-    const initialUnmatched = allItems
-      .filter(it => !session!.matches.has(canonicalPlatformKey(it)))
-      .slice(0, 48);
-
-    if (initialUnmatched.length === 0) {
-      setPlatformMatchProgress({
-        done: allItems.length,
-        total: allItems.length,
-        matched: session.matches.size,
-        active: false
-      });
-      return;
-    }
-
     setPlatformMatchProgress({
       done: 0,
-      total: initialUnmatched.length,
+      total: allItems.length,
       matched: session.matches.size,
       active: true
     });
 
-    const runBackgroundMatch = async () => {
+    const runDeferredMatch = async () => {
+      if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+
+      // Phase 1: Fast match against already-loaded plugin home pages (zero network, prefiltered)
+      const localAliasMap = new Map<string, Array<{ item: DiscoverCardItem; norm: string }>>();
+      const allLocalPool: Array<{ item: DiscoverCardItem; norm: string }> = [];
+      const seenLocalKeys = new Set<string>();
+      const indexLocalItem = (it: DiscoverCardItem) => {
+        if (!it?.pluginId || it.pluginId === "__curated__" || !it.url || it.type === "Live") return;
+        const lk = `${it.pluginId}@@${it.url}`;
+        if (seenLocalKeys.has(lk)) return;
+        seenLocalKeys.add(lk);
+        const entry = { item: it, norm: normalizeSearchText(it.name) };
+        allLocalPool.push(entry);
+        for (const alias of extractCompactTitleAliases(it.name)) {
+          if (alias.length < 2) continue;
+          const arr = localAliasMap.get(alias);
+          if (arr) {
+            if (arr.length < 10) arr.push(entry);
+          } else {
+            localAliasMap.set(alias, [entry]);
+          }
+        }
+      };
+      for (const sec of vodShowcaseSectionsRef.current) {
+        for (const rawIt of sec.items) indexLocalItem(rawIt as DiscoverCardItem);
+      }
+      for (const p of runnablePlugins) {
+        const cachedPages = homeCacheRef.current.get(p.id);
+        if (!cachedPages) continue;
+        for (const cat of cachedPages) {
+          for (const rowIt of cat.list || []) {
+            indexLocalItem({
+              ...rowIt,
+              pluginId: p.id,
+              pluginName: p.name,
+              repoName: p.repoName,
+              pluginTvTypes: p.tvTypes
+            });
+          }
+        }
+      }
+
+      const pushLocalHit = (
+        target: PlatformCatalogItem,
+        foundSources: UnifiedAltSourceEntry[],
+        h: DiscoverCardItem
+      ) => {
+        if (h.altSources?.length) {
+          for (const s of h.altSources) {
+            if (!isCompatibleCand(target, s.type, s.year, s.name)) continue;
+            if (s.name && !matchesTargetTitle(target, s.name, s.year)) continue;
+            pushSourceUnique(foundSources, s);
+          }
+        }
+        pushSourceUnique(foundSources, {
+          pluginId: h.pluginId,
+          pluginName: h.pluginName,
+          repoName: h.repoName,
+          url: h.url,
+          type: h.type,
+          name: h.name,
+          pluginTvTypes: h.pluginTvTypes,
+          posterUrl: h.posterUrl,
+          posterHeaders: h.posterHeaders,
+          quality: h.quality,
+          year: h.year ?? extractYearFromTitle(h.name),
+          rating: h.rating
+        });
+      };
+
+      for (let i = 0; i < allItems.length; i++) {
+        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+        const it = allItems[i];
+        const ck = canonicalPlatformKey(it);
+        const foundSources: UnifiedAltSourceEntry[] = [];
+        const existing = session!.matches.get(ck);
+        if (existing?.altSources?.length) {
+          for (const s of existing.altSources) pushSourceUnique(foundSources, s);
+        }
+        const aliases = Array.from(
+          new Set([
+            ...extractCompactTitleAliases(it.name),
+            ...(it.originalTitle ? extractCompactTitleAliases(it.originalTitle) : [])
+          ])
+        );
+        for (const alias of aliases) {
+          const hits = localAliasMap.get(alias);
+          if (!hits) continue;
+          for (const hEntry of hits) {
+            const h = hEntry.item;
+            if (!isCompatibleCand(it, h.type, h.year, h.name)) continue;
+            if (!matchesTargetTitle(it, h.name, h.year)) continue;
+            pushLocalHit(it, foundSources, h);
+          }
+        }
+        // Fast pre-filtered sweep using normalized substring before running expensive regex matcher
+        if (foundSources.length === 0 && allLocalPool.length > 0) {
+          const normName = normalizeSearchText(it.name);
+          const normOrig = it.originalTitle ? normalizeSearchText(it.originalTitle) : "";
+          const keyToken =
+            normName.split(/\s+/).find(t => t.length >= 3) ||
+            normOrig.split(/\s+/).find(t => t.length >= 3) ||
+            "";
+          if (keyToken) {
+            for (const hEntry of allLocalPool) {
+              if (!hEntry.norm.includes(keyToken)) continue;
+              const h = hEntry.item;
+              if (!isCompatibleCand(it, h.type, h.year, h.name)) continue;
+              if (!matchesTargetTitle(it, h.name, h.year)) continue;
+              pushLocalHit(it, foundSources, h);
+              if (foundSources.length >= 4) break;
+            }
+          }
+        }
+        if (foundSources.length > 0) {
+          session!.matches.set(ck, buildVerifiedCard(it, foundSources.slice(0, 6)));
+        }
+        // Yield every 16 items so UI stays completely responsive even with large catalogs
+        if (i > 0 && i % 16 === 0) {
+          await new Promise<void>(resolve => setTimeout(resolve, 0));
+        }
+      }
+
+      if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+      setSelectedPlatformVerifiedMap(new Map(session!.matches));
+
+      const scorePlugin = (
+        entry: Pick<
+          CloudStreamPluginEntry,
+          "id" | "url" | "name" | "internalName" | "description" | "language" | "runtimeType"
+        >
+      ) => {
+        let s = 0;
+        if (
+          pDef?.pluginSearchRe?.test(
+            `${entry.name || ""} ${entry.internalName || ""} ${entry.description || ""}`
+          )
+        ) {
+          s += 120;
+        }
+        const baseId = entry.id.split("::")[0];
+        s += scorePluginVideoLanguage(entry, preferredVideoLangRef.current);
+        if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) s += 45;
+        if (loadedTempBundlesRef.current.has(baseId)) s += 38;
+        else if (persistedTempBundlesRef.current[baseId]?.kind === "provider") s += 20;
+        if (homeCacheRef.current.has(entry.id)) s += 20;
+        if (entry.runtimeType === "js-provider") s += 15;
+        const lat = pluginLatencyRef.current.get(entry.id);
+        if (typeof lat === "number") {
+          if (lat < 900) s += 30;
+          else if (lat < 1800) s += 15;
+          else if (lat >= 3200) s -= 40;
+        }
+        return s;
+      };
+
+      const isVodCandidatePlugin = (p: CloudStreamPluginEntry) => {
+        if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return false;
+        if (!shouldIncludePluginForVideoLang(p, preferredVideoLangRef.current)) return false;
+        const cats = classifyPluginCategories(p);
+        if (cats.includes("live") && cats.length === 1) return false;
+        if (cats.includes("sports") && cats.length === 1) return false;
+        return true;
+      };
+
+      const matchesPlatformPlugin = (p: CloudStreamPluginEntry) =>
+        Boolean(
+          pDef?.pluginSearchRe?.test(
+            `${p.name || ""} ${p.internalName || ""} ${p.description || ""}`
+          )
+        );
+
+      // Phase 2: Gentle background search across platform-matched + top TR/warm plugins
+      const initialUnmatched = allItems
+        .filter(it => !session!.matches.has(canonicalPlatformKey(it)))
+        .slice(0, 32);
+
+      if (initialUnmatched.length === 0) {
+        setPlatformMatchProgress({
+          done: allItems.length,
+          total: allItems.length,
+          matched: session!.matches.size,
+          active: false
+        });
+        return;
+      }
+
+      setPlatformMatchProgress({
+        done: 0,
+        total: initialUnmatched.length,
+        matched: session!.matches.size,
+        active: true
+      });
+
+      const maxPoolSize = isTvLayout ? 6 : 8;
       const pool: InstalledPlugin[] = [];
       const addedPoolIds = new Set<string>();
       const pushPool = (p: InstalledPlugin) => {
-        if (addedPoolIds.has(p.id) || pool.length >= 16) return;
+        if (addedPoolIds.has(p.id) || pool.length >= maxPoolSize) return;
         addedPoolIds.add(p.id);
         pool.push(p);
       };
 
-      // 1. ALL healthy installed plugins matching this platform (e.g. Tabii, Gain, Exxen)
+      // 1. Healthy installed plugins matching this platform (e.g. Tabii, Gain, Exxen)
       const healthyInstalled = runnablePlugins
         .filter(p => !isInstallerOrMetaPlugin(p) && isVodCandidatePlugin(p))
         .sort((a, b) => scorePlugin(b) - scorePlugin(a));
       for (const p of healthyInstalled) {
         if (matchesPlatformPlugin(p)) pushPool(p);
       }
-      // 2. Top 12 fastest/warm/TR installed VOD plugins
-      for (const p of healthyInstalled.slice(0, 12)) {
+      // 2. Top fastest/warm/TR installed VOD plugins
+      for (const p of healthyInstalled.slice(0, maxPoolSize)) {
         pushPool(p);
       }
 
-      // 3. Platform-matched + top warm/TR repo plugins (even when 5+ plugins are installed!)
+      // 3. Only warm cold repo bundles if we still have room in the pool (or for platform-specific matches)
+      const maxColdWarm = isTvLayout ? 2 : 3;
       const healthyRepos = uninstalledRepoTargets
         .filter(
           t =>
@@ -2693,29 +2731,28 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         )
         .sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin));
       const repoToWarm = [
-        ...healthyRepos.filter(t => matchesPlatformPlugin(t.plugin)).slice(0, 4),
-        ...healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 6)
+        ...healthyRepos.filter(t => matchesPlatformPlugin(t.plugin)).slice(0, 2),
+        ...(pool.length < 4 ? healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 2) : [])
       ];
       const uniqueRepoTargets = Array.from(
         new Map(repoToWarm.map(t => [t.plugin.id, t])).values()
-      ).slice(0, 8);
+      ).slice(0, maxColdWarm);
 
-      await Promise.all(
-        uniqueRepoTargets.map(async t => {
-          if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-          try {
-            const loadedSubs = await withTimeout(
-              loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 2800 }),
-              3500
-            );
-            for (const sp of loadedSubs.slice(0, 3)) {
-              if (isVodCandidatePlugin(sp)) pushPool(sp);
-            }
-          } catch {
-            // Skip slow repo bundle cleanly
+      for (const t of uniqueRepoTargets) {
+        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+        try {
+          const loadedSubs = await withTimeout(
+            loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 2600 }),
+            3200
+          );
+          for (const sp of loadedSubs.slice(0, 2)) {
+            if (isVodCandidatePlugin(sp)) pushPool(sp);
           }
-        })
-      );
+        } catch {
+          // Skip slow repo bundle cleanly
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 16));
+      }
 
       if (pool.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
         if (!cancelled && platformMatchReqIdRef.current === reqId) {
@@ -2729,13 +2766,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
-      // Warm provider instances once in parallel (capped at 2.6s each)
+      // Warm provider instances (capped at 2.4s each)
       const readyProviders: Array<{ plugin: InstalledPlugin; prov: CloudStreamJsProvider }> = [];
       await Promise.all(
-        pool.slice(0, 16).map(async p => {
+        pool.slice(0, maxPoolSize).map(async p => {
           if (cancelled || platformMatchReqIdRef.current !== reqId) return;
           try {
-            const prov = await withTimeout(getOrLoadProvider(p), 2600);
+            const prov = await withTimeout(getOrLoadProvider(p), 2400);
             if (!cancelled && platformMatchReqIdRef.current === reqId) {
               readyProviders.push({ plugin: p, prov });
             }
@@ -2758,7 +2795,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
-      // Only search items that have NOT yet been checked with >= this many ready providers
       const toSearch = initialUnmatched.filter(it => {
         const ck = canonicalPlatformKey(it);
         const prevCount = session!.checkedProviderCounts.get(ck) || 0;
@@ -2775,7 +2811,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
-      // Deduplicate plugin search requests across franchise entries (e.g. multiple Harry Potter titles)
       const searchPromiseCache = new Map<string, Promise<SearchResponseItem[]>>();
       const cachedPluginSearch = (
         plugin: InstalledPlugin,
@@ -2793,7 +2828,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           nativeReqId
             ? searchNativeCancellable(plugin.id, variant, nativeReqId)
             : prov.search(variant, bridge),
-          2600
+          2400
         )
           .then(res => (Array.isArray(res) ? res : []))
           .catch(() => {
@@ -2807,10 +2842,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let cursor = 0;
       let doneCount = 0;
       let lastFlushAt = 0;
+      const flushIntervalMs = isTvLayout ? 650 : 420;
       const flushUi = (force = false) => {
         if (cancelled || platformMatchReqIdRef.current !== reqId) return;
         const now = Date.now();
-        if (!force && now - lastFlushAt < 220) return;
+        if (!force && now - lastFlushAt < flushIntervalMs) return;
         lastFlushAt = now;
         setSelectedPlatformVerifiedMap(new Map(session!.matches));
         setPlatformMatchProgress({
@@ -2821,7 +2857,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
       };
 
-      const titleConcurrency = isTvLayout ? 2 : 4;
+      const titleConcurrency = isTvLayout ? 1 : 2;
       const workers = Array.from({ length: titleConcurrency }, async () => {
         while (cursor < toSearch.length && !cancelled && platformMatchReqIdRef.current === reqId) {
           const item = toSearch[cursor++];
@@ -2831,7 +2867,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const foundSources: UnifiedAltSourceEntry[] = [];
           const matchedPluginIds = new Set<string>();
 
-          // Fire all ready providers in parallel for query #1; try query #2 only if 0 hits!
           for (let qIdx = 0; qIdx < queryVariants.length; qIdx++) {
             if (
               cancelled ||
@@ -2885,11 +2920,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           doneCount += 1;
           if (foundSources.length > 0) {
             session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 6)));
-            flushUi(session!.matches.size <= 6);
+            flushUi(session!.matches.size <= 3);
           } else {
             flushUi(false);
           }
-          await new Promise(resolve => setTimeout(resolve, isTvLayout ? 16 : 8));
+          await new Promise(resolve => setTimeout(resolve, isTvLayout ? 40 : 20));
         }
       });
 
@@ -2897,10 +2932,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       flushUi(true);
     };
 
-    void runBackgroundMatch();
+    phaseTimer = setTimeout(() => {
+      phaseTimer = null;
+      void runDeferredMatch();
+    }, isTvLayout ? 60 : 35);
 
     return () => {
       cancelled = true;
+      if (phaseTimer) clearTimeout(phaseTimer);
       cancelNativeRequestsByPrefix("cs-plat-");
     };
   }, [
