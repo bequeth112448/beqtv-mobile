@@ -2029,6 +2029,20 @@ export default function App() {
                 };
           reextractedResumeKeyRef.current = epKey;
           const resumeAt = Math.max(currentTimeRef.current || 0, currentSrc.resumeAtSeconds || 0);
+          if (isCodecErr && episodeLoaderRef.current) {
+            setPlayerStatusHint("Cihaz bu kodeği desteklemiyor, başka sağlayıcı deneniyor…");
+            setIsBuffering(true);
+            setPlayerError("");
+            episodeLoaderRef.current(matchedEp, {
+              skipPluginId: currentSrc.pluginId,
+              strictPin: false,
+              resumeAtSeconds: resumeAt > 5 ? resumeAt : undefined,
+              showTitle: currentSrc.showTitle || currentSrc.title,
+              posterUrl: matchedEp.posterUrl || currentSrc.posterUrl,
+              episodes: activeEpisodesRef.current
+            });
+            return;
+          }
           void loadEpisodeDirectly(matchedEp, false, {
             preferredPluginId: currentSrc.pluginId,
             preferredPluginName: currentSrc.pluginName,
