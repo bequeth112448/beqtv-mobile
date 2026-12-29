@@ -119,6 +119,7 @@ import {
   getCachedStreamContentType,
   getSourceQualityScore,
   inferInitialContentType,
+  isUnsupportedProtocolUrl,
   probeStreamReachable,
   rankSourcesForPlayback
 } from "../streamHelper";
@@ -2328,19 +2329,55 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       let syncTimer: ReturnType<typeof setTimeout> | null = null;
+      let probesComplete = false;
+      let pendingProbesCount = 0;
+      const probeWaiters: Array<() => void> = [];
+      const resolveProbeWaitersIfIdle = () => {
+        if (pendingProbesCount > 0) return;
+        while (probeWaiters.length > 0) {
+          const resolve = probeWaiters.shift();
+          resolve?.();
+        }
+      };
+      const waitForProbes = (maxWaitMs = 2500): Promise<void> => {
+        if (pendingProbesCount <= 0) return Promise.resolve();
+        return new Promise<void>(resolve => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, maxWaitMs);
+          probeWaiters.push(finish);
+        });
+      };
+
+      const computeCleanLinks = (): ExtractorLink[] => {
+        const rankedWorking = rankLinks(workingLinks);
+        if (probesComplete && rankedWorking.length > 0) {
+          return rankedWorking;
+        }
+        const workingUrlSet = new Set(rankedWorking.map(l => l.url));
+        const unverified = rankLinks(
+          collected.filter(
+            l =>
+              !workingUrlSet.has(l.url) &&
+              !deadUrls.has(l.url) &&
+              !isUnsupportedProtocolUrl(l.url)
+          )
+        );
+        return [...rankedWorking, ...unverified];
+      };
+
       const flushDetailLinks = () => {
         if (syncTimer) {
           clearTimeout(syncTimer);
           syncTimer = null;
         }
         if (shouldAutoPlay || isCancelled()) return;
-        const rankedWorking = rankLinks(workingLinks);
-        const workingUrlSet = new Set(rankedWorking.map(l => l.url));
-        const unverified = rankLinks(
-          collected.filter(l => !workingUrlSet.has(l.url) && !deadUrls.has(l.url))
-        );
-        const nextList = [...rankedWorking, ...unverified];
-        emitDetailLinks(nextList.length > 0 ? nextList : rankLinks(collected));
+        emitDetailLinks(computeCleanLinks());
       };
 
       const syncDetailLinks = (immediate = false) => {
@@ -2368,18 +2405,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       const isLiveStream = loadedData.type === "Live";
+      const pickBestNonDead = (list: PlaybackSource[]): PlaybackSource[] =>
+        rankSourcesForPlayback(
+          list.filter(s => !deadUrls.has(s.url) && !isUnsupportedProtocolUrl(s.url))
+        );
+
       const probeQueue: Array<() => void> = [];
       let activeProbes = 0;
-      const MAX_CONCURRENT_PROBES = isTvLayout ? 2 : 4;
+      const MAX_CONCURRENT_PROBES = isTvLayout ? 3 : 4;
       const scheduleProbe = (link: ExtractorLink, mapped: PlaybackSource) => {
+        pendingProbesCount += 1;
         const run = () => {
           if (isCancelled()) {
+            pendingProbesCount = Math.max(0, pendingProbesCount - 1);
+            resolveProbeWaitersIfIdle();
             const next = probeQueue.shift();
             if (next) next();
             return;
           }
           activeProbes += 1;
-          void probeStreamReachable(mapped.url, mapped.headers, 1500, isLiveStream)
+          void probeStreamReachable(mapped.url, mapped.headers, 1800, isLiveStream)
             .then(status => {
               if (isCancelled()) return;
               if (status === "dead") {
@@ -2394,13 +2439,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 workingSources.push(mapped);
                 if (!shouldAutoPlay) {
                   syncDetailLinks(workingLinks.length === 1);
-                }
-              }
-              if (shouldAutoPlay) {
-                if (!startedPlayback) {
-                  if (status === "working") {
-                    startWithList([mapped]);
-                  }
+                } else if (!startedPlayback) {
+                  startWithList([mapped]);
                 } else {
                   onAppendSources?.([mapped]);
                 }
@@ -2408,6 +2448,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             })
             .finally(() => {
               activeProbes -= 1;
+              pendingProbesCount = Math.max(0, pendingProbesCount - 1);
+              resolveProbeWaitersIfIdle();
               const next = probeQueue.shift();
               if (next) next();
             });
@@ -2431,6 +2473,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const handleSingleLink = (link: ExtractorLink) => {
         if (!link?.url || streamedUrls.has(link.url)) return;
+        if (isUnsupportedProtocolUrl(link.url)) return;
         if (isCancelled()) return;
         streamedUrls.add(link.url);
         collected.push(link);
@@ -2444,10 +2487,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
         candidateSources.push(mapped);
 
-        if (!shouldAutoPlay) {
-          // Flush immediately on the very first streamed link so the Play button unlocks right away
-          syncDetailLinks(collected.length === 1);
-        } else if (isLiveStream) {
+        if (shouldAutoPlay && isLiveStream) {
           // Live/IPTV servers often allow only 1 connection per token or hang on Range GET probes;
           // start the first live link at 0ms and append backups directly without probing.
           if (!startedPlayback) {
@@ -2458,26 +2498,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             onAppendSources?.([mapped]);
           }
           return;
-        } else if (!startedPlayback) {
-          const inferredType =
-            getCachedStreamContentType(mapped.url) ||
-            inferInitialContentType(mapped.url, mapped.isM3u8);
-          if (inferredType !== "auto") {
-            workingLinks.push(link);
-            workingSources.push(mapped);
-            startWithList([mapped]);
-            return;
-          }
-          // Start a fast safety fallback timer only for opaque "auto" stream URLs
-          if (!fallbackTimer) {
-            fallbackTimer = setTimeout(() => {
-              if (workingSources.length > 0) {
-                startWithList(workingSources);
-              } else {
-                startWithList(candidateSources);
-              }
-            }, isTvLayout ? 750 : 1200);
-          }
+        }
+
+        if (shouldAutoPlay && !startedPlayback && !fallbackTimer) {
+          // Wait briefly for the first verified working VOD source instead of launching a dead link;
+          // fall back to the best non-dead candidate only if probes time out or block Range GET.
+          fallbackTimer = setTimeout(() => {
+            if (workingSources.length > 0) {
+              startWithList(workingSources);
+            } else {
+              startWithList(pickBestNonDead(candidateSources));
+            }
+          }, 2200);
         }
 
         scheduleProbe(link, mapped);
@@ -2533,76 +2565,62 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             handleSingleLink(link);
           }
         ).finally(clearDirectLiveTimer);
-        clearFallbackTimer();
+        for (const link of finalLinks) {
+          if (link?.url && !streamedUrls.has(link.url) && !isUnsupportedProtocolUrl(link.url)) {
+            handleSingleLink(link);
+          }
+        }
         if (shouldAutoPlay) {
+          if (!isCancelled() && !startedPlayback && !isLiveStream) {
+            await waitForProbes(2500);
+          }
+          clearFallbackTimer();
           if (!isCancelled() && !startedPlayback) {
             if (workingSources.length > 0) {
               startWithList(workingSources);
-            } else if (candidateSources.length > 0) {
-              startWithList(candidateSources);
-            } else if (finalLinks.length > 0) {
-              buildAndPlayRankedLinks(
-                loadedData,
-                finalLinks,
-                ep,
-                plugin?.name || detailPluginNameRef.current,
-                resumeAt
-              );
+            } else {
+              startWithList(pickBestNonDead(candidateSources));
             }
           }
-          return workingLinks.length > 0
-            ? workingLinks
-            : finalLinks.length > 0
-              ? finalLinks
-              : collected;
+          probesComplete = true;
+          return computeCleanLinks();
         }
-        for (const link of finalLinks) {
-          if (link?.url && !streamedUrls.has(link.url)) {
-            streamedUrls.add(link.url);
-            collected.push(link);
-          }
+        await waitForProbes(2500);
+        probesComplete = true;
+        clearFallbackTimer();
+        const result = computeCleanLinks();
+        if (!isCancelled()) {
+          emitDetailLinks(result);
         }
-        const rankedWorking = rankLinks(workingLinks);
-        const workingUrlSet = new Set(rankedWorking.map(l => l.url));
-        const remaining = rankLinks(
-          collected.filter(l => !workingUrlSet.has(l.url) && !deadUrls.has(l.url))
-        );
-        const result = [...rankedWorking, ...remaining];
-        return result.length > 0 ? result : rankLinks(collected);
+        return result;
       }
 
       const extracted = await withTimeout(prov.loadLinks(dataUrl, bridge), 10000).finally(
         clearDirectLiveTimer
       );
-      const rankedExtracted = rankLinks(extracted);
       if (isCancelled()) return [];
-      if (!shouldAutoPlay && rankedExtracted.length > 0) {
-        emitDetailLinks(rankedExtracted);
-      }
-      if (shouldAutoPlay && rankedExtracted.length > 0) {
-        if (!startedPlayback) {
-          buildAndPlayRankedLinks(
-            loadedData,
-            rankedExtracted,
-            ep,
-            plugin?.name || detailPluginNameRef.current,
-            resumeAt
-          );
-        } else {
-          const extraSources = rankedExtracted.map((l, idx) =>
-            mapLinkToSource(
-              loadedData,
-              l,
-              idx + 1,
-              ep,
-              plugin?.name || detailPluginNameRef.current,
-              resumeAt
-            )
-          );
-          onAppendSources?.(extraSources);
+      for (const link of extracted) {
+        if (link?.url && !streamedUrls.has(link.url) && !isUnsupportedProtocolUrl(link.url)) {
+          handleSingleLink(link);
         }
       }
-      return rankedExtracted.length > 0 ? rankedExtracted : workingLinks;
+      if (!isLiveStream) {
+        await waitForProbes(2500);
+      }
+      probesComplete = true;
+      clearFallbackTimer();
+      if (shouldAutoPlay && !isCancelled() && !startedPlayback) {
+        if (workingSources.length > 0) {
+          startWithList(workingSources);
+        } else {
+          startWithList(pickBestNonDead(candidateSources));
+        }
+      }
+      const cleanList = computeCleanLinks();
+      if (!shouldAutoPlay && !isCancelled()) {
+        emitDetailLinks(cleanList);
+      }
+      return cleanList;
     },
     [buildAndPlayRankedLinks, isTvLayout, mapLinkToSource, onAppendSources, onPlayStream]
   );
@@ -5857,23 +5875,37 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                                           </Text>
                                         </View>
                                       )}
-                                      {link.isM3u8 && (
-                                        <View
-                                          style={[
-                                            styles.linkTagChip,
-                                            { backgroundColor: theme.accentSoft }
-                                          ]}
-                                        >
-                                          <Text
+                                      {(() => {
+                                        const fmt =
+                                          getCachedStreamContentType(link.url) ||
+                                          inferInitialContentType(link.url, link.isM3u8);
+                                        if (fmt === "auto") return null;
+                                        const label =
+                                          fmt === "hls"
+                                            ? "HLS"
+                                            : fmt === "dash"
+                                              ? "DASH"
+                                              : fmt === "smoothStreaming"
+                                                ? "Smooth"
+                                                : "Video";
+                                        return (
+                                          <View
                                             style={[
-                                              styles.linkTagChipText,
-                                              { color: theme.accent }
+                                              styles.linkTagChip,
+                                              { backgroundColor: theme.accentSoft }
                                             ]}
                                           >
-                                            HLS
-                                          </Text>
-                                        </View>
-                                      )}
+                                            <Text
+                                              style={[
+                                                styles.linkTagChipText,
+                                                { color: theme.accent }
+                                              ]}
+                                            >
+                                              {label}
+                                            </Text>
+                                          </View>
+                                        );
+                                      })()}
                                     </View>
                                   </View>
                                   <View

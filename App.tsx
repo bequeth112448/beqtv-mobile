@@ -359,9 +359,10 @@ export default function App() {
   const firstFrameWaitStartedAtRef = React.useRef<number>(0);
 
   const visibleAvailableSources = useMemo(() => {
-    if (failedSourceUrls.length === 0) return availableSources;
-    const failedSet = new Set(failedSourceUrls);
-    return availableSources.filter(s => !failedSet.has(s.url));
+    const failedSet = failedSourceUrls.length > 0 ? new Set(failedSourceUrls) : null;
+    return availableSources.filter(
+      s => !isUnsupportedProtocolUrl(s.url) && (!failedSet || !failedSet.has(s.url))
+    );
   }, [availableSources, failedSourceUrls]);
 
   const { width, height } = useWindowDimensions();
@@ -642,8 +643,31 @@ export default function App() {
       let started = false;
       let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
       const seen = new Set<string>();
+      const deadUrls = new Set<string>();
       const collected: PlaybackSource[] = [];
       const workingCollected: PlaybackSource[] = [];
+      let pendingProbes = 0;
+      const probeWaiters: Array<() => void> = [];
+      const notifyProbesIdle = () => {
+        if (pendingProbes > 0) return;
+        while (probeWaiters.length > 0) {
+          probeWaiters.shift()?.();
+        }
+      };
+      const waitForProbes = (maxWaitMs = 2500): Promise<void> => {
+        if (pendingProbes <= 0) return Promise.resolve();
+        return new Promise<void>(resolve => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, maxWaitMs);
+          probeWaiters.push(finish);
+        });
+      };
 
       const clearFallbackTimer = () => {
         if (fallbackTimer) {
@@ -651,6 +675,11 @@ export default function App() {
           fallbackTimer = null;
         }
       };
+
+      const pickNonDead = (list: PlaybackSource[]) =>
+        rankSourcesForPlayback(
+          list.filter(s => !deadUrls.has(s.url) && !isUnsupportedProtocolUrl(s.url))
+        );
 
       const startEpisodeWithList = (list: PlaybackSource[]) => {
         clearFallbackTimer();
@@ -672,6 +701,7 @@ export default function App() {
         headers?: Record<string, string>;
       }) => {
         if (!l?.url || seen.has(l.url) || sourceRaceIdRef.current !== raceId) return;
+        if (isUnsupportedProtocolUrl(l.url)) return;
         seen.add(l.url);
         const mapped: PlaybackSource = {
           id: `${plugin.id}@@${ep.data}-${collected.length}`,
@@ -693,88 +723,67 @@ export default function App() {
         };
         collected.push(mapped);
 
-        const inferredType =
-          getCachedStreamContentType(mapped.url) ||
-          inferInitialContentType(mapped.url, mapped.isM3u8);
-        if (!started && inferredType !== "auto") {
-          workingCollected.push(mapped);
-          cacheEpisodeLinks(
-            cacheKey,
-            rankSourcesForPlayback(workingCollected)
-          );
-          startEpisodeWithList([mapped]);
-          return;
-        }
-
         if (!started && !fallbackTimer) {
           fallbackTimer = setTimeout(() => {
             if (workingCollected.length > 0) {
               startEpisodeWithList(workingCollected);
             } else {
-              startEpisodeWithList(collected);
+              startEpisodeWithList(pickNonDead(collected));
             }
-          }, 1200);
+          }, 2200);
         }
 
-        void probeStreamReachable(mapped.url, mapped.headers, 1500).then(status => {
-          if (sourceRaceIdRef.current !== raceId) return;
-          if (status === "dead") return;
-          if (status === "working") {
-            workingCollected.push(mapped);
-            cacheEpisodeLinks(
-              cacheKey,
-              rankSourcesForPlayback(workingCollected)
-            );
-          }
-          if (!started) {
-            if (status === "working") {
-              startEpisodeWithList([mapped]);
+        pendingProbes += 1;
+        void probeStreamReachable(mapped.url, mapped.headers, 1800, false)
+          .then(status => {
+            if (sourceRaceIdRef.current !== raceId) return;
+            if (status === "dead") {
+              deadUrls.add(mapped.url);
+              return;
             }
-          } else {
-            setAvailableSources(prev => {
-              const existing = new Set(prev.map(s => s.url));
-              if (existing.has(mapped.url)) return prev;
-              return rankSourcesForPlayback([...prev, mapped]);
-            });
-          }
-        });
+            if (status === "working") {
+              workingCollected.push(mapped);
+              cacheEpisodeLinks(
+                cacheKey,
+                rankSourcesForPlayback(workingCollected)
+              );
+              if (!started) {
+                startEpisodeWithList([mapped]);
+              } else {
+                setAvailableSources(prev => {
+                  const existing = new Set(prev.map(s => s.url));
+                  if (existing.has(mapped.url)) return prev;
+                  return rankSourcesForPlayback([...prev, mapped]);
+                });
+              }
+            }
+          })
+          .finally(() => {
+            pendingProbes = Math.max(0, pendingProbes - 1);
+            notifyProbesIdle();
+          });
       };
 
       if (plugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
         const finalLinks = await loadNativeLinksStream(plugin.id, ep.data, pushLink);
+        for (const l of finalLinks) {
+          if (l?.url && !seen.has(l.url) && !isUnsupportedProtocolUrl(l.url)) {
+            pushLink(l);
+          }
+        }
+        if (!started && sourceRaceIdRef.current === raceId) {
+          await waitForProbes(2500);
+        }
         clearFallbackTimer();
         if (!started && sourceRaceIdRef.current === raceId) {
-          if (workingCollected.length > 0) {
-            startEpisodeWithList(workingCollected);
-          } else if (collected.length > 0) {
-            startEpisodeWithList(collected);
-          } else if (finalLinks.length > 0) {
-            const ranked = rankSourcesForPlayback(
-              finalLinks.map((l, idx) => ({
-                id: `${plugin.id}@@${ep.data}-${idx}`,
-                title: nextTitle,
-                subtitle: `${plugin.name} • ${l.source}`,
-                serverName: l.name || l.source || `Kaynak ${idx + 1}`,
-                quality: l.quality,
-                url: l.url,
-                isLive: false,
-                isM3u8: l.isM3u8,
-                headers: l.headers,
-                posterUrl: ep.posterUrl || currentSrc?.posterUrl,
-                showTitle: showName || undefined,
-                season: ep.season,
-                episode: ep.episode,
-                episodeName: ep.name,
-                episodeData: ep.data,
-                pluginId: plugin.id
-              }))
-            );
-            setAvailableSources(ranked);
-            setPlaybackSource(ranked[0]);
+          const fallbackList =
+            workingCollected.length > 0 ? workingCollected : pickNonDead(collected);
+          if (fallbackList.length > 0) {
+            startEpisodeWithList(fallbackList);
           } else {
             setIsBuffering(false);
             setPlayerStatusHint("");
-            setPlayerError("Bu bölüm için oynatılabilir kaynak bulunamadı.");
+            setPlayerError("Bu bölüm için çalışan kaynak bulunamadı.");
           }
         }
       } else {
@@ -784,36 +793,24 @@ export default function App() {
             : await loadProviderFromPlugin(plugin);
         const extracted = await prov.loadLinks(ep.data, appBridge);
         if (sourceRaceIdRef.current !== raceId) return;
-        if (extracted.length === 0) {
-          setIsBuffering(false);
-          setPlayerStatusHint("");
-          setPlayerError("Bu bölüm için oynatılabilir kaynak bulunamadı.");
-          return;
+        for (const l of extracted) {
+          pushLink(l);
         }
-        const ranked = rankSourcesForPlayback(
-          extracted.map((l, idx) => ({
-            id: `${plugin.id}@@${ep.data}-${idx}`,
-            title: nextTitle,
-            subtitle: `${plugin.name} • ${l.source}`,
-            serverName: l.name || l.source || `Kaynak ${idx + 1}`,
-            quality: l.quality,
-            url: l.url,
-            isLive: false,
-            isM3u8: l.isM3u8,
-            headers: l.headers,
-            posterUrl: ep.posterUrl || currentSrc?.posterUrl,
-            showTitle: showName || undefined,
-            season: ep.season,
-            episode: ep.episode,
-            episodeName: ep.name,
-            episodeData: ep.data,
-            pluginId: plugin.id
-          }))
-        );
-        cacheEpisodeLinks(cacheKey, ranked);
-        setAvailableSources(ranked);
-        setPlayerStatusHint("");
-        setPlaybackSource(ranked[0]);
+        if (!started && sourceRaceIdRef.current === raceId) {
+          await waitForProbes(2500);
+        }
+        clearFallbackTimer();
+        if (!started && sourceRaceIdRef.current === raceId) {
+          const fallbackList =
+            workingCollected.length > 0 ? workingCollected : pickNonDead(collected);
+          if (fallbackList.length > 0) {
+            startEpisodeWithList(fallbackList);
+          } else {
+            setIsBuffering(false);
+            setPlayerStatusHint("");
+            setPlayerError("Bu bölüm için çalışan kaynak bulunamadı.");
+          }
+        }
       }
     } catch (err) {
       if (sourceRaceIdRef.current === raceId) {
@@ -910,6 +907,9 @@ export default function App() {
       });
       player.play();
 
+      const hasBackup = availableSourcesRef.current.some(
+        s => s.url !== src.url && !triedSourceUrlsRef.current.has(s.url)
+      );
       startupWatchdogRef.current = setTimeout(() => {
         const currentSrc = playbackSourceRef.current;
         if (!currentSrc || currentSrc.url !== src.url) return;
@@ -935,7 +935,7 @@ export default function App() {
         setIsBuffering(false);
         setPlayerStatusHint("");
         setPlayerError("Kaynak yanıt vermedi. Başka bir kaynak deneyebilirsin.");
-      }, 8000);
+      }, hasBackup ? 5000 : 8000);
     },
     [player, clearStartupWatchdog]
   );
@@ -964,9 +964,12 @@ export default function App() {
         return;
       }
 
+      const failoverDelayMs = immediateOnError && hasNextSource ? 400 : 3000;
       setPlayerStatusHint(
         hasNextSource
-          ? `${reasonLabel} • 3 saniye sonra yeni kaynağa geçiliyor…`
+          ? immediateOnError
+            ? `${reasonLabel} • yedek kaynağa geçiliyor…`
+            : `${reasonLabel} • 3 saniye sonra yeni kaynağa geçiliyor…`
           : `${reasonLabel} • 3 saniye sonra yeniden bağlanılıyor…`
       );
       setIsBuffering(true);
@@ -1025,7 +1028,7 @@ export default function App() {
         setIsBuffering(false);
         setPlayerStatusHint("");
         setPlayerError("Yayın kesildi. Başka bir kanal seçebilirsin.");
-      }, 3000);
+      }, failoverDelayMs);
     },
     [clearLiveFailoverTimer, clearStartupWatchdog, loadStreamWithType]
   );
@@ -1171,13 +1174,29 @@ export default function App() {
         }
       }
 
-      // Auto-probe alternative container formats (HLS/DASH/MP4/Auto) unless it is a hard 404/network error
-      if (
+      const hasNextUntried = Boolean(
         currentSrc &&
-        fallbackTypesRef.current.length > 0 &&
-        (isExtractorFormatError(errMsg) || errMsg.length === 0 || !isHardNotFoundError(errMsg))
-      ) {
-        const nextType = fallbackTypesRef.current.shift()!;
+          availableSourcesRef.current.some(
+            s => s.url !== currentSrc.url && !triedSourceUrlsRef.current.has(s.url)
+          )
+      );
+      const isHardOrBlocked =
+        isHardNotFoundError(errMsg) || isUserAgentBlockedError(errMsg);
+
+      // Auto-probe alternative container formats (HLS/DASH/MP4/Auto) unless hard 404/403/network error.
+      // When another untried source is already waiting, try at most 1 format (preferring HLS) before switching.
+      if (currentSrc && !isHardOrBlocked && fallbackTypesRef.current.length > 0) {
+        let nextType: StreamContentType;
+        if (hasNextUntried) {
+          const hlsIdx = fallbackTypesRef.current.indexOf("hls");
+          nextType =
+            hlsIdx >= 0
+              ? fallbackTypesRef.current.splice(hlsIdx, 1)[0]
+              : fallbackTypesRef.current.shift()!;
+          fallbackTypesRef.current = [];
+        } else {
+          nextType = fallbackTypesRef.current.shift()!;
+        }
         setPlayerStatusHint(
           `Alternatif biçim deneniyor (${formatContentTypeLabel(nextType)})…`
         );

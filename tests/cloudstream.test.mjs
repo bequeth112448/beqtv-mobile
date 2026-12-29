@@ -24,12 +24,15 @@ import {
 import {
   buildStreamHeaders,
   cacheStreamContentType,
+  cacheStreamUaMode,
   detectStreamContentTypeFromResponse,
   getCachedStreamContentType,
+  getCachedStreamUaMode,
   getFallbackContentTypes,
   inferInitialContentType,
   isExtractorFormatError,
   isHardNotFoundError,
+  isHtmlOrInvalidStreamResponse,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
   rankSourcesForPlayback
@@ -494,4 +497,50 @@ test("ranks exact search matches ahead of whole-word and substring matches", () 
     "Arrows of Fate",
     "Sparrow"
   ]);
+});
+
+test("rejects unsupported file URLs and HTML/JSON/error responses, caches winning UA mode, and demotes legacy containers", () => {
+  assert.ok(isUnsupportedProtocolUrl("https://cdn.example/page.html"));
+  assert.ok(isUnsupportedProtocolUrl("https://cdn.example/movie.torrent"));
+  assert.ok(isUnsupportedProtocolUrl("https://cdn.example/subs.srt"));
+  assert.ok(isUnsupportedProtocolUrl("https://cdn.example/poster.jpg"));
+  assert.ok(isUnsupportedProtocolUrl("https://cdn.example/error.json?v=1"));
+  assert.ok(isUnsupportedProtocolUrl("rtsp://cam.example/live"));
+  assert.equal(isUnsupportedProtocolUrl("https://cdn.example/play.php?id=12"), null);
+  assert.equal(isUnsupportedProtocolUrl("https://cdn.example/master.m3u8?tok=1"), null);
+
+  assert.equal(isHtmlOrInvalidStreamResponse("text/html; charset=utf-8", null), true);
+  assert.equal(isHtmlOrInvalidStreamResponse("application/json", null), true);
+  assert.equal(
+    isHtmlOrInvalidStreamResponse("application/octet-stream", "<!DOCTYPE html><html><body>403</body></html>"),
+    true
+  );
+  assert.equal(
+    isHtmlOrInvalidStreamResponse("application/octet-stream", "{\"error\":\"expired\"}"),
+    true
+  );
+  assert.equal(
+    isHtmlOrInvalidStreamResponse("text/plain", "Access denied"),
+    true
+  );
+  assert.equal(
+    isHtmlOrInvalidStreamResponse("text/plain", "#EXTM3U\n#EXT-X-VERSION:3\n"),
+    false
+  );
+  assert.equal(
+    isHtmlOrInvalidStreamResponse("application/vnd.apple.mpegurl", null),
+    false
+  );
+
+  const testUrl = "https://cdn.example/ua-cache-stream";
+  cacheStreamUaMode(testUrl, "vlc");
+  assert.equal(getCachedStreamUaMode(testUrl), "vlc");
+  assert.ok(buildStreamHeaders(testUrl, false)["User-Agent"].includes("VLC"));
+
+  const ranked = rankSourcesForPlayback([
+    { url: "https://cdn.example/old.avi", quality: "1080p" },
+    { url: "https://cdn.example/clip.wmv", quality: "1080p" },
+    { url: "https://cdn.example/master.m3u8", isM3u8: true, quality: "720p" }
+  ]);
+  assert.equal(ranked[0].url, "https://cdn.example/master.m3u8");
 });

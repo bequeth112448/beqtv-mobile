@@ -11,10 +11,28 @@ const DEFAULT_CHROME_UA =
 const DEFAULT_VLC_UA = "VLC/3.0.18 LibVLC/3.0.18";
 
 export function isUnsupportedProtocolUrl(url: string): string | null {
-  const lower = (url || "").trim().toLowerCase();
+  const trimmed = (url || "").trim();
+  const lower = trimmed.toLowerCase();
+  if (!lower) return "Boş URL";
   if (/^rtmps?:\/\//.test(lower)) return "RTMP";
+  if (/^rtsp:\/\//.test(lower)) return "RTSP";
   if (/^mmsh?:\/\//.test(lower)) return "MMS";
   if (/^magnet:/.test(lower)) return "Torrent/Magnet";
+  if (/^(?:ftp|javascript|data|blob|file):/.test(lower)) return "Desteklenmeyen";
+  if (!/^https?:\/\//.test(lower)) return "Desteklenmeyen";
+  const pathOnly = lower.split(/[?#]/)[0];
+  if (/\.(?:torrent|rar|zip|7z|tar|gz|iso|apk|exe|dmg|pdf)(?:$)/.test(pathOnly)) {
+    return "Arşiv/Dosya";
+  }
+  if (/\.(?:srt|vtt|ass|ssa|sub|idx)(?:$)/.test(pathOnly)) {
+    return "Altyazı";
+  }
+  if (/\.(?:jpg|jpeg|png|webp|gif|svg|avif|ico|bmp|css|js|json)(?:$)/.test(pathOnly)) {
+    return "Desteklenmeyen";
+  }
+  if (/\.(?:html?|xhtml)(?:$)/.test(pathOnly)) {
+    return "Web Sayfası";
+  }
   return null;
 }
 
@@ -74,6 +92,82 @@ export function cacheStreamContentType(url: string, type: StreamContentType): vo
     const oldestKey = contentTypeCache.keys().next().value;
     if (oldestKey) contentTypeCache.delete(oldestKey);
   }
+}
+
+const preferredUaCache = new Map<string, "chrome" | "vlc">();
+
+export function getCachedStreamUaMode(url: string): "chrome" | "vlc" | null {
+  if (!url) return null;
+  return preferredUaCache.get(url) ?? null;
+}
+
+export function cacheStreamUaMode(url: string, mode: "chrome" | "vlc"): void {
+  if (!url) return;
+  if (preferredUaCache.has(url)) {
+    preferredUaCache.delete(url);
+  }
+  preferredUaCache.set(url, mode);
+  if (preferredUaCache.size > MAX_CONTENT_TYPE_CACHE) {
+    const oldestKey = preferredUaCache.keys().next().value;
+    if (oldestKey) preferredUaCache.delete(oldestKey);
+  }
+}
+
+/**
+ * Detects HTML challenge pages, embed webpages, JSON errors, images, and
+ * non-manifest plain-text responses mistakenly served with HTTP 200.
+ */
+export function isHtmlOrInvalidStreamResponse(
+  contentTypeHeader?: string | null,
+  firstBytes?: Uint8Array | string | null
+): boolean {
+  const ct = (contentTypeHeader || "").toLowerCase();
+  if (
+    /\b(?:text\/html|application\/xhtml|application\/json|text\/css|text\/javascript|application\/javascript|image\/|application\/pdf|application\/zip)\b/.test(
+      ct
+    ) &&
+    !/mpegurl|dash\+xml/.test(ct)
+  ) {
+    return true;
+  }
+
+  let trimmed = "";
+  if (typeof firstBytes === "string") {
+    trimmed = firstBytes.replace(/^\uFEFF/, "").trimStart();
+  } else if (firstBytes && firstBytes.length > 0) {
+    const sliceLen = Math.min(firstBytes.length, 384);
+    let ascii = "";
+    for (let i = 0; i < sliceLen; i += 1) {
+      ascii += String.fromCharCode(firstBytes[i]);
+    }
+    trimmed = ascii.replace(/^\uFEFF/, "").trimStart();
+  }
+
+  if (trimmed) {
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith("<!doctype html") ||
+      lower.startsWith("<html") ||
+      lower.startsWith("<head") ||
+      lower.startsWith("<body") ||
+      lower.startsWith("<script") ||
+      lower.startsWith("{\"error") ||
+      lower.startsWith("{\"status\":\"error") ||
+      lower.startsWith("{\"message\"")
+    ) {
+      return true;
+    }
+    if (
+      /\btext\/plain\b/.test(ct) &&
+      !/^#EXTM3U\b|^#EXT-X-/i.test(trimmed) &&
+      !/^(?:<\?xml[\s\S]{0,240})?<MPD\b|<MPD\b/i.test(trimmed) &&
+      !/^(?:<\?xml[\s\S]{0,240})?<SmoothStreamingMedia\b/i.test(trimmed)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function detectStreamContentTypeFromResponse(
@@ -279,12 +373,13 @@ export function buildStreamHeaders(
   }
 
   const referer = getHeaderValueInsensitive(merged, "referer");
-  if (forceUserAgentMode) {
+  const effectiveUaMode = forceUserAgentMode ?? getCachedStreamUaMode(url) ?? undefined;
+  if (effectiveUaMode) {
     for (const key of Object.keys(merged)) {
       if (key.toLowerCase() === "user-agent") delete merged[key];
     }
     merged["User-Agent"] =
-      forceUserAgentMode === "chrome" ? DEFAULT_CHROME_UA : DEFAULT_VLC_UA;
+      effectiveUaMode === "chrome" ? DEFAULT_CHROME_UA : DEFAULT_VLC_UA;
   } else if (!getHeaderValueInsensitive(merged, "user-agent")) {
     const inferred = inferInitialContentType(url);
     const preferChrome = !isLive || Boolean(referer) || inferred === "hls" || inferred === "dash";
@@ -348,6 +443,11 @@ export function rankSourcesForPlayback<
     else if (/\.(?:mp4|mkv|webm)(?:$|[?#&])/.test(lower)) total += 14;
     else if (/\.mpd(?:$|[?#&])/.test(lower)) total += 10;
 
+    // Demote legacy containers that ExoPlayer/Android TV commonly fails to decode
+    if (/\.(?:avi|wmv|flv|f4v|ogv|rmvb|asf)(?:$|[?#&])/.test(lower)) {
+      total -= 45;
+    }
+
     if (lower.startsWith("https://")) total += 4;
 
     return total;
@@ -390,14 +490,14 @@ async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Arra
  * Skips HEAD requests (many CDNs hang on or reject HEAD) and caches the
  * detected StreamContentType so playback starts immediately without probing.
  */
-export async function probeStreamReachable(
+async function probeStreamOnce(
   url: string,
-  headers?: Record<string, string>,
-  timeoutMs = 1500,
-  isLive = false
-): Promise<StreamProbeResult> {
-  if (!url || !/^https?:\/\//i.test(url)) return "dead";
-  const mergedHeaders = buildStreamHeaders(url, isLive, headers);
+  headers: Record<string, string> | undefined,
+  timeoutMs: number,
+  isLive: boolean,
+  forceUaMode?: "chrome" | "vlc"
+): Promise<StreamProbeResult | "ua-blocked"> {
+  const mergedHeaders = buildStreamHeaders(url, isLive, headers, forceUaMode);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -408,9 +508,18 @@ export async function probeStreamReachable(
     });
     if (getResp.status >= 200 && getResp.status < 400) {
       const ct = getResp.headers.get("content-type");
+      if (isHtmlOrInvalidStreamResponse(ct, null)) {
+        if (getResp.body && typeof getResp.body.cancel === "function") {
+          void getResp.body.cancel().catch(() => {});
+        }
+        return "dead";
+      }
       let detected = detectStreamContentTypeFromResponse(ct, null);
       if (!detected) {
         const bytes = await readFirstBytes(getResp);
+        if (isHtmlOrInvalidStreamResponse(ct, bytes)) {
+          return "dead";
+        }
         detected = detectStreamContentTypeFromResponse(ct, bytes);
       } else if (getResp.body && typeof getResp.body.cancel === "function") {
         void getResp.body.cancel().catch(() => {});
@@ -418,15 +527,58 @@ export async function probeStreamReachable(
       if (detected) {
         cacheStreamContentType(url, detected);
       }
+      if (forceUaMode) {
+        cacheStreamUaMode(url, forceUaMode);
+      }
       return "working";
     }
-    if (getResp.status === 404 || getResp.status === 410) return "dead";
+    if (getResp.status === 416) return "unknown";
+    if (getResp.status === 401 || getResp.status === 403 || getResp.status === 406) {
+      return "ua-blocked";
+    }
+    if (
+      getResp.status === 400 ||
+      getResp.status === 404 ||
+      getResp.status === 405 ||
+      getResp.status === 410 ||
+      getResp.status === 451 ||
+      (getResp.status >= 500 && getResp.status <= 504)
+    ) {
+      return "dead";
+    }
     return "unknown";
   } catch {
     return "unknown";
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function probeStreamReachable(
+  url: string,
+  headers?: Record<string, string>,
+  timeoutMs = 1800,
+  isLive = false
+): Promise<StreamProbeResult> {
+  if (isUnsupportedProtocolUrl(url)) return "dead";
+  const first = await probeStreamOnce(url, headers, timeoutMs, isLive);
+  if (first !== "ua-blocked") return first;
+
+  const hasCustomUa = Boolean(headers && getHeaderValueInsensitive(headers, "user-agent"));
+  if (hasCustomUa) return "dead";
+
+  const inferred = inferInitialContentType(url);
+  const referer = headers ? getHeaderValueInsensitive(headers, "referer") : undefined;
+  const wasChrome = !isLive || Boolean(referer) || inferred === "hls" || inferred === "dash";
+  const altUa: "chrome" | "vlc" = wasChrome ? "vlc" : "chrome";
+  const second = await probeStreamOnce(
+    url,
+    headers,
+    Math.min(timeoutMs, 1000),
+    isLive,
+    altUa
+  );
+  return second === "working" ? "working" : "dead";
 }
 
 /**
