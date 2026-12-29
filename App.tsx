@@ -616,7 +616,10 @@ export default function App() {
 
     // Instant 0ms path: if episode links were already cached/prefetched, start immediately!
     const cacheKey = `${plugin.id}@@${ep.data}`;
-    const cachedSources = episodeLinksCacheRef.current.get(cacheKey);
+    const rawCachedSources = episodeLinksCacheRef.current.get(cacheKey);
+    const cachedSources = rawCachedSources?.filter(
+      s => !isUnsupportedProtocolUrl(s.url) && !isStreamMarkedUnplayable(s.url)
+    );
     if (cachedSources && cachedSources.length > 0) {
       playbackSourceRef.current = cachedSources[0];
       setAvailableSources(cachedSources);
@@ -742,11 +745,11 @@ export default function App() {
             } else {
               startEpisodeWithList(pickNonDead(collected));
             }
-          }, 1200);
+          }, 900);
         }
 
         pendingProbes += 1;
-        void probeStreamReachable(mapped.url, mapped.headers, 1000, false)
+        void probeStreamReachable(mapped.url, mapped.headers, 850, false)
           .then(status => {
             if (sourceRaceIdRef.current !== raceId) return;
             if (status === "dead") {
@@ -789,7 +792,7 @@ export default function App() {
           }
         }
         if (!started && sourceRaceIdRef.current === raceId) {
-          await waitForProbes(1200);
+          await waitForProbes(900);
         }
         clearFallbackTimer();
         if (!started && sourceRaceIdRef.current === raceId) {
@@ -814,7 +817,7 @@ export default function App() {
           pushLink(l);
         }
         if (!started && sourceRaceIdRef.current === raceId) {
-          await waitForProbes(1200);
+          await waitForProbes(900);
         }
         clearFallbackTimer();
         if (!started && sourceRaceIdRef.current === raceId) {

@@ -40,8 +40,16 @@ import {
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
   markStreamUnplayable,
+  probeStreamReachable,
   rankSourcesForPlayback
 } from "../src/streamHelper.ts";
+import {
+  appendNewUnifiedItems,
+  buildUnifiedSearchList,
+  createUnifiedMergeIndex,
+  normalizeTitleKey,
+  rebuildUnifiedMergeIndex
+} from "../src/unifiedSearchLogic.ts";
 import {
   extractReleaseTagFromAtom,
   extractReleaseTagFromUrl,
@@ -579,4 +587,132 @@ test("detects Dolby Vision/MediaCodec errors, blacklists unplayable URLs, and pr
   assert.equal(ranked[1].url, "https://cdn.example/movie.1080p.mp4");
   assert.equal(ranked[2].url, "https://cdn.example/movie.1080p.mkv");
   assert.equal(ranked[3].url, "https://cdn.example/movie.4k.dv.mkv");
+});
+
+test("groups duplicate movies into one card with altSources, separates distinct years, and merges late appends", () => {
+  assert.equal(normalizeTitleKey("Oppenheimer (2023) Türkçe Dublaj 1080p"), "oppenheimer");
+  assert.equal(normalizeTitleKey("İnterstellar BluRay 4K"), "interstellar");
+  assert.equal(normalizeTitleKey("1917"), "1917");
+  assert.equal(normalizeTitleKey("Blade Runner 2049"), "blade runner 2049");
+
+  const items = [
+    {
+      name: "Oppenheimer 2023 Türkçe Dublaj",
+      url: "https://site-a.test/opp",
+      type: "Movie",
+      posterUrl: "https://img.test/opp.jpg",
+      pluginId: "pluginA",
+      pluginName: "Site A",
+      repoName: "Repo 1",
+      year: 2023
+    },
+    {
+      name: "Oppenheimer",
+      url: "https://site-b.test/opp",
+      type: "Other",
+      pluginId: "pluginB",
+      pluginName: "Site B",
+      repoName: "Repo 2"
+    },
+    {
+      name: "Oppenheimer (2023) Altyazılı",
+      url: "https://site-c.test/opp",
+      type: "Movie",
+      posterUrl: "https://img.test/opp-c.jpg",
+      pluginId: "pluginC",
+      pluginName: "Site C",
+      repoName: "Repo 1",
+      year: 2023
+    },
+    {
+      name: "Dune (1984)",
+      url: "https://site-a.test/dune-1984",
+      type: "Movie",
+      pluginId: "pluginA",
+      pluginName: "Site A",
+      repoName: "Repo 1"
+    },
+    {
+      name: "Dune (2021)",
+      url: "https://site-b.test/dune-2021",
+      type: "Movie",
+      pluginId: "pluginB",
+      pluginName: "Site B",
+      repoName: "Repo 2"
+    }
+  ];
+
+  const hasPoster = it => Boolean(it.posterUrl);
+  const score = () => 100;
+  const merged = buildUnifiedSearchList(items, score, hasPoster, { includeLive: true });
+  assert.equal(merged.length, 3);
+
+  const opp = merged.find(it => normalizeTitleKey(it.name) === "oppenheimer");
+  assert.ok(opp);
+  assert.equal(opp.type, "Movie");
+  assert.equal(opp.altSources?.length, 2);
+
+  // Late-arriving duplicate attaches to altSources without reordering or duplicating existing card
+  const mergeIndex = createUnifiedMergeIndex();
+  rebuildUnifiedMergeIndex(merged, mergeIndex);
+  const oppIdxBefore = merged.indexOf(opp);
+  const oppPrimaryBefore = `${opp.pluginId}@@${opp.url}`;
+
+  const updated = appendNewUnifiedItems(
+    merged,
+    [
+      {
+        name: "Oppenheimer Full HD",
+        url: "https://site-d.test/opp",
+        type: "Movie",
+        pluginId: "pluginD",
+        pluginName: "Site D",
+        repoName: "Repo 3",
+        year: 2023
+      },
+      {
+        name: "İnterstellar",
+        url: "https://site-d.test/interstellar",
+        type: "Movie",
+        pluginId: "pluginD",
+        pluginName: "Site D",
+        repoName: "Repo 3",
+        year: 2014
+      }
+    ],
+    score,
+    hasPoster,
+    { includeLive: true, mergeIndex }
+  );
+
+  assert.equal(updated.length, 4);
+  assert.equal(`${updated[oppIdxBefore].pluginId}@@${updated[oppIdxBefore].url}`, oppPrimaryBefore);
+  assert.equal(updated[oppIdxBefore].altSources?.length, 3);
+  assert.equal(updated[3].name, "İnterstellar");
+});
+
+test("caches probeStreamReachable working and dead verdicts to skip repeat probes", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async url => {
+    calls += 1;
+    if (String(url).includes("dead-cache")) {
+      return new Response("not found", { status: 404 });
+    }
+    return new Response("#EXTM3U\n", {
+      status: 200,
+      headers: { "content-type": "application/vnd.apple.mpegurl" }
+    });
+  };
+  try {
+    const okUrl = "https://cache-test.example/ok-stream.m3u8";
+    const deadUrl = "https://cache-test.example/dead-cache.m3u8";
+    assert.equal(await probeStreamReachable(okUrl, undefined, 500, false), "working");
+    assert.equal(await probeStreamReachable(okUrl, undefined, 500, false), "working");
+    assert.equal(await probeStreamReachable(deadUrl, undefined, 500, false), "dead");
+    assert.equal(await probeStreamReachable(deadUrl, undefined, 500, false), "dead");
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

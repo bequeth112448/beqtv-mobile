@@ -627,18 +627,60 @@ async function probeStreamOnce(
   }
 }
 
+const WORKING_PROBE_TTL_MS = 45_000;
+const DEAD_PROBE_TTL_MS = 120_000;
+const probeVerdictCache = new Map<
+  string,
+  { status: "working" | "dead"; expiresAt: number }
+>();
+
+function getCachedProbeVerdict(url: string): "working" | "dead" | null {
+  const entry = probeVerdictCache.get(url);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    probeVerdictCache.delete(url);
+    return null;
+  }
+  return entry.status;
+}
+
+function cacheProbeVerdict(url: string, status: "working" | "dead"): void {
+  if (!url) return;
+  if (probeVerdictCache.has(url)) {
+    probeVerdictCache.delete(url);
+  }
+  probeVerdictCache.set(url, {
+    status,
+    expiresAt: Date.now() + (status === "working" ? WORKING_PROBE_TTL_MS : DEAD_PROBE_TTL_MS)
+  });
+  if (probeVerdictCache.size > MAX_CONTENT_TYPE_CACHE) {
+    const oldestKey = probeVerdictCache.keys().next().value;
+    if (oldestKey) probeVerdictCache.delete(oldestKey);
+  }
+}
+
 export async function probeStreamReachable(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 1000,
+  timeoutMs = 850,
   isLive = false
 ): Promise<StreamProbeResult> {
   if (isUnsupportedProtocolUrl(url) || isStreamMarkedUnplayable(url)) return "dead";
+  const cachedVerdict = getCachedProbeVerdict(url);
+  if (cachedVerdict) return cachedVerdict;
   const first = await probeStreamOnce(url, headers, timeoutMs, isLive);
-  if (first !== "ua-blocked") return first;
+  if (first !== "ua-blocked") {
+    if (first === "working" || first === "dead") {
+      cacheProbeVerdict(url, first);
+    }
+    return first;
+  }
 
   const hasCustomUa = Boolean(headers && getHeaderValueInsensitive(headers, "user-agent"));
-  if (hasCustomUa) return "dead";
+  if (hasCustomUa) {
+    cacheProbeVerdict(url, "dead");
+    return "dead";
+  }
 
   const inferred = inferInitialContentType(url);
   const referer = headers ? getHeaderValueInsensitive(headers, "referer") : undefined;
@@ -647,11 +689,13 @@ export async function probeStreamReachable(
   const second = await probeStreamOnce(
     url,
     headers,
-    Math.min(timeoutMs, 650),
+    Math.min(timeoutMs, 500),
     isLive,
     altUa
   );
-  return second === "working" ? "working" : "dead";
+  const finalResult: StreamProbeResult = second === "working" ? "working" : "dead";
+  cacheProbeVerdict(url, finalResult);
+  return finalResult;
 }
 
 /**

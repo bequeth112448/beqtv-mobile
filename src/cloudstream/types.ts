@@ -99,6 +99,8 @@ export type ExtractorLink = {
   quality?: string;
   isM3u8?: boolean;
   headers?: Record<string, string>;
+  pluginId?: string;
+  pluginName?: string;
 };
 
 export type CloudStreamBridge = {
