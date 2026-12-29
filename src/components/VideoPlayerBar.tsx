@@ -791,18 +791,13 @@ const EpisodeModalRow = React.memo(function EpisodeModalRow({
               backgroundColor: isWatched
                 ? "rgba(255, 255, 255, 0.14)"
                 : "transparent",
-              borderColor: watchedFocused
-                ? "#FFFFFF"
-                : isWatched
-                  ? "rgba(255, 255, 255, 0.24)"
-                  : "rgba(255, 255, 255, 0.12)"
+              borderColor: watchedFocused ? "#FFFFFF" : "rgba(255, 255, 255, 0.28)"
             }
           ]}
         >
-          <CheckIcon
-            size={isTvUi ? 15 : 13}
-            color={isWatched ? theme.accent : COLORS.muted}
-          />
+          {isWatched && (
+            <CheckIcon size={isTvUi ? 15 : 13} color={theme.accent} />
+          )}
         </FocusablePressable>
       )}
     </View>
@@ -2659,7 +2654,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               </View>
 
               <View style={[styles.fullscreenTopActions, isTvUi && { gap: tv.pad(6, 7) }]}>
-                {availableSources.length > 1 && onSelectSource && (
+                {availableSources.length > 0 && onSelectSource && (
                   <FocusablePressable
                     focusable={!scrubLocked}
                     disabled={scrubLocked}
@@ -4047,7 +4042,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               </Text>
             </FocusablePressable>
           )}
-          {availableSources.length > 1 && onSelectSource && (
+          {availableSources.length > 0 && onSelectSource && (
             <FocusablePressable
               disableFocusScale
               accessibilityLabel="Kaynak değiştir"

@@ -1035,10 +1035,9 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
             }
           ]}
         >
-          <CheckIcon
-            size={tv?.isTv ? 17 : 15}
-            color={isCompleted ? theme.accent : COLORS.muted}
-          />
+          {isCompleted && (
+            <CheckIcon size={tv?.isTv ? 17 : 15} color={theme.accent} />
+          )}
         </FocusablePressable>
       )}
     </View>
@@ -3419,7 +3418,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         id: `${loadedData.url}-${epObj?.data || epName || "main"}-${idx}-${l.url}`,
         title,
         subtitle: `${effPluginName ? `${effPluginName} • ` : ""}${l.source}${l.quality ? ` (${l.quality})` : ""}`,
-        serverName: l.name || l.source || `Kaynak ${idx + 1}`,
+        serverName:
+          effPluginName && l.name && !l.name.toLowerCase().includes(effPluginName.toLowerCase())
+            ? `${effPluginName} · ${l.name}`
+            : l.name || l.source || effPluginName || `Kaynak ${idx + 1}`,
         quality: l.quality,
         url: l.url,
         isLive,
@@ -3792,6 +3794,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             }
           }
           probesComplete = true;
+          if (!isCancelled() && startedPlayback) {
+            const extras = pickBestNonDead(candidateSources);
+            if (extras.length > 0) onAppendSources?.(extras);
+          }
           const out = computeCleanLinks();
           if (out.length === 0) recordLinkLatency(6000);
           return out;
@@ -3821,11 +3827,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
       probesComplete = true;
       clearFallbackTimer();
-      if (shouldAutoPlay && !isCancelled() && !startedPlayback) {
-        if (workingSources.length > 0) {
-          startWithList(workingSources);
+      if (shouldAutoPlay && !isCancelled()) {
+        if (!startedPlayback) {
+          if (workingSources.length > 0) {
+            startWithList(workingSources);
+          } else {
+            startWithList(pickBestNonDead(candidateSources));
+          }
         } else {
-          startWithList(pickBestNonDead(candidateSources));
+          const extras = pickBestNonDead(candidateSources);
+          if (extras.length > 0) onAppendSources?.(extras);
         }
       }
       const cleanList = computeCleanLinks();
@@ -5324,6 +5335,110 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setDetailError("");
 
     const rawCached = linksCacheRef.current.get(linksKey);
+    const appendAltEpisodeSourcesInBg = () => {
+      if (!activeData || !onAppendSources || detailAltSourcesRef.current.length <= 1) return;
+      const currentPluginId = detailPluginIdRef.current;
+      const alts = detailAltSourcesRef.current
+        .filter(alt => alt.pluginId && alt.url && alt.pluginId !== currentPluginId)
+        .slice(0, 3);
+      if (alts.length === 0) return;
+      const isSingleEp = (activeData.episodes?.length || 0) === 1;
+      void Promise.all(
+        alts.map(async alt => {
+          if (linksReqIdRef.current !== reqId) return;
+          try {
+            let altPlugin = findPluginById(alt.pluginId);
+            if (!altPlugin) {
+              const baseId = alt.pluginId.split("::")[0];
+              for (const repo of repos) {
+                const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+                if (match) {
+                  const loadedSubs = await withTimeout(
+                    loadTempRepoProviders(match, repo, { timeoutMs: 3200 }),
+                    3800
+                  );
+                  altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
+                  break;
+                }
+              }
+            }
+            if (!altPlugin || linksReqIdRef.current !== reqId) return;
+            const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3200);
+            const altDetailKey = `${altPlugin.id}@@${alt.url}`;
+            const altLoaded =
+              detailCacheRef.current.get(altDetailKey) ||
+              (await withTimeout(altProv.load(alt.url, bridge), 3800));
+            cacheDetail(altDetailKey, altLoaded);
+            if (linksReqIdRef.current !== reqId) return;
+
+            const eps = altLoaded.episodes || [];
+            let matchedEp: EpisodeItem | undefined;
+            if (typeof episode.season === "number" && typeof episode.episode === "number") {
+              matchedEp = eps.find(
+                e => e.season === episode.season && e.episode === episode.episode
+              );
+            }
+            if (!matchedEp && typeof episode.episode === "number") {
+              const tOk = episode.season === undefined || episode.season === 1;
+              matchedEp = eps.find(
+                e => e.episode === episode.episode && tOk && (e.season === undefined || e.season === 1)
+              );
+            }
+            if (!matchedEp && episode.name.trim()) {
+              const tn = episode.name.trim().toLowerCase();
+              matchedEp = eps.find(e => e.name.trim().toLowerCase() === tn);
+            }
+            if (!matchedEp && isSingleEp && eps.length === 1) matchedEp = eps[0];
+            const targetDataUrl = matchedEp?.data
+              ? matchedEp.data
+              : isSingleEp && altLoaded.dataUrl
+                ? altLoaded.dataUrl
+                : "";
+            if (!targetDataUrl || linksReqIdRef.current !== reqId) return;
+
+            const altLinksKey = `${altPlugin.id}@@${targetDataUrl}`;
+            let altLinks = linksCacheRef.current.get(altLinksKey);
+            if (!altLinks || altLinks.length === 0) {
+              const raw = await withTimeout(altProv.loadLinks(targetDataUrl, bridge), 5500);
+              if (raw.length > 0) {
+                altLinks = rankSourcesForPlayback(
+                  raw.map(l => ({
+                    ...l,
+                    pluginId: l.pluginId || altPlugin!.id,
+                    pluginName: l.pluginName || altPlugin!.name,
+                    serverName: l.name || l.source
+                  }))
+                );
+                cacheLinks(altLinksKey, altLinks);
+              }
+            }
+            if (!altLinks?.length || linksReqIdRef.current !== reqId) return;
+            const eligible = altLinks.filter(
+              l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+            );
+            if (eligible.length === 0) return;
+            const mapped = eligible.map((l, idx) =>
+              mapLinkToSource(
+                altLoaded,
+                {
+                  ...l,
+                  pluginId: l.pluginId || altPlugin!.id,
+                  pluginName: l.pluginName || altPlugin!.name
+                },
+                idx,
+                matchedEp,
+                altPlugin!.name,
+                resumeAtSeconds
+              )
+            );
+            onAppendSources(mapped);
+          } catch {
+            // Alternate source enrichment is strictly best-effort
+          }
+        })
+      );
+    };
+
     const cached = rawCached?.filter(
       l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
     );
@@ -5338,6 +5453,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           detailPluginNameRef.current,
           resumeAtSeconds
         );
+        appendAltEpisodeSourcesInBg();
       }
       return;
     }
@@ -5598,6 +5714,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       setLinks(extracted);
       if (extracted.length === 0) {
         onResolveStreamFailed("Bu bölüm için oynatılabilir kaynak bulunamadı.");
+      } else {
+        appendAltEpisodeSourcesInBg();
       }
     } catch (err) {
       if (linksReqIdRef.current === reqId) {
@@ -5620,6 +5738,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     getOrLoadProvider,
     loadLinksFast,
     loadTempRepoProviders,
+    mapLinkToSource,
+    onAppendSources,
     onResolveStreamFailed,
     onStartResolvingStream,
     repos,
