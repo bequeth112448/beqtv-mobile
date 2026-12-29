@@ -49,6 +49,7 @@ import {
   VolumeOnIcon
 } from "../components/HeroPreviewPlayer";
 import { LanguageFlag } from "../components/LanguageFlag";
+import { getPlatformTileBg, PlatformLogoMark } from "../components/PlatformLogoMark";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import {
   ArrowLeftIcon,
@@ -1286,6 +1287,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const [curatedSourceMessage, setCuratedSourceMessage] = useState("");
   const [curatedCastLine, setCuratedCastLine] = useState("");
   const curatedTargetRef = useRef<DiscoverCardItem | null>(null);
+  const pendingHeroAutoPlayUrlRef = useRef<string | null>(null);
   const detailProviderRef = useRef<CloudStreamJsProvider | null>(null);
   const detailPluginIdRef = useRef<string>("");
   const detailDataRef = useRef<LoadResponse | null>(null);
@@ -4961,6 +4963,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setCuratedSourceMessage("");
     setCuratedCastLine("");
     curatedTargetRef.current = null;
+    pendingHeroAutoPlayUrlRef.current = null;
     setDetailVisible(false);
   }
 
@@ -5028,6 +5031,66 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     if (selectedSeason === "all" || availableSeasons.length <= 1) return eps;
     return eps.filter(ep => ep.season === selectedSeason);
   }, [availableSeasons.length, detailData?.episodes, selectedSeason]);
+
+  // Starts playback immediately once a Hero "Hemen İzle" target finishes resolving
+  useEffect(() => {
+    if (!detailVisible) return;
+    const targetUrl = pendingHeroAutoPlayUrlRef.current;
+    if (!targetUrl || !detailData) return;
+    const matchesTarget =
+      curatedTargetRef.current?.url === targetUrl || detailData.url === targetUrl;
+    if (!matchesTarget) return;
+
+    if (detailData.episodes && detailData.episodes.length > 0) {
+      if (loadingDetail || curatedResolvingSource) return;
+      pendingHeroAutoPlayUrlRef.current = null;
+      const smart = resolveSmartSeriesResume(
+        detailData.name,
+        detailData.episodes,
+        filteredEpisodes,
+        episodeProgress,
+        watchHistory,
+        availableSeasons.length > 1
+      );
+      handlePlayDetailPrimary(
+        smart
+          ? { episode: smart.episode, resumeAtSeconds: smart.resumeAtSeconds }
+          : { episode: detailData.episodes[0] }
+      );
+      return;
+    }
+
+    const hasPlayableLink = links.some(
+      l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+    );
+    if (hasPlayableLink && !curatedResolvingSource) {
+      pendingHeroAutoPlayUrlRef.current = null;
+      handlePlayDetailPrimary();
+      return;
+    }
+
+    if (
+      !loadingDetail &&
+      !curatedResolvingSource &&
+      !loadingLinks &&
+      links.length === 0 &&
+      (Boolean(detailError) || !detailData.dataUrl)
+    ) {
+      pendingHeroAutoPlayUrlRef.current = null;
+    }
+  }, [
+    availableSeasons.length,
+    curatedResolvingSource,
+    detailData,
+    detailError,
+    detailVisible,
+    episodeProgress,
+    filteredEpisodes,
+    links,
+    loadingDetail,
+    loadingLinks,
+    watchHistory
+  ]);
 
   const gridHPad = isTvLayout ? tv.pad(14, 34) : 12;
   const gridGap = isTvLayout ? 10 : 8;
@@ -6252,103 +6315,66 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               horizontal
               showsHorizontalScrollIndicator={false}
               style={{ flexGrow: 0 }}
-              contentContainerStyle={{ gap: 8, paddingRight: 14, alignItems: "center" }}
+              contentContainerStyle={{ gap: isTvLayout ? 10 : 8, paddingRight: 14, alignItems: "center" }}
             >
               <FocusablePressable
                 key="platform-hub-all"
                 disableFocusScale
-                focusRadius={RADII.pill}
+                focusRadius={12}
+                accessibilityLabel="Tüm Platformlar"
                 onPress={() => setUnifiedPlatformFilter("all")}
                 style={[
-                  styles.platformHubPill,
+                  styles.platformHubIconTile,
                   {
-                    height: isTvLayout ? tv.dim(34, 40) : 34,
-                    paddingHorizontal: isTvLayout ? tv.pad(12, 16) : 13,
-                    backgroundColor:
-                      unifiedPlatformFilter === "all" ? theme.accent : theme.surfaceElevated,
+                    width: isTvLayout ? tv.dim(58, 70) : 54,
+                    height: isTvLayout ? tv.dim(38, 46) : 38,
+                    backgroundColor: getPlatformTileBg(
+                      "all",
+                      unifiedPlatformFilter === "all",
+                      theme.accent
+                    ),
+                    borderWidth: unifiedPlatformFilter === "all" ? 2 : 1,
                     borderColor:
-                      unifiedPlatformFilter === "all" ? theme.accent : "rgba(255, 255, 255, 0.14)"
+                      unifiedPlatformFilter === "all" ? theme.accent : "rgba(255, 255, 255, 0.16)"
                   }
                 ]}
               >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.platformHubLabel,
-                    isTvLayout && { fontSize: tv.font(11, 14) },
-                    {
-                      color:
-                        unifiedPlatformFilter === "all" ? theme.onAccent : COLORS.textSecondary,
-                      fontWeight: unifiedPlatformFilter === "all" ? "800" : "700"
-                    }
-                  ]}
-                >
-                  Tüm Platformlar
-                </Text>
+                <View style={styles.platformHubIconInner}>
+                  <PlatformLogoMark
+                    platformKey="all"
+                    active={unifiedPlatformFilter === "all"}
+                    accentColor={theme.accent}
+                    onAccentColor={theme.onAccent}
+                  />
+                </View>
               </FocusablePressable>
 
               {PLATFORM_HUB_DEFS.map(def => {
                 const active = unifiedPlatformFilter === def.key;
-                const liveMatchCount =
-                  liveVodShowcaseRows.find(r => r.bucketKey === def.key)?.items.length || 0;
                 return (
                   <FocusablePressable
                     key={`platform-hub-${def.key}`}
                     disableFocusScale
-                    focusRadius={RADII.pill}
+                    focusRadius={12}
+                    accessibilityLabel={def.label}
                     onPress={() =>
                       setUnifiedPlatformFilter(prev => (prev === def.key ? "all" : def.key))
                     }
                     style={[
-                      styles.platformHubPill,
+                      styles.platformHubIconTile,
                       {
-                        height: isTvLayout ? tv.dim(34, 40) : 34,
-                        paddingLeft: 5,
-                        paddingRight: isTvLayout ? tv.pad(12, 15) : 12,
-                        backgroundColor: active
-                          ? `${def.brandColor}2E`
-                          : "rgba(255, 255, 255, 0.055)",
-                        borderColor: active ? def.brandColor : "rgba(255, 255, 255, 0.14)"
+                        width: isTvLayout ? tv.dim(62, 74) : 56,
+                        height: isTvLayout ? tv.dim(38, 46) : 38,
+                        backgroundColor: getPlatformTileBg(def.key, active, theme.accent),
+                        borderWidth: active ? 2 : 1,
+                        borderColor: active ? def.brandColor : "rgba(255, 255, 255, 0.16)",
+                        opacity: unifiedPlatformFilter === "all" || active ? 1 : 0.72
                       }
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.platformMonogramBadge,
-                        {
-                          backgroundColor: def.brandColor,
-                          width: isTvLayout ? tv.dim(24, 28) : 24,
-                          height: isTvLayout ? tv.dim(24, 28) : 24
-                        }
-                      ]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.platformMonogramText,
-                          {
-                            color: def.brandTextColor || "#FFFFFF",
-                            fontSize: def.monogram.length > 1 ? 9.5 : 12
-                          }
-                        ]}
-                      >
-                        {def.monogram}
-                      </Text>
+                    <View style={styles.platformHubIconInner}>
+                      <PlatformLogoMark platformKey={def.key} active={active} />
                     </View>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.platformHubLabel,
-                        isTvLayout && { fontSize: tv.font(11, 14) },
-                        {
-                          color: active ? "#FFFFFF" : COLORS.textSecondary,
-                          fontWeight: active ? "800" : "700"
-                        }
-                      ]}
-                    >
-                      {def.label}
-                      {liveMatchCount > 0 ? ` · ${liveMatchCount}` : ""}
-                    </Text>
                   </FocusablePressable>
                 );
               })}
@@ -6359,9 +6385,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   );
 
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
-  useEffect(() => {
-    setHeroSlideIdx(0);
-  }, [unifiedCategoryFilter, unifiedPlatformFilter]);
+  const [heroTimerKey, setHeroTimerKey] = useState(0);
+  const [heroCardWidth, setHeroCardWidth] = useState(0);
+  const heroScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const heroDraggingRef = useRef(false);
 
   const featuredHeroItems = useMemo<DiscoverCardItem[]>(() => {
     if (searchResults !== null) return [];
@@ -6430,9 +6457,98 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     unifiedSearchEnabled
   ]);
 
+  const heroHPadding = isTvLayout ? tv.pad(14, 34) : 14;
+  const heroSlideWidth =
+    heroCardWidth > 0 ? heroCardWidth : Math.max(240, screenWidth - heroHPadding * 2);
+
   const safeHeroSlideIdx =
     featuredHeroItems.length > 0 ? heroSlideIdx % featuredHeroItems.length : 0;
-  const featuredHeroItem = featuredHeroItems[safeHeroSlideIdx] || null;
+
+  // Reset carousel to Trend #1 when category or platform changes
+  useEffect(() => {
+    setHeroSlideIdx(0);
+    setHeroTimerKey(k => k + 1);
+    heroScrollRef.current?.scrollTo({ x: 0, animated: false });
+  }, [unifiedCategoryFilter, unifiedPlatformFilter]);
+
+  // Keep current slide aligned on screen rotation / resize
+  useEffect(() => {
+    if (featuredHeroItems.length <= 1) return;
+    heroScrollRef.current?.scrollTo({
+      x: safeHeroSlideIdx * heroSlideWidth,
+      animated: false
+    });
+  }, [featuredHeroItems.length, heroSlideWidth]);
+
+  // Auto-slide horizontally every 5 seconds unless hidden, searching, inspecting details, or dragging
+  useEffect(() => {
+    if (
+      featuredHeroItems.length <= 1 ||
+      isHidden ||
+      detailVisible ||
+      searchResults !== null
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      if (heroDraggingRef.current) return;
+      setHeroSlideIdx(prev => {
+        const next = (prev + 1) % featuredHeroItems.length;
+        heroScrollRef.current?.scrollTo({
+          x: next * heroSlideWidth,
+          animated: true
+        });
+        return next;
+      });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [
+    detailVisible,
+    featuredHeroItems.length,
+    heroSlideWidth,
+    heroTimerKey,
+    isHidden,
+    searchResults
+  ]);
+
+  const goToHeroSlide = useCallback(
+    (idx: number) => {
+      if (featuredHeroItems.length === 0) return;
+      const clamped = Math.max(0, Math.min(featuredHeroItems.length - 1, idx));
+      heroDraggingRef.current = false;
+      setHeroSlideIdx(clamped);
+      heroScrollRef.current?.scrollTo({
+        x: clamped * heroSlideWidth,
+        animated: true
+      });
+      setHeroTimerKey(k => k + 1);
+    },
+    [featuredHeroItems.length, heroSlideWidth]
+  );
+
+  const handleHeroDetails = useCallback(
+    (slide: DiscoverCardItem) => {
+      pendingHeroAutoPlayUrlRef.current = null;
+      if (slide.pluginId === "__curated__") {
+        handlePressCuratedItem(slide);
+      } else {
+        void openItemDetail(slide);
+      }
+    },
+    [handlePressCuratedItem, openItemDetail]
+  );
+
+  const handleHeroPlayNow = useCallback(
+    (slide: DiscoverCardItem) => {
+      pendingHeroAutoPlayUrlRef.current = slide.url;
+      if (slide.pluginId === "__curated__") {
+        handlePressCuratedItem(slide);
+      } else {
+        void openItemDetail(slide);
+      }
+    },
+    [handlePressCuratedItem, openItemDetail]
+  );
 
   const heroBannerHeight = isTvLayout
     ? tv.dim(204, 272)
@@ -6442,228 +6558,326 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         ? 258
         : 228;
 
-  const isCuratedHero = featuredHeroItem?.pluginId === "__curated__";
-
   const catalogHeroHeader =
-    featuredHeroItem ? (
+    featuredHeroItems.length > 0 ? (
       <View
         style={[
           styles.heroBillboardWrap,
           isTvLayout && { paddingHorizontal: tv.pad(14, 34), paddingTop: 10, paddingBottom: 6 }
         ]}
       >
-        <FocusablePressable
-          disableFocusScale
-          focusRadius={RADII.xl}
-          onPress={() =>
-            isCuratedHero
-              ? handlePressCuratedItem(featuredHeroItem)
-              : openItemDetail(featuredHeroItem)
-          }
+        <View
+          onLayout={e => {
+            const w = Math.round(e.nativeEvent.layout.width);
+            if (w > 0 && w !== heroCardWidth) {
+              setHeroCardWidth(w);
+            }
+          }}
           style={[
             styles.heroBillboardCard,
             {
               height: heroBannerHeight,
               borderColor: theme.borderTint,
-              backgroundColor: theme.surfaceElevated
+              backgroundColor: theme.surfaceElevated,
+              overflow: "hidden"
             }
           ]}
         >
-          <View style={styles.heroBillboardClip}>
-          <SmartPosterImage
-            uri={featuredHeroItem.backgroundPosterUrl || featuredHeroItem.posterUrl}
-            pageUrl={isCuratedHero ? undefined : featuredHeroItem.url}
-            headers={featuredHeroItem.posterHeaders}
-            title={featuredHeroItem.name}
-            contentType={featuredHeroItem.type}
-            resizeMode="cover"
-            style={StyleSheet.absoluteFill}
-            fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.surfaceElevated }]}
-          />
-
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {isTvLayout || Platform.isTV ? (
-              <>
-                <View
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    bottom: 0,
-                    left: 0,
-                    width: "54%",
-                    backgroundColor: theme.background,
-                    opacity: 0.86
-                  }}
-                />
-                <View
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    bottom: 0,
-                    left: "54%",
-                    width: "24%",
-                    backgroundColor: theme.background,
-                    opacity: 0.36
-                  }}
-                />
-                <View
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: "38%",
-                    backgroundColor: theme.background,
-                    opacity: 0.72
-                  }}
-                />
-              </>
-            ) : (
-              <Svg width="100%" height="100%" viewBox="0 0 400 220" preserveAspectRatio="none">
-                <Defs>
-                  <LinearGradient id="discHeroScrimX" x1="0" y1="0" x2="1" y2="0">
-                    <Stop offset="0%" stopColor={theme.background} stopOpacity="0.96" />
-                    <Stop offset="48%" stopColor={theme.background} stopOpacity="0.68" />
-                    <Stop offset="100%" stopColor={theme.background} stopOpacity="0.14" />
-                  </LinearGradient>
-                  <LinearGradient id="discHeroScrimY" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0%" stopColor={theme.background} stopOpacity="0.06" />
-                    <Stop offset="62%" stopColor={theme.background} stopOpacity="0.34" />
-                    <Stop offset="100%" stopColor={theme.background} stopOpacity="0.95" />
-                  </LinearGradient>
-                </Defs>
-                <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimX)" />
-                <Rect x="0" y="0" width="400" height="220" fill="url(#discHeroScrimY)" />
-              </Svg>
-            )}
-          </View>
-
-          <View
-            style={[
-              styles.heroBillboardContent,
-              isTvLayout && { padding: tv.pad(16, 26), maxWidth: "70%" }
-            ]}
+          <ScrollView
+            ref={heroScrollRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            decelerationRate="fast"
+            scrollEventThrottle={32}
+            nestedScrollEnabled
+            onScrollBeginDrag={() => {
+              heroDraggingRef.current = true;
+            }}
+            onScrollEndDrag={e => {
+              const vx = e.nativeEvent.velocity?.x ?? 0;
+              if (Math.abs(vx) < 0.05 && heroSlideWidth > 0) {
+                const idx = Math.max(
+                  0,
+                  Math.min(
+                    featuredHeroItems.length - 1,
+                    Math.round(e.nativeEvent.contentOffset.x / heroSlideWidth)
+                  )
+                );
+                heroDraggingRef.current = false;
+                setHeroSlideIdx(idx);
+                setHeroTimerKey(k => k + 1);
+              }
+            }}
+            onMomentumScrollEnd={e => {
+              heroDraggingRef.current = false;
+              if (heroSlideWidth > 0) {
+                const idx = Math.max(
+                  0,
+                  Math.min(
+                    featuredHeroItems.length - 1,
+                    Math.round(e.nativeEvent.contentOffset.x / heroSlideWidth)
+                  )
+                );
+                setHeroSlideIdx(idx);
+                setHeroTimerKey(k => k + 1);
+              }
+            }}
           >
-            <View style={styles.heroBillboardMetaRow}>
-              <View
-                style={[
-                  styles.heroFeaturedPill,
-                  {
-                    backgroundColor: theme.accentSoft,
-                    borderColor: theme.accentBorder
-                  }
-                ]}
-              >
-                <Text style={[styles.heroFeaturedPillText, { color: theme.accent }]}>
-                  {isCuratedHero
-                    ? featuredHeroItems.length > 1
-                      ? `TREND #${safeHeroSlideIdx + 1}`
-                      : "YÜKSEK IMDb"
-                    : "ÖNE ÇIKAN"}
-                </Text>
-              </View>
-              {!!featuredHeroItem.quality && (
-                <View style={styles.heroMetaChip}>
-                  <Text style={styles.heroMetaChipText}>{featuredHeroItem.quality}</Text>
-                </View>
-              )}
-              {!!featuredHeroItem.rating && (
-                <View style={styles.heroMetaChip}>
-                  <Text style={[styles.heroMetaChipText, { color: COLORS.amber }]}>
-                    ★ {featuredHeroItem.rating}
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            <Text
-              numberOfLines={2}
-              style={[
-                styles.heroBillboardTitle,
-                isTvLayout && { fontSize: tv.font(20, 32) }
-              ]}
-            >
-              {featuredHeroItem.name}
-            </Text>
-
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.heroBillboardSub,
-                isTvLayout && { fontSize: tv.font(12, 16) }
-              ]}
-            >
-              {[
-                formatContentTypeLabel(featuredHeroItem.type),
-                featuredHeroItem.year ? String(featuredHeroItem.year) : "",
-                featuredHeroItem.genres?.slice(0, 2).join(" • ") || "",
-                isCuratedHero ? "" : featuredHeroItem.pluginName
-              ]
-                .filter(Boolean)
-                .join("  •  ")}
-            </Text>
-
-            {!!featuredHeroItem.description && (
-              <Text
-                numberOfLines={2}
-                style={[
-                  styles.heroBillboardDesc,
-                  isTvLayout && { fontSize: tv.font(11, 14), lineHeight: Math.round(tv.font(11, 14) * 1.35) }
-                ]}
-              >
-                {featuredHeroItem.description}
-              </Text>
-            )}
-
-            <View style={styles.heroBillboardActions}>
-              <View style={[styles.heroPlayBtn, { backgroundColor: theme.accent }]}>
-                <PlayIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
-                <Text
-                  style={[
-                    styles.heroPlayBtnText,
-                    { color: theme.onAccent },
-                    isTvLayout && { fontSize: tv.font(13, 17) }
-                  ]}
-                >
-                  Hemen İzle
-                </Text>
-              </View>
-              <View style={[styles.heroInfoBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }]}>
-                <Text
-                  style={[
-                    styles.heroInfoBtnText,
-                    isTvLayout && { fontSize: tv.font(12, 16) }
-                  ]}
-                >
-                  Detaylar
-                </Text>
-              </View>
-            </View>
-          </View>
-          </View>
-        </FocusablePressable>
-        {featuredHeroItems.length > 1 && (
-          <View style={[styles.heroDotsRow, isTvLayout && { right: tv.pad(24, 48), bottom: 16 }]}>
             {featuredHeroItems.map((slide, idx) => {
-              const activeDot = idx === safeHeroSlideIdx;
+              const isCuratedSlide = slide.pluginId === "__curated__";
               return (
-                <FocusablePressable
-                  key={`hero-dot-${slide.url}-${idx}`}
-                  disableFocusScale
-                  focusRadius={99}
-                  accessibilityLabel={`${idx + 1}. öne çıkan içerik`}
-                  onPress={() => setHeroSlideIdx(idx)}
+                <View
+                  key={`hero-slide-${slide.url}-${idx}`}
                   style={[
-                    styles.heroDot,
-                    activeDot && [styles.heroDotActive, { backgroundColor: theme.accent }]
+                    styles.heroBillboardClip,
+                    { width: heroSlideWidth, height: heroBannerHeight }
                   ]}
                 >
-                  <View />
-                </FocusablePressable>
+                  <SmartPosterImage
+                    uri={slide.backgroundPosterUrl || slide.posterUrl}
+                    pageUrl={isCuratedSlide ? undefined : slide.url}
+                    headers={slide.posterHeaders}
+                    title={slide.name}
+                    contentType={slide.type}
+                    resizeMode="cover"
+                    style={StyleSheet.absoluteFill}
+                    fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.surfaceElevated }]}
+                  />
+
+                  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                    {isTvLayout || Platform.isTV ? (
+                      <>
+                        <View
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            bottom: 0,
+                            left: 0,
+                            width: "54%",
+                            backgroundColor: theme.background,
+                            opacity: 0.86
+                          }}
+                        />
+                        <View
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            bottom: 0,
+                            left: "54%",
+                            width: "24%",
+                            backgroundColor: theme.background,
+                            opacity: 0.36
+                          }}
+                        />
+                        <View
+                          style={{
+                            position: "absolute",
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: "38%",
+                            backgroundColor: theme.background,
+                            opacity: 0.72
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <Svg width="100%" height="100%" viewBox="0 0 400 220" preserveAspectRatio="none">
+                        <Defs>
+                          <LinearGradient id={`discHeroScrimX-${idx}`} x1="0" y1="0" x2="1" y2="0">
+                            <Stop offset="0%" stopColor={theme.background} stopOpacity="0.96" />
+                            <Stop offset="48%" stopColor={theme.background} stopOpacity="0.68" />
+                            <Stop offset="100%" stopColor={theme.background} stopOpacity="0.14" />
+                          </LinearGradient>
+                          <LinearGradient id={`discHeroScrimY-${idx}`} x1="0" y1="0" x2="0" y2="1">
+                            <Stop offset="0%" stopColor={theme.background} stopOpacity="0.06" />
+                            <Stop offset="62%" stopColor={theme.background} stopOpacity="0.34" />
+                            <Stop offset="100%" stopColor={theme.background} stopOpacity="0.95" />
+                          </LinearGradient>
+                        </Defs>
+                        <Rect x="0" y="0" width="400" height="220" fill={`url(#discHeroScrimX-${idx})`} />
+                        <Rect x="0" y="0" width="400" height="220" fill={`url(#discHeroScrimY-${idx})`} />
+                      </Svg>
+                    )}
+                  </View>
+
+                  <Pressable
+                    accessible={false}
+                    focusable={false}
+                    onPress={() => handleHeroDetails(slide)}
+                    style={StyleSheet.absoluteFill}
+                  />
+
+                  <View
+                    pointerEvents="box-none"
+                    style={[
+                      styles.heroBillboardContent,
+                      isTvLayout && { padding: tv.pad(16, 26), maxWidth: "66%" }
+                    ]}
+                  >
+                    <View pointerEvents="none" style={styles.heroBillboardMetaRow}>
+                      <View
+                        style={[
+                          styles.heroFeaturedPill,
+                          {
+                            backgroundColor: theme.accentSoft,
+                            borderColor: theme.accentBorder
+                          }
+                        ]}
+                      >
+                        <Text style={[styles.heroFeaturedPillText, { color: theme.accent }]}>
+                          {isCuratedSlide
+                            ? featuredHeroItems.length > 1
+                              ? `TREND #${idx + 1}`
+                              : "YÜKSEK IMDb"
+                            : "ÖNE ÇIKAN"}
+                        </Text>
+                      </View>
+                      {!!slide.quality && (
+                        <View style={styles.heroMetaChip}>
+                          <Text style={styles.heroMetaChipText}>{slide.quality}</Text>
+                        </View>
+                      )}
+                      {!!slide.rating && (
+                        <View style={styles.heroMetaChip}>
+                          <Text style={[styles.heroMetaChipText, { color: COLORS.amber }]}>
+                            ★ {slide.rating}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <Text
+                      pointerEvents="none"
+                      numberOfLines={2}
+                      style={[
+                        styles.heroBillboardTitle,
+                        isTvLayout && { fontSize: tv.font(20, 32) }
+                      ]}
+                    >
+                      {slide.name}
+                    </Text>
+
+                    <Text
+                      pointerEvents="none"
+                      numberOfLines={1}
+                      style={[
+                        styles.heroBillboardSub,
+                        isTvLayout && { fontSize: tv.font(12, 16) }
+                      ]}
+                    >
+                      {[
+                        formatContentTypeLabel(slide.type),
+                        slide.year ? String(slide.year) : "",
+                        slide.genres?.slice(0, 2).join(" • ") || "",
+                        isCuratedSlide ? "" : slide.pluginName
+                      ]
+                        .filter(Boolean)
+                        .join("  •  ")}
+                    </Text>
+
+                    {!!slide.description && (
+                      <Text
+                        pointerEvents="none"
+                        numberOfLines={2}
+                        style={[
+                          styles.heroBillboardDesc,
+                          isTvLayout && {
+                            fontSize: tv.font(11, 14),
+                            lineHeight: Math.round(tv.font(11, 14) * 1.35)
+                          }
+                        ]}
+                      >
+                        {slide.description}
+                      </Text>
+                    )}
+
+                    <View style={styles.heroBillboardActions}>
+                      <FocusablePressable
+                        disableFocusScale
+                        focusRadius={RADII.pill}
+                        accessibilityLabel={`${slide.name} hemen izle`}
+                        onPress={() => handleHeroPlayNow(slide)}
+                        style={[styles.heroPlayBtn, { backgroundColor: theme.accent }]}
+                      >
+                        <PlayIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
+                        <Text
+                          style={[
+                            styles.heroPlayBtnText,
+                            { color: theme.onAccent },
+                            isTvLayout && { fontSize: tv.font(13, 17) }
+                          ]}
+                        >
+                          Hemen İzle
+                        </Text>
+                      </FocusablePressable>
+                      <FocusablePressable
+                        disableFocusScale
+                        focusRadius={RADII.pill}
+                        accessibilityLabel={`${slide.name} detaylar`}
+                        onPress={() => handleHeroDetails(slide)}
+                        style={[
+                          styles.heroInfoBtn,
+                          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.heroInfoBtnText,
+                            isTvLayout && { fontSize: tv.font(12, 16) }
+                          ]}
+                        >
+                          Detaylar
+                        </Text>
+                      </FocusablePressable>
+                    </View>
+                  </View>
+                </View>
               );
             })}
-          </View>
-        )}
+          </ScrollView>
+
+          {featuredHeroItems.length > 1 && (
+            <View
+              pointerEvents="box-none"
+              style={[
+                styles.heroDotsRow,
+                isTvLayout && { right: tv.pad(16, 26), bottom: 14, gap: 6 }
+              ]}
+            >
+              {featuredHeroItems.map((slide, idx) => {
+                const activeDot = idx === safeHeroSlideIdx;
+                return (
+                  <FocusablePressable
+                    key={`hero-dot-${slide.url}-${idx}`}
+                    disableFocusScale
+                    focusRadius={99}
+                    hitSlop={{ top: 10, bottom: 10, left: 5, right: 5 }}
+                    accessibilityLabel={`${idx + 1}. trend içeriğe geç`}
+                    onPress={() => goToHeroSlide(idx)}
+                    style={[
+                      styles.heroDotTouch,
+                      isTvLayout && { paddingVertical: 6, paddingHorizontal: 3 }
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.heroDot,
+                        isTvLayout && { width: 9, height: 9 },
+                        activeDot && [
+                          styles.heroDotActive,
+                          isTvLayout && { width: 26 },
+                          { backgroundColor: theme.accent }
+                        ]
+                      ]}
+                    />
+                  </FocusablePressable>
+                );
+              })}
+            </View>
+          )}
+        </View>
       </View>
     ) : null;
 
@@ -9426,30 +9640,30 @@ const styles = StyleSheet.create({
   heroBillboardActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 7,
     marginTop: 4
   },
   heroPlayBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 7.5,
     borderRadius: RADII.pill
   },
   heroPlayBtnText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800"
   },
   heroInfoBtn: {
-    paddingHorizontal: 15,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7.5,
     borderRadius: RADII.pill,
     borderWidth: 1
   },
   heroInfoBtnText: {
     color: "#FFFFFF",
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: "700"
   },
   heroBillboardDesc: {
@@ -9461,21 +9675,29 @@ const styles = StyleSheet.create({
   },
   heroDotsRow: {
     position: "absolute",
-    right: 28,
+    right: 10,
     bottom: 18,
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    zIndex: 4
+    gap: 1,
+    zIndex: 20,
+    elevation: 20
+  },
+  heroDotTouch: {
+    paddingHorizontal: 2,
+    paddingVertical: 6,
+    borderRadius: 99,
+    alignItems: "center",
+    justifyContent: "center"
   },
   heroDot: {
-    width: 7,
-    height: 7,
+    width: 6,
+    height: 6,
     borderRadius: 99,
-    backgroundColor: "rgba(255, 255, 255, 0.36)"
+    backgroundColor: "rgba(255, 255, 255, 0.42)"
   },
   heroDotActive: {
-    width: 20,
+    width: 18,
     backgroundColor: COLORS.accent
   },
   sectionTitleRow: {
@@ -9548,26 +9770,17 @@ const styles = StyleSheet.create({
   platformHubWrap: {
     marginTop: 7
   },
-  platformHubPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-    justifyContent: "center"
-  },
-  platformMonogramBadge: {
-    borderRadius: 99,
+  platformHubIconTile: {
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center"
   },
-  platformMonogramText: {
-    fontWeight: "900",
-    includeFontPadding: false,
-    letterSpacing: -0.4
-  },
-  platformHubLabel: {
-    fontSize: 11.5,
-    fontWeight: "700"
+  platformHubIconInner: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 10,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center"
   }
 });
