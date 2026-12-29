@@ -18,14 +18,19 @@ export type CuratedMetaDetail = CuratedCatalogItem & {
   runtime?: string;
 };
 
+export type CuratedCatalogSectionLayout = "standard" | "top10" | "wide";
+
 export type CuratedCatalogSection = {
   id: string;
   name: string;
+  subtitle?: string;
+  layout?: CuratedCatalogSectionLayout;
   items: CuratedCatalogItem[];
 };
 
 export type CuratedCatalogPayload = {
   featured: CuratedCatalogItem | null;
+  featuredItems?: CuratedCatalogItem[];
   sections: CuratedCatalogSection[];
 };
 
@@ -35,6 +40,27 @@ const CINEMETA_ENDPOINTS = {
   movieRating: "https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json",
   seriesRating: "https://v3-cinemeta.strem.io/catalog/series/imdbRating.json"
 };
+
+const CINEMETA_GENRE_ENDPOINTS: Array<{
+  type: "Movie" | "TvSeries";
+  url: string;
+  genreTag: string;
+}> = [
+  { type: "Movie", genreTag: "Action", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json" },
+  { type: "Movie", genreTag: "Sci-Fi", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Sci-Fi.json" },
+  { type: "Movie", genreTag: "Thriller", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Thriller.json" },
+  { type: "Movie", genreTag: "Comedy", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json" },
+  { type: "Movie", genreTag: "Horror", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json" },
+  { type: "Movie", genreTag: "Animation", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json" },
+  { type: "Movie", genreTag: "Crime", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Crime.json" },
+  { type: "Movie", genreTag: "Drama", url: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json" },
+  { type: "TvSeries", genreTag: "Action", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Action.json" },
+  { type: "TvSeries", genreTag: "Sci-Fi", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Sci-Fi.json" },
+  { type: "TvSeries", genreTag: "Crime", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Crime.json" },
+  { type: "TvSeries", genreTag: "Drama", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Drama.json" },
+  { type: "TvSeries", genreTag: "Comedy", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Comedy.json" },
+  { type: "TvSeries", genreTag: "Animation", url: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json" }
+];
 
 const TVMAZE_SHOWS_URL = "https://api.tvmaze.com/shows?page=0";
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -134,6 +160,34 @@ function sortHighRatedRecent(items: CuratedCatalogItem[], minRating: number): Cu
     });
 }
 
+function interleaveLists(a: CuratedCatalogItem[], b: CuratedCatalogItem[], max: number): CuratedCatalogItem[] {
+  const out: CuratedCatalogItem[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(a.length, b.length);
+  for (let i = 0; i < maxLen && out.length < max; i++) {
+    for (const src of [a, b]) {
+      const it = src[i];
+      if (!it || out.length >= max) continue;
+      if (seen.has(it.id)) continue;
+      seen.add(it.id);
+      out.push(it);
+    }
+  }
+  return out;
+}
+
+function hasAnyGenre(item: CuratedCatalogItem, targets: string[]): boolean {
+  const genres = item.genres;
+  if (!genres || genres.length === 0) return false;
+  for (const g of genres) {
+    const gl = g.toLowerCase();
+    for (const t of targets) {
+      if (gl.includes(t)) return true;
+    }
+  }
+  return false;
+}
+
 async function fetchJson(url: string, timeoutMs = 6000): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -155,8 +209,10 @@ export function buildCuratedPayloadFromMetas(
   movieTopRaw: any[],
   seriesTopRaw: any[],
   movieRatedRaw: any[],
-  seriesRatedRaw: any[]
+  seriesRatedRaw: any[],
+  extraItems?: CuratedCatalogItem[]
 ): CuratedCatalogPayload {
+  const currentYear = new Date().getFullYear();
   const movieTop = dedupByTitle(
     movieTopRaw.map(m => mapCinemetaMeta(m, "Movie")).filter((x): x is CuratedCatalogItem => Boolean(x))
   );
@@ -172,12 +228,68 @@ export function buildCuratedPayloadFromMetas(
     ...seriesTop
   ];
 
-  const highRatedMovies = sortHighRatedRecent(movieRatedPool, 7.0).slice(0, 24);
-  const highRatedSeries = sortHighRatedRecent(seriesRatedPool, 7.4).slice(0, 24);
-  const popularMovies = movieTop.slice(0, 24);
-  const popularSeries = seriesTop.slice(0, 24);
+  const extraMovies = (extraItems || []).filter(it => it.type === "Movie");
+  const extraSeries = (extraItems || []).filter(it => it.type === "TvSeries");
+  const allMovies = dedupByTitle([...movieTop, ...movieRatedPool, ...extraMovies]);
+  const allSeries = dedupByTitle([...seriesTop, ...seriesRatedPool, ...extraSeries]);
+  const allCombined = interleaveLists(allMovies, allSeries, 500);
+
+  const top10Trending = interleaveLists(movieTop.slice(0, 12), seriesTop.slice(0, 12), 10);
+  const highRatedMovies = sortHighRatedRecent(movieRatedPool, 7.0).slice(0, 30);
+  const highRatedSeries = sortHighRatedRecent(seriesRatedPool, 7.4).slice(0, 30);
+  const popularMovies = movieTop.slice(0, 30);
+  const popularSeries = seriesTop.slice(0, 30);
+
+  const recentReleases = dedupByTitle(
+    allCombined.filter(it => (it.year ?? 0) >= currentYear - 2)
+  )
+    .sort((a, b) => {
+      const bgDiff = (b.backgroundPosterUrl ? 1 : 0) - (a.backgroundPosterUrl ? 1 : 0);
+      if (bgDiff !== 0) return bgDiff;
+      const yrDiff = (b.year ?? 0) - (a.year ?? 0);
+      if (yrDiff !== 0) return yrDiff;
+      return b.ratingNum - a.ratingNum;
+    })
+    .slice(0, 24);
+
+  const pickGenre = (targets: string[], minItems = 4, limit = 30) => {
+    const matched = allCombined.filter(it => hasAnyGenre(it, targets));
+    return matched.length >= minItems ? matched.slice(0, limit) : [];
+  };
 
   const sections: CuratedCatalogSection[] = [];
+  if (top10Trending.length >= 3) {
+    sections.push({
+      id: "curated-top10",
+      name: "Bugün Gündemde · İlk 10",
+      subtitle: "En çok konuşulan film ve diziler",
+      layout: "top10",
+      items: top10Trending
+    });
+  }
+  if (popularMovies.length > 0) {
+    sections.push({
+      id: "curated-pop-movies",
+      name: "Gündemdeki Filmler",
+      items: popularMovies
+    });
+  }
+  if (popularSeries.length > 0) {
+    sections.push({
+      id: "curated-pop-series",
+      name: "Gündemdeki Diziler",
+      items: popularSeries
+    });
+  }
+  if (recentReleases.length >= 4) {
+    sections.push({
+      id: "curated-new-releases",
+      name: "Yeni Çıkanlar",
+      subtitle: `${currentYear - 2}–${currentYear} öne çıkan yapımlar`,
+      layout: "wide",
+      items: recentReleases
+    });
+  }
   if (highRatedMovies.length > 0) {
     sections.push({
       id: "curated-high-movies",
@@ -192,30 +304,41 @@ export function buildCuratedPayloadFromMetas(
       items: highRatedSeries
     });
   }
-  if (popularMovies.length > 0) {
-    sections.push({
-      id: "curated-pop-movies",
-      name: "Güncel Popüler Filmler",
-      items: popularMovies
-    });
-  }
-  if (popularSeries.length > 0) {
-    sections.push({
-      id: "curated-pop-series",
-      name: "Güncel Popüler Diziler",
-      items: popularSeries
-    });
+
+  const genreDefs: Array<{ id: string; name: string; keys: string[]; min?: number; limit?: number }> = [
+    { id: "curated-action", name: "Aksiyon & Macera", keys: ["action", "adventure"] },
+    { id: "curated-scifi", name: "Bilim Kurgu & Fantastik", keys: ["sci-fi", "science fiction", "fantasy"] },
+    { id: "curated-thriller", name: "Gerilim & Gizem", keys: ["thriller", "mystery"] },
+    { id: "curated-crime-drama", name: "Suç & Dram", keys: ["crime", "drama"] },
+    { id: "curated-comedy", name: "Komedi", keys: ["comedy"] },
+    { id: "curated-horror", name: "Korku", keys: ["horror"] },
+    { id: "curated-animation", name: "Animasyon & Aile", keys: ["animation", "family"] },
+    { id: "curated-documentary", name: "Belgesel", keys: ["documentary"], min: 3, limit: 24 }
+  ];
+
+  for (const def of genreDefs) {
+    const items = pickGenre(def.keys, def.min ?? 4, def.limit ?? 30);
+    if (items.length > 0) {
+      sections.push({ id: def.id, name: def.name, items });
+    }
   }
 
-  const featured =
-    [...highRatedMovies, ...highRatedSeries].find(it => Boolean(it.backgroundPosterUrl)) ||
-    highRatedMovies[0] ||
-    highRatedSeries[0] ||
-    popularMovies[0] ||
-    popularSeries[0] ||
-    null;
+  const featuredCandidates = dedupByTitle([
+    ...top10Trending.filter(it => Boolean(it.backgroundPosterUrl)),
+    ...highRatedMovies.filter(it => Boolean(it.backgroundPosterUrl)),
+    ...highRatedSeries.filter(it => Boolean(it.backgroundPosterUrl)),
+    ...recentReleases.filter(it => Boolean(it.backgroundPosterUrl))
+  ]);
+  const fallbackPool = dedupByTitle([
+    ...highRatedMovies,
+    ...highRatedSeries,
+    ...popularMovies,
+    ...popularSeries
+  ]);
+  const featuredItems = (featuredCandidates.length > 0 ? featuredCandidates : fallbackPool).slice(0, 6);
+  const featured = featuredItems[0] || null;
 
-  return { featured, sections };
+  return { featured, featuredItems, sections };
 }
 
 async function fetchTvMazeFallback(): Promise<CuratedCatalogPayload> {
@@ -240,13 +363,34 @@ async function fetchTvMazeFallback(): Promise<CuratedCatalogPayload> {
       genres: Array.isArray(s?.genres) ? s.genres : undefined
     });
   }
-  const highSeries = sortHighRatedRecent(mapped, 7.5).slice(0, 24);
+  const highSeries = sortHighRatedRecent(mapped, 7.5).slice(0, 30);
+  const sections: CuratedCatalogSection[] = [];
+  if (highSeries.length >= 3) {
+    sections.push({
+      id: "curated-tvmaze-top10",
+      name: "Bugün Gündemde · İlk 10",
+      layout: "top10",
+      items: highSeries.slice(0, 10)
+    });
+    sections.push({
+      id: "curated-tvmaze-series",
+      name: "Yüksek Puanlı Diziler",
+      items: highSeries
+    });
+  }
+  const addGenre = (id: string, name: string, keys: string[]) => {
+    const list = mapped.filter(it => hasAnyGenre(it, keys)).slice(0, 24);
+    if (list.length >= 4) sections.push({ id, name, items: list });
+  };
+  addGenre("curated-tvmaze-drama", "Dram Dizileri", ["drama"]);
+  addGenre("curated-tvmaze-scifi", "Bilim Kurgu & Fantastik", ["science-fiction", "fantasy"]);
+  addGenre("curated-tvmaze-crime", "Suç & Gerilim", ["crime", "thriller"]);
+  addGenre("curated-tvmaze-comedy", "Komedi", ["comedy"]);
+  const featuredItems = highSeries.slice(0, 6);
   return {
-    featured: highSeries[0] || null,
-    sections:
-      highSeries.length > 0
-        ? [{ id: "curated-tvmaze-series", name: "Yüksek Puanlı Diziler", items: highSeries }]
-        : []
+    featured: featuredItems[0] || null,
+    featuredItems,
+    sections
   };
 }
 
@@ -256,7 +400,10 @@ export function getCachedCuratedCatalog(): CuratedCatalogPayload | null {
   return cachedPayload.data;
 }
 
-export function fetchCuratedCatalog(forceRefresh = false): Promise<CuratedCatalogPayload> {
+export function fetchCuratedCatalog(
+  forceRefresh = false,
+  onEnriched?: (payload: CuratedCatalogPayload) => void
+): Promise<CuratedCatalogPayload> {
   if (!forceRefresh) {
     const fresh = getCachedCuratedCatalog();
     if (fresh) return Promise.resolve(fresh);
@@ -271,18 +418,59 @@ export function fetchCuratedCatalog(forceRefresh = false): Promise<CuratedCatalo
         fetchJson(CINEMETA_ENDPOINTS.movieRating),
         fetchJson(CINEMETA_ENDPOINTS.seriesRating)
       ]);
+      const movieTopRaw = Array.isArray(mTop?.metas) ? mTop.metas : [];
+      const seriesTopRaw = Array.isArray(sTop?.metas) ? sTop.metas : [];
+      const movieRatedRaw = Array.isArray(mRated?.metas) ? mRated.metas : [];
+      const seriesRatedRaw = Array.isArray(sRated?.metas) ? sRated.metas : [];
+
       let payload = buildCuratedPayloadFromMetas(
-        Array.isArray(mTop?.metas) ? mTop.metas : [],
-        Array.isArray(sTop?.metas) ? sTop.metas : [],
-        Array.isArray(mRated?.metas) ? mRated.metas : [],
-        Array.isArray(sRated?.metas) ? sRated.metas : []
+        movieTopRaw,
+        seriesTopRaw,
+        movieRatedRaw,
+        seriesRatedRaw
       );
       if (payload.sections.length === 0) {
         payload = await fetchTvMazeFallback();
+        if (payload.sections.length > 0) {
+          cachedPayload = { data: payload, fetchedAt: Date.now() };
+        }
+        return payload;
       }
-      if (payload.sections.length > 0) {
-        cachedPayload = { data: payload, fetchedAt: Date.now() };
-      }
+
+      cachedPayload = { data: payload, fetchedAt: Date.now() };
+
+      // Wave 2: Enrich with extra genre catalogs silently in the background (zero initial wait)
+      void Promise.all(
+        CINEMETA_GENRE_ENDPOINTS.map(async ep => {
+          const json = await fetchJson(ep.url, 5500);
+          const metas = Array.isArray(json?.metas) ? json.metas : [];
+          const out: CuratedCatalogItem[] = [];
+          for (const m of metas.slice(0, 40)) {
+            const mapped = mapCinemetaMeta(m, ep.type);
+            if (!mapped) continue;
+            if (!mapped.genres || !mapped.genres.some(g => g.toLowerCase().includes(ep.genreTag.toLowerCase()))) {
+              mapped.genres = [...(mapped.genres || []), ep.genreTag];
+            }
+            out.push(mapped);
+          }
+          return out;
+        })
+      ).then(lists => {
+        const extraFlat = lists.flat();
+        if (extraFlat.length === 0) return;
+        const enriched = buildCuratedPayloadFromMetas(
+          movieTopRaw,
+          seriesTopRaw,
+          movieRatedRaw,
+          seriesRatedRaw,
+          extraFlat
+        );
+        if (enriched.sections.length > 0) {
+          cachedPayload = { data: enriched, fetchedAt: Date.now() };
+          onEnriched?.(enriched);
+        }
+      });
+
       return payload;
     } finally {
       inflightPromise = null;

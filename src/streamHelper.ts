@@ -484,12 +484,89 @@ export function getSourceQualityScore(source: {
   return 0;
 }
 
+export function isLikelyPromoSourceLabel(source: {
+  url?: string;
+  quality?: string;
+  serverName?: string;
+  subtitle?: string;
+  name?: string;
+}): boolean {
+  const metaText = `${source.quality || ""} ${source.name || ""} ${source.serverName || ""}`;
+  const lowerUrl = (source.url || "").toLowerCase().split("?")[0];
+  const combined = `${metaText} ${lowerUrl}`
+    .replace(/\u0130/g, "i")
+    .replace(/\u0131/g, "i")
+    .toLowerCase()
+    .replace(/\u015f/g, "s")
+    .replace(/\u011f/g, "g")
+    .replace(/\u00fc/g, "u")
+    .replace(/\u00f6/g, "o")
+    .replace(/\u00e7/g, "c");
+  return /(?:^|[\s._\-\[\]()/|])(?:fragman|trailer|teaser|tanitim|paywall|satinal|satin[\s._-]*al|odeme|uyelik|vip[\s._-]*(?:uyari|only|bilgi|paket)|demo[\s._-]*video|sample[\s._-]*video|promo[\s._-]*clip|reklam[\s._-]*video)(?:$|[\s._\-\[\]()/|])/.test(
+    combined
+  );
+}
+
+/**
+ * Sums #EXTINF durations for a complete (non-master) VOD HLS media playlist.
+ * Returns null for master playlists, incomplete playlists, or non-HLS payloads.
+ */
+export function parseShortHlsVodDurationSec(
+  firstBytes?: Uint8Array | string | null
+): number | null {
+  if (!firstBytes) return null;
+  let text = "";
+  if (typeof firstBytes === "string") {
+    text = firstBytes;
+  } else {
+    const sliceLen = Math.min(firstBytes.length, 4096);
+    for (let i = 0; i < sliceLen; i += 1) {
+      text += String.fromCharCode(firstBytes[i]);
+    }
+  }
+  const trimmed = text.replace(/^\uFEFF/, "").trimStart();
+  if (!/^#EXTM3U\b/i.test(trimmed)) return null;
+  if (/#EXT-X-STREAM-INF/i.test(trimmed)) return null;
+  if (!/#EXT-X-ENDLIST\b/i.test(trimmed)) return null;
+  let total = 0;
+  let hits = 0;
+  const re = /#EXTINF:\s*([\d.]+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(trimmed)) !== null) {
+    const val = Number.parseFloat(m[1]);
+    if (Number.isFinite(val) && val > 0) {
+      total += val;
+      hits += 1;
+    }
+  }
+  return hits > 0 ? total : null;
+}
+
+/**
+ * Returns true when a reported VOD duration is too short to be a real movie or
+ * TV episode (typical 15s–120s paywall/promo/teaser placeholder videos).
+ */
+export function isLikelyPromoClipDuration(
+  durationSeconds: number,
+  isEpisode: boolean
+): boolean {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return false;
+  return durationSeconds <= (isEpisode ? 120 : 180);
+}
+
 /**
  * Ranks extracted playback sources so the highest true quality
  * (4K / 1440p / 1080p) and most reliable stream format is attempted first.
  */
 export function rankSourcesForPlayback<
-  T extends { url: string; isM3u8?: boolean; quality?: string; serverName?: string; subtitle?: string }
+  T extends {
+    url: string;
+    isM3u8?: boolean;
+    quality?: string;
+    serverName?: string;
+    subtitle?: string;
+    name?: string;
+  }
 >(sources: T[]): T[] {
   const score = (s: T): number => {
     let total = 0;
@@ -516,6 +593,11 @@ export function rankSourcesForPlayback<
       total -= 120;
     }
 
+    // Heavily demote explicit promo/trailer/paywall placeholder labels
+    if (isLikelyPromoSourceLabel(s)) {
+      total -= 140;
+    }
+
     // Demote legacy containers that ExoPlayer/Android TV commonly fails to decode
     if (/\.(?:avi|wmv|flv|f4v|ogv|rmvb|asf)(?:$|[?#&])/.test(lower)) {
       total -= 45;
@@ -536,12 +618,26 @@ async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Arra
     if (resp.body && typeof resp.body.getReader === "function") {
       const reader = resp.body.getReader();
       try {
-        const result = await reader.read();
-        void reader.cancel().catch(() => {});
-        if (result.value && result.value.length > 0) {
-          return result.value.slice(0, maxBytes);
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (total < maxBytes) {
+          const result = await reader.read();
+          if (result.done || !result.value || result.value.length === 0) break;
+          chunks.push(result.value);
+          total += result.value.length;
         }
-        return null;
+        void reader.cancel().catch(() => {});
+        if (total === 0) return null;
+        if (chunks.length === 1) return chunks[0].slice(0, maxBytes);
+        const merged = new Uint8Array(Math.min(total, maxBytes));
+        let offset = 0;
+        for (const chunk of chunks) {
+          const take = Math.min(chunk.length, merged.length - offset);
+          if (take <= 0) break;
+          merged.set(chunk.subarray(0, take), offset);
+          offset += take;
+        }
+        return merged;
       } catch {
         void reader.cancel().catch(() => {});
         return null;
@@ -560,7 +656,8 @@ async function readFirstBytes(resp: Response, maxBytes = 512): Promise<Uint8Arra
 
 /**
  * Single-step fast reachability check and format sniffer using Range GET.
- * Only definite 404/410 or non-media/Dolby-Vision HTTP 200 payloads are marked "dead";
+ * Only definite 404/410, non-media/Dolby-Vision HTTP 200 payloads, or short
+ * complete VOD HLS promo clips (<= 120s) are marked "dead";
  * 401/403/406 return "ua-blocked" and 400/405/416/451/5xx/timeouts return "unknown"
  * because some CDNs reject Range GET probes in fetch() while still playing in ExoPlayer.
  */
@@ -572,12 +669,14 @@ async function probeStreamOnce(
   forceUaMode?: "chrome" | "vlc"
 ): Promise<StreamProbeResult | "ua-blocked"> {
   const mergedHeaders = buildStreamHeaders(url, isLive, headers, forceUaMode);
+  const looksLikeVodHls = !isLive && inferInitialContentType(url) === "hls";
+  const rangeHeader = looksLikeVodHls ? "bytes=0-4095" : "bytes=0-511";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const getResp = await fetch(url, {
       method: "GET",
-      headers: { ...mergedHeaders, Range: "bytes=0-511" },
+      headers: { ...mergedHeaders, Range: rangeHeader },
       signal: controller.signal
     });
     if (getResp.status >= 200 && getResp.status < 400) {
@@ -589,12 +688,22 @@ async function probeStreamOnce(
         return "dead";
       }
       let detected = detectStreamContentTypeFromResponse(ct, null);
-      if (!detected) {
-        const bytes = await readFirstBytes(getResp);
+      const shouldInspectHlsDuration =
+        !isLive && (detected === "hls" || looksLikeVodHls);
+      if (!detected || shouldInspectHlsDuration) {
+        const bytes = await readFirstBytes(getResp, shouldInspectHlsDuration ? 4096 : 512);
         if (isHtmlOrInvalidStreamResponse(ct, bytes)) {
           return "dead";
         }
-        detected = detectStreamContentTypeFromResponse(ct, bytes);
+        if (shouldInspectHlsDuration) {
+          const vodDur = parseShortHlsVodDurationSec(bytes);
+          if (vodDur !== null && vodDur > 0 && vodDur <= 120) {
+            return "dead";
+          }
+        }
+        if (!detected) {
+          detected = detectStreamContentTypeFromResponse(ct, bytes);
+        }
       } else if (getResp.body && typeof getResp.body.cancel === "function") {
         void getResp.body.cancel().catch(() => {});
       }

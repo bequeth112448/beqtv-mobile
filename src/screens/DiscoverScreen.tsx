@@ -194,6 +194,7 @@ type CategoryRowData = {
   id: string;
   name: string;
   subtitle?: string;
+  layout?: "standard" | "top10" | "wide";
   items: DiscoverCardItem[];
 };
 
@@ -386,6 +387,65 @@ const PosterCard = React.memo(function PosterCard({
   );
 });
 
+const WideBackdropCard = React.memo(function WideBackdropCard({
+  item,
+  isTvLayout = false,
+  tv,
+  onPress
+}: {
+  item: DiscoverCardItem;
+  isTvLayout?: boolean;
+  tv?: TvScale;
+  onPress: (item: DiscoverCardItem) => void;
+}) {
+  const cardW = isTvLayout ? Math.round(206 * (tv ? tv.k : 1)) : 228;
+  const cardH = Math.round(cardW * 0.5625);
+  const handlePress = useCallback(() => {
+    onPress(item);
+  }, [item, onPress]);
+
+  return (
+    <FocusablePressable
+      disableFocusScale
+      focusRadius={RADII.md}
+      onPress={handlePress}
+      style={[styles.wideCard, { width: cardW, height: cardH }]}
+    >
+      <SmartPosterImage
+        uri={item.backgroundPosterUrl || item.posterUrl}
+        pageUrl={item.pluginId === "__curated__" ? undefined : item.url}
+        headers={item.posterHeaders}
+        title={item.name}
+        contentType={item.type}
+        resizeMode="cover"
+        style={StyleSheet.absoluteFill}
+        fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: COLORS.card }]}
+        fallbackLabel={item.name}
+      />
+      <View pointerEvents="none" style={styles.wideCardScrim}>
+        <View style={styles.wideCardMetaRow}>
+          {!!item.rating && (
+            <Text style={[styles.wideCardRating, isTvLayout && { fontSize: tv ? tv.font(10, 12) : 12 }]}>
+              ★ {item.rating}
+            </Text>
+          )}
+          {!!item.year && (
+            <Text style={[styles.wideCardYear, isTvLayout && { fontSize: tv ? tv.font(10, 12) : 12 }]}>
+              {item.year}
+            </Text>
+          )}
+        </View>
+        <Text
+          numberOfLines={1}
+          style={[styles.wideCardTitle, isTvLayout && { fontSize: tv ? tv.font(12, 15) : 15 }]}
+        >
+          {item.name}
+        </Text>
+      </View>
+    </FocusablePressable>
+  );
+});
+
 const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   category,
   showPluginBadge = false,
@@ -399,19 +459,70 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   tv?: TvScale;
   onPressItem: (item: DiscoverCardItem) => void;
 }) {
+  const layout = category.layout || "standard";
+  const isTop10 = layout === "top10";
+  const isWide = layout === "wide";
   const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
-  const slotSize = isTvLayout ? cardW + 6 + CARD_GAP : CARD_SLOT;
+  const wideW = isTvLayout ? Math.round(206 * (tv ? tv.k : 1)) : 228;
+  const rankW = isTvLayout ? Math.round(38 * (tv ? tv.k : 1)) : 40;
+  const slotSize = isWide
+    ? wideW + CARD_GAP
+    : isTop10
+      ? cardW + 6 + rankW + 4
+      : isTvLayout
+        ? cardW + 6 + CARD_GAP
+        : CARD_SLOT;
+
   const renderPoster = useCallback(
-    ({ item }: { item: DiscoverCardItem }) => (
-      <PosterCard
-        item={item}
-        showPluginBadge={showPluginBadge}
-        isTvLayout={isTvLayout}
-        tv={tv}
-        onPress={onPressItem}
-      />
-    ),
-    [showPluginBadge, isTvLayout, tv, onPressItem]
+    ({ item, index }: { item: DiscoverCardItem; index: number }) => {
+      if (isWide) {
+        return (
+          <WideBackdropCard
+            item={item}
+            isTvLayout={isTvLayout}
+            tv={tv}
+            onPress={onPressItem}
+          />
+        );
+      }
+      if (isTop10) {
+        return (
+          <View style={[styles.top10ItemWrap, { width: slotSize - 4 }]}>
+            <Text
+              style={[
+                styles.top10RankText,
+                {
+                  width: rankW + 8,
+                  fontSize: isTvLayout ? Math.round(62 * (tv ? tv.k : 1)) : 68,
+                  lineHeight: isTvLayout ? Math.round(68 * (tv ? tv.k : 1)) : 74
+                }
+              ]}
+            >
+              {index + 1}
+            </Text>
+            <View style={{ marginLeft: -10, zIndex: 2 }}>
+              <PosterCard
+                item={item}
+                showPluginBadge={showPluginBadge}
+                isTvLayout={isTvLayout}
+                tv={tv}
+                onPress={onPressItem}
+              />
+            </View>
+          </View>
+        );
+      }
+      return (
+        <PosterCard
+          item={item}
+          showPluginBadge={showPluginBadge}
+          isTvLayout={isTvLayout}
+          tv={tv}
+          onPress={onPressItem}
+        />
+      );
+    },
+    [isTop10, isTvLayout, isWide, onPressItem, rankW, showPluginBadge, slotSize, tv]
   );
 
   const keyExtractor = useCallback(
@@ -429,20 +540,23 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   );
 
   return (
-    <View style={[styles.section, isTvLayout && { marginTop: 4, marginBottom: 4 }]}>
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.sectionTitle,
-          category.subtitle && { marginBottom: 2 },
-          isTvLayout && {
-            fontSize: tv ? tv.font(15, 18) : 18,
-            marginBottom: category.subtitle ? 1 : 2
-          }
-        ]}
-      >
-        {category.name} ({category.items.length})
-      </Text>
+    <View style={[styles.section, isTvLayout && { marginTop: 6, marginBottom: 4 }]}>
+      <View style={styles.sectionTitleRow}>
+        <View style={[styles.sectionAccentBar, isTop10 && { height: 18 }]} />
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.sectionTitle,
+            { marginBottom: 0, marginLeft: 0 },
+            isTvLayout && {
+              fontSize: tv ? tv.font(15, 19) : 19
+            }
+          ]}
+        >
+          {category.name}
+          {!isTop10 ? ` (${category.items.length})` : ""}
+        </Text>
+      </View>
       {!!category.subtitle && (
         <Text
           numberOfLines={1}
@@ -461,10 +575,14 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isTvLayout ? 6 : 5}
-        maxToRenderPerBatch={isTvLayout ? 4 : 5}
+        initialNumToRender={isWide ? 4 : isTvLayout ? 6 : 5}
+        maxToRenderPerBatch={isWide ? 3 : isTvLayout ? 4 : 5}
         windowSize={3}
-        contentContainerStyle={[styles.carousel, isTvLayout && { paddingVertical: 6, paddingHorizontal: 4 }]}
+        contentContainerStyle={[
+          styles.carousel,
+          isWide && { gap: CARD_GAP },
+          isTvLayout && { paddingVertical: 6, paddingHorizontal: 4 }
+        ]}
       />
     </View>
   );
@@ -1478,7 +1596,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
     let cancelled = false;
     setLoadingCurated(true);
-    void fetchCuratedCatalog()
+    void fetchCuratedCatalog(false, enriched => {
+      if (!cancelled) {
+        setCuratedCatalog(enriched);
+      }
+    })
       .then(data => {
         if (!cancelled) {
           setCuratedCatalog(data);
@@ -4760,9 +4882,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
   const curatedCategoryRows = useMemo<CategoryRowData[]>(() => {
     if (!unifiedSearchEnabled || !curatedCatalog?.sections?.length) return [];
-    const mapped = curatedCatalog.sections.map(sec => ({
+    const mapped: CategoryRowData[] = curatedCatalog.sections.map(sec => ({
       id: sec.id,
       name: sec.name,
+      subtitle: sec.subtitle,
+      layout: sec.layout,
       items: sec.items.map((it: CuratedCatalogItem) => ({
         name: it.name,
         url: it.id,
@@ -5366,13 +5490,27 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     </View>
   );
 
-  const featuredHeroItem = useMemo<DiscoverCardItem | null>(() => {
-    if (searchResults !== null) return null;
+  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
+  useEffect(() => {
+    setHeroSlideIdx(0);
+  }, [unifiedCategoryFilter]);
+
+  const featuredHeroItems = useMemo<DiscoverCardItem[]>(() => {
+    if (searchResults !== null) return [];
     if (unifiedSearchEnabled) {
-      if (unifiedCategoryFilter === "all") {
-        if (loadingCurated || !curatedCatalog?.featured) return null;
-        const f = curatedCatalog.featured;
-        return {
+      if (
+        unifiedCategoryFilter === "all" ||
+        unifiedCategoryFilter === "movie" ||
+        unifiedCategoryFilter === "series"
+      ) {
+        if (loadingCurated || !curatedCatalog) return [];
+        const rawList =
+          curatedCatalog.featuredItems && curatedCatalog.featuredItems.length > 0
+            ? curatedCatalog.featuredItems
+            : curatedCatalog.featured
+              ? [curatedCatalog.featured]
+              : [];
+        const mapped: DiscoverCardItem[] = rawList.map(f => ({
           name: f.name,
           url: f.id,
           type: f.type,
@@ -5386,20 +5524,32 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           pluginId: "__curated__",
           pluginName: f.type === "Movie" ? "IMDb Film" : "IMDb Dizi",
           repoName: ""
-        };
+        }));
+        if (unifiedCategoryFilter === "all") return mapped.slice(0, 6);
+        const filtered = mapped.filter(it =>
+          classifyUnifiedItemCategories(it).includes(unifiedCategoryFilter)
+        );
+        if (filtered.length > 0) return filtered.slice(0, 6);
       }
+      const fallback: DiscoverCardItem[] = [];
+      const seen = new Set<string>();
       for (const row of activeUnifiedHomeRows) {
-        const candidate = row.items.find(it => Boolean(it.backgroundPosterUrl || it.posterUrl));
-        if (candidate) return candidate;
+        for (const it of row.items) {
+          if ((it.backgroundPosterUrl || it.posterUrl) && !seen.has(it.url)) {
+            seen.add(it.url);
+            fallback.push(it);
+            if (fallback.length >= 6) return fallback;
+          }
+        }
       }
-      return null;
+      return fallback;
     }
-    if (loadingHome) return null;
+    if (loadingHome) return [];
     for (const row of categoryRows) {
       const candidate = row.items.find(it => Boolean(it.posterUrl));
-      if (candidate) return candidate;
+      if (candidate) return [candidate];
     }
-    return categoryRows[0]?.items[0] || null;
+    return categoryRows[0]?.items[0] ? [categoryRows[0].items[0]] : [];
   }, [
     activeUnifiedHomeRows,
     categoryRows,
@@ -5411,13 +5561,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     unifiedSearchEnabled
   ]);
 
+  const safeHeroSlideIdx =
+    featuredHeroItems.length > 0 ? heroSlideIdx % featuredHeroItems.length : 0;
+  const featuredHeroItem = featuredHeroItems[safeHeroSlideIdx] || null;
+
   const heroBannerHeight = isTvLayout
-    ? tv.dim(186, 252)
+    ? tv.dim(204, 272)
     : isLandscape && screenHeight < 520
-      ? 142
+      ? 156
       : screenWidth >= 680
-        ? 238
-        : 208;
+        ? 258
+        : 228;
 
   const isCuratedHero = featuredHeroItem?.pluginId === "__curated__";
 
@@ -5532,7 +5686,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 ]}
               >
                 <Text style={[styles.heroFeaturedPillText, { color: theme.accent }]}>
-                  {isCuratedHero ? "YÜKSEK IMDb" : "ÖNE ÇIKAN"}
+                  {isCuratedHero
+                    ? featuredHeroItems.length > 1
+                      ? `TREND #${safeHeroSlideIdx + 1}`
+                      : "YÜKSEK IMDb"
+                    : "ÖNE ÇIKAN"}
                 </Text>
               </View>
               {!!featuredHeroItem.quality && (
@@ -5569,11 +5727,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               {[
                 formatContentTypeLabel(featuredHeroItem.type),
                 featuredHeroItem.year ? String(featuredHeroItem.year) : "",
+                featuredHeroItem.genres?.slice(0, 2).join(" • ") || "",
                 isCuratedHero ? "" : featuredHeroItem.pluginName
               ]
                 .filter(Boolean)
                 .join("  •  ")}
             </Text>
+
+            {!!featuredHeroItem.description && (
+              <Text
+                numberOfLines={2}
+                style={[
+                  styles.heroBillboardDesc,
+                  isTvLayout && { fontSize: tv.font(11, 14), lineHeight: Math.round(tv.font(11, 14) * 1.35) }
+                ]}
+              >
+                {featuredHeroItem.description}
+              </Text>
+            )}
 
             <View style={styles.heroBillboardActions}>
               <View style={[styles.heroPlayBtn, { backgroundColor: theme.accent }]}>
@@ -5602,6 +5773,28 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           </View>
           </View>
         </FocusablePressable>
+        {featuredHeroItems.length > 1 && (
+          <View style={[styles.heroDotsRow, isTvLayout && { right: tv.pad(24, 48), bottom: 16 }]}>
+            {featuredHeroItems.map((slide, idx) => {
+              const activeDot = idx === safeHeroSlideIdx;
+              return (
+                <FocusablePressable
+                  key={`hero-dot-${slide.url}-${idx}`}
+                  disableFocusScale
+                  focusRadius={99}
+                  accessibilityLabel={`${idx + 1}. öne çıkan içerik`}
+                  onPress={() => setHeroSlideIdx(idx)}
+                  style={[
+                    styles.heroDot,
+                    activeDot && [styles.heroDotActive, { backgroundColor: theme.accent }]
+                  ]}
+                >
+                  <View />
+                </FocusablePressable>
+              );
+            })}
+          </View>
+        )}
       </View>
     ) : null;
 
@@ -8333,5 +8526,98 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 12,
     fontWeight: "700"
+  },
+  heroBillboardDesc: {
+    color: "rgba(255, 255, 255, 0.82)",
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: "500",
+    maxWidth: "92%"
+  },
+  heroDotsRow: {
+    position: "absolute",
+    right: 28,
+    bottom: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    zIndex: 4
+  },
+  heroDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 99,
+    backgroundColor: "rgba(255, 255, 255, 0.36)"
+  },
+  heroDotActive: {
+    width: 20,
+    backgroundColor: COLORS.accent
+  },
+  sectionTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 4,
+    paddingHorizontal: 2
+  },
+  sectionAccentBar: {
+    width: 3,
+    height: 14,
+    borderRadius: 2,
+    backgroundColor: COLORS.accent
+  },
+  top10ItemWrap: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    paddingLeft: 2
+  },
+  top10RankText: {
+    color: "rgba(255, 255, 255, 0.34)",
+    fontWeight: "900",
+    textAlign: "right",
+    includeFontPadding: false,
+    letterSpacing: -3,
+    paddingBottom: 16,
+    textShadowColor: "rgba(0, 0, 0, 0.88)",
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 6
+  },
+  wideCard: {
+    borderRadius: RADII.md,
+    overflow: "hidden",
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.1)"
+  },
+  wideCardScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 10,
+    paddingTop: 22,
+    paddingBottom: 8,
+    backgroundColor: "rgba(8, 12, 20, 0.72)",
+    gap: 2
+  },
+  wideCardMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7
+  },
+  wideCardRating: {
+    color: "#FBBF24",
+    fontSize: 10.5,
+    fontWeight: "800"
+  },
+  wideCardYear: {
+    color: "rgba(255, 255, 255, 0.76)",
+    fontSize: 10.5,
+    fontWeight: "600"
+  },
+  wideCardTitle: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontWeight: "800"
   }
 });

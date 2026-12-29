@@ -110,6 +110,7 @@ import {
   isCodecUnsupportedError,
   isExtractorFormatError,
   isHardNotFoundError,
+  isLikelyPromoClipDuration,
   isStreamMarkedUnplayable,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
@@ -424,6 +425,7 @@ export default function App() {
   const persistProgressForSource = React.useCallback(
     (src: PlaybackSource | null, pos: number, dur: number, commitState = true) => {
       if (!src || src.isLive || !src.url || dur <= 0) return;
+      if (isLikelyPromoClipDuration(dur, Boolean(src.episodeData))) return;
       const entry: WatchHistoryItem = {
         id: src.id,
         title: src.title,
@@ -498,10 +500,66 @@ export default function App() {
   );
 
   const loadedEpisodeDataForPlayerRef = React.useRef<string | null>(null);
+  const promoSkippedForUrlRef = React.useRef<string | null>(null);
   const lastAutoNextFromEpisodeRef = React.useRef<{ episodeData: string; at: number } | null>(
     null
   );
   const episodeTransitionLockUntilRef = React.useRef<number>(0);
+
+  const handleShortPromoClipIfDetected = React.useCallback(
+    (src: PlaybackSource | null, dur: number): boolean => {
+      if (!src || !src.url || src.isLive || detectedLiveStreamRef.current) {
+        return false;
+      }
+      if (player.isLive) {
+        detectedLiveStreamRef.current = true;
+        return false;
+      }
+      if (!isLikelyPromoClipDuration(dur, Boolean(src.episodeData))) {
+        return false;
+      }
+      if (promoSkippedForUrlRef.current === src.url) {
+        return true;
+      }
+      promoSkippedForUrlRef.current = src.url;
+      clearStartupWatchdog();
+      clearLiveFailoverTimer();
+      try {
+        player.pause();
+      } catch {
+        // Ignore if player already paused/unloaded
+      }
+      markStreamUnplayable(src.url);
+      triedSourceUrlsRef.current.add(src.url);
+      setFailedSourceUrls(prev => (prev.includes(src.url) ? prev : [...prev, src.url]));
+
+      const list = availableSourcesRef.current;
+      const nextIdx = list.findIndex(
+        s =>
+          s.url !== src.url &&
+          !triedSourceUrlsRef.current.has(s.url) &&
+          !isStreamMarkedUnplayable(s.url)
+      );
+      if (nextIdx >= 0) {
+        const nextSrc = list[nextIdx];
+        setPlayerStatusHint(
+          `Kısa tanıtım/uyarı videosu atlandı, çalışan kaynağa geçiliyor (${triedSourceUrlsRef.current.size + 1}/${list.length})…`
+        );
+        setIsBuffering(true);
+        setPlayerError("");
+        setPlaybackSource({ ...nextSrc });
+        return true;
+      }
+
+      setIsBuffering(false);
+      setPlayerStatusHint("");
+      setPlayerError(
+        `Bu kaynak gerçek içerik yerine ${Math.round(dur)} saniyelik tanıtım/ücretli içerik uyarısı videosu döndürdü. Başka bir sağlayıcı veya kaynak seçebilirsin.`
+      );
+      return true;
+    },
+    [clearLiveFailoverTimer, clearStartupWatchdog, player]
+  );
 
   useEventListener(player, "timeUpdate", event => {
     const src = playbackSourceRef.current;
@@ -512,6 +570,9 @@ export default function App() {
       return;
     }
     const dur = player.duration || 0;
+    if (dur > 0 && handleShortPromoClipIfDetected(src, dur)) {
+      return;
+    }
     currentTimeRef.current = event.currentTime;
     durationRef.current = dur;
 
@@ -903,8 +964,11 @@ export default function App() {
     }
     const dur = player.duration || 0;
     const cur = player.currentTime || 0;
-    // Ignore spurious early playToEnd events emitted while replacing sources
+    // Ignore spurious early playToEnd events or short fake promo/paywall clips
     if (!Number.isFinite(dur) || dur < 15 || cur < Math.max(5, dur - 10)) {
+      return;
+    }
+    if (isLikelyPromoClipDuration(dur, true)) {
       return;
     }
     requestNextEpisodeFromCurrent(currentSrc.episodeData);
@@ -1071,13 +1135,25 @@ export default function App() {
         scheduleLiveFailover(activeSrc, "Yayın kesildi");
       }
     } else if (event.status === "readyToPlay") {
+      const activeSrc = playbackSourceRef.current;
+      const initialDur = player.duration || 0;
+      const isMatchingEpisode =
+        !activeSrc?.episodeData ||
+        loadedEpisodeDataForPlayerRef.current === activeSrc.episodeData;
+      if (
+        activeSrc &&
+        isMatchingEpisode &&
+        initialDur > 0 &&
+        handleShortPromoClipIfDetected(activeSrc, initialDur)
+      ) {
+        return;
+      }
       clearStartupWatchdog();
       clearLiveFailoverTimer();
       liveReconnectCountRef.current = 0;
       setIsBuffering(false);
       setPlayerStatusHint("");
       setPlayerError("");
-      const activeSrc = playbackSourceRef.current;
       if (activeSrc && !hasVideoFrameProgressRef.current) {
         lastPlaybackProgressAtRef.current = Date.now();
       }
@@ -1315,6 +1391,7 @@ export default function App() {
     liveHadPlayedRef.current = false;
     liveReconnectCountRef.current = 0;
     freezeTriggeredForUrlRef.current = null;
+    promoSkippedForUrlRef.current = null;
     detectedLiveStreamRef.current = false;
     loadedEpisodeDataForPlayerRef.current = null;
     currentTimeRef.current = 0;

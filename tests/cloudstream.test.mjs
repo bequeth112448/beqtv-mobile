@@ -37,13 +37,17 @@ import {
   isHardNotFoundError,
   isHtmlOrInvalidStreamResponse,
   isLikelyDolbyVisionSource,
+  isLikelyPromoClipDuration,
+  isLikelyPromoSourceLabel,
   isStreamMarkedUnplayable,
   isUnsupportedProtocolUrl,
   isUserAgentBlockedError,
   markStreamUnplayable,
+  parseShortHlsVodDurationSec,
   probeStreamReachable,
   rankSourcesForPlayback
 } from "../src/streamHelper.ts";
+import { buildCuratedPayloadFromMetas } from "../src/curatedCatalog.ts";
 import {
   appendNewUnifiedItems,
   buildUnifiedSearchList,
@@ -829,4 +833,146 @@ test("classifies 403 as blocked and 400/405/5xx as unknown instead of false dead
     globalThis.fetch = originalFetch;
     clearStreamProbeCache();
   }
+});
+
+test("detects short promo/paywall labels, complete short VOD HLS manifests, and runtime clip durations", async () => {
+  assert.equal(isLikelyPromoSourceLabel({ name: "Fragman 1080p", url: "https://cdn.example/v.m3u8" }), true);
+  assert.equal(isLikelyPromoSourceLabel({ name: "TANITIM / ÜYELİK", url: "https://cdn.example/v.m3u8" }), true);
+  assert.equal(isLikelyPromoSourceLabel({ serverName: "Paywall Uyarı", url: "https://cdn.example/v.m3u8" }), true);
+  assert.equal(isLikelyPromoSourceLabel({ name: "Türkçe Dublaj 1080p", url: "https://cdn.example/movie.m3u8" }), false);
+
+  const shortVodPlaylist = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:3",
+    "#EXT-X-TARGETDURATION:10",
+    "#EXTINF:10.0,",
+    "seg1.ts",
+    "#EXTINF:10.0,",
+    "seg2.ts",
+    "#EXTINF:10.0,",
+    "seg3.ts",
+    "#EXT-X-ENDLIST"
+  ].join("\n");
+  assert.equal(parseShortHlsVodDurationSec(shortVodPlaylist), 30);
+
+  const masterPlaylist = [
+    "#EXTM3U",
+    "#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080",
+    "1080p.m3u8"
+  ].join("\n");
+  assert.equal(parseShortHlsVodDurationSec(masterPlaylist), null);
+
+  const liveOrIncompletePlaylist = [
+    "#EXTM3U",
+    "#EXTINF:10.0,",
+    "seg1.ts",
+    "#EXTINF:10.0,",
+    "seg2.ts"
+  ].join("\n");
+  assert.equal(parseShortHlsVodDurationSec(liveOrIncompletePlaylist), null);
+
+  assert.equal(isLikelyPromoClipDuration(30, false), true);
+  assert.equal(isLikelyPromoClipDuration(30, true), true);
+  assert.equal(isLikelyPromoClipDuration(150, false), true);
+  assert.equal(isLikelyPromoClipDuration(150, true), false);
+  assert.equal(isLikelyPromoClipDuration(2400, true), false);
+  assert.equal(isLikelyPromoClipDuration(0, false), false);
+
+  const ranked = rankSourcesForPlayback([
+    { url: "https://cdn.example/promo.m3u8", isM3u8: true, quality: "1080p", name: "TANITIM Fragman" },
+    { url: "https://cdn.example/full.mp4", quality: "720p", name: "Ana Kaynak" }
+  ]);
+  assert.equal(ranked[0].url, "https://cdn.example/full.mp4");
+  assert.equal(ranked[1].url, "https://cdn.example/promo.m3u8");
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    const s = String(url);
+    if (s.includes("fake-paywall-30s")) {
+      return new Response(shortVodPlaylist, {
+        status: 200,
+        headers: { "content-type": "application/vnd.apple.mpegurl" }
+      });
+    }
+    return new Response(masterPlaylist, {
+      status: 200,
+      headers: { "content-type": "application/vnd.apple.mpegurl" }
+    });
+  };
+  try {
+    clearStreamProbeCache();
+    assert.equal(
+      await probeStreamReachable("https://promo.example/fake-paywall-30s.m3u8", undefined, 500, false),
+      "dead"
+    );
+    assert.equal(
+      await probeStreamReachable("https://promo.example/real-master.m3u8", undefined, 500, false),
+      "working"
+    );
+    // Live streams must skip VOD short-duration rejection
+    assert.equal(
+      await probeStreamReachable("https://promo.example/fake-paywall-30s.m3u8", undefined, 500, true, true),
+      "working"
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearStreamProbeCache();
+  }
+});
+
+test("builds expanded Netflix-style curated showcase with Top 10, wide releases, featured carousel, and genre rows", () => {
+  const curYear = new Date().getFullYear();
+  const makeMovie = (id, name, year, rating, genres) => ({
+    id,
+    name,
+    year: String(year),
+    imdbRating: rating,
+    poster: `https://img/${id}.jpg`,
+    background: `https://img/${id}-bg.jpg`,
+    genres
+  });
+  const makeSeries = (id, name, year, rating, genres) => ({
+    id,
+    name,
+    year: `${year}–`,
+    imdbRating: rating,
+    poster: `https://img/${id}.jpg`,
+    background: `https://img/${id}-bg.jpg`,
+    genres
+  });
+
+  const movies = [
+    makeMovie("m1", "Galactic Horizon", curYear, "8.6", ["Sci-Fi", "Action"]),
+    makeMovie("m2", "Iron Strike", curYear, "7.9", ["Action", "Adventure"]),
+    makeMovie("m3", "Shadow Trial", curYear - 1, "8.4", ["Crime", "Drama"]),
+    makeMovie("m4", "Cosmic Pulse", curYear - 1, "8.1", ["Sci-Fi", "Thriller"]),
+    makeMovie("m5", "Dark Verdict", curYear - 2, "8.3", ["Crime", "Drama"]),
+    makeMovie("m6", "Fast Frontier", curYear, "7.8", ["Action", "Sci-Fi"])
+  ];
+  const series = [
+    makeSeries("s1", "City of Ash", curYear, "8.8", ["Crime", "Drama"]),
+    makeSeries("s2", "Starward", curYear, "8.5", ["Sci-Fi", "Action"]),
+    makeSeries("s3", "Zero Hour", curYear - 1, "8.2", ["Thriller", "Action"]),
+    makeSeries("s4", "Harbor Lies", curYear - 1, "8.0", ["Crime", "Drama"]),
+    makeSeries("s5", "Neon Echo", curYear - 2, "8.4", ["Sci-Fi", "Drama"]),
+    makeSeries("s6", "Night Watch", curYear, "7.7", ["Action", "Thriller"])
+  ];
+
+  const payload = buildCuratedPayloadFromMetas(movies, series, [], []);
+  assert.ok(Array.isArray(payload.featuredItems));
+  assert.ok(payload.featuredItems.length >= 4 && payload.featuredItems.length <= 6);
+
+  const top10 = payload.sections.find(s => s.id === "curated-top10");
+  assert.ok(top10);
+  assert.equal(top10.layout, "top10");
+  assert.ok(top10.items.length >= 6 && top10.items.length <= 10);
+
+  const wide = payload.sections.find(s => s.id === "curated-new-releases");
+  assert.ok(wide);
+  assert.equal(wide.layout, "wide");
+  assert.ok(wide.items.length >= 4);
+
+  assert.ok(payload.sections.some(s => s.name.includes("Aksiyon")));
+  assert.ok(payload.sections.some(s => s.name.includes("Bilim Kurgu")));
+  assert.ok(payload.sections.some(s => s.name.includes("Suç")));
 });
