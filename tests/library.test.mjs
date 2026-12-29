@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildEpisodeHistoryWindow,
+  findEpisodeIndex,
   findEpisodeProgress,
   findMovieResumeEntry,
+  getNextEpisodeInList,
   isFavoriteChannel,
   isInWatchlist,
+  isSameSeriesOrEpisodeSource,
   normalizePosterUrl,
   resolveSmartSeriesResume,
   toggleEpisodeWatched,
@@ -642,6 +646,106 @@ test("keeps Hollywood movies and mixed-plugin VOD out of Spor and Canlı categor
     true
   );
 });
+
+test("findEpisodeIndex and getNextEpisodeInList match reliably across shifted URLs and seasons", () => {
+  const episodes = [
+    { name: "Başlangıç", data: "https://site/s1e1", season: 1, episode: 1 },
+    { name: "Kırılma", data: "https://site/s1e2", season: 1, episode: 2 },
+    { name: "Başlangıç", data: "https://site/s2e1", season: 2, episode: 1 },
+    { name: "Yeni Dönem", data: "https://site/s2e2", season: 2, episode: 2 }
+  ];
+
+  // Exact URL match wins
+  assert.equal(findEpisodeIndex(episodes, { episodeData: "https://site/s2e1" }), 2);
+  // Fallback to (season, episode) when URL shifted between mirrors/sessions
+  assert.equal(
+    findEpisodeIndex(episodes, {
+      episodeData: "https://mirror/s2e1-new",
+      season: 2,
+      episode: 1
+    }),
+    2
+  );
+  assert.equal(
+    getNextEpisodeInList(episodes, {
+      episodeData: "https://mirror/s1e2-new",
+      season: 1,
+      episode: 2
+    })?.data,
+    "https://site/s2e1"
+  );
+  // Unique normalized name match when season/episode are missing
+  assert.equal(
+    findEpisodeIndex(episodes, { episodeData: "missing", episodeName: "Yeni Dönem" }),
+    3
+  );
+  // Last episode returns null (no bogus wrap-around)
+  assert.equal(getNextEpisodeInList(episodes, { episodeData: "https://site/s2e2" }), null);
+});
+
+test("buildEpisodeHistoryWindow keeps current and upcoming episodes for long series", () => {
+  const longSeries = Array.from({ length: 300 }, (_, i) => ({
+    name: `${i + 1}. Bölüm`,
+    data: `ep-${i + 1}`,
+    season: Math.floor(i / 50) + 1,
+    episode: (i % 50) + 1
+  }));
+
+  const win = buildEpisodeHistoryWindow(
+    longSeries,
+    { episodeData: "ep-180", season: 4, episode: 30 },
+    200
+  );
+  assert.equal(win.length, 200);
+  const idx = findEpisodeIndex(win, { episodeData: "ep-180" });
+  assert.ok(idx >= 0);
+  assert.equal(getNextEpisodeInList(win, { episodeData: "ep-180" })?.data, "ep-181");
+});
+
+test("isSameSeriesOrEpisodeSource blocks stale background sources from different episodes or shows", () => {
+  const active = {
+    isLive: false,
+    showTitle: "Harry Potter",
+    title: "Harry Potter • S1 B2",
+    episodeData: "https://plug/hp-s1e2"
+  };
+
+  assert.equal(
+    isSameSeriesOrEpisodeSource(active, {
+      isLive: false,
+      showTitle: "Harry Potter",
+      title: "Harry Potter • S1 B2",
+      episodeData: "https://plug/hp-s1e2"
+    }),
+    true
+  );
+  assert.equal(
+    isSameSeriesOrEpisodeSource(active, {
+      isLive: false,
+      showTitle: "Harry Potter",
+      title: "Harry Potter • S1 B1",
+      episodeData: "https://plug/hp-s1e1"
+    }),
+    false
+  );
+  assert.equal(
+    isSameSeriesOrEpisodeSource(active, {
+      isLive: false,
+      showTitle: "Başka Dizi",
+      title: "Başka Dizi • S1 B2",
+      episodeData: "https://plug/hp-s1e2"
+    }),
+    false
+  );
+  assert.equal(
+    isSameSeriesOrEpisodeSource(active, {
+      isLive: true,
+      title: "Canlı Yayın"
+    }),
+    false
+  );
+});
+
 
 
 

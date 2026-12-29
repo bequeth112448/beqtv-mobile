@@ -15,6 +15,11 @@ export type WatchHistorySource = {
   pluginId?: string;
   pluginName?: string;
   pluginLanguage?: string;
+  pluginUrl?: string;
+  repoId?: string;
+  repoName?: string;
+  repoUrl?: string;
+  seriesUrl?: string;
 };
 
 export type WatchHistoryEpisode = {
@@ -36,6 +41,11 @@ export type WatchHistoryItem = {
   pluginId?: string;
   pluginName?: string;
   pluginLanguage?: string;
+  pluginUrl?: string;
+  repoId?: string;
+  repoName?: string;
+  repoUrl?: string;
+  seriesUrl?: string;
   episodes?: WatchHistoryEpisode[];
   subtitle: string;
   url: string;
@@ -139,6 +149,7 @@ export async function saveWatchHistory(items: WatchHistoryItem[]): Promise<void>
  * Pure helper to upsert a non-live playback progress entry.
  * Removes entry when >= 95% finished; keeps entries started at the beginning (positionSeconds >= 0).
  * Deduplicates by normalized showTitle or movie title so the same movie/series never appears twice.
+ * Preserves previously saved episodes and pinned repo/plugin metadata when the new save omits them.
  */
 export function upsertWatchHistoryItem(
   current: WatchHistoryItem[],
@@ -158,11 +169,39 @@ export function upsertWatchHistoryItem(
     );
   }
 
+  const prevSame = current.find(
+    i =>
+      i.id === entry.id ||
+      i.url === entry.url ||
+      getWatchHistoryKey(i) === entryKey
+  );
+  const samePlugin =
+    !prevSame?.pluginId || !entry.pluginId || prevSame.pluginId === entry.pluginId;
+  const mergedEntry: WatchHistoryItem = prevSame
+    ? {
+        ...entry,
+        pluginId: entry.pluginId || prevSame.pluginId,
+        pluginName: entry.pluginName || (samePlugin ? prevSame.pluginName : undefined),
+        pluginLanguage: entry.pluginLanguage || (samePlugin ? prevSame.pluginLanguage : undefined),
+        pluginUrl: entry.pluginUrl || (samePlugin ? prevSame.pluginUrl : undefined),
+        repoId: entry.repoId || (samePlugin ? prevSame.repoId : undefined),
+        repoName: entry.repoName || (samePlugin ? prevSame.repoName : undefined),
+        repoUrl: entry.repoUrl || (samePlugin ? prevSame.repoUrl : undefined),
+        seriesUrl: entry.seriesUrl || (samePlugin ? prevSame.seriesUrl : undefined),
+        episodes:
+          entry.episodes && entry.episodes.length > 0
+            ? entry.episodes
+            : samePlugin && prevSame.episodes && prevSame.episodes.length > 0
+              ? prevSame.episodes
+              : entry.episodes
+      }
+    : entry;
+
   const filtered = current.filter(
     i =>
       i.id !== entry.id &&
       i.url !== entry.url &&
       getWatchHistoryKey(i) !== entryKey
   );
-  return dedupeWatchHistory([entry, ...filtered]);
+  return dedupeWatchHistory([mergedEntry, ...filtered]);
 }

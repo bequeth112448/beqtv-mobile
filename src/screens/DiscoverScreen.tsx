@@ -209,6 +209,14 @@ type DiscoverScreenProps = {
     episode?: number;
     episodeName?: string;
     episodeData?: string;
+    pluginId?: string;
+    pluginName?: string;
+    pluginLanguage?: string;
+    pluginUrl?: string;
+    repoId?: string;
+    repoName?: string;
+    repoUrl?: string;
+    seriesUrl?: string;
     episodes?: EpisodeItem[];
     resumeAtSeconds?: number;
   }) => void;
@@ -226,6 +234,12 @@ type DiscoverScreenProps = {
         preferredPluginId?: string;
         preferredPluginName?: string;
         preferredServerName?: string;
+        preferredPluginUrl?: string;
+        preferredRepoId?: string;
+        preferredRepoName?: string;
+        preferredRepoUrl?: string;
+        seriesUrl?: string;
+        strictPin?: boolean;
         resumeAtSeconds?: number;
         skipPluginId?: string;
         showTitle?: string;
@@ -4082,7 +4096,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         : loadedData.name;
       const isLive = loadedData.type === "Live";
       const mapped: PlaybackSource[] = extractedLinks.map((l, idx) => {
-        const effPluginName = l.pluginName || pluginName;
+        const effPluginId = l.pluginId || detailPluginIdRef.current || undefined;
+        const effPluginMeta = effPluginId ? findPluginById(effPluginId) : undefined;
+        const effPluginName = l.pluginName || effPluginMeta?.name || pluginName;
         return {
           id: `${loadedData.url}-${epObj?.data || epName || "main"}-${idx}`,
           title,
@@ -4099,9 +4115,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           episode: episodeNum,
           episodeName: epName,
           episodeData: epObj?.data,
-          pluginId: l.pluginId || detailPluginIdRef.current || undefined,
+          pluginId: effPluginId,
           pluginName: effPluginName || undefined,
-          pluginLanguage: l.pluginLanguage,
+          pluginLanguage: l.pluginLanguage || effPluginMeta?.language,
+          pluginUrl: effPluginMeta?.url,
+          repoId: effPluginMeta?.repoId,
+          repoName: effPluginMeta?.repoName,
+          repoUrl: effPluginMeta?.repoUrl,
+          seriesUrl: epObj ? loadedData.url : undefined,
           resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
         };
       });
@@ -4113,7 +4134,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       setDetailVisible(false);
       onPlayStream(ranked[0], ranked, loadedData.episodes);
     },
-    [onPlayStream]
+    [findPluginById, onPlayStream]
   );
 
   const mapLinkToSource = useCallback(
@@ -4137,7 +4158,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         ? `${loadedData.name} • ${badge ? `${badge} ` : ""}${epName}`
         : loadedData.name;
       const isLive = loadedData.type === "Live";
-      const effPluginName = l.pluginName || pluginName;
+      const effPluginId = l.pluginId || detailPluginIdRef.current || undefined;
+      const effPluginMeta = effPluginId ? findPluginById(effPluginId) : undefined;
+      const effPluginName = l.pluginName || effPluginMeta?.name || pluginName;
       return {
         id: `${loadedData.url}-${epObj?.data || epName || "main"}-${idx}-${l.url}`,
         title,
@@ -4157,13 +4180,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         episode: episodeNum,
         episodeName: epName,
         episodeData: epObj?.data,
-        pluginId: l.pluginId || detailPluginIdRef.current || undefined,
+        pluginId: effPluginId,
         pluginName: effPluginName || undefined,
-        pluginLanguage: l.pluginLanguage,
+        pluginLanguage: l.pluginLanguage || effPluginMeta?.language,
+        pluginUrl: effPluginMeta?.url,
+        repoId: effPluginMeta?.repoId,
+        repoName: effPluginMeta?.repoName,
+        repoUrl: effPluginMeta?.repoUrl,
+        seriesUrl: epObj ? loadedData.url : undefined,
         resumeAtSeconds: resumeAtSeconds && resumeAtSeconds > 5 ? resumeAtSeconds : undefined
       };
     },
-    []
+    [findPluginById]
   );
 
   const loadLinksFast = useCallback(
@@ -7026,6 +7054,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       preferredPluginId?: string;
       preferredPluginName?: string;
       preferredServerName?: string;
+      preferredPluginUrl?: string;
+      preferredRepoId?: string;
+      preferredRepoName?: string;
+      preferredRepoUrl?: string;
+      seriesUrl?: string;
+      strictPin?: boolean;
       resumeAtSeconds?: number;
       skipPluginId?: string;
       showTitle?: string;
@@ -7038,21 +7072,41 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       opts?.preferredPluginId && opts.preferredPluginId !== opts.skipPluginId
         ? opts.preferredPluginId
         : "";
-    let activePluginIdForCall = requestedPluginId || detailPluginIdRef.current;
+    const requestedPluginUrl = opts?.preferredPluginUrl || "";
+    const requestedRepoId = opts?.preferredRepoId || "";
+    const requestedRepoUrl = opts?.preferredRepoUrl || "";
+    const requestedRepoName = (opts?.preferredRepoName || "").trim().toLocaleLowerCase("tr-TR");
+    const isStrictPin = Boolean(opts?.strictPin);
+
+    let activePluginIdForCall = requestedPluginId || (isStrictPin ? "" : detailPluginIdRef.current);
     let activePluginNameForCall =
-      (requestedPluginId && opts?.preferredPluginName) || detailPluginNameRef.current;
+      (requestedPluginId && opts?.preferredPluginName) || (isStrictPin ? "" : detailPluginNameRef.current);
     let prov: CloudStreamJsProvider | null =
-      !requestedPluginId || requestedPluginId === detailPluginIdRef.current
+      !isStrictPin && (!requestedPluginId || requestedPluginId === detailPluginIdRef.current)
         ? detailProviderRef.current
-        : null;
+        : requestedPluginId && requestedPluginId === detailPluginIdRef.current
+          ? detailProviderRef.current
+          : null;
     let resolvedPreferredPlugin: InstalledPlugin | undefined =
       findPluginById(activePluginIdForCall);
 
-    if (!prov && requestedPluginId) {
+    if (!prov && (requestedPluginId || requestedPluginUrl)) {
       if (!resolvedPreferredPlugin) {
-        const baseId = requestedPluginId.split("::")[0];
-        for (const repo of repos) {
-          const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+        const baseId = requestedPluginId ? requestedPluginId.split("::")[0] : "";
+        const repoMatches = (r: CloudStreamRepo) =>
+          (Boolean(requestedRepoId) && r.id === requestedRepoId) ||
+          (Boolean(requestedRepoUrl) && r.url === requestedRepoUrl) ||
+          (Boolean(requestedRepoName) && r.name.trim().toLocaleLowerCase("tr-TR") === requestedRepoName);
+        const orderedRepos = [
+          ...repos.filter(repoMatches),
+          ...repos.filter(r => !repoMatches(r))
+        ];
+        for (const repo of orderedRepos) {
+          const list = repo.plugins || [];
+          const match =
+            (requestedPluginUrl ? list.find(p => p.url === requestedPluginUrl) : undefined) ||
+            (requestedPluginId ? list.find(p => p.id === requestedPluginId) : undefined) ||
+            (baseId ? list.find(p => p.id.split("::")[0] === baseId) : undefined);
           if (match) {
             try {
               const loadedSubs = await withTimeout(
@@ -7060,11 +7114,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 5500
               );
               resolvedPreferredPlugin =
-                loadedSubs.find(p => p.id === requestedPluginId) || loadedSubs[0];
+                (requestedPluginId ? loadedSubs.find(p => p.id === requestedPluginId) : undefined) ||
+                (opts?.preferredPluginName
+                  ? loadedSubs.find(
+                      p =>
+                        p.name.trim().toLocaleLowerCase("tr-TR") ===
+                        opts.preferredPluginName!.trim().toLocaleLowerCase("tr-TR")
+                    )
+                  : undefined) ||
+                loadedSubs[0];
             } catch {
-              // Ignore temp load failure; fall through to detailProviderRef if any
+              // Ignore temp load failure
             }
-            break;
+            if (resolvedPreferredPlugin) break;
           }
         }
       }
@@ -7079,23 +7141,31 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       }
     }
-    if (!prov) {
+    if (!prov && !isStrictPin) {
       prov = detailProviderRef.current;
       activePluginIdForCall = detailPluginIdRef.current;
       activePluginNameForCall = detailPluginNameRef.current;
     }
-    if (!prov || linksReqIdRef.current !== reqId) return;
+    if (!prov) {
+      if (isStrictPin) {
+        onResolveStreamFailed(
+          `${opts?.preferredPluginName || "İzlenen eklenti"} bulunamadı veya yanıt vermedi.`
+        );
+      }
+      return;
+    }
+    if (linksReqIdRef.current !== reqId) return;
     cancelBackgroundSearch();
     const linksKey = `${activePluginIdForCall || activePluginNameForCall}@@${episode.data}`;
 
     const rawActiveData = detailDataRef.current;
     const activeData: LoadResponse | undefined =
-      rawActiveData && (!opts?.showTitle || rawActiveData.name === opts.showTitle)
+      rawActiveData && (!opts?.showTitle || rawActiveData.name === opts.showTitle) && (!isStrictPin || !opts?.seriesUrl || rawActiveData.url === opts.seriesUrl)
         ? rawActiveData
         : opts?.showTitle
           ? {
               name: opts.showTitle,
-              url: episode.data,
+              url: opts.seriesUrl || episode.data,
               type: "TvSeries",
               posterUrl: opts.posterUrl,
               episodes: opts.episodes || [episode]
@@ -7126,7 +7196,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
     const rawCached = linksCacheRef.current.get(linksKey);
     const appendAltEpisodeSourcesInBg = () => {
-      if (!activeData || !onAppendSources || detailAltSourcesRef.current.length <= 1) return;
+      if (isStrictPin || !activeData || !onAppendSources || detailAltSourcesRef.current.length <= 1) return;
       const currentPluginId = detailPluginIdRef.current;
       const alts = detailAltSourcesRef.current
         .filter(alt => alt.pluginId && alt.url && alt.pluginId !== currentPluginId)
@@ -7279,6 +7349,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       typeof episode.season === "number" || typeof episode.episode === "number"
         ? `${typeof episode.season === "number" ? `S${episode.season} ` : ""}${typeof episode.episode === "number" ? `B${episode.episode}` : ""}`.trim()
         : "";
+    const pinnedPluginMeta =
+      resolvedPreferredPlugin || findPluginById(activePluginIdForCall);
     onStartResolvingStream({
       id: `${linksKey}`,
       title: activeData
@@ -7295,6 +7367,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       episode: episode.episode,
       episodeName: episode.name,
       episodeData: episode.data,
+      pluginId: activePluginIdForCall || pinnedPluginMeta?.id || undefined,
+      pluginName: activePluginNameForCall || pinnedPluginMeta?.name || undefined,
+      pluginLanguage: pinnedPluginMeta?.language,
+      pluginUrl: pinnedPluginMeta?.url || opts?.preferredPluginUrl || undefined,
+      repoId: pinnedPluginMeta?.repoId || opts?.preferredRepoId || undefined,
+      repoName: pinnedPluginMeta?.repoName || opts?.preferredRepoName || undefined,
+      repoUrl: pinnedPluginMeta?.repoUrl || opts?.preferredRepoUrl || undefined,
+      seriesUrl: opts?.seriesUrl || activeData?.url || undefined,
       episodes: activeData?.episodes,
       resumeAtSeconds: resumeAtSeconds > 5 ? resumeAtSeconds : undefined
     });
@@ -7321,8 +7401,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
 
       // If the active provider returned 0 playable links for this episode, automatically try
-      // bundled alternate providers first, then search up to 4 fast healthy installed plugins!
-      if (extracted.length === 0 && linksReqIdRef.current === reqId && activeData) {
+      // bundled alternate providers first, then search up to 4 fast healthy installed plugins
+      // (skipped when strictPin is active so Next Episode / Resume stays pinned to the watched repo & plugin!).
+      if (!isStrictPin && extracted.length === 0 && linksReqIdRef.current === reqId && activeData) {
         const currentPluginId = activePluginIdForCall;
         const triedAltPluginIds = new Set<string>(
           [currentPluginId, opts?.skipPluginId].filter((v): v is string => Boolean(v))

@@ -150,7 +150,10 @@ import {
   type WatchHistoryItem
 } from "./src/watchHistoryStorage";
 import {
+  buildEpisodeHistoryWindow,
   EMPTY_LIBRARY_STATE,
+  findEpisodeIndex,
+  isSameSeriesOrEpisodeSource,
   toggleEpisodeWatched,
   toggleFavoriteChannel,
   toggleWatchlistItem,
@@ -270,6 +273,8 @@ export default function App() {
   const [isPip, setIsPip] = useState(false);
   const activeEpisodesRef = React.useRef<EpisodeItem[]>([]);
   activeEpisodesRef.current = activeEpisodes;
+  const tempResolvedPluginsRef = React.useRef<Map<string, InstalledPlugin>>(new Map());
+  const episodeHealReqIdRef = React.useRef<number>(0);
   const episodeLoaderRef = React.useRef<
     | ((
         ep: EpisodeItem,
@@ -277,6 +282,12 @@ export default function App() {
           preferredPluginId?: string;
           preferredPluginName?: string;
           preferredServerName?: string;
+          preferredPluginUrl?: string;
+          preferredRepoId?: string;
+          preferredRepoName?: string;
+          preferredRepoUrl?: string;
+          seriesUrl?: string;
+          strictPin?: boolean;
           resumeAtSeconds?: number;
           skipPluginId?: string;
           showTitle?: string;
@@ -486,6 +497,16 @@ export default function App() {
       ) {
         return;
       }
+      const epWindow = buildEpisodeHistoryWindow(
+        activeEpisodesRef.current,
+        {
+          episodeData: src.episodeData,
+          season: src.season,
+          episode: src.episode,
+          episodeName: src.episodeName
+        },
+        200
+      );
       const entry: WatchHistoryItem = {
         id: src.id,
         title: src.title,
@@ -497,7 +518,12 @@ export default function App() {
         pluginId: src.pluginId,
         pluginName: src.pluginName,
         pluginLanguage: src.pluginLanguage,
-        episodes: activeEpisodesRef.current.slice(0, 120).map(ep => ({
+        pluginUrl: src.pluginUrl,
+        repoId: src.repoId,
+        repoName: src.repoName,
+        repoUrl: src.repoUrl,
+        seriesUrl: src.seriesUrl,
+        episodes: epWindow.map(ep => ({
           name: ep.name,
           data: ep.data,
           season: ep.season,
@@ -515,7 +541,7 @@ export default function App() {
         durationSeconds: dur,
         updatedAt: new Date().toISOString(),
         sources: availableSourcesRef.current
-          .filter(s => Boolean(s.url))
+          .filter(s => Boolean(s.url) && isSameSeriesOrEpisodeSource(src, s))
           .slice(0, 8)
           .map(s => ({
             id: s.id,
@@ -526,9 +552,14 @@ export default function App() {
             quality: s.quality,
             serverName: s.serverName,
             headers: s.headers,
-            pluginId: s.pluginId,
-            pluginName: s.pluginName,
-            pluginLanguage: s.pluginLanguage
+            pluginId: s.pluginId || src.pluginId,
+            pluginName: s.pluginName || src.pluginName,
+            pluginLanguage: s.pluginLanguage || src.pluginLanguage,
+            pluginUrl: s.pluginUrl || src.pluginUrl,
+            repoId: s.repoId || src.repoId,
+            repoName: s.repoName || src.repoName,
+            repoUrl: s.repoUrl || src.repoUrl,
+            seriesUrl: s.seriesUrl || src.seriesUrl
           }))
       };
       const next = upsertWatchHistoryItem(watchHistoryRef.current, entry);
@@ -714,8 +745,13 @@ export default function App() {
       lastRemotePushRef.current = now;
       const epList = activeEpisodesRef.current;
       const epIdx =
-        !src.isLive && epList.length > 1 && src.episodeData
-          ? epList.findIndex(ep => ep.data === src.episodeData)
+        !src.isLive && epList.length > 1
+          ? findEpisodeIndex(epList, {
+              episodeData: src.episodeData,
+              season: src.season,
+              episode: src.episode,
+              episodeName: src.episodeName
+            })
           : -1;
       updateLocalRemoteStatusQuiet({
         title: src.title || "",
@@ -749,6 +785,209 @@ export default function App() {
     }
   });
 
+  const resolvePinnedPluginForSource = React.useCallback(
+    async (ref: {
+      pluginId?: string;
+      pluginName?: string;
+      pluginUrl?: string;
+      repoId?: string;
+      repoName?: string;
+      repoUrl?: string;
+    }): Promise<InstalledPlugin | undefined> => {
+      const targetId = (ref.pluginId || "").trim();
+      const targetName = (ref.pluginName || "").trim().toLocaleLowerCase("tr-TR");
+      const targetUrl = (ref.pluginUrl || "").trim();
+      const targetRepoId = (ref.repoId || "").trim();
+      const targetRepoUrl = (ref.repoUrl || "").trim();
+      const targetRepoName = (ref.repoName || "").trim().toLocaleLowerCase("tr-TR");
+      const installed = installedPluginsRef.current;
+
+      // 1. Exact ID match in installed plugins or temp cache
+      if (targetId) {
+        const exactInstalled = installed.find(p => p.id === targetId);
+        if (exactInstalled) return exactInstalled;
+        const exactTemp = tempResolvedPluginsRef.current.get(targetId);
+        if (exactTemp) return exactTemp;
+      }
+
+      // 2. Exact URL + repo/name match in installed plugins (for multi-provider bundles)
+      if (targetUrl) {
+        const urlMatches = installed.filter(p => p.url === targetUrl);
+        if (urlMatches.length === 1 && (!targetName || urlMatches[0].name.trim().toLocaleLowerCase("tr-TR") === targetName)) {
+          return urlMatches[0];
+        }
+        if (urlMatches.length > 1) {
+          const exactName = urlMatches.find(
+            p =>
+              p.id === targetId ||
+              (targetName && p.name.trim().toLocaleLowerCase("tr-TR") === targetName)
+          );
+          if (exactName) return exactName;
+        }
+      }
+
+      // 3. Resolve exact repo + exact plugin directly (works even when DiscoverScreen is unmounted, e.g. from HomeHubScreen!)
+      const allRepos = reposRef.current;
+      if (!targetId && !targetUrl) return undefined;
+      const baseId = targetId ? targetId.split("::")[0] : "";
+      const repoMatchesPin = (repo: CloudStreamRepo) =>
+        (Boolean(targetRepoId) && repo.id === targetRepoId) ||
+        (Boolean(targetRepoUrl) && repo.url === targetRepoUrl) ||
+        (Boolean(targetRepoName) && repo.name.trim().toLocaleLowerCase("tr-TR") === targetRepoName);
+
+      const orderedRepos = [
+        ...allRepos.filter(repoMatchesPin),
+        ...allRepos.filter(r => !repoMatchesPin(r))
+      ];
+
+      for (const repo of orderedRepos) {
+        const repoPlugins = repo.plugins || [];
+        const entry =
+          (targetUrl ? repoPlugins.find(p => p.url === targetUrl) : undefined) ||
+          (targetId ? repoPlugins.find(p => p.id === targetId) : undefined) ||
+          (baseId ? repoPlugins.find(p => p.id.split("::")[0] === baseId) : undefined);
+        if (!entry) continue;
+
+        const entryBaseId = entry.id.split("::")[0];
+        if (entry.runtimeType === "cs3-dex") {
+          if (!isNativeCs3Supported()) continue;
+          try {
+            const installRes = await installNativeCs3(entryBaseId, entry.url);
+            if (installRes.kind !== "provider") continue;
+            const allProviders = installRes.providers || [];
+            const mainPageProviders = allProviders.filter(p => p.hasMainPage);
+            const userProviders =
+              mainPageProviders.length > 1 ? mainPageProviders : allProviders.slice(0, 1);
+            const nowIso = new Date().toISOString();
+            const built: InstalledPlugin[] =
+              userProviders.length > 0
+                ? userProviders.map(sub => ({
+                    ...entry,
+                    id: userProviders.length > 1 ? `${entryBaseId}::${sub.name}` : entryBaseId,
+                    name: userProviders.length > 1 ? sub.name : sub.name || entry.name,
+                    language: sub.lang || entry.language,
+                    tvTypes: sub.tvTypes?.length ? sub.tvTypes : entry.tvTypes,
+                    installedAt: nowIso,
+                    enabled: true,
+                    repoName: repo.name,
+                    repoId: repo.id,
+                    repoUrl: repo.url,
+                    hasMainApi: true
+                  }))
+                : [
+                    {
+                      ...entry,
+                      id: entryBaseId,
+                      installedAt: nowIso,
+                      enabled: true,
+                      repoName: repo.name,
+                      repoId: repo.id,
+                      repoUrl: repo.url,
+                      hasMainApi: true
+                    }
+                  ];
+            for (const b of built) {
+              tempResolvedPluginsRef.current.set(b.id, b);
+            }
+            const exact =
+              (targetId ? built.find(b => b.id === targetId) : undefined) ||
+              (targetName
+                ? built.find(b => b.name.trim().toLocaleLowerCase("tr-TR") === targetName)
+                : undefined) ||
+              (built.length === 1 ? built[0] : undefined);
+            if (exact) return exact;
+          } catch {
+            // Try next repo match only if this one fails to install
+          }
+          continue;
+        }
+
+        const jsEntry: InstalledPlugin = {
+          ...entry,
+          id: entryBaseId,
+          installedAt: new Date().toISOString(),
+          enabled: true,
+          repoName: repo.name,
+          repoId: repo.id,
+          repoUrl: repo.url,
+          hasMainApi: true
+        };
+        tempResolvedPluginsRef.current.set(jsEntry.id, jsEntry);
+        return jsEntry;
+      }
+
+      return undefined;
+    },
+    []
+  );
+
+  const ensureSeriesEpisodesLoaded = React.useCallback(
+    async (src: PlaybackSource | null) => {
+      if (!src || src.isLive || !src.seriesUrl || !src.pluginId) return;
+      const healId = ++episodeHealReqIdRef.current;
+      const targetSeriesUrl = src.seriesUrl;
+      const targetPluginId = src.pluginId;
+      try {
+        const plugin = await resolvePinnedPluginForSource({
+          pluginId: src.pluginId,
+          pluginName: src.pluginName,
+          pluginUrl: src.pluginUrl,
+          repoId: src.repoId,
+          repoName: src.repoName,
+          repoUrl: src.repoUrl
+        });
+        if (!plugin || episodeHealReqIdRef.current !== healId) return;
+        const activeNow = playbackSourceRef.current;
+        if (!activeNow || activeNow.seriesUrl !== targetSeriesUrl || activeNow.pluginId !== targetPluginId) {
+          return;
+        }
+        const prov =
+          plugin.runtimeType === "cs3-dex"
+            ? createNativeCs3Provider(plugin)
+            : await loadProviderFromPlugin(plugin);
+        const loaded = await prov.load(targetSeriesUrl, appBridge);
+        if (episodeHealReqIdRef.current !== healId) return;
+        const latestNow = playbackSourceRef.current;
+        if (!latestNow || latestNow.seriesUrl !== targetSeriesUrl || latestNow.pluginId !== targetPluginId) {
+          return;
+        }
+        const fetchedEps = loaded?.episodes || [];
+        if (fetchedEps.length === 0) return;
+
+        // Verify the restored episode list belongs to this exact series & contains current episode
+        const matchedIdx = findEpisodeIndex(fetchedEps, {
+          episodeData: latestNow.episodeData,
+          season: latestNow.season,
+          episode: latestNow.episode,
+          episodeName: latestNow.episodeName
+        });
+        if (latestNow.episodeData && matchedIdx < 0) return;
+
+        setActiveEpisodes(fetchedEps);
+        activeEpisodesRef.current = fetchedEps;
+        if (matchedIdx >= 0 && fetchedEps[matchedIdx]?.data && !latestNow.episodeData) {
+          const healedSrc: PlaybackSource = {
+            ...latestNow,
+            episodeData: fetchedEps[matchedIdx].data,
+            season: latestNow.season ?? fetchedEps[matchedIdx].season,
+            episode: latestNow.episode ?? fetchedEps[matchedIdx].episode,
+            episodeName: latestNow.episodeName || fetchedEps[matchedIdx].name
+          };
+          playbackSourceRef.current = healedSrc;
+          setPlaybackSource(healedSrc);
+        }
+        const dur = durationRef.current || 0;
+        const cur = currentTimeRef.current || 0;
+        if (dur > 0) {
+          persistProgressForSource(playbackSourceRef.current, cur, dur, false);
+        }
+      } catch {
+        // Silent best-effort episode-list heal on resume
+      }
+    },
+    [persistProgressForSource, resolvePinnedPluginForSource]
+  );
+
   const loadEpisodeDirectly = React.useCallback(async (
     ep: EpisodeItem,
     isAuto = false,
@@ -756,6 +995,12 @@ export default function App() {
       preferredPluginId?: string;
       preferredPluginName?: string;
       preferredServerName?: string;
+      preferredPluginUrl?: string;
+      preferredRepoId?: string;
+      preferredRepoName?: string;
+      preferredRepoUrl?: string;
+      seriesUrl?: string;
+      strictPin?: boolean;
       resumeAtSeconds?: number;
     }
   ) => {
@@ -773,38 +1018,18 @@ export default function App() {
       // Ignore if player is already idle/unloaded
     }
 
-    const pluginId = opts?.preferredPluginId || currentSrc?.pluginId || activePluginId;
-    const basePluginId = pluginId ? pluginId.split("::")[0] : "";
-    const plugin = pluginId
-      ? installedPluginsRef.current.find(
-          p => p.id === pluginId || (Boolean(basePluginId) && p.id.split("::")[0] === basePluginId)
-        )
-      : undefined;
+    const raceId = ++sourceRaceIdRef.current;
+    const pinnedPluginId = opts?.preferredPluginId || currentSrc?.pluginId || "";
+    const pinnedPluginUrl = opts?.preferredPluginUrl || currentSrc?.pluginUrl || "";
+    const pinnedRepoId = opts?.preferredRepoId || currentSrc?.repoId || "";
+    const pinnedRepoName = opts?.preferredRepoName || currentSrc?.repoName || "";
+    const pinnedRepoUrl = opts?.preferredRepoUrl || currentSrc?.repoUrl || "";
+    const pinnedSeriesUrl = opts?.seriesUrl || currentSrc?.seriesUrl || "";
     const showName = currentSrc?.showTitle || currentSrc?.title?.split(" • ")[0] || "";
-    const preferredPluginName = opts?.preferredPluginName || currentSrc?.pluginName || plugin?.name;
+    const preferredPluginName = opts?.preferredPluginName || currentSrc?.pluginName || "";
     const preferredServerName = opts?.preferredServerName || currentSrc?.serverName;
     const preferredSubtitle = currentSrc?.subtitle;
-    const preferredRef = {
-      pluginId: plugin?.id || pluginId || undefined,
-      pluginName: preferredPluginName || undefined,
-      serverName: preferredServerName || undefined,
-      subtitle: preferredSubtitle || undefined
-    };
 
-    if (!plugin) {
-      episodeLoaderRef.current?.(ep, {
-        preferredPluginId: pluginId || undefined,
-        preferredPluginName: preferredPluginName || undefined,
-        preferredServerName: preferredServerName || undefined,
-        resumeAtSeconds: opts?.resumeAtSeconds,
-        showTitle: showName || undefined,
-        posterUrl: ep.posterUrl || currentSrc?.posterUrl,
-        episodes: activeEpisodesRef.current
-      });
-      return;
-    }
-
-    const raceId = ++sourceRaceIdRef.current;
     const badge =
       typeof ep.season === "number" || typeof ep.episode === "number"
         ? `${typeof ep.season === "number" ? `S${ep.season} ` : ""}${typeof ep.episode === "number" ? `B${ep.episode}` : ""}`.trim()
@@ -817,19 +1042,122 @@ export default function App() {
     setFailedSourceUrls([]);
     setPlayerError("");
 
+    const loadingPlaceholder: PlaybackSource = {
+      id: `${pinnedPluginId || "pinned"}@@${ep.data}`,
+      title: nextTitle,
+      subtitle: preferredPluginName || "Yükleniyor…",
+      url: "",
+      isLive: false,
+      posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+      showTitle: showName || undefined,
+      season: ep.season,
+      episode: ep.episode,
+      episodeName: ep.name,
+      episodeData: ep.data,
+      pluginId: pinnedPluginId || undefined,
+      pluginName: preferredPluginName || undefined,
+      pluginLanguage: currentSrc?.pluginLanguage,
+      pluginUrl: pinnedPluginUrl || undefined,
+      repoId: pinnedRepoId || undefined,
+      repoName: pinnedRepoName || undefined,
+      repoUrl: pinnedRepoUrl || undefined,
+      seriesUrl: pinnedSeriesUrl || undefined,
+      serverName: preferredServerName || undefined,
+      resumeAtSeconds: opts?.resumeAtSeconds && opts.resumeAtSeconds > 5 ? opts.resumeAtSeconds : undefined
+    };
+
+    // Fast synchronous lookup first; only resolve temp repo plugins asynchronously when missing
+    let plugin = pinnedPluginId
+      ? installedPluginsRef.current.find(p => p.id === pinnedPluginId) ||
+        tempResolvedPluginsRef.current.get(pinnedPluginId)
+      : undefined;
+
+    if (!plugin && (pinnedPluginId || pinnedPluginUrl)) {
+      playbackSourceRef.current = loadingPlaceholder;
+      setAvailableSources([]);
+      setIsBuffering(true);
+      setPlayerStatusHint(
+        preferredPluginName
+          ? `${preferredPluginName} eklentisi hazırlanıyor…`
+          : "Aynı eklenti hazırlanıyor…"
+      );
+      setPlaybackSource(loadingPlaceholder);
+      plugin = await resolvePinnedPluginForSource({
+        pluginId: pinnedPluginId || undefined,
+        pluginName: preferredPluginName || undefined,
+        pluginUrl: pinnedPluginUrl || undefined,
+        repoId: pinnedRepoId || undefined,
+        repoName: pinnedRepoName || undefined,
+        repoUrl: pinnedRepoUrl || undefined
+      });
+      if (sourceRaceIdRef.current !== raceId) return;
+    }
+
+    if (!plugin) {
+      if (episodeLoaderRef.current) {
+        episodeLoaderRef.current(ep, {
+          preferredPluginId: pinnedPluginId || undefined,
+          preferredPluginName: preferredPluginName || undefined,
+          preferredServerName: preferredServerName || undefined,
+          preferredPluginUrl: pinnedPluginUrl || undefined,
+          preferredRepoId: pinnedRepoId || undefined,
+          preferredRepoName: pinnedRepoName || undefined,
+          preferredRepoUrl: pinnedRepoUrl || undefined,
+          seriesUrl: pinnedSeriesUrl || undefined,
+          strictPin: true,
+          resumeAtSeconds: opts?.resumeAtSeconds,
+          showTitle: showName || undefined,
+          posterUrl: ep.posterUrl || currentSrc?.posterUrl,
+          episodes: activeEpisodesRef.current
+        });
+        return;
+      }
+      setIsBuffering(false);
+      setPlayerStatusHint("");
+      setPlayerError(
+        `${preferredPluginName || "İzlenen eklenti"} bulunamadı. Aynı repoyu kontrol edip tekrar deneyebilirsin.`
+      );
+      return;
+    }
+
+    const effRepoId = plugin.repoId || pinnedRepoId || undefined;
+    const effRepoName = plugin.repoName || pinnedRepoName || undefined;
+    const effRepoUrl = plugin.repoUrl || pinnedRepoUrl || undefined;
+    const effPluginUrl = plugin.url || pinnedPluginUrl || undefined;
+    const preferredRef = {
+      pluginId: plugin.id,
+      pluginName: preferredPluginName || plugin.name,
+      serverName: preferredServerName || undefined,
+      subtitle: preferredSubtitle || undefined
+    };
+
     const applyResume = (s: PlaybackSource): PlaybackSource =>
       opts?.resumeAtSeconds && opts.resumeAtSeconds > 5
         ? { ...s, resumeAtSeconds: opts.resumeAtSeconds }
         : s;
 
-    // Instant 0ms path: if episode links were already cached/prefetched, keep the SAME watched source first!
+    // Instant 0ms path: reuse prefetched links ONLY when they belong to the exact same plugin + episode!
     const cacheKey = `${plugin.id}@@${ep.data}`;
     const rawCachedSources = episodeLinksCacheRef.current.get(cacheKey);
     const cachedSources = rawCachedSources?.filter(
-      s => !isUnsupportedProtocolUrl(s.url) && !isStreamMarkedUnplayable(s.url)
+      s =>
+        !isUnsupportedProtocolUrl(s.url) &&
+        !isStreamMarkedUnplayable(s.url) &&
+        (!s.episodeData || s.episodeData === ep.data) &&
+        (!s.pluginId || s.pluginId === plugin.id)
     );
     if (!opts?.resumeAtSeconds && cachedSources && cachedSources.length > 0) {
-      const orderedCached = prioritizePreferredSource(cachedSources, preferredRef);
+      const orderedCached = prioritizePreferredSource(cachedSources, preferredRef).map(s => ({
+        ...s,
+        pluginId: plugin.id,
+        pluginName: plugin.name,
+        pluginLanguage: plugin.language,
+        pluginUrl: effPluginUrl,
+        repoId: effRepoId,
+        repoName: effRepoName,
+        repoUrl: effRepoUrl,
+        seriesUrl: pinnedSeriesUrl || s.seriesUrl || undefined
+      }));
       playbackSourceRef.current = orderedCached[0];
       setAvailableSources(orderedCached);
       setPlayerStatusHint("");
@@ -839,22 +1167,17 @@ export default function App() {
     }
 
     const loadingSrc: PlaybackSource = {
+      ...loadingPlaceholder,
       id: `${plugin.id}@@${ep.data}`,
-      title: nextTitle,
       subtitle: plugin.name,
-      url: "",
-      isLive: false,
-      posterUrl: ep.posterUrl || currentSrc?.posterUrl,
-      showTitle: showName || undefined,
-      season: ep.season,
-      episode: ep.episode,
-      episodeName: ep.name,
-      episodeData: ep.data,
       pluginId: plugin.id,
       pluginName: plugin.name,
       pluginLanguage: plugin.language,
-      serverName: preferredServerName || undefined,
-      resumeAtSeconds: opts?.resumeAtSeconds && opts.resumeAtSeconds > 5 ? opts.resumeAtSeconds : undefined
+      pluginUrl: effPluginUrl,
+      repoId: effRepoId,
+      repoName: effRepoName,
+      repoUrl: effRepoUrl,
+      seriesUrl: pinnedSeriesUrl || undefined
     };
     playbackSourceRef.current = loadingSrc;
     setAvailableSources([]);
@@ -866,18 +1189,8 @@ export default function App() {
     );
     setPlaybackSource(loadingSrc);
 
-    const fallbackToOtherProviders = (): boolean => {
-      if (!settingsRef.current.autoSourceSwitch || !episodeLoaderRef.current) return false;
-      episodeLoaderRef.current(ep, {
-        skipPluginId: plugin.id,
-        preferredServerName: preferredServerName || undefined,
-        resumeAtSeconds: opts?.resumeAtSeconds,
-        showTitle: showName || undefined,
-        posterUrl: ep.posterUrl || currentSrc?.posterUrl,
-        episodes: activeEpisodesRef.current
-      });
-      return true;
-    };
+    // Strictly stay pinned to the exact same repo & plugin on Next Episode / Resume (never hijack with unrelated shows/plugins!)
+    const fallbackToOtherProviders = (): boolean => false;
 
     try {
       let started = false;
@@ -979,6 +1292,11 @@ export default function App() {
           pluginId: plugin.id,
           pluginName: plugin.name,
           pluginLanguage: plugin.language,
+          pluginUrl: effPluginUrl,
+          repoId: effRepoId,
+          repoName: effRepoName,
+          repoUrl: effRepoUrl,
+          seriesUrl: pinnedSeriesUrl || undefined,
           resumeAtSeconds: opts?.resumeAtSeconds && opts.resumeAtSeconds > 5 ? opts.resumeAtSeconds : undefined
         };
         collected.push(mapped);
@@ -1060,7 +1378,7 @@ export default function App() {
           } else if (!fallbackToOtherProviders()) {
             setIsBuffering(false);
             setPlayerStatusHint("");
-            setPlayerError("Bu bölüm için çalışan kaynak bulunamadı.");
+            setPlayerError(`${plugin.name} üzerinde bu bölüm için çalışan kaynak bulunamadı.`);
           }
         }
       } else {
@@ -1085,7 +1403,7 @@ export default function App() {
           } else if (!fallbackToOtherProviders()) {
             setIsBuffering(false);
             setPlayerStatusHint("");
-            setPlayerError("Bu bölüm için çalışan kaynak bulunamadı.");
+            setPlayerError(`${plugin.name} üzerinde bu bölüm için çalışan kaynak bulunamadı.`);
           }
         }
       }
@@ -1095,11 +1413,13 @@ export default function App() {
         setIsBuffering(false);
         setPlayerStatusHint("");
         setPlayerError(
-          err instanceof Error ? err.message : "Bölüm kaynakları alınamadı."
+          err instanceof Error
+            ? `${plugin.name}: ${err.message}`
+            : `${plugin.name} üzerinden bölüm kaynakları alınamadı.`
         );
       }
     }
-  }, [activePluginId, player]);
+  }, [player, resolvePinnedPluginForSource]);
 
   const cancelledAutoNextEpisodeRef = React.useRef<string | null>(null);
 
@@ -1107,13 +1427,14 @@ export default function App() {
     (expectedEpisodeData?: string, explicitNextEp?: EpisodeItem) => {
       const currentSrc = playbackSourceRef.current;
       const list = activeEpisodesRef.current;
-      if (!currentSrc || currentSrc.isLive || !currentSrc.episodeData || list.length < 2) {
+      if (!currentSrc || currentSrc.isLive || list.length < 2) {
         return;
       }
-      if (expectedEpisodeData && currentSrc.episodeData !== expectedEpisodeData) {
+      if (expectedEpisodeData && currentSrc.episodeData && currentSrc.episodeData !== expectedEpisodeData) {
         return;
       }
-      if (cancelledAutoNextEpisodeRef.current === currentSrc.episodeData) {
+      const guardKey = currentSrc.episodeData || `${currentSrc.season ?? 0}:${currentSrc.episode ?? 0}:${currentSrc.episodeName || ""}`;
+      if (cancelledAutoNextEpisodeRef.current === guardKey) {
         return;
       }
       const now = Date.now();
@@ -1121,22 +1442,27 @@ export default function App() {
         return;
       }
       if (
-        lastAutoNextFromEpisodeRef.current?.episodeData === currentSrc.episodeData &&
+        lastAutoNextFromEpisodeRef.current?.episodeData === guardKey &&
         now - lastAutoNextFromEpisodeRef.current.at < 30_000
       ) {
         return;
       }
 
-      const idx = list.findIndex(ep => ep.data === currentSrc.episodeData);
+      const idx = findEpisodeIndex(list, {
+        episodeData: currentSrc.episodeData,
+        season: currentSrc.season,
+        episode: currentSrc.episode,
+        episodeName: currentSrc.episodeName
+      });
       const nextEp =
         idx >= 0 && idx + 1 < list.length
           ? list[idx + 1]
-          : explicitNextEp && explicitNextEp.data !== currentSrc.episodeData
+          : explicitNextEp && explicitNextEp.data !== currentSrc.episodeData && list.some(e => e.data === explicitNextEp.data)
             ? explicitNextEp
             : null;
       if (!nextEp) return;
 
-      lastAutoNextFromEpisodeRef.current = { episodeData: currentSrc.episodeData, at: now };
+      lastAutoNextFromEpisodeRef.current = { episodeData: guardKey, at: now };
       void loadEpisodeDirectly(nextEp, true);
     },
     [loadEpisodeDirectly]
@@ -1228,20 +1554,34 @@ export default function App() {
             ? `${currentSrc.pluginId}@@${currentSrc.episodeData}`
             : "";
         if (epKey && reextractedResumeKeyRef.current !== epKey && currentSrc.episodeData) {
+          const matchedIdx = findEpisodeIndex(activeEpisodesRef.current, {
+            episodeData: currentSrc.episodeData,
+            season: currentSrc.season,
+            episode: currentSrc.episode,
+            episodeName: currentSrc.episodeName
+          });
           const matchedEp =
-            activeEpisodesRef.current.find(e => e.data === currentSrc.episodeData) || {
-              name: currentSrc.episodeName || currentSrc.title,
-              data: currentSrc.episodeData,
-              season: currentSrc.season,
-              episode: currentSrc.episode,
-              posterUrl: currentSrc.posterUrl
-            };
+            matchedIdx >= 0
+              ? activeEpisodesRef.current[matchedIdx]
+              : {
+                  name: currentSrc.episodeName || currentSrc.title,
+                  data: currentSrc.episodeData,
+                  season: currentSrc.season,
+                  episode: currentSrc.episode,
+                  posterUrl: currentSrc.posterUrl
+                };
           reextractedResumeKeyRef.current = epKey;
           const resumeAt = Math.max(currentTimeRef.current || 0, currentSrc.resumeAtSeconds || 0);
           void loadEpisodeDirectly(matchedEp, false, {
             preferredPluginId: currentSrc.pluginId,
             preferredPluginName: currentSrc.pluginName,
             preferredServerName: currentSrc.serverName,
+            preferredPluginUrl: currentSrc.pluginUrl,
+            preferredRepoId: currentSrc.repoId,
+            preferredRepoName: currentSrc.repoName,
+            preferredRepoUrl: currentSrc.repoUrl,
+            seriesUrl: currentSrc.seriesUrl,
+            strictPin: true,
             resumeAtSeconds: resumeAt > 5 ? resumeAt : undefined
           });
           return;
@@ -1447,14 +1787,22 @@ export default function App() {
         }
       }
 
-      // Silently prefetch the next episode's links while current episode plays
+      // Silently prefetch the next episode's links while current episode plays (strictly same repo & plugin!)
       const epList = activeEpisodesRef.current;
-      if (activeSrc && !activeSrc.isLive && activeSrc.episodeData && epList.length > 1) {
-        const curIdx = epList.findIndex(e => e.data === activeSrc.episodeData);
+      if (activeSrc && !activeSrc.isLive && epList.length > 1) {
+        const curIdx = findEpisodeIndex(epList, {
+          episodeData: activeSrc.episodeData,
+          season: activeSrc.season,
+          episode: activeSrc.episode,
+          episodeName: activeSrc.episodeName
+        });
         if (curIdx >= 0 && curIdx + 1 < epList.length) {
           const nextEp = epList[curIdx + 1];
-          const pId = activeSrc.pluginId || activePluginId;
-          const plugin = installedPluginsRef.current.find(p => p.id === pId);
+          const pId = activeSrc.pluginId || "";
+          const plugin = pId
+            ? installedPluginsRef.current.find(p => p.id === pId) ||
+              tempResolvedPluginsRef.current.get(pId)
+            : undefined;
           if (plugin) {
             const nextKey = `${plugin.id}@@${nextEp.data}`;
             if (!episodeLinksCacheRef.current.has(nextKey)) {
@@ -1493,7 +1841,12 @@ export default function App() {
                         episodeData: nextEp.data,
                         pluginId: plugin.id,
                         pluginName: plugin.name,
-                        pluginLanguage: plugin.language
+                        pluginLanguage: plugin.language,
+                        pluginUrl: plugin.url || activeSrc.pluginUrl,
+                        repoId: plugin.repoId || activeSrc.repoId,
+                        repoName: plugin.repoName || activeSrc.repoName,
+                        repoUrl: plugin.repoUrl || activeSrc.repoUrl,
+                        seriesUrl: activeSrc.seriesUrl
                       })),
                       settingsRef.current.preferredVideoLang
                     );
@@ -1646,20 +1999,34 @@ export default function App() {
       ) {
         const epKey = `${currentSrc.pluginId}@@${currentSrc.episodeData}`;
         if (reextractedResumeKeyRef.current !== epKey) {
+          const matchedIdx = findEpisodeIndex(activeEpisodesRef.current, {
+            episodeData: currentSrc.episodeData,
+            season: currentSrc.season,
+            episode: currentSrc.episode,
+            episodeName: currentSrc.episodeName
+          });
           const matchedEp =
-            activeEpisodesRef.current.find(e => e.data === currentSrc.episodeData) || {
-              name: currentSrc.episodeName || currentSrc.title,
-              data: currentSrc.episodeData,
-              season: currentSrc.season,
-              episode: currentSrc.episode,
-              posterUrl: currentSrc.posterUrl
-            };
+            matchedIdx >= 0
+              ? activeEpisodesRef.current[matchedIdx]
+              : {
+                  name: currentSrc.episodeName || currentSrc.title,
+                  data: currentSrc.episodeData,
+                  season: currentSrc.season,
+                  episode: currentSrc.episode,
+                  posterUrl: currentSrc.posterUrl
+                };
           reextractedResumeKeyRef.current = epKey;
           const resumeAt = Math.max(currentTimeRef.current || 0, currentSrc.resumeAtSeconds || 0);
           void loadEpisodeDirectly(matchedEp, false, {
             preferredPluginId: currentSrc.pluginId,
             preferredPluginName: currentSrc.pluginName,
             preferredServerName: currentSrc.serverName,
+            preferredPluginUrl: currentSrc.pluginUrl,
+            preferredRepoId: currentSrc.repoId,
+            preferredRepoName: currentSrc.repoName,
+            preferredRepoUrl: currentSrc.repoUrl,
+            seriesUrl: currentSrc.seriesUrl,
+            strictPin: true,
             resumeAtSeconds: resumeAt > 5 ? resumeAt : undefined
           });
           return;
@@ -1919,9 +2286,12 @@ export default function App() {
           const cur = playbackSourceRef.current;
           if (cur && !cur.isLive) {
             const epList = activeEpisodesRef.current;
-            const epIdx = cur.episodeData
-              ? epList.findIndex(ep => ep.data === cur.episodeData)
-              : -1;
+            const epIdx = findEpisodeIndex(epList, {
+              episodeData: cur.episodeData,
+              season: cur.season,
+              episode: cur.episode,
+              episodeName: cur.episodeName
+            });
             if (epIdx >= 0 && epList.length > 1) {
               const targetEp = epList[epIdx + cmd.direction];
               if (targetEp) {
@@ -2050,8 +2420,13 @@ export default function App() {
     const src = playbackSourceRef.current;
     const epList = activeEpisodesRef.current;
     const epIdx =
-      src && !src.isLive && epList.length > 1 && src.episodeData
-        ? epList.findIndex(ep => ep.data === src.episodeData)
+      src && !src.isLive && epList.length > 1
+        ? findEpisodeIndex(epList, {
+            episodeData: src.episodeData,
+            season: src.season,
+            episode: src.episode,
+            episodeName: src.episodeName
+          })
         : -1;
     updateLocalRemoteStatus({
       title: src?.title || "",
@@ -2094,8 +2469,13 @@ export default function App() {
       // ignore
     }
     const epIdx =
-      playbackSource && !playbackSource.isLive && activeEpisodes.length > 1 && playbackSource.episodeData
-        ? activeEpisodes.findIndex(ep => ep.data === playbackSource.episodeData)
+      playbackSource && !playbackSource.isLive && activeEpisodes.length > 1
+        ? findEpisodeIndex(activeEpisodes, {
+            episodeData: playbackSource.episodeData,
+            season: playbackSource.season,
+            episode: playbackSource.episode,
+            episodeName: playbackSource.episodeName
+          })
         : -1;
     updateLocalRemoteStatus({
       title: playbackSource?.title || "",
@@ -4038,23 +4418,35 @@ export default function App() {
       episodeData: item.episodeData,
       pluginId: item.pluginId,
       pluginName: item.pluginName,
-      pluginLanguage: item.pluginLanguage
+      pluginLanguage: item.pluginLanguage,
+      pluginUrl: item.pluginUrl,
+      repoId: item.repoId,
+      repoName: item.repoName,
+      repoUrl: item.repoUrl,
+      seriesUrl: item.seriesUrl
     };
     const rawSourcesList: PlaybackSource[] =
       item.sources && item.sources.length > 0
-        ? item.sources.map(s => ({
-            ...s,
-            isLive: false,
-            posterUrl: item.posterUrl,
-            showTitle: item.showTitle,
-            season: item.season,
-            episode: item.episode,
-            episodeName: item.episodeName,
-            episodeData: item.episodeData,
-            pluginId: s.pluginId ?? item.pluginId,
-            pluginName: s.pluginName ?? item.pluginName,
-            pluginLanguage: s.pluginLanguage ?? item.pluginLanguage
-          }))
+        ? item.sources
+            .map(s => ({
+              ...s,
+              isLive: false,
+              posterUrl: item.posterUrl,
+              showTitle: item.showTitle,
+              season: item.season,
+              episode: item.episode,
+              episodeName: item.episodeName,
+              episodeData: item.episodeData,
+              pluginId: s.pluginId ?? item.pluginId,
+              pluginName: s.pluginName ?? item.pluginName,
+              pluginLanguage: s.pluginLanguage ?? item.pluginLanguage,
+              pluginUrl: s.pluginUrl ?? item.pluginUrl,
+              repoId: s.repoId ?? item.repoId,
+              repoName: s.repoName ?? item.repoName,
+              repoUrl: s.repoUrl ?? item.repoUrl,
+              seriesUrl: s.seriesUrl ?? item.seriesUrl
+            }))
+            .filter(s => isSameSeriesOrEpisodeSource(resumedSource, s))
         : [resumedSource];
     const hasExactResumed = rawSourcesList.some(s => s.url === resumedSource.url);
     const sourcesList = prioritizePreferredSource(
@@ -4077,10 +4469,27 @@ export default function App() {
       });
       return;
     }
+    playbackSourceRef.current = resumedSource;
+    activeEpisodesRef.current = episodesList;
     setAvailableSources(sourcesList);
     setActiveEpisodes(episodesList);
     setPlaybackSource(resumedSource);
     setManualFullscreen(true);
+
+    // If a resumed series is missing its episode list or current episode, silently heal it from the exact same plugin!
+    const isSeriesEntry = Boolean(item.seriesUrl && (item.showTitle || item.episodeData || typeof item.episode === "number"));
+    const curEpIdx =
+      episodesList.length > 0
+        ? findEpisodeIndex(episodesList, {
+            episodeData: item.episodeData,
+            season: item.season,
+            episode: item.episode,
+            episodeName: item.episodeName
+          })
+        : -1;
+    if (isSeriesEntry && (episodesList.length < 2 || curEpIdx < 0)) {
+      void ensureSeriesEpisodesLoaded(resumedSource);
+    }
   }
 
   function handleRemoveHistory(id: string) {
@@ -4308,6 +4717,12 @@ export default function App() {
             preferredPluginId?: string;
             preferredPluginName?: string;
             preferredServerName?: string;
+            preferredPluginUrl?: string;
+            preferredRepoId?: string;
+            preferredRepoName?: string;
+            preferredRepoUrl?: string;
+            seriesUrl?: string;
+            strictPin?: boolean;
             resumeAtSeconds?: number;
             skipPluginId?: string;
             showTitle?: string;
@@ -4332,6 +4747,14 @@ export default function App() {
         episode?: number;
         episodeName?: string;
         episodeData?: string;
+        pluginId?: string;
+        pluginName?: string;
+        pluginLanguage?: string;
+        pluginUrl?: string;
+        repoId?: string;
+        repoName?: string;
+        repoUrl?: string;
+        seriesUrl?: string;
         resumeAtSeconds?: number;
         episodes?: EpisodeItem[];
       }) => {
@@ -4348,11 +4771,13 @@ export default function App() {
         setIsPip(false);
         setDrawerOpen(false);
         setAvailableSources([]);
-        setActiveEpisodes(meta.episodes ? meta.episodes : []);
+        const nextEps = meta.episodes ? meta.episodes : [];
+        activeEpisodesRef.current = nextEps;
+        setActiveEpisodes(nextEps);
         setPlayerError("");
         setPlayerStatusHint(meta.statusHint || "Kaynak aranıyor…");
         setIsBuffering(true);
-        setPlaybackSource({
+        const resolvingSrc: PlaybackSource = {
           id: meta.id,
           title: meta.title,
           subtitle: meta.subtitle,
@@ -4364,8 +4789,18 @@ export default function App() {
           episode: meta.episode,
           episodeName: meta.episodeName,
           episodeData: meta.episodeData,
+          pluginId: meta.pluginId,
+          pluginName: meta.pluginName,
+          pluginLanguage: meta.pluginLanguage,
+          pluginUrl: meta.pluginUrl,
+          repoId: meta.repoId,
+          repoName: meta.repoName,
+          repoUrl: meta.repoUrl,
+          seriesUrl: meta.seriesUrl,
           resumeAtSeconds: meta.resumeAtSeconds
-        });
+        };
+        playbackSourceRef.current = resolvingSrc;
+        setPlaybackSource(resolvingSrc);
         setManualFullscreen(true);
       },
       resolveStreamFailed: (message: string) => {
@@ -4385,15 +4820,19 @@ export default function App() {
       },
       appendSources: (extraSources: PlaybackSource[]) => {
         if (!extraSources || extraSources.length === 0) return;
+        const activeSrc = playbackSourceRef.current;
+        const compatible = activeSrc
+          ? extraSources.filter(s => s.url && isSameSeriesOrEpisodeSource(activeSrc, s))
+          : extraSources.filter(s => Boolean(s.url));
+        if (compatible.length === 0) return;
         setAvailableSources(prev => {
           const seen = new Set(prev.map(s => s.url));
-          const additions = extraSources.filter(s => s.url && !seen.has(s.url));
+          const additions = compatible.filter(s => s.url && !seen.has(s.url));
           if (additions.length === 0) return prev;
           const ranked = rankSourcesForPlayback(
             [...prev, ...additions],
             settingsRef.current.preferredVideoLang
           );
-          const activeSrc = playbackSourceRef.current;
           return activeSrc?.url
             ? prioritizePreferredSource(ranked, {
                 url: activeSrc.url,

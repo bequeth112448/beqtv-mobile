@@ -32,7 +32,12 @@ import { getCategoryIcon } from "../categoryIcons";
 import type { EpisodeItem } from "../cloudstream/types";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
-import { findEpisodeProgress, type EpisodeProgressEntry } from "../libraryLogic";
+import {
+  findEpisodeIndex,
+  findEpisodeProgress,
+  getNextEpisodeInList,
+  type EpisodeProgressEntry
+} from "../libraryLogic";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import {
   buildStreamHeaders,
@@ -90,6 +95,11 @@ export type PlaybackSource = {
   pluginId?: string;
   pluginName?: string;
   pluginLanguage?: string;
+  pluginUrl?: string;
+  repoId?: string;
+  repoName?: string;
+  repoUrl?: string;
+  seriesUrl?: string;
 };
 
 type VideoPlayerBarProps = {
@@ -1256,6 +1266,9 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
   episodes,
   episodeProgress = {},
   activeEpisodeData,
+  activeSeason,
+  activeEpisodeNumber,
+  activeEpisodeName,
   seasons,
   seasonFilter,
   onChangeSeason,
@@ -1270,6 +1283,9 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
   episodes: EpisodeItem[];
   episodeProgress?: Record<string, EpisodeProgressEntry>;
   activeEpisodeData?: string;
+  activeSeason?: number;
+  activeEpisodeNumber?: number;
+  activeEpisodeName?: string;
   seasons: number[];
   seasonFilter: number | "all";
   onChangeSeason: (season: number | "all") => void;
@@ -1294,8 +1310,16 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
   const slotHeight = rowHeight + rowGap;
 
   const activeIdx = useMemo(
-    () => (visible && activeEpisodeData ? episodes.findIndex(ep => ep.data === activeEpisodeData) : -1),
-    [activeEpisodeData, episodes, visible]
+    () =>
+      visible
+        ? findEpisodeIndex(episodes, {
+            episodeData: activeEpisodeData,
+            season: activeSeason,
+            episode: activeEpisodeNumber,
+            episodeName: activeEpisodeName
+          })
+        : -1,
+    [activeEpisodeData, activeEpisodeName, activeEpisodeNumber, activeSeason, episodes, visible]
   );
 
   useEffect(() => {
@@ -1496,7 +1520,7 @@ const EpisodePickerModal = React.memo(function EpisodePickerModal({
             contentContainerStyle={styles.nfEpList}
             showsVerticalScrollIndicator={false}
             renderItem={({ item: ep, index: idx }) => {
-              const active = activeEpisodeData === ep.data;
+              const active = idx === activeIdx || (Boolean(activeEpisodeData) && activeEpisodeData === ep.data);
               const prog = showTitle ? findEpisodeProgress(episodeProgress, showTitle, ep) : null;
               const isWatched = Boolean(prog?.completed);
               const progressRatio =
@@ -1713,11 +1737,14 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const livePulse = useRef(new Animated.Value(1)).current;
 
   const nextEpisode = useMemo(() => {
-    if (!source?.episodeData || episodes.length < 2) return null;
-    const idx = episodes.findIndex(ep => ep.data === source.episodeData);
-    if (idx >= 0 && idx + 1 < episodes.length) return episodes[idx + 1];
-    return null;
-  }, [episodes, source?.episodeData]);
+    if (!source || source.isLive || episodes.length < 2) return null;
+    return getNextEpisodeInList(episodes, {
+      episodeData: source.episodeData,
+      season: source.season,
+      episode: source.episode,
+      episodeName: source.episodeName
+    });
+  }, [episodes, source?.episode, source?.episodeData, source?.episodeName, source?.isLive, source?.season]);
 
   // Subscribe locally and only re-render when the clock/progress UI or next-episode countdown is actually visible
   useEventListener(player, "timeUpdate", event => {
@@ -2796,6 +2823,9 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         episodes={filteredModalEpisodes}
         episodeProgress={episodeProgress}
         activeEpisodeData={source.episodeData}
+        activeSeason={source.season}
+        activeEpisodeNumber={source.episode}
+        activeEpisodeName={source.episodeName}
         seasons={episodeSeasons}
         seasonFilter={episodeSeasonFilter}
         onChangeSeason={setEpisodeSeasonFilter}

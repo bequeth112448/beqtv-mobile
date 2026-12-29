@@ -524,3 +524,138 @@ export function extractUrlOrigin(rawUrl?: string): string | null {
     return null;
   }
 }
+
+export type EpisodeLookupRef = {
+  episodeData?: string;
+  season?: number;
+  episode?: number;
+  episodeName?: string;
+};
+
+/**
+ * Finds the current episode's index in an episode list reliably:
+ * 1) Exact episodeData URL match
+ * 2) Exact (season, episode) match
+ * 3) Episode number match when season is omitted/non-conflicting
+ * 4) Unique normalized episode name match
+ */
+export function findEpisodeIndex(
+  episodes: ReadonlyArray<Pick<EpisodeItem, "data" | "season" | "episode" | "name">>,
+  ref?: EpisodeLookupRef | null
+): number {
+  if (!episodes || episodes.length === 0 || !ref) return -1;
+
+  const targetData = (ref.episodeData || "").trim();
+  if (targetData) {
+    const exactIdx = episodes.findIndex(ep => (ep.data || "").trim() === targetData);
+    if (exactIdx >= 0) return exactIdx;
+  }
+
+  if (typeof ref.season === "number" && typeof ref.episode === "number") {
+    const seIdx = episodes.findIndex(
+      ep => ep.season === ref.season && ep.episode === ref.episode
+    );
+    if (seIdx >= 0) return seIdx;
+  }
+
+  if (typeof ref.episode === "number") {
+    const matches = episodes
+      .map((ep, idx) => ({ ep, idx }))
+      .filter(({ ep }) => {
+        if (ep.episode !== ref.episode) return false;
+        if (typeof ref.season === "number" && typeof ep.season === "number") {
+          return ep.season === ref.season;
+        }
+        return true;
+      });
+    if (matches.length === 1) return matches[0].idx;
+    if (matches.length > 1 && (ref.season === undefined || ref.season === 1)) {
+      const s1 = matches.find(m => m.ep.season === 1 || m.ep.season === undefined);
+      if (s1) return s1.idx;
+    }
+  }
+
+  const targetName = normalizeLibraryTitle(ref.episodeName);
+  if (targetName) {
+    const nameMatches: number[] = [];
+    for (let i = 0; i < episodes.length; i++) {
+      if (normalizeLibraryTitle(episodes[i].name) === targetName) {
+        nameMatches.push(i);
+      }
+    }
+    if (nameMatches.length === 1) return nameMatches[0];
+  }
+
+  return -1;
+}
+
+export function getNextEpisodeInList<
+  T extends Pick<EpisodeItem, "data" | "season" | "episode" | "name">
+>(episodes: ReadonlyArray<T>, ref?: EpisodeLookupRef | null): T | null {
+  if (!episodes || episodes.length < 2 || !ref) return null;
+  const idx = findEpisodeIndex(episodes, ref);
+  if (idx < 0 || idx + 1 >= episodes.length) return null;
+  return episodes[idx + 1];
+}
+
+/**
+ * Keeps up to `maxCount` episodes centered around the currently watched episode
+ * (favoring upcoming episodes) so long series never lose the Next Episode button
+ * when saved in WatchHistory.
+ */
+export function buildEpisodeHistoryWindow<
+  T extends Pick<EpisodeItem, "data" | "season" | "episode" | "name">
+>(episodes: ReadonlyArray<T>, ref?: EpisodeLookupRef | null, maxCount = 200): T[] {
+  if (!episodes || episodes.length === 0) return [];
+  if (episodes.length <= maxCount) return [...episodes];
+  const idx = findEpisodeIndex(episodes, ref);
+  if (idx < 0) return episodes.slice(0, maxCount);
+  const keepBefore = Math.min(30, Math.floor(maxCount * 0.2));
+  const start = Math.max(0, Math.min(idx - keepBefore, episodes.length - maxCount));
+  return episodes.slice(start, start + maxCount);
+}
+
+/**
+ * Guards async source appends so a late background fetch from a previous episode
+ * or different show can never pollute the currently playing source list.
+ */
+export function isSameSeriesOrEpisodeSource(
+  active: {
+    isLive?: boolean;
+    episodeData?: string;
+    showTitle?: string;
+    title?: string;
+  } | null | undefined,
+  candidate: {
+    isLive?: boolean;
+    episodeData?: string;
+    showTitle?: string;
+    title?: string;
+  } | null | undefined
+): boolean {
+  if (!active || !candidate) return false;
+  if (Boolean(active.isLive) !== Boolean(candidate.isLive)) return false;
+
+  const activeShow = normalizeLibraryTitle(active.showTitle);
+  const candShow = normalizeLibraryTitle(candidate.showTitle);
+  if (activeShow && candShow && activeShow !== candShow) {
+    return false;
+  }
+
+  const activeEpData = (active.episodeData || "").trim();
+  const candEpData = (candidate.episodeData || "").trim();
+  if (activeEpData) {
+    if (!candEpData || candEpData !== activeEpData) return false;
+    return true;
+  }
+  if (candEpData) return false;
+
+  // Standalone movie / non-episode stream: guard against title mismatches when both carry names
+  if (!active.isLive && active.title && candidate.title) {
+    const aTitle = normalizeLibraryTitle(active.title);
+    const cTitle = normalizeLibraryTitle(candidate.title);
+    if (aTitle && cTitle && aTitle !== cTitle) return false;
+  }
+  return true;
+}
+
