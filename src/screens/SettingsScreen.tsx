@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CheckIcon } from "../components/PlayerIcons";
@@ -23,6 +23,7 @@ type SettingsScreenProps = {
   catalogCacheStats?: { pluginCount: number; itemCount: number };
   onRefreshCatalogCache?: () => void;
   onClearCatalogCache?: () => void;
+  onClearWatchHistory?: () => void;
   onTogglePlaylist: (playlistId: string) => void;
   onEditPlaylist: (playlist: SavedPlaylist) => void;
   onRemoveSinglePlaylist: (playlistId: string) => void;
@@ -96,6 +97,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   catalogCacheStats,
   onRefreshCatalogCache,
   onClearCatalogCache,
+  onClearWatchHistory,
   onTogglePlaylist,
   onEditPlaylist,
   onRemoveSinglePlaylist,
@@ -340,6 +342,31 @@ export const SettingsScreen = React.memo(function SettingsScreen({
               Logo Önbelleğini Temizle
             </Text>
           </FocusablePressable>
+
+          {onClearWatchHistory && (
+            <FocusablePressable
+              onPress={() => {
+                Alert.alert(
+                  "İzleme Geçmişini Temizle",
+                  "Tüm \"Kaldığın Yerden Devam Et\" kayıtları ve bölüm ilerlemeleri silinsin mi?",
+                  [
+                    { text: "Vazgeç", style: "cancel" },
+                    {
+                      text: "Temizle",
+                      style: "destructive",
+                      onPress: () => {
+                        onClearWatchHistory();
+                        setCacheNotice("İzleme geçmişi ve kaldığım yer kayıtları temizlendi.");
+                      }
+                    }
+                  ]
+                );
+              }}
+              style={[styles.dangerBtn, btnTvStyle]}
+            >
+              <Text style={[styles.dangerBtnText, btnTextTvStyle]}>İzleme Geçmişini Temizle</Text>
+            </FocusablePressable>
+          )}
 
           {(repoCount > 0 || pluginCount > 0) && (
             <FocusablePressable onPress={handleClearPluginsCache} style={[styles.dangerBtn, btnTvStyle]}>

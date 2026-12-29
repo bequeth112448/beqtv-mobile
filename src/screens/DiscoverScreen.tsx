@@ -5029,6 +5029,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         setDetailAltSources(allBundledSources);
       }
       setVerifyingAltSources(false);
+      setDetailHasConfirmedSource(false);
+      setLinks([]);
       setDetailActiveSourceKey(`${targetPlugin.id}@@${item.url}`);
       setCuratedResolvingSource(false);
       setCuratedSourceMessage("");
@@ -5303,6 +5305,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let primaryConfirmedWorking = false;
       let primaryConfirmedFailed = false;
       let anyVerifiedWorking = false;
+      let lockedWorkingProviderKey = "";
       let activeBgVerifiers = 0;
       let verifyingBundledStarted = false;
       let enricherStarted = false;
@@ -5359,9 +5362,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         matchQuality?: number
       ) => {
         if (detailReqIdRef.current !== reqId || startAsDirectLive) return;
+        if (lockedWorkingProviderKey && lockedWorkingProviderKey !== altKey) return;
         const altHasEps = Boolean(altLoaded.episodes && altLoaded.episodes.length > 0);
         anyVerifiedWorking = true;
         if (playableLinks.length > 0) {
+          lockedWorkingProviderKey = altKey;
           setDetailHasConfirmedSource(true);
         }
         if (typeof matchQuality === "number" && matchQuality > bestSeriesQuality) {
@@ -5828,9 +5833,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                         (matchQuality === bestSeriesQuality && epCount > bestSeriesEpCount));
                     if (
                       playable.length > 0 &&
-                      ((!anyVerifiedWorking && primaryConfirmedFailed) ||
-                        (!primaryConfirmedWorking && !userSwitchedDetailProviderRef.current) ||
-                        (isBetterSeries && !userSwitchedDetailProviderRef.current))
+                      !lockedWorkingProviderKey &&
+                      !userSwitchedDetailProviderRef.current
                     ) {
                       promoteVerifiedWorkingProvider(
                         altPlugin,
@@ -6015,9 +6019,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     (loadedQuality === bestSeriesQuality && epCount > bestSeriesEpCount);
                   if (
                     playable.length > 0 &&
-                    ((!anyVerifiedWorking && primaryConfirmedFailed) ||
-                      (!primaryConfirmedWorking && !userSwitchedDetailProviderRef.current) ||
-                      (isBetterSeries && !userSwitchedDetailProviderRef.current))
+                    !lockedWorkingProviderKey &&
+                    !userSwitchedDetailProviderRef.current
                   ) {
                     promoteVerifiedWorkingProvider(
                       candPlugin,
@@ -6062,8 +6065,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   }
                   if (
                     validAltLinks.length > 0 &&
-                    ((!anyVerifiedWorking && primaryConfirmedFailed) ||
-                      (!primaryConfirmedWorking && !userSwitchedDetailProviderRef.current))
+                    !lockedWorkingProviderKey &&
+                    !userSwitchedDetailProviderRef.current
                   ) {
                     promoteVerifiedWorkingProvider(
                       candPlugin,
@@ -6246,6 +6249,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (validCached.length > 0) {
           primaryConfirmedWorking = true;
           anyVerifiedWorking = true;
+          if (!lockedWorkingProviderKey) lockedWorkingProviderKey = detailKey;
           setDetailHasConfirmedSource(true);
           clearDetailSourceFailed(detailKey);
           addVerifiedDetailAltSource(primaryEntry);
@@ -6374,6 +6378,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 primaryConfirmedWorking = true;
                 anyVerifiedWorking = true;
                 if (playable.length > 0) {
+                  if (!lockedWorkingProviderKey) lockedWorkingProviderKey = detailKey;
                   setDetailHasConfirmedSource(true);
                   setDetailError("");
                 }
@@ -6434,6 +6439,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           if (existingLinks && existingLinks.length > 0) {
             primaryConfirmedWorking = true;
             anyVerifiedWorking = true;
+            if (!lockedWorkingProviderKey) lockedWorkingProviderKey = detailKey;
             setDetailHasConfirmedSource(true);
             clearDetailSourceFailed(detailKey);
             addVerifiedDetailAltSource(primaryEntry);
@@ -6477,6 +6483,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   if (nextList.length > 0) {
                     primaryConfirmedWorking = true;
                     anyVerifiedWorking = true;
+                    if (!lockedWorkingProviderKey) lockedWorkingProviderKey = detailKey;
                     setDetailHasConfirmedSource(true);
                     clearDetailSourceFailed(detailKey);
                     addVerifiedDetailAltSource(primaryEntry);
@@ -6489,6 +6496,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               if (extracted.length > 0) {
                 primaryConfirmedWorking = true;
                 anyVerifiedWorking = true;
+                if (!lockedWorkingProviderKey) lockedWorkingProviderKey = detailKey;
                 setDetailHasConfirmedSource(true);
                 clearDetailSourceFailed(detailKey);
                 addVerifiedDetailAltSource(primaryEntry);
@@ -10716,7 +10724,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               failedDetailSourceKeys.includes(detailActiveSourceKey));
           const hasPlayableConfirmed =
             !activeProviderFailed &&
-            (links.length > 0 || detailHasConfirmedSource);
+            detailHasConfirmedSource;
           const primaryBusy =
             loadingDetail ||
             curatedResolvingSource ||

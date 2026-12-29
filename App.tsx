@@ -4965,6 +4965,20 @@ export default function App() {
         setCatalogCacheStats({ pluginCount: 0, itemCount: 0 });
         setCatalogClearNonce(n => n + 1);
       },
+      clearWatchHistory: () => {
+        watchHistoryRef.current = [];
+        setWatchHistory([]);
+        void saveWatchHistory([]);
+        if (Object.keys(libraryStateRef.current.episodeProgress).length > 0) {
+          const nextLib: LibraryState = {
+            ...libraryStateRef.current,
+            episodeProgress: {}
+          };
+          libraryStateRef.current = nextLib;
+          setLibraryState(nextLib);
+          void saveLibraryState(nextLib);
+        }
+      },
       reportCatalogCacheStats: (stats: { pluginCount: number; itemCount: number }) => {
         setCatalogCacheStats(prev =>
           prev.pluginCount === stats.pluginCount && prev.itemCount === stats.itemCount
@@ -5380,6 +5394,7 @@ export default function App() {
                 catalogCacheStats={catalogCacheStats}
                 onRefreshCatalogCache={stableCbs.refreshCatalogCache}
                 onClearCatalogCache={stableCbs.clearCatalogCache}
+                onClearWatchHistory={stableCbs.clearWatchHistory}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onEditPlaylist={stableCbs.editPlaylist}
                 onRemoveSinglePlaylist={stableCbs.removeSinglePlaylist}
