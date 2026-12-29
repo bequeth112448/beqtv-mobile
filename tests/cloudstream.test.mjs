@@ -49,6 +49,13 @@ import {
 } from "../src/streamHelper.ts";
 import { buildCuratedPayloadFromMetas } from "../src/curatedCatalog.ts";
 import {
+  clearPlatformCatalogCaches,
+  fetchPlatformCatalog,
+  mapJustWatchNodeToItem,
+  matchJustWatchProviderCodes,
+  resolveJustWatchImageUrl
+} from "../src/platformCatalog.ts";
+import {
   appendNewUnifiedItems,
   buildShowcasePlatformChips,
   buildSourceShowcaseRows,
@@ -1125,4 +1132,131 @@ test("builds Romance and History/War/Biography rows in curated catalog", () => {
   const payload = buildCuratedPayloadFromMetas(movies, [], [], []);
   assert.ok(payload.sections.some(s => s.id === "curated-romance" && s.name === "Romantik"));
   assert.ok(payload.sections.some(s => s.id === "curated-history" && s.name.includes("Tarih")));
+});
+
+test("resolves JustWatch image templates, matches TR providers cleanly, and maps movie/show nodes", () => {
+  assert.equal(
+    resolveJustWatchImageUrl("/poster/330524424/{profile}/prens.{format}", "poster"),
+    "https://images.justwatch.com/poster/330524424/s592/prens.jpg"
+  );
+  assert.equal(
+    resolveJustWatchImageUrl("/backdrop/9911/{profile}/dune.{format}", "backdrop"),
+    "https://images.justwatch.com/backdrop/9911/s1440/dune.jpg"
+  );
+  assert.equal(resolveJustWatchImageUrl("http://images.justwatch.com/poster/1/s332/a.jpg", "poster"), "https://images.justwatch.com/poster/1/s332/a.jpg");
+
+  const codeMap = matchJustWatchProviderCodes([
+    { short_name: "nfx", clear_name: "Netflix", technical_name: "netflix" },
+    { short_name: "prv", clear_name: "Amazon Prime Video", technical_name: "amazonprimevideo" },
+    { short_name: "dnp", clear_name: "Disney Plus", technical_name: "disneyplus" },
+    { short_name: "mxx", clear_name: "HBO Max", technical_name: "hbomax" },
+    { short_name: "exn", clear_name: "Exxen", technical_name: "exxen" },
+    { short_name: "mbi_ch", clear_name: "MUBI Amazon Channel", technical_name: "mubiamazonchannel" },
+    { short_name: "mbi", clear_name: "MUBI", technical_name: "mubi" },
+    { short_name: "itu", clear_name: "Apple TV Store", technical_name: "itunes" },
+    { short_name: "atp", clear_name: "Apple TV+", technical_name: "appletvplus" },
+    { short_name: "phu", clear_name: "puhutv", technical_name: "puhutv" },
+    { short_name: "tod", clear_name: "TOD TV", technical_name: "todtv" }
+  ]);
+  assert.equal(codeMap.get("platform-netflix"), "nfx");
+  assert.equal(codeMap.get("platform-prime"), "prv");
+  assert.equal(codeMap.get("platform-disney"), "dnp");
+  assert.equal(codeMap.get("platform-blutv"), "mxx");
+  assert.equal(codeMap.get("platform-exxen"), "exn");
+  assert.equal(codeMap.get("platform-mubi"), "mbi");
+  assert.equal(codeMap.get("platform-apple"), "atp");
+  assert.equal(codeMap.get("platform-puhutv"), "phu");
+  assert.equal(codeMap.get("platform-tod"), "tod");
+
+  const mapped = mapJustWatchNodeToItem(
+    {
+      id: "ts42",
+      objectType: "SHOW",
+      content: {
+        title: "Prens",
+        originalTitle: "Prens",
+        originalReleaseYear: 2023,
+        shortDescription: "Komedi dizisi",
+        scoring: { imdbScore: 8.3 },
+        externalIds: { imdbId: "tt27920990" },
+        posterUrl: "/poster/330524424/{profile}/prens.{format}",
+        backdrops: [{ backdropUrl: "/backdrop/12/{profile}/prens.{format}" }]
+      }
+    },
+    "platform-blutv"
+  );
+  assert.ok(mapped);
+  assert.equal(mapped.id, "TvSeries-tt27920990");
+  assert.equal(mapped.rawId, "tt27920990");
+  assert.equal(mapped.type, "TvSeries");
+  assert.equal(mapped.rating, "8.3");
+  assert.equal(mapped.originalTitle, undefined);
+  assert.equal(mapped.backgroundPosterUrl, "https://images.justwatch.com/backdrop/12/s1440/prens.jpg");
+});
+
+test("fetchPlatformCatalog loads all four JustWatch TR shelves with lean GraphQL fallback and handles unavailable platforms", async () => {
+  const originalFetch = globalThis.fetch;
+  let graphqlFallbackUsed = false;
+  globalThis.fetch = async (url, init) => {
+    const s = String(url);
+    if (s.includes("/content/providers/locale/tr_TR")) {
+      return new Response(
+        JSON.stringify([
+          { short_name: "nfx", clear_name: "Netflix", technical_name: "netflix" },
+          { short_name: "exn", clear_name: "Exxen", technical_name: "exxen" }
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    const body = JSON.parse(String(init?.body || "{}"));
+    if (String(body.query || "").includes("externalIds")) {
+      graphqlFallbackUsed = true;
+      return new Response(JSON.stringify({ errors: [{ message: "field not found" }], data: null }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        data: {
+          popularTitles: {
+            edges: [
+              {
+                node: {
+                  id: "tm100",
+                  objectType: "MOVIE",
+                  content: {
+                    title: "Örnek Film",
+                    scoring: { imdbScore: 8.5 },
+                    posterUrl: "/poster/100/{profile}/ornek.{format}"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  try {
+    clearPlatformCatalogCaches();
+    const nfx = await fetchPlatformCatalog("platform-netflix");
+    assert.equal(nfx.source, "justwatch");
+    assert.equal(graphqlFallbackUsed, true);
+    assert.equal(nfx.sections.length, 4);
+    assert.equal(nfx.sections[0].name, "Netflix · En Popülerler");
+    assert.equal(nfx.sections[1].name, "Netflix · En İyi Filmler");
+    assert.equal(nfx.sections[2].name, "Netflix · En İyi Diziler");
+    assert.equal(nfx.sections[3].layout, "wide");
+    assert.equal(nfx.featuredItems[0].name, "Örnek Film");
+
+    // Platform missing from JustWatch TR returns unavailable cleanly (never fake rows)
+    const tabii = await fetchPlatformCatalog("platform-tabii");
+    assert.equal(tabii.source, "unavailable");
+    assert.equal(tabii.sections.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearPlatformCatalogCaches();
+  }
 });
