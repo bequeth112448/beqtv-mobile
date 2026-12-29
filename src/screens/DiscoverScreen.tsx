@@ -5800,6 +5800,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     }
 
                     const playable = probe.links;
+                    if (playable.length > 0) {
+                      setDetailHasConfirmedSource(true);
+                    }
                     verifiedAltMap.set(altKey, {
                       plugin: altPlugin,
                       prov: altProv,
@@ -5820,8 +5823,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       (matchQuality > bestSeriesQuality ||
                         (matchQuality === bestSeriesQuality && epCount > bestSeriesEpCount));
                     if (
-                      (!anyVerifiedWorking && primaryConfirmedFailed) ||
-                      (isBetterSeries && !userSwitchedDetailProviderRef.current)
+                      playable.length > 0 &&
+                      ((!anyVerifiedWorking && primaryConfirmedFailed) ||
+                        (!primaryConfirmedWorking && !userSwitchedDetailProviderRef.current) ||
+                        (isBetterSeries && !userSwitchedDetailProviderRef.current))
                     ) {
                       promoteVerifiedWorkingProvider(
                         altPlugin,
@@ -5989,6 +5994,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     return;
                   }
                   const playable = probe.links;
+                  if (playable.length > 0) {
+                    setDetailHasConfirmedSource(true);
+                  }
                   verifiedAltMap.set(altKey, {
                     plugin: candPlugin,
                     prov: candProv,
@@ -6002,8 +6010,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     loadedQuality > bestSeriesQuality ||
                     (loadedQuality === bestSeriesQuality && epCount > bestSeriesEpCount);
                   if (
-                    (!anyVerifiedWorking && primaryConfirmedFailed) ||
-                    (isBetterSeries && !userSwitchedDetailProviderRef.current)
+                    playable.length > 0 &&
+                    ((!anyVerifiedWorking && primaryConfirmedFailed) ||
+                      (!primaryConfirmedWorking && !userSwitchedDetailProviderRef.current) ||
+                      (isBetterSeries && !userSwitchedDetailProviderRef.current))
                   ) {
                     promoteVerifiedWorkingProvider(
                       candPlugin,
@@ -6030,6 +6040,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     return;
                   }
                   const validAltLinks = probe.links;
+                  if (validAltLinks.length > 0) {
+                    setDetailHasConfirmedSource(true);
+                  }
                   verifiedAltMap.set(altKey, {
                     plugin: candPlugin,
                     prov: candProv,
@@ -6043,7 +6056,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     linksByProvider.set(altKey, validAltLinks);
                     publishMergedLinks();
                   }
-                  if (!anyVerifiedWorking && primaryConfirmedFailed) {
+                  if (
+                    validAltLinks.length > 0 &&
+                    ((!anyVerifiedWorking && primaryConfirmedFailed) ||
+                      (!primaryConfirmedWorking && !userSwitchedDetailProviderRef.current))
+                  ) {
                     promoteVerifiedWorkingProvider(
                       candPlugin,
                       candProv,
