@@ -440,6 +440,76 @@ function matchesCachePluginVideoLang(
   return codes.has("en") || codes.has("eng");
 }
 
+type SnapshotTokenIndex = {
+  items: CachedSearchIndexItem[];
+  byPrefix: Map<string, Set<number>>;
+};
+
+const snapshotIndexCache = new WeakMap<CatalogCacheSnapshot, SnapshotTokenIndex>();
+
+function getOrBuildTokenIndex(snapshot: CatalogCacheSnapshot): SnapshotTokenIndex {
+  const cached = snapshotIndexCache.get(snapshot);
+  if (cached) return cached;
+
+  const items: CachedSearchIndexItem[] = [];
+  const seenKeys = new Set<string>();
+  const byPrefix = new Map<string, Set<number>>();
+
+  const addItem = (item: CachedSearchIndexItem) => {
+    if (!item?.name || !item?.url || item.type === "Live") return;
+    const key = `${item.pluginId}@@${item.url}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    const idx = items.length;
+    items.push(item);
+
+    const norm = normalizeCacheText(item.name);
+    if (!norm) return;
+    const words = norm.split(/\s+/);
+    for (const w of words) {
+      if (!w) continue;
+      // Index 2-char and 3-char prefixes for fast inverted lookup without huge memory
+      const p2 = w.slice(0, Math.min(2, w.length));
+      let s2 = byPrefix.get(p2);
+      if (!s2) {
+        s2 = new Set<number>();
+        byPrefix.set(p2, s2);
+      }
+      s2.add(idx);
+      if (w.length >= 3) {
+        const p3 = w.slice(0, 3);
+        let s3 = byPrefix.get(p3);
+        if (!s3) {
+          s3 = new Set<number>();
+          byPrefix.set(p3, s3);
+        }
+        s3.add(idx);
+      }
+    }
+  };
+
+  for (const item of snapshot.searchIndex) addItem(item);
+  for (const home of Object.values(snapshot.homes)) {
+    for (const cat of home.pages) {
+      for (const raw of cat.list) {
+        addItem({
+          ...raw,
+          pluginId: home.pluginId,
+          pluginName: home.pluginName,
+          pluginLanguage: home.pluginLanguage,
+          repoName: home.repoName,
+          pluginTvTypes: home.pluginTvTypes,
+          updatedAt: home.updatedAt
+        });
+      }
+    }
+  }
+
+  const built: SnapshotTokenIndex = { items, byPrefix };
+  snapshotIndexCache.set(snapshot, built);
+  return built;
+}
+
 export function queryCatalogCacheSearch(
   snapshot: CatalogCacheSnapshot,
   query: string,
@@ -457,37 +527,35 @@ export function queryCatalogCacheSearch(
   const allowed = options?.allowedPluginIds;
   const limit = options?.maxResults ?? 60;
 
-  const seen = new Set<string>();
-  const matched: Array<{ item: CachedSearchIndexItem; score: number }> = [];
+  const { items, byPrefix } = getOrBuildTokenIndex(snapshot);
+  if (items.length === 0) return [];
 
-  const consider = (item: CachedSearchIndexItem) => {
-    if (!item?.name || !item?.url || item.type === "Live") return;
+  // Narrow candidate set using shortest posting list from the inverted prefix index
+  let candidateIndices: Iterable<number> | null = null;
+  let bestSize = Number.MAX_SAFE_INTEGER;
+  for (const tok of tokens) {
+    const prefKey = tok.length >= 3 ? tok.slice(0, 3) : tok.slice(0, Math.min(2, tok.length));
+    const posting = byPrefix.get(prefKey);
+    if (posting && posting.size < bestSize) {
+      bestSize = posting.size;
+      candidateIndices = posting;
+    }
+  }
+
+  const matched: Array<{ item: CachedSearchIndexItem; score: number }> = [];
+  const checkIndex = (idx: number) => {
+    const item = items[idx];
+    if (!item) return;
     if (allowed && allowed.size > 0 && !allowed.has(item.pluginId)) return;
-    const key = `${item.pluginId}@@${item.url}`;
-    if (seen.has(key)) return;
     if (!matchesCacheQuery(item.name, tokens)) return;
-    seen.add(key);
     const score = scoreCacheRelevance(item.name, normQuery, tokens);
     matched.push({ item, score });
   };
 
-  for (const item of snapshot.searchIndex) {
-    consider(item);
-  }
-  for (const home of Object.values(snapshot.homes)) {
-    for (const cat of home.pages) {
-      for (const raw of cat.list) {
-        consider({
-          ...raw,
-          pluginId: home.pluginId,
-          pluginName: home.pluginName,
-          pluginLanguage: home.pluginLanguage,
-          repoName: home.repoName,
-          pluginTvTypes: home.pluginTvTypes,
-          updatedAt: home.updatedAt
-        });
-      }
-    }
+  if (candidateIndices) {
+    for (const idx of candidateIndices) checkIndex(idx);
+  } else {
+    for (let i = 0; i < items.length; i++) checkIndex(i);
   }
 
   if (matched.length === 0) return [];

@@ -123,6 +123,8 @@ import {
   prioritizePreferredSource,
   probeStreamReachable,
   rankSourcesForPlayback,
+  recordSourceHostFailure,
+  recordSourceHostSuccess,
   sniffStreamContentType,
   type StreamContentType
 } from "./src/streamHelper";
@@ -1534,6 +1536,7 @@ export default function App() {
       startupWatchdogRef.current = setTimeout(() => {
         const currentSrc = playbackSourceRef.current;
         if (!currentSrc || currentSrc.url !== src.url) return;
+        recordSourceHostFailure(currentSrc.url);
         triedSourceUrlsRef.current.add(currentSrc.url);
         setFailedSourceUrls(prev =>
           prev.includes(currentSrc.url) ? prev : [...prev, currentSrc.url]
@@ -1758,6 +1761,9 @@ export default function App() {
       clearStartupWatchdog();
       clearLiveFailoverTimer();
       liveReconnectCountRef.current = 0;
+      if (activeSrc?.url) {
+        recordSourceHostSuccess(activeSrc.url);
+      }
       setIsBuffering(false);
       setPlayerStatusHint("");
       setPlayerError("");

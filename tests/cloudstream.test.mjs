@@ -30,6 +30,15 @@ import {
   upsertCachedSearchItems
 } from "../src/catalogCacheLogic.ts";
 import {
+  detectDevicePerfTier,
+  getAdaptivePerfProfile,
+  getPluginHealthScore,
+  isPluginCircuitOpen,
+  recordPluginFailure,
+  recordPluginSuccess,
+  resetPluginCircuitBreaker
+} from "../src/adaptivePerf.ts";
+import {
   buildProviderQueryVariants,
   buildSearchRootQueries,
   extractYearFromTitle,
@@ -51,10 +60,14 @@ import {
   getCachedStreamContentType,
   getCachedStreamUaMode,
   getFallbackContentTypes,
+  getSourceHostReliabilityScore,
   inferInitialContentType,
   isCodecUnsupportedError,
   isExactPreferredPlugin,
   isExtractorFormatError,
+  recordSourceHostFailure,
+  recordSourceHostSuccess,
+  resetSourceHostHealth,
   isHardNotFoundError,
   isHtmlOrInvalidStreamResponse,
   isLikelyDolbyVisionSource,
@@ -2113,3 +2126,52 @@ test("catalogCacheLogic stores metadata, honors TTL, skips Live items, and searc
   assert.equal(queryCatalogCacheSearch(roundTrip, "kurtlar").length, 1);
   assert.equal(sanitizeCatalogCache({ version: 999 }).searchIndex.length, 0);
 });
+
+test("adaptivePerf scales device tiers safely and plugin circuit breaker skips dead plugins", () => {
+  assert.equal(detectDevicePerfTier({ isTv: true, screenWidth: 1920, screenHeight: 1080 }), "low");
+  assert.equal(detectDevicePerfTier({ isTv: false, screenWidth: 412, screenHeight: 915, pixelRatio: 3 }), "high");
+  assert.equal(
+    detectDevicePerfTier({ isTv: false, screenWidth: 412, screenHeight: 915, pixelRatio: 3 }, 4),
+    "mid"
+  );
+  assert.ok(
+    getAdaptivePerfProfile({ isTv: true, screenWidth: 1280, screenHeight: 720 }).fastSearchConcurrency <
+      getAdaptivePerfProfile({ isTv: false, screenWidth: 412, screenHeight: 915, pixelRatio: 3 }).fastSearchConcurrency
+  );
+
+  resetPluginCircuitBreaker();
+  const t0 = 1_700_000_000_000;
+  recordPluginFailure("dead-plug", t0);
+  recordPluginFailure("dead-plug", t0 + 100);
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 200), false);
+  recordPluginFailure("dead-plug", t0 + 300);
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 400), true);
+  assert.ok(getPluginHealthScore("dead-plug") < 0);
+  // Half-open after cooldown expires
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 11 * 60 * 1000), false);
+  // Success resets breaker
+  recordPluginSuccess("dead-plug", 450, t0 + 11 * 60 * 1000 + 500);
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 11 * 60 * 1000 + 600), false);
+  assert.ok(getPluginHealthScore("dead-plug") > 0);
+  resetPluginCircuitBreaker();
+});
+
+test("source host reliability demotes failing CDN hosts and promotes proven working hosts", () => {
+  resetSourceHostHealth();
+  const deadUrl = "https://bad-cdn.example/video.m3u8";
+  const goodUrl = "https://fast-cdn.example/video.m3u8";
+  recordSourceHostFailure(deadUrl);
+  recordSourceHostFailure(deadUrl);
+  recordSourceHostFailure(deadUrl);
+  recordSourceHostSuccess(goodUrl);
+  assert.ok(getSourceHostReliabilityScore(deadUrl) < 0);
+  assert.ok(getSourceHostReliabilityScore(goodUrl) > 0);
+
+  const ranked = rankSourcesForPlayback([
+    { url: deadUrl, quality: "1080p", isM3u8: true },
+    { url: goodUrl, quality: "1080p", isM3u8: true }
+  ]);
+  assert.equal(ranked[0].url, goodUrl);
+  resetSourceHostHealth();
+});
+

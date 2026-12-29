@@ -5,6 +5,7 @@ import {
   Image,
   Keyboard,
   Modal,
+  PixelRatio,
   Platform,
   Pressable,
   ScrollView,
@@ -154,10 +155,19 @@ import {
   probeStreamReachable,
   prioritizePreferredSource,
   rankSourcesForPlayback,
+  recordSourceHostFailure,
+  recordSourceHostSuccess,
   scorePluginVideoLanguage,
   shouldIncludePluginForVideoLang,
   type VideoLangPref
 } from "../streamHelper";
+import {
+  getAdaptivePerfProfile,
+  getPluginHealthScore,
+  isPluginCircuitOpen,
+  recordPluginFailure,
+  recordPluginSuccess
+} from "../adaptivePerf";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 import { type TvScale, useTvScale } from "../tvScale";
 import type { WatchHistoryItem } from "../watchHistoryStorage";
@@ -1243,6 +1253,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const tv = useTvScale(isTvLayout);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const isLandscape = screenWidth > screenHeight;
+  const adaptivePerf = useMemo(
+    () =>
+      getAdaptivePerfProfile({
+        isTv: isTvLayout,
+        screenWidth,
+        screenHeight,
+        pixelRatio: PixelRatio.get()
+      }),
+    [isTvLayout, screenHeight, screenWidth]
+  );
+  const adaptivePerfRef = useRef(adaptivePerf);
+  adaptivePerfRef.current = adaptivePerf;
   const useCompactBar = isTvLayout || isLandscape;
   const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
   const [tvPickerMode, setTvPickerMode] = useState<"none" | "repo" | "plugin">("none");
@@ -3483,17 +3505,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
     }
 
+    const perf = adaptivePerfRef.current;
     const fastTargets = isUnified
       ? filterPluginsByVideoLang(
-          Array.from(fastTargetsMap.values()),
+          Array.from(fastTargetsMap.values()).filter(p => !isPluginCircuitOpen(p.id)),
           p => p,
           preferredVideoLangRef.current
-        ).sort((a, b) => priorityScore(b) - priorityScore(a))
+        ).sort((a, b) => (priorityScore(b) + getPluginHealthScore(b.id)) - (priorityScore(a) + getPluginHealthScore(a.id)))
       : Array.from(fastTargetsMap.values());
-    const maxColdPerSearch = isTvLayout ? 10 : 16;
+    const maxColdPerSearch = perf.coldSearchCap;
     const sortedColdTargets = isUnified
       ? filterPluginsByVideoLang(
-          [...coldTargets],
+          coldTargets.filter(t => !isPluginCircuitOpen(t.plugin.id)),
           t => t.plugin,
           preferredVideoLangRef.current
         )
@@ -3530,8 +3553,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ? buildProviderQueryVariants(q).slice(0, 1)
       : buildProviderQueryVariants(q);
     const totalCount = fastTargets.length + sortedColdTargets.length;
-    const firstFlushDelayMs = isTvLayout ? 150 : 100;
-    const updateFlushIntervalMs = isTvLayout ? 850 : 520;
+    const firstFlushDelayMs = perf.searchFlushFirstMs;
+    const updateFlushIntervalMs = perf.searchFlushIntervalMs;
     const scoreItem = (name: string) => scoreSearchRelevance(name, q, normQuery, tokens);
     const hasValidItemPoster = (item: DiscoverCardItem) => {
       const valid = normalizePosterUrl(item.posterUrl, item.url);
@@ -3771,7 +3794,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               pluginTimeoutMs,
               nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
             );
-            pluginLatencyRef.current.set(plugin.id, Date.now() - started);
+            const elapsedMs = Date.now() - started;
+            pluginLatencyRef.current.set(plugin.id, elapsedMs);
+            recordPluginSuccess(plugin.id, elapsedMs);
             if (res && res.length > 0) {
               remoteResults = res;
               break;
@@ -3783,6 +3808,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               return;
             }
             pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
+            recordPluginFailure(plugin.id);
             if (/dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
               break;
@@ -3816,6 +3842,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       } catch {
         pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
+        recordPluginFailure(plugin.id);
       }
     }
 
@@ -3841,10 +3868,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       await Promise.all(workers);
     }
 
-    // With O(delta) throttled flushes and native OkHttp off the JS thread, 10/14 fast workers
-    // finish dozens of plugins in ~2-4s without freezing scrolling or D-pad focus.
-    const fastLimit = isTvLayout ? 10 : 14;
-    const coldLimit = isTvLayout ? 2 : 3;
+    // Automatically scales concurrency safely to low (TV stick), mid, or high device tier
+    const fastLimit = perf.fastSearchConcurrency;
+    const coldLimit = perf.coldSearchConcurrency;
 
     await runWithConcurrency(fastTargets, fastLimit, async plugin => {
       try {
@@ -3873,7 +3899,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let activeColdSearches = 0;
       const pumpColdSearches = () => {
         while (
-          activeColdSearches < (isTvLayout ? 5 : 8) &&
+          activeColdSearches < perf.activeColdSearches &&
           coldSearchQueue.length > 0 &&
           searchReqIdRef.current === reqId &&
           !isPastUnifiedDeadline()
@@ -4471,6 +4497,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             .then(status => {
               if (isCancelled()) return;
               if (status === "dead") {
+                recordSourceHostFailure(link.url);
                 deadUrls.add(link.url);
                 if (!shouldAutoPlay) {
                   syncDetailLinks();
@@ -4478,6 +4505,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 return;
               }
               if (status === "blocked") {
+                recordSourceHostFailure(link.url);
                 blockedUrls.add(link.url);
                 if (!shouldAutoPlay) {
                   syncDetailLinks();
@@ -4485,6 +4513,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 return;
               }
               if (status === "working") {
+                recordSourceHostSuccess(link.url);
                 recordLinkLatency(Date.now() - linksStartedAt);
                 workingLinks.push(link);
                 workingSources.push(mapped);

@@ -132,6 +132,62 @@ export function isStreamMarkedUnplayable(url: string): boolean {
   return unplayableUrls.has(url);
 }
 
+const sourceHostHealth = new Map<string, { ok: number; fail: number; lastAt: number }>();
+
+function extractSourceHost(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+export function recordSourceHostSuccess(url?: string, now = Date.now()): void {
+  const host = extractSourceHost(url);
+  if (!host) return;
+  const prev = sourceHostHealth.get(host) || { ok: 0, fail: 0, lastAt: now };
+  sourceHostHealth.set(host, {
+    ok: prev.ok + 1,
+    fail: Math.max(0, prev.fail - 1),
+    lastAt: now
+  });
+  if (sourceHostHealth.size > 160) {
+    const oldest = sourceHostHealth.keys().next().value;
+    if (oldest) sourceHostHealth.delete(oldest);
+  }
+}
+
+export function recordSourceHostFailure(url?: string, now = Date.now()): void {
+  const host = extractSourceHost(url);
+  if (!host) return;
+  const prev = sourceHostHealth.get(host) || { ok: 0, fail: 0, lastAt: now };
+  sourceHostHealth.set(host, {
+    ok: prev.ok,
+    fail: prev.fail + 1,
+    lastAt: now
+  });
+  if (sourceHostHealth.size > 160) {
+    const oldest = sourceHostHealth.keys().next().value;
+    if (oldest) sourceHostHealth.delete(oldest);
+  }
+}
+
+export function getSourceHostReliabilityScore(url?: string): number {
+  const host = extractSourceHost(url);
+  if (!host) return 0;
+  const rec = sourceHostHealth.get(host);
+  if (!rec) return 0;
+  const net = rec.ok - rec.fail * 2;
+  if (rec.fail >= 3 && rec.ok === 0) return -110;
+  if (net < 0) return Math.max(-90, net * 18);
+  return Math.min(35, net * 8);
+}
+
+export function resetSourceHostHealth(): void {
+  sourceHostHealth.clear();
+}
+
 export function isLikelyDolbyVisionSource(source: {
   url?: string;
   quality?: string;
@@ -942,6 +998,7 @@ export function rankSourcesForPlayback<
     }
 
     if (lower.startsWith("https://")) total += 4;
+    total += getSourceHostReliabilityScore(s.url);
 
     return total;
   };
