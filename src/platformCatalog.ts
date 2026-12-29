@@ -985,7 +985,7 @@ async function hydrateSingleSeed(
     const json = await fetchJsonWithTimeout(
       `https://v3-cinemeta.strem.io/catalog/${stremioType}/top/search=${encodeURIComponent(q)}.json`,
       { headers: { Accept: "application/json" } },
-      4500
+      2800
     );
     const matched = pickBestCinemetaMatch(json?.metas, seed);
     if (matched) {
@@ -1042,7 +1042,7 @@ async function hydrateSingleSeed(
       const json = await fetchJsonWithTimeout(
         `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(q)}`,
         { headers: { Accept: "application/json" } },
-        4500
+        2800
       );
       const matchedTitle = normalizeTitleLoose(String(json?.name || ""));
       const targetTitles = [seed.name, seed.originalTitle]
@@ -1389,6 +1389,69 @@ export async function fetchPlatformHomePreviews(
   );
 
   return result;
+}
+
+/**
+ * Returns verified flagship seed entries immediately (0ms, zero network)
+ * so the plugin matcher can search user repos for Turkish originals (Tabii, Exxen,
+ * Gain, etc.) even when Cinemeta/TVMaze lack metadata or posters for them.
+ */
+export function getPlatformSeedItems(platformKey: string): PlatformCatalogItem[] {
+  const seeds = PLATFORM_FLAGSHIP_SEEDS[platformKey];
+  if (!seeds || seeds.length === 0) return [];
+  return seeds.map(seed => ({
+    id: `${seed.type}-seed-${normalizeTitleLoose(seed.originalTitle || seed.name).replace(/\s+/g, "-")}`,
+    name: seed.name,
+    originalTitle: seed.originalTitle,
+    type: seed.type,
+    posterUrl: "",
+    year: seed.year,
+    ratingNum: 0,
+    platformKey
+  }));
+}
+
+export function buildPlatformSeedSections(platformKey: string): PlatformCatalogSection[] {
+  const def = PLATFORM_HUB_MAP.get(platformKey);
+  const items = getPlatformSeedItems(platformKey);
+  if (!def || items.length === 0) return [];
+  const movies = items.filter(it => it.type === "Movie");
+  const series = items.filter(it => it.type === "TvSeries");
+  const fresh = items.filter(it => (it.year ?? 0) >= 2023);
+  const sections: PlatformCatalogSection[] = [
+    {
+      id: `jw-${platformKey}-popular`,
+      name: `${def.label} · En Popülerler`,
+      subtitle: "Repo ve eklentilerinle eşleştirildi",
+      items
+    }
+  ];
+  if (movies.length > 0) {
+    sections.push({
+      id: `jw-${platformKey}-best-movies`,
+      name: `${def.label} · En İyi Filmler`,
+      subtitle: "Repo ve eklentilerinle eşleştirildi",
+      items: movies
+    });
+  }
+  if (series.length > 0) {
+    sections.push({
+      id: `jw-${platformKey}-best-series`,
+      name: `${def.label} · En İyi Diziler`,
+      subtitle: "Repo ve eklentilerinle eşleştirildi",
+      items: series
+    });
+  }
+  if (fresh.length > 0) {
+    sections.push({
+      id: `jw-${platformKey}-new`,
+      name: `${def.label} · Yeni Çıkanlar`,
+      subtitle: "Repo ve eklentilerinle eşleştirildi",
+      layout: "wide",
+      items: fresh
+    });
+  }
+  return sections;
 }
 
 export function clearPlatformCatalogCaches(): void {

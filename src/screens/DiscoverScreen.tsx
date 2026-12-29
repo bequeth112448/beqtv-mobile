@@ -107,13 +107,15 @@ import {
   type CuratedCatalogPayload
 } from "../curatedCatalog";
 import {
+  buildPlatformSeedSections,
   fetchPlatformCatalog,
   fetchPlatformHomePreviews,
   getCachedPlatformCatalog,
   PLATFORM_HUB_DEFS,
   PLATFORM_HUB_MAP,
   type PlatformCatalogItem,
-  type PlatformCatalogPayload
+  type PlatformCatalogPayload,
+  type PlatformCatalogSection
 } from "../platformCatalog";
 import {
   buildProviderQueryVariants,
@@ -232,6 +234,51 @@ type SearchRepoSectionData = {
 };
 
 const bridge = createCloudStreamBridge();
+
+function canonicalPlatformKey(
+  it: Pick<PlatformCatalogItem, "type" | "name" | "originalTitle">
+): string {
+  const norm =
+    normalizeSearchText(it.originalTitle || it.name) ||
+    normalizeSearchText(it.name);
+  return `${it.type}::${norm}`;
+}
+
+function mergePlatformSections(
+  hydratedSections: PlatformCatalogSection[],
+  seedSections: PlatformCatalogSection[]
+): PlatformCatalogSection[] {
+  if (hydratedSections.length === 0) return seedSections;
+  if (seedSections.length === 0) return hydratedSections;
+  const byId = new Map<string, PlatformCatalogSection>();
+  const orderedIds: string[] = [];
+  for (const s of hydratedSections) {
+    byId.set(s.id, { ...s, items: [...s.items] });
+    orderedIds.push(s.id);
+  }
+  for (const ss of seedSections) {
+    const existing = byId.get(ss.id);
+    if (!existing) {
+      byId.set(ss.id, { ...ss, items: [...ss.items] });
+      orderedIds.push(ss.id);
+      continue;
+    }
+    const seen = new Set(existing.items.map(it => canonicalPlatformKey(it)));
+    const seenNames = new Set(
+      existing.items.map(it => `${it.type}::${normalizeSearchText(it.name)}`)
+    );
+    for (const sit of ss.items) {
+      const ck = canonicalPlatformKey(sit);
+      const nk = `${sit.type}::${normalizeSearchText(sit.name)}`;
+      if (seen.has(ck) || seenNames.has(nk)) continue;
+      seen.add(ck);
+      seenNames.add(nk);
+      existing.items.push(sit);
+    }
+  }
+  return orderedIds.map(id => byId.get(id)!).filter(Boolean);
+}
+
 const CARD_WIDTH = 120;
 const TV_CARD_WIDTH = 104;
 const TV_CARD_HEIGHT = 136;
@@ -1329,8 +1376,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       string,
       {
         matches: Map<string, DiscoverCardItem>;
-        checkedIds: Set<string>;
-        pluginCount: number;
+        checkedProviderCounts: Map<string, number>;
+        pluginSignature: string;
       }
     >
   >(new Map());
@@ -1767,7 +1814,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       > = [
         ...matchesInstalled.map(plugin => ({ kind: "installed" as const, plugin })),
         ...matchesRepo.map(t => ({ kind: "uninstalled" as const, plugin: t.plugin, repo: t.repo }))
-      ].slice(0, 4);
+      ].slice(0, 8);
 
       if (targeted.length > 0) {
         void Promise.all(
@@ -1783,7 +1830,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 vodShowcaseLoadedIdsRef.current.add(baseKey);
               }
               let addedAny = false;
-              for (const p of pluginsToLoad.slice(0, 2)) {
+              for (const p of pluginsToLoad.slice(0, 4)) {
                 if (cancelled) return;
                 if (vodShowcaseLoadedIdsRef.current.has(p.id)) continue;
                 vodShowcaseLoadedIdsRef.current.add(p.id);
@@ -1859,45 +1906,55 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       return;
     }
 
-    if (
-      !selectedPlatformCatalog ||
-      selectedPlatformCatalog.platformKey !== unifiedPlatformFilter ||
-      selectedPlatformCatalog.sections.length === 0
-    ) {
-      setSelectedPlatformVerifiedMap(prev => (prev.size === 0 ? prev : new Map()));
-      setPlatformMatchProgress({ done: 0, total: 0, matched: 0, active: false });
-      return;
-    }
-
     const platformKey = unifiedPlatformFilter;
     const reqId = ++platformMatchReqIdRef.current;
     let cancelled = false;
     cancelNativeRequestsByPrefix("cs-plat-");
 
-    const pluginCountNow = runnablePlugins.length + uninstalledRepoTargets.length;
+    const hydratedSections =
+      selectedPlatformCatalog && selectedPlatformCatalog.platformKey === platformKey
+        ? selectedPlatformCatalog.sections
+        : [];
+    const combinedSections = mergePlatformSections(
+      hydratedSections,
+      buildPlatformSeedSections(platformKey)
+    );
+
+    if (combinedSections.length === 0) {
+      setSelectedPlatformVerifiedMap(prev => (prev.size === 0 ? prev : new Map()));
+      setPlatformMatchProgress({ done: 0, total: 0, matched: 0, active: false });
+      return;
+    }
+
+    const pluginSignature = `${runnablePlugins.length}:${uninstalledRepoTargets.length}`;
     let session = platformMatchSessionRef.current.get(platformKey);
-    if (!session || session.pluginCount !== pluginCountNow) {
+    if (!session || session.pluginSignature !== pluginSignature) {
       session = {
         matches: new Map<string, DiscoverCardItem>(),
-        checkedIds: new Set<string>(),
-        pluginCount: pluginCountNow
+        checkedProviderCounts: new Map<string, number>(),
+        pluginSignature
       };
       platformMatchSessionRef.current.set(platformKey, session);
     }
 
-    // Collect unique catalog items round-robin across sections so every shelf gets populated
-    const uniqueById = new Map<string, PlatformCatalogItem>();
-    const sectionBuckets = selectedPlatformCatalog.sections.map(s => s.items);
+    // Collect unique catalog items round-robin across sections using canonical keys
+    const uniqueByKey = new Map<string, PlatformCatalogItem>();
+    const sectionBuckets = combinedSections.map(s => s.items);
     const maxSecLen = sectionBuckets.reduce((m, arr) => Math.max(m, arr.length), 0);
     for (let i = 0; i < maxSecLen; i++) {
       for (const arr of sectionBuckets) {
         const it = arr[i];
-        if (it && !uniqueById.has(it.id)) {
-          uniqueById.set(it.id, it);
+        if (!it) continue;
+        const ck = canonicalPlatformKey(it);
+        const existingIt = uniqueByKey.get(ck);
+        if (!existingIt) {
+          uniqueByKey.set(ck, it);
+        } else if (!existingIt.posterUrl && it.posterUrl) {
+          uniqueByKey.set(ck, it);
         }
       }
     }
-    const allItems = Array.from(uniqueById.values());
+    const allItems = Array.from(uniqueByKey.values());
     const pDef = PLATFORM_HUB_MAP.get(platformKey);
 
     const buildVerifiedCard = (
@@ -1905,13 +1962,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       sources: UnifiedAltSourceEntry[]
     ): DiscoverCardItem => {
       const primary = sources[0];
+      const bestPluginPoster = primary.posterUrl || sources.find(s => Boolean(s.posterUrl))?.posterUrl;
+      const bestPluginHeaders = it.posterUrl
+        ? undefined
+        : primary.posterUrl
+          ? primary.posterHeaders
+          : sources.find(s => Boolean(s.posterUrl))?.posterHeaders;
       return {
         name: it.name,
         originalTitle: it.originalTitle,
         url: primary.url,
         type: primary.type && primary.type !== "Other" ? primary.type : it.type,
-        posterUrl: it.posterUrl || primary.posterUrl,
-        posterHeaders: it.posterUrl ? undefined : primary.posterHeaders,
+        posterUrl: it.posterUrl || bestPluginPoster,
+        posterHeaders: bestPluginHeaders,
         backgroundPosterUrl: it.backgroundPosterUrl,
         year: it.year || primary.year,
         rating: it.rating || primary.rating,
@@ -2018,8 +2081,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     };
 
     for (const it of allItems) {
+      const ck = canonicalPlatformKey(it);
       const foundSources: UnifiedAltSourceEntry[] = [];
-      const existing = session.matches.get(it.id);
+      const existing = session.matches.get(ck);
       if (existing?.altSources?.length) {
         for (const s of existing.altSources) pushSourceUnique(foundSources, s);
       }
@@ -2048,31 +2112,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       }
       if (foundSources.length > 0) {
-        session.matches.set(it.id, buildVerifiedCard(it, foundSources.slice(0, 6)));
+        session.matches.set(ck, buildVerifiedCard(it, foundSources.slice(0, 6)));
       }
     }
 
     setSelectedPlatformVerifiedMap(new Map(session.matches));
 
-    // Phase 2: Fast parallel background search for unmatched titles with query deduplication
-    const toSearch = allItems
-      .filter(it => !session!.matches.has(it.id) && !session!.checkedIds.has(it.id))
-      .slice(0, 36);
-
-    if (toSearch.length === 0) {
-      setPlatformMatchProgress({
-        done: allItems.length,
-        total: allItems.length,
-        matched: session.matches.size,
-        active: false
-      });
-      return;
-    }
-
     const scorePlugin = (
-      entry: Pick<CloudStreamPluginEntry, "id" | "url" | "language" | "runtimeType">
+      entry: Pick<
+        CloudStreamPluginEntry,
+        "id" | "url" | "name" | "internalName" | "description" | "language" | "runtimeType"
+      >
     ) => {
       let s = 0;
+      if (
+        pDef?.pluginSearchRe?.test(
+          `${entry.name || ""} ${entry.internalName || ""} ${entry.description || ""}`
+        )
+      ) {
+        s += 120;
+      }
       const lang = (entry.language || "").toLowerCase();
       const baseId = entry.id.split("::")[0];
       if (lang === "tr" || lang.startsWith("tr")) s += 40;
@@ -2098,53 +2157,94 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       return true;
     };
 
+    const matchesPlatformPlugin = (p: CloudStreamPluginEntry) =>
+      Boolean(
+        pDef?.pluginSearchRe?.test(
+          `${p.name || ""} ${p.internalName || ""} ${p.description || ""}`
+        )
+      );
+
+    // Phase 2: Fast parallel background search across platform-matched + top TR/warm installed & repo plugins
+    const initialUnmatched = allItems
+      .filter(it => !session!.matches.has(canonicalPlatformKey(it)))
+      .slice(0, 48);
+
+    if (initialUnmatched.length === 0) {
+      setPlatformMatchProgress({
+        done: allItems.length,
+        total: allItems.length,
+        matched: session.matches.size,
+        active: false
+      });
+      return;
+    }
+
     setPlatformMatchProgress({
       done: 0,
-      total: toSearch.length,
+      total: initialUnmatched.length,
       matched: session.matches.size,
       active: true
     });
 
     const runBackgroundMatch = async () => {
-      const pool: InstalledPlugin[] = runnablePlugins
-        .filter(p => !isInstallerOrMetaPlugin(p) && isVodCandidatePlugin(p))
-        .sort((a, b) => scorePlugin(b) - scorePlugin(a))
-        .slice(0, 8);
+      const pool: InstalledPlugin[] = [];
+      const addedPoolIds = new Set<string>();
+      const pushPool = (p: InstalledPlugin) => {
+        if (addedPoolIds.has(p.id) || pool.length >= 16) return;
+        addedPoolIds.add(p.id);
+        pool.push(p);
+      };
 
-      if (pool.length < 5) {
-        const extraRepoTargets = uninstalledRepoTargets
-          .filter(
-            t =>
-              !skippedTempBaseIdsRef.current.has(t.plugin.id.split("::")[0]) &&
-              isVodCandidatePlugin(t.plugin)
-          )
-          .sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin))
-          .slice(0, 4);
-        await Promise.all(
-          extraRepoTargets.map(async t => {
-            if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-            try {
-              const loadedSubs = await withTimeout(
-                loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 2800 }),
-                3500
-              );
-              for (const sp of loadedSubs.slice(0, 2)) {
-                if (pool.length < 8 && !pool.some(x => x.id === sp.id) && isVodCandidatePlugin(sp)) {
-                  pool.push(sp);
-                }
-              }
-            } catch {
-              // Skip slow repo bundle cleanly
-            }
-          })
-        );
+      // 1. ALL healthy installed plugins matching this platform (e.g. Tabii, Gain, Exxen)
+      const healthyInstalled = runnablePlugins
+        .filter(p => !isInstallerOrMetaPlugin(p) && isVodCandidatePlugin(p))
+        .sort((a, b) => scorePlugin(b) - scorePlugin(a));
+      for (const p of healthyInstalled) {
+        if (matchesPlatformPlugin(p)) pushPool(p);
       }
+      // 2. Top 12 fastest/warm/TR installed VOD plugins
+      for (const p of healthyInstalled.slice(0, 12)) {
+        pushPool(p);
+      }
+
+      // 3. Platform-matched + top warm/TR repo plugins (even when 5+ plugins are installed!)
+      const healthyRepos = uninstalledRepoTargets
+        .filter(
+          t =>
+            !skippedTempBaseIdsRef.current.has(t.plugin.id.split("::")[0]) &&
+            isVodCandidatePlugin(t.plugin)
+        )
+        .sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin));
+      const repoToWarm = [
+        ...healthyRepos.filter(t => matchesPlatformPlugin(t.plugin)).slice(0, 4),
+        ...healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 6)
+      ];
+      const uniqueRepoTargets = Array.from(
+        new Map(repoToWarm.map(t => [t.plugin.id, t])).values()
+      ).slice(0, 8);
+
+      await Promise.all(
+        uniqueRepoTargets.map(async t => {
+          if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+          try {
+            const loadedSubs = await withTimeout(
+              loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 2800 }),
+              3500
+            );
+            for (const sp of loadedSubs.slice(0, 3)) {
+              if (isVodCandidatePlugin(sp)) pushPool(sp);
+            }
+          } catch {
+            // Skip slow repo bundle cleanly
+          }
+        })
+      );
 
       if (pool.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
         if (!cancelled && platformMatchReqIdRef.current === reqId) {
           setPlatformMatchProgress({
-            done: toSearch.length,
-            total: toSearch.length,
+            done: initialUnmatched.length,
+            total: initialUnmatched.length,
             matched: session!.matches.size,
             active: false
           });
@@ -2152,13 +2252,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
-      // Warm provider instances once in parallel (capped at 2.4s each)
+      // Warm provider instances once in parallel (capped at 2.6s each)
       const readyProviders: Array<{ plugin: InstalledPlugin; prov: CloudStreamJsProvider }> = [];
       await Promise.all(
-        pool.slice(0, 8).map(async p => {
+        pool.slice(0, 16).map(async p => {
           if (cancelled || platformMatchReqIdRef.current !== reqId) return;
           try {
-            const prov = await withTimeout(getOrLoadProvider(p), 2400);
+            const prov = await withTimeout(getOrLoadProvider(p), 2600);
             if (!cancelled && platformMatchReqIdRef.current === reqId) {
               readyProviders.push({ plugin: p, prov });
             }
@@ -2172,12 +2272,29 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (readyProviders.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
         if (!cancelled && platformMatchReqIdRef.current === reqId) {
           setPlatformMatchProgress({
-            done: toSearch.length,
-            total: toSearch.length,
+            done: initialUnmatched.length,
+            total: initialUnmatched.length,
             matched: session!.matches.size,
             active: false
           });
         }
+        return;
+      }
+
+      // Only search items that have NOT yet been checked with >= this many ready providers
+      const toSearch = initialUnmatched.filter(it => {
+        const ck = canonicalPlatformKey(it);
+        const prevCount = session!.checkedProviderCounts.get(ck) || 0;
+        return prevCount < readyProviders.length;
+      });
+
+      if (toSearch.length === 0) {
+        setPlatformMatchProgress({
+          done: allItems.length,
+          total: allItems.length,
+          matched: session!.matches.size,
+          active: false
+        });
         return;
       }
 
@@ -2199,7 +2316,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           nativeReqId
             ? searchNativeCancellable(plugin.id, variant, nativeReqId)
             : prov.search(variant, bridge),
-          2200
+          2600
         )
           .then(res => (Array.isArray(res) ? res : []))
           .catch(() => {
@@ -2231,6 +2348,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const workers = Array.from({ length: titleConcurrency }, async () => {
         while (cursor < toSearch.length && !cancelled && platformMatchReqIdRef.current === reqId) {
           const item = toSearch[cursor++];
+          const ck = canonicalPlatformKey(item);
           const queryVariants = buildSearchRootQueries(item.name, item.originalTitle);
 
           const foundSources: UnifiedAltSourceEntry[] = [];
@@ -2285,10 +2403,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
 
           if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-          session!.checkedIds.add(item.id);
+          session!.checkedProviderCounts.set(ck, readyProviders.length);
           doneCount += 1;
           if (foundSources.length > 0) {
-            session!.matches.set(item.id, buildVerifiedCard(item, foundSources.slice(0, 6)));
+            session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 6)));
             flushUi(session!.matches.size <= 6);
           } else {
             flushUi(false);
@@ -6369,25 +6487,50 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       });
     }
 
-    if (selectedPlatformCatalog && selectedPlatformCatalog.platformKey === unifiedPlatformFilter) {
-      for (const sec of selectedPlatformCatalog.sections) {
-        const mapped = sec.items
-          .map(it => selectedPlatformVerifiedMap.get(it.id))
-          .filter((it): it is DiscoverCardItem => Boolean(it))
-          .filter(it =>
-            unifiedCategoryFilter === "all"
-              ? true
-              : classifyUnifiedItemCategories(it).includes(unifiedCategoryFilter)
-          );
-        if (mapped.length > 0) {
-          out.push({
-            id: sec.id,
-            name: sec.name,
-            subtitle: "Repo ve eklentilerinle eşleştirildi",
-            layout: sec.layout,
-            items: mapped
-          });
+    const hydratedSections =
+      selectedPlatformCatalog && selectedPlatformCatalog.platformKey === unifiedPlatformFilter
+        ? selectedPlatformCatalog.sections
+        : [];
+    const mergedSections = mergePlatformSections(
+      hydratedSections,
+      buildPlatformSeedSections(unifiedPlatformFilter)
+    );
+
+    for (const sec of mergedSections) {
+      const seenCardKeys = new Set<string>();
+      const mapped: DiscoverCardItem[] = [];
+      for (const it of sec.items) {
+        const verified = selectedPlatformVerifiedMap.get(canonicalPlatformKey(it));
+        if (!verified) continue;
+        const cardKey = `${verified.pluginId}@@${verified.url}`;
+        if (seenCardKeys.has(cardKey)) continue;
+        seenCardKeys.add(cardKey);
+        const enriched: DiscoverCardItem = {
+          ...verified,
+          posterUrl: it.posterUrl || verified.posterUrl,
+          posterHeaders: it.posterUrl ? undefined : verified.posterHeaders,
+          backgroundPosterUrl: it.backgroundPosterUrl || verified.backgroundPosterUrl,
+          rating: it.rating || verified.rating,
+          year: it.year || verified.year,
+          description: it.description || verified.description,
+          genres: it.genres?.length ? it.genres : verified.genres,
+          curatedRawId: it.rawId || verified.curatedRawId
+        };
+        if (
+          unifiedCategoryFilter === "all" ||
+          classifyUnifiedItemCategories(enriched).includes(unifiedCategoryFilter)
+        ) {
+          mapped.push(enriched);
         }
+      }
+      if (mapped.length > 0) {
+        out.push({
+          id: sec.id,
+          name: sec.name,
+          subtitle: "Repo ve eklentilerinle eşleştirildi",
+          layout: sec.layout,
+          items: mapped
+        });
       }
     }
 

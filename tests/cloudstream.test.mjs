@@ -51,8 +51,10 @@ import {
 } from "../src/streamHelper.ts";
 import { buildCuratedPayloadFromMetas } from "../src/curatedCatalog.ts";
 import {
+  buildPlatformSeedSections,
   clearPlatformCatalogCaches,
   fetchPlatformCatalog,
+  getPlatformSeedItems,
   mapJustWatchNodeToItem,
   matchJustWatchProviderCodes,
   parseJustWatchProviderHtml,
@@ -1502,5 +1504,27 @@ test("matchesFlexibleTitle and buildSearchRootQueries handle Harry Potter 2026 s
   assert.equal(
     matchesFlexibleTitle(["Prens"], "Prenses", { targetType: "TvSeries", targetYear: 2023 }),
     false
+  );
+});
+
+test("getPlatformSeedItems and buildPlatformSeedSections return instant Turkish originals and 2026 HBO Max series without network", () => {
+  const tabiiItems = getPlatformSeedItems("platform-tabii");
+  assert.ok(tabiiItems.length >= 20);
+  assert.ok(tabiiItems.some(it => it.name === "Gassal" && it.type === "TvSeries"));
+  assert.ok(tabiiItems.some(it => it.name === "Çırak" && it.type === "TvSeries"));
+  assert.ok(tabiiItems.some(it => it.name === "Marnalı" && it.type === "TvSeries"));
+  assert.ok(tabiiItems.some(it => it.name === "Siyah Bere" && it.type === "TvSeries"));
+  assert.ok(tabiiItems.every(it => it.posterUrl === ""));
+
+  const tabiiSections = buildPlatformSeedSections("platform-tabii");
+  assert.equal(tabiiSections.length, 4);
+  assert.equal(tabiiSections[0].name, "Tabii · En Popülerler");
+  assert.equal(tabiiSections[3].layout, "wide");
+
+  const hboItems = getPlatformSeedItems("platform-blutv");
+  assert.ok(
+    hboItems.some(
+      it => it.name === "Harry Potter ve Felsefe Taşı" && it.type === "TvSeries" && it.year === 2026
+    )
   );
 });
