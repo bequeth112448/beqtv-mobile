@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildEpisodeHistoryWindow,
+  clearShowEpisodeProgress,
   findEpisodeIndex,
   findEpisodeProgress,
   findMovieResumeEntry,
@@ -240,6 +241,37 @@ test("toggles episode watched status manually and clears on second toggle", () =
     findEpisodeProgress(second.map, "Lost", { name: "Pilot", data: "lost-1", season: 1, episode: 1 }),
     null
   );
+});
+
+test("clearShowEpisodeProgress removes only target show progress and resets smart resume", () => {
+  const step1 = upsertEpisodeProgress({}, {
+    showTitle: "Lost",
+    episodeData: "lost-1",
+    season: 1,
+    episode: 1,
+    episodeName: "Pilot",
+    positionSeconds: 600,
+    durationSeconds: 2400
+  });
+  const step2 = upsertEpisodeProgress(step1, {
+    showTitle: "Dark",
+    episodeData: "dark-1",
+    season: 1,
+    episode: 1,
+    episodeName: "Secrets",
+    positionSeconds: 400,
+    durationSeconds: 3000
+  });
+
+  const cleared = clearShowEpisodeProgress(step2, "lost");
+  const lostEp = { name: "Pilot", data: "lost-1", season: 1, episode: 1 };
+  const darkEp = { name: "Secrets", data: "dark-1", season: 1, episode: 1 };
+  assert.equal(findEpisodeProgress(cleared, "Lost", lostEp), null);
+  assert.equal(findEpisodeProgress(cleared, "Dark", darkEp)?.positionSeconds, 400);
+
+  const resume = resolveSmartSeriesResume("Lost", [lostEp], [lostEp], cleared, [], false);
+  assert.equal(resume?.isResume, false);
+  assert.equal(resume?.resumeAtSeconds, 0);
 });
 
 test("normalizes protocol-relative, relative, HTML-escaped, and spaced poster URLs", () => {

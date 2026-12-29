@@ -153,9 +153,11 @@ import {
 } from "./src/watchHistoryStorage";
 import {
   buildEpisodeHistoryWindow,
+  clearShowEpisodeProgress,
   EMPTY_LIBRARY_STATE,
   findEpisodeIndex,
   isSameSeriesOrEpisodeSource,
+  normalizeLibraryTitle,
   toggleEpisodeWatched,
   toggleFavoriteChannel,
   toggleWatchlistItem,
@@ -4505,10 +4507,39 @@ export default function App() {
   }
 
   function handleRemoveHistory(id: string) {
-    const next = watchHistoryRef.current.filter(item => item.id !== id);
+    const removed = watchHistoryRef.current.find(item => item.id === id);
+    const removedShowKey = removed?.showTitle ? normalizeLibraryTitle(removed.showTitle) : "";
+    const removedTitleKey = removed?.title ? normalizeLibraryTitle(removed.title) : "";
+
+    const next = watchHistoryRef.current.filter(item => {
+      if (item.id === id) return false;
+      if (removedShowKey && item.showTitle && normalizeLibraryTitle(item.showTitle) === removedShowKey) {
+        return false;
+      }
+      if (!removedShowKey && removedTitleKey && !item.showTitle && normalizeLibraryTitle(item.title) === removedTitleKey) {
+        return false;
+      }
+      return true;
+    });
     watchHistoryRef.current = next;
     setWatchHistory(next);
     void saveWatchHistory(next);
+
+    if (removedShowKey) {
+      const nextProgress = clearShowEpisodeProgress(
+        libraryStateRef.current.episodeProgress,
+        removed?.showTitle
+      );
+      if (nextProgress !== libraryStateRef.current.episodeProgress) {
+        const nextLib: LibraryState = {
+          ...libraryStateRef.current,
+          episodeProgress: nextProgress
+        };
+        libraryStateRef.current = nextLib;
+        setLibraryState(nextLib);
+        void saveLibraryState(nextLib);
+      }
+    }
   }
 
   function handleToggleWatchlist(item: Omit<WatchlistItem, "id" | "addedAt">) {

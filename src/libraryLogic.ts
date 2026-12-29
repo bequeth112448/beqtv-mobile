@@ -224,6 +224,24 @@ export function findEpisodeProgress(
   return null;
 }
 
+export function clearShowEpisodeProgress(
+  progressMap: Record<string, EpisodeProgressEntry>,
+  showTitle: string | undefined
+): Record<string, EpisodeProgressEntry> {
+  const showKey = normalizeLibraryTitle(showTitle);
+  if (!showKey) return progressMap;
+  let changed = false;
+  const next: Record<string, EpisodeProgressEntry> = {};
+  for (const [k, entry] of Object.entries(progressMap)) {
+    if (entry?.showKey === showKey) {
+      changed = true;
+      continue;
+    }
+    next[k] = entry;
+  }
+  return changed ? next : progressMap;
+}
+
 export type SmartSeriesResume = {
   episode: EpisodeItem;
   label: string;
