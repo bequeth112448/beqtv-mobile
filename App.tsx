@@ -65,11 +65,13 @@ import { FocusablePressable } from "./src/components/FocusablePressable";
 import { HomeIcon } from "./src/components/HomeIcon";
 import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
 import { SourceModal } from "./src/components/SourceModal";
+import { MobileGlassTabBar } from "./src/components/MobileGlassTabBar";
 import { PlusIcon } from "./src/components/PlayerIcons";
 import { RemoteControlBar } from "./src/components/RemoteControlBar";
 import { TvNavRail } from "./src/components/TvNavRail";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
+import { isWsaOrEmulatorDevice } from "./src/deviceEnv";
 import {
   isNativeFrameMonitorSupported,
   resetNativeFrameMonitor,
@@ -243,6 +245,7 @@ const NAV_ITEMS: ReadonlyArray<{ key: AppScreen; label: string; icon: string }> 
 const SECTION_TITLES: Record<HubSection, string> = {
   live: "Canlı TV",
   discover: "Film ve Diziler",
+  search: "Arama",
   plugins: "Eklentiler ve Repolar",
   settings: "Ayarlar"
 };
@@ -250,6 +253,7 @@ const SECTION_TITLES: Record<HubSection, string> = {
 const TV_NAV_LABELS: Record<HubSection, string> = {
   live: "Canlı TV",
   discover: "Film & Dizi",
+  search: "Arama",
   plugins: "Eklentiler",
   settings: "Ayarlar"
 };
@@ -3706,7 +3710,7 @@ export default function App() {
       setPlayerError(`${reasonLabel} (${secLabel} sn). Başka bir kaynak seçebilirsin.`);
     };
 
-    const nativeSupported = isNativeFrameMonitorSupported();
+    const nativeSupported = !isWsaOrEmulatorDevice() && isNativeFrameMonitorSupported();
     let nativeRunning = false;
     const unsubNative = nativeSupported
       ? subscribeFrozenFrame(event => {
@@ -5584,60 +5588,35 @@ export default function App() {
         />
       )}
 
-      {!isFullscreen && activeScreen === "home" ? (
-        <AnimatedScreenTransition transitionKey="home" style={styles.workspace}>
-          <HomeHubScreen
-            isTvLayout={isTvLayout}
-            channelCount={channels.length}
-            repoCount={repos.length}
-            pluginCount={installedPlugins.length}
-            sourceLabel={sourceLabel}
-            watchHistory={watchHistory}
-            watchlist={libraryState.watchlist}
-            favoriteChannels={libraryState.favoriteChannels}
-            remotePeers={remotePeers}
-            connectedPeer={connectedPeer}
-            incomingPeers={incomingPeers}
-            remoteSupported={remoteSupported}
-            onDismissIncomingPeer={stableCbs.dismissIncomingPeer}
-            onRefreshPeers={stableCbs.refreshPeers}
-            onConnectPeer={stableCbs.connectPeer}
-            onDisconnectPeer={stableCbs.disconnectPeer}
-            onResumeHistory={stableCbs.resumeHistory}
-            onRemoveHistory={stableCbs.removeHistory}
-            onOpenWatchlistItem={stableCbs.openWatchlistItem}
-            onPlayFavoriteChannel={stableCbs.playFavoriteChannel}
+      <View style={[styles.workspace, isTvLayout && !isFullscreen && styles.rootLayoutTv]}>
+        {isTvLayout && !isFullscreen && (
+          <TvNavRail
+            activeScreen={activeScreen}
+            filterActive={discoverFilterMeta.active}
+            filterLabel={discoverFilterMeta.label}
+            onGoHome={stableCbs.goHome}
             onSelectSection={stableCbs.selectSection}
+            onTriggerSearch={() => {
+              stableCbs.selectSection("search");
+            }}
+            onTriggerFilter={() => {
+              if (activeScreen !== "discover" && activeScreen !== "search") {
+                stableCbs.selectSection("discover");
+              }
+              setDiscoverFilterTrigger(n => n + 1);
+            }}
+            onOpenSourceModal={stableCbs.openSourceModal}
           />
-        </AnimatedScreenTransition>
-      ) : (
-        <View style={[styles.workspace, isTvLayout && !isFullscreen && styles.rootLayoutTv]}>
-          {isTvLayout && !isFullscreen && (
-            <TvNavRail
-              activeScreen={activeScreen}
-              filterActive={discoverFilterMeta.active}
-              filterLabel={discoverFilterMeta.label}
-              onGoHome={stableCbs.goHome}
-              onSelectSection={stableCbs.selectSection}
-              onTriggerSearch={() => {
-                if (activeScreen !== "discover") {
-                  stableCbs.selectSection("discover");
-                }
-                setDiscoverSearchTrigger(n => n + 1);
-              }}
-              onTriggerFilter={() => {
-                if (activeScreen !== "discover") {
-                  stableCbs.selectSection("discover");
-                }
-                setDiscoverFilterTrigger(n => n + 1);
-              }}
-              onOpenSourceModal={stableCbs.openSourceModal}
-            />
-          )}
+        )}
 
-          <View style={styles.workspace}>
-          {/* Mobile Section Header (hidden on Android TV where Left Navigation Rail is used) */}
-          {!isFullscreen && !isTvLayout && (
+        <View
+          style={[
+            styles.workspace,
+            !isTvLayout && !isFullscreen && activeScreen !== "home" && { paddingBottom: 82 }
+          ]}
+        >
+          {/* Mobile Section Header (slim title bar; navigation lives in Liquid Glass bottom bar) */}
+          {!isFullscreen && !isTvLayout && activeScreen !== "home" && (
           <View
             style={[
               styles.header,
@@ -5649,27 +5628,10 @@ export default function App() {
               width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
             ]}
           >
-            <FocusablePressable
-              disableFocusScale
-              focusRadius={12}
-              accessibilityLabel="Ana sayfaya dön"
-              onPress={stableCbs.goHome}
-              style={[
-                styles.backHomeBtn,
-                {
-                  backgroundColor: activeTheme.surfaceElevated,
-                  borderColor: activeTheme.borderTint
-                }
-              ]}
-            >
-              <HomeIcon size={15} color={activeTheme.accent} />
-              <Text style={styles.backHomeText}>
-                Ana Sayfa
-              </Text>
-            </FocusablePressable>
+            <View style={styles.headerSpacer} />
 
             <Text style={styles.headerSectionTitle}>
-              {activeScreen === "home" ? "" : SECTION_TITLES[activeScreen]}
+              {SECTION_TITLES[activeScreen]}
             </Text>
 
             {activeScreen === "live" ? (
@@ -5734,15 +5696,45 @@ export default function App() {
             />
           )}
 
-          {/* Keep DiscoverScreen mounted during fullscreen so active live/episode link resolution is not aborted on unmount */}
-          {activeScreen === "discover" && (
+          {/* Home Hub Screen */}
+          {!isFullscreen && activeScreen === "home" && (
+            <AnimatedScreenTransition transitionKey="home" style={styles.mainContent}>
+              <HomeHubScreen
+                isTvLayout={isTvLayout}
+                channelCount={channels.length}
+                repoCount={repos.length}
+                pluginCount={installedPlugins.length}
+                sourceLabel={sourceLabel}
+                watchHistory={watchHistory}
+                watchlist={libraryState.watchlist}
+                favoriteChannels={libraryState.favoriteChannels}
+                remotePeers={remotePeers}
+                connectedPeer={connectedPeer}
+                incomingPeers={incomingPeers}
+                remoteSupported={remoteSupported}
+                onDismissIncomingPeer={stableCbs.dismissIncomingPeer}
+                onRefreshPeers={stableCbs.refreshPeers}
+                onConnectPeer={stableCbs.connectPeer}
+                onDisconnectPeer={stableCbs.disconnectPeer}
+                onResumeHistory={stableCbs.resumeHistory}
+                onRemoveHistory={stableCbs.removeHistory}
+                onOpenWatchlistItem={stableCbs.openWatchlistItem}
+                onPlayFavoriteChannel={stableCbs.playFavoriteChannel}
+                onSelectSection={stableCbs.selectSection}
+              />
+            </AnimatedScreenTransition>
+          )}
+
+          {/* Keep DiscoverScreen mounted across discover/search and fullscreen so active link resolution is not aborted */}
+          {(activeScreen === "discover" || activeScreen === "search") && (
             <View
               pointerEvents={isFullscreen ? "none" : "auto"}
               importantForAccessibility={isFullscreen ? "no-hide-descendants" : "auto"}
               style={isFullscreen ? styles.hiddenScreen : styles.mainContent}
             >
-              <AnimatedScreenTransition transitionKey="discover" style={styles.mainContent}>
+              <AnimatedScreenTransition transitionKey={activeScreen} style={styles.mainContent}>
                 <DiscoverScreen
+                  mode={activeScreen === "search" ? "search" : "browse"}
                   isTvLayout={isTvLayout}
                   isHidden={isFullscreen}
                   isPlayerActive={Boolean(playbackSource)}
@@ -5780,7 +5772,10 @@ export default function App() {
           )}
 
           {/* Other Screen Content */}
-          {!isFullscreen && activeScreen !== "discover" && (
+          {!isFullscreen &&
+            activeScreen !== "home" &&
+            activeScreen !== "discover" &&
+            activeScreen !== "search" && (
           <AnimatedScreenTransition transitionKey={activeScreen} style={styles.mainContent}>
             {activeScreen === "live" && (
               <LiveTvScreen
@@ -5865,8 +5860,14 @@ export default function App() {
             )}
           </AnimatedScreenTransition>
           )}
-          </View>
         </View>
+      </View>
+
+      {!isFullscreen && !isTvLayout && (
+        <MobileGlassTabBar
+          activeScreen={activeScreen}
+          onSelectScreen={stableCbs.selectSection}
+        />
       )}
 
       {!isFullscreen && (

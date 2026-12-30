@@ -29,6 +29,7 @@ import {
 } from "expo-video";
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
+import { isWsaOrEmulatorDevice } from "../deviceEnv";
 import type { EpisodeItem } from "../cloudstream/types";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
@@ -4676,6 +4677,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             style={isFullscreen ? styles.fullscreenVideo : styles.inlineVideo}
             contentFit={videoContentFit}
             nativeControls={false}
+            surfaceType={isWsaOrEmulatorDevice() ? "textureView" : "surfaceView"}
             allowsPictureInPicture={!isTvUi}
             startsPictureInPictureAutomatically={!isTvUi}
             fullscreenOptions={{ enable: false }}

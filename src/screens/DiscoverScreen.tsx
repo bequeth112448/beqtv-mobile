@@ -201,6 +201,7 @@ import {
 } from "../catalogCacheStorage";
 
 type DiscoverScreenProps = {
+  mode?: "browse" | "search";
   isTvLayout?: boolean;
   isHidden?: boolean;
   isPlayerActive?: boolean;
@@ -1264,6 +1265,7 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
 });
 
 export const DiscoverScreen = React.memo(function DiscoverScreen({
+  mode = "browse",
   isTvLayout = false,
   isHidden = false,
   isPlayerActive = false,
@@ -1342,7 +1344,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const adaptivePerf = useMemo(
     () =>
       getAdaptivePerfProfile({
-        isTv: isTvLayout,
+        isTv: Platform.isTV,
         screenWidth,
         screenHeight,
         pixelRatio: PixelRatio.get(),
@@ -1350,7 +1352,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         cpuCores: nativeHardware?.cpuCores,
         isLowRamDevice: nativeHardware?.isLowRamDevice
       }),
-    [isTvLayout, nativeHardware, screenHeight, screenWidth]
+    [nativeHardware, screenHeight, screenWidth]
   );
   const adaptivePerfRef = useRef(adaptivePerf);
   adaptivePerfRef.current = adaptivePerf;
@@ -1945,21 +1947,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         try {
           if (plugin.runtimeType === "cs3-dex") {
             const schedPriority: SearchPriority = opts?.priority ?? "normal";
-            if (!canLoadDexPlugin(baseId, schedPriority)) {
+            if (schedPriority === "background" && !canLoadDexPlugin(baseId, schedPriority)) {
               return [];
             }
             // Each pluginId uses its own filesDir/cs3_plugins/<id> directory, inflightTempBundlesRef
             // prevents duplicate concurrent loads for the same baseId, and globalSearchScheduler +
-            // Kotlin loadMutex serialize DEX loading safely within low-RAM TV limits.
-            const installResult = await withTimeout(
-              installNativeCs3(baseId, plugin.url, {
-                priority: schedPriority,
-                tag: `cs-temp-${baseId}`,
-                isCancelled: opts?.isCancelled,
-                dropIfPaused: opts?.dropIfPaused
-              }),
-              opts?.timeoutMs ?? INSTALL_TEMP_TIMEOUT_MS
-            );
+            // Kotlin loadMutex serialize DEX loading safely. Timeout starts only once execution begins.
+            const installResult = await installNativeCs3(baseId, plugin.url, {
+              priority: schedPriority,
+              tag: `cs-temp-${baseId}`,
+              isCancelled: opts?.isCancelled,
+              dropIfPaused: opts?.dropIfPaused,
+              execTimeoutMs: opts?.timeoutMs ?? INSTALL_TEMP_TIMEOUT_MS
+            });
             if (installResult.kind !== "provider" || installResult.hasMainApi === false) {
               skippedTempBaseIdsRef.current.add(baseId);
               const nextMap: PersistedTempBundleMap = {
@@ -3713,9 +3713,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (isPastUnifiedDeadline()) return;
       const isSearchCancelled = () => searchReqIdRef.current !== reqId || isPastUnifiedDeadline();
       const searchPriority: SearchPriority = isUnified ? "high" : "critical";
-      if (plugin.runtimeType === "cs3-dex" && !canLoadDexPlugin(plugin.id, searchPriority)) {
-        return;
-      }
       const started = Date.now();
       const baseTimeoutMs = isUnified
         ? UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
@@ -3739,25 +3736,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               ? `cs-srch-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
               : "";
           try {
-            const res = await withTimeout(
-              nativeReqId
-                ? searchNativeCancellable(plugin.id, variant, nativeReqId, {
+            const res = nativeReqId
+              ? await searchNativeCancellable(plugin.id, variant, nativeReqId, {
+                  priority: searchPriority,
+                  tag: `cs-srch-${reqId}`,
+                  isCancelled: isSearchCancelled,
+                  execTimeoutMs: pluginTimeoutMs,
+                  onExecTimeout: () => cancelNativeRequest(nativeReqId)
+                })
+              : await scheduleSearchTask(
+                  {
+                    lane: "network",
                     priority: searchPriority,
                     tag: `cs-srch-${reqId}`,
-                    isCancelled: isSearchCancelled
-                  })
-                : scheduleSearchTask(
-                    {
-                      lane: "network",
-                      priority: searchPriority,
-                      tag: `cs-srch-${reqId}`,
-                      isCancelled: isSearchCancelled
-                    },
-                    () => prov.search(variant, bridge)
-                  ),
-              pluginTimeoutMs,
-              nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
-            );
+                    isCancelled: isSearchCancelled,
+                    execTimeoutMs: pluginTimeoutMs
+                  },
+                  () => prov.search(variant, bridge)
+                );
             const elapsedMs = Date.now() - started;
             pluginLatencyRef.current.set(plugin.id, elapsedMs);
             recordPluginSuccess(plugin.id, elapsedMs);
@@ -3844,15 +3840,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const rawNativeFastTargets = useNativeBatch
       ? fastTargets.filter(p => p.runtimeType === "cs3-dex")
       : [];
-    const nativeFastTargets = isTvLayout
-      ? (() => {
-          const warm = rawNativeFastTargets.filter(p => isDexPluginWarm(p.id));
-          const cold = rawNativeFastTargets.filter(p => !isDexPluginWarm(p.id));
-          const limits = getSearchSchedulerLimits();
-          const remainingBudget = Math.max(0, limits.dexSessionHighCap - warm.length);
-          return [...warm, ...cold.slice(0, Math.min(remainingBudget, 8))];
-        })()
-      : rawNativeFastTargets;
+    const nativeFastTargets = [
+      ...rawNativeFastTargets.filter(p => isDexPluginWarm(p.id)),
+      ...rawNativeFastTargets.filter(p => !isDexPluginWarm(p.id))
+    ];
     const jsFastTargets = useNativeBatch
       ? fastTargets.filter(p => p.runtimeType !== "cs3-dex")
       : fastTargets;
@@ -3945,7 +3936,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       isUnified &&
       sortedColdTargets.length > 0 &&
       !isPastUnifiedDeadline() &&
-      !(isTvLayout && accumulated.length >= 4)
+      !(Platform.isTV && accumulated.length >= 6)
     ) {
       setSearchProgress(
         `${completedFast} tarandı · yeni kaynaklar (${sortedColdTargets.length}) arka planda…`
@@ -6149,15 +6140,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const rawNativePool = useNativeBatch
               ? pool.filter(p => p.runtimeType === "cs3-dex")
               : [];
-            const nativePool = isTvLayout
-              ? (() => {
-                  const warm = rawNativePool.filter(p => isDexPluginWarm(p.id));
-                  const cold = rawNativePool.filter(p => !isDexPluginWarm(p.id));
-                  const limits = getSearchSchedulerLimits();
-                  const remainingBudget = Math.max(0, limits.dexSessionHighCap - warm.length);
-                  return [...warm, ...cold.slice(0, Math.min(remainingBudget, 6))];
-                })()
-              : rawNativePool;
+            const nativePool = [
+              ...rawNativePool.filter(p => isDexPluginWarm(p.id)),
+              ...rawNativePool.filter(p => !isDexPluginWarm(p.id))
+            ];
             const jsPool = useNativeBatch
               ? pool.filter(p => p.runtimeType !== "cs3-dex")
               : pool;
@@ -7214,7 +7200,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ) => {
         const isCurCancelled = () => detailReqIdRef.current !== reqId || isPastMatchDeadline();
         if (isCurCancelled()) return;
-        if (plugin.runtimeType === "cs3-dex" && !canLoadDexPlugin(plugin.id, "high")) return;
         const started = Date.now();
         try {
           const prov = await withTimeout(
@@ -7229,27 +7214,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const priorLatency = pluginLatencyRef.current.get(plugin.id);
           const pluginTimeoutMs =
             priorLatency !== undefined && priorLatency >= UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
-              ? 1500
+              ? 2000
               : UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS;
-          const res = await withTimeout(
-            nativeReqId
-              ? searchNativeCancellable(plugin.id, variant, nativeReqId, {
+          const res = nativeReqId
+            ? await searchNativeCancellable(plugin.id, variant, nativeReqId, {
+                priority: "high",
+                tag: `cs-cur-${reqId}`,
+                isCancelled: isCurCancelled,
+                execTimeoutMs: pluginTimeoutMs,
+                onExecTimeout: () => cancelNativeRequest(nativeReqId)
+              })
+            : await scheduleSearchTask(
+                {
+                  lane: "network",
                   priority: "high",
                   tag: `cs-cur-${reqId}`,
-                  isCancelled: isCurCancelled
-                })
-              : scheduleSearchTask(
-                  {
-                    lane: "network",
-                    priority: "high",
-                    tag: `cs-cur-${reqId}`,
-                    isCancelled: isCurCancelled
-                  },
-                  () => prov.search(variant, bridge)
-                ),
-            pluginTimeoutMs,
-            nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
-          );
+                  isCancelled: isCurCancelled,
+                  execTimeoutMs: pluginTimeoutMs
+                },
+                () => prov.search(variant, bridge)
+              );
           pluginLatencyRef.current.set(plugin.id, Date.now() - started);
           pluginFailCountRef.current.delete(plugin.id);
           if (res && res.length > 0) {
@@ -7300,7 +7284,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       readyQueue.sort((a, b) => matchPriority(b) - matchPriority(a));
 
       const variant1 = queryVariants[0];
-      const maxReadyWorkers = isTvLayout ? 4 : 18;
+      const maxReadyWorkers = Platform.isTV ? 3 : 12;
       let activeReadyWorkers = 0;
       const readyTasks: Promise<void>[] = [];
       const pumpReadyQueue = () => {
@@ -9515,7 +9499,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     onTvFilterMetaChange({ label: activeFilterLabel, active: hasActiveFilter });
   }, [activeFilterLabel, hasActiveFilter, isTvLayout, onTvFilterMetaChange]);
 
-  const showTvSearchBar = !isTvLayout || tvSearchExpanded || searchResults !== null;
+  const isSearchPageMode = mode === "search";
+  const prevModeRef = useRef(mode);
+  useEffect(() => {
+    if (prevModeRef.current === "search" && mode === "browse") {
+      if (searchResults !== null || searchQuery.trim()) {
+        clearSearch();
+      }
+      setTvSearchExpanded(false);
+    }
+    prevModeRef.current = mode;
+  }, [clearSearch, mode, searchQuery, searchResults]);
+  const showTvSearchBar = isSearchPageMode || !isTvLayout || tvSearchExpanded || searchResults !== null;
   const showTvInlinePlatforms =
     isTvLayout &&
     !showTvSearchBar &&
@@ -10882,7 +10877,147 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       <ScreenBackdrop />
       {topControlsHeader}
 
-      {searchResults !== null ? (
+      {isSearchPageMode && searchResults === null ? (
+        <ScrollView
+          style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: isTvLayout ? tv.pad(24, 44) : 18,
+            paddingTop: isTvLayout ? tv.pad(14, 24) : 16,
+            paddingBottom: isTvLayout ? 36 : 112,
+            gap: isTvLayout ? 22 : 18
+          }}
+        >
+          <View style={{ gap: 4 }}>
+            <Text
+              style={{
+                color: COLORS.text,
+                fontSize: isTvLayout ? tv.font(22, 30) : 22,
+                fontWeight: "800"
+              }}
+            >
+              Film & Dizi Ara
+            </Text>
+            <Text
+              style={{
+                color: COLORS.textSecondary,
+                fontSize: isTvLayout ? tv.font(12, 16) : 13
+              }}
+            >
+              {`${runnablePlugins.length + uninstalledRepoTargets.length} kaynakta tek seferde ara`}
+            </Text>
+          </View>
+
+          {recentSearches.length > 0 && (
+            <View style={{ gap: 10 }}>
+              <Text
+                style={{
+                  color: COLORS.textSecondary,
+                  fontSize: isTvLayout ? tv.font(12, 15) : 12,
+                  fontWeight: "700",
+                  letterSpacing: 0.6,
+                  textTransform: "uppercase"
+                }}
+              >
+                Son Aramalar
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {recentSearches.slice(0, 10).map(term => (
+                  <FocusablePressable
+                    key={`srch-hist-${term}`}
+                    disableFocusScale
+                    focusRadius={RADII.pill}
+                    onPress={() => {
+                      setSearchQuery(term);
+                      void handleSearch(unifiedSearchEnabled, term);
+                    }}
+                    style={{
+                      paddingHorizontal: isTvLayout ? 16 : 13,
+                      paddingVertical: isTvLayout ? 10 : 8,
+                      borderRadius: RADII.pill,
+                      borderWidth: 1,
+                      backgroundColor: theme.surfaceElevated,
+                      borderColor: theme.borderTint,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6
+                    }}
+                  >
+                    <SearchIcon size={isTvLayout ? 15 : 13} color={theme.accent} />
+                    <Text
+                      style={{
+                        color: COLORS.text,
+                        fontSize: isTvLayout ? tv.font(13, 16) : 13,
+                        fontWeight: "600"
+                      }}
+                    >
+                      {term}
+                    </Text>
+                  </FocusablePressable>
+                ))}
+              </View>
+            </View>
+          )}
+
+          <View style={{ gap: 10 }}>
+            <Text
+              style={{
+                color: COLORS.textSecondary,
+                fontSize: isTvLayout ? tv.font(12, 15) : 12,
+                fontWeight: "700",
+                letterSpacing: 0.6,
+                textTransform: "uppercase"
+              }}
+            >
+              Popüler Aramalar
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {[
+                "Gibi",
+                "Prens",
+                "Kurtlar Vadisi",
+                "Breaking Bad",
+                "Stranger Things",
+                "Behzat Ç",
+                "Game of Thrones",
+                "Interstellar",
+                "Oppenheimer",
+                "Recep İvedik",
+                "Shogun",
+                "The Last of Us"
+              ].map(term => (
+                <FocusablePressable
+                  key={`srch-pop-${term}`}
+                  disableFocusScale
+                  focusRadius={RADII.pill}
+                  onPress={() => {
+                    setSearchQuery(term);
+                    void handleSearch(unifiedSearchEnabled, term);
+                  }}
+                  style={{
+                    paddingHorizontal: isTvLayout ? 16 : 13,
+                    paddingVertical: isTvLayout ? 10 : 8,
+                    borderRadius: RADII.pill,
+                    borderWidth: 1,
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: theme.accent,
+                      fontSize: isTvLayout ? tv.font(13, 16) : 13,
+                      fontWeight: "700"
+                    }}
+                  >
+                    {term}
+                  </Text>
+                </FocusablePressable>
+              ))}
+            </View>
+          </View>
+        </ScrollView>
+      ) : searchResults !== null ? (
         unifiedSearchEnabled ? (
           <FlashList
             key={`unified-grid-${gridColumns}-${gridMetrics.cardWidth}`}

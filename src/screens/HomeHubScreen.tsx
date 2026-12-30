@@ -38,6 +38,7 @@ import {
   PhoneDeviceIcon,
   PlayIcon,
   RefreshIcon,
+  SearchIcon,
   StarFilledIcon,
   TvIcon,
   UnlinkIcon,
@@ -55,7 +56,7 @@ import {
   type WatchHistoryItem
 } from "../watchHistoryStorage";
 
-export type HubSection = "live" | "discover" | "plugins" | "settings";
+export type HubSection = "live" | "discover" | "search" | "plugins" | "settings";
 
 type HomeHubScreenProps = {
   isTvLayout: boolean;
@@ -131,6 +132,8 @@ function HubVectorIcon({
           <Line x1="13" y1="3" x2="15.2" y2="6.4" stroke={color} strokeWidth="1.7" />
         </Svg>
       );
+    case "search":
+      return <SearchIcon size={size} color={color} />;
     case "plugins":
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -1247,22 +1250,6 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                 </Text>
               </View>
             )}
-            {!isLandscape && (
-              <FocusablePressable
-                disableFocusScale
-                accessibilityLabel="Ayarlar"
-                onPress={() => onSelectSection("settings")}
-                style={[
-                  styles.headerCircleBtn,
-                  {
-                    backgroundColor: theme.surfaceElevated,
-                    borderColor: theme.borderTint
-                  }
-                ]}
-              >
-                <HubVectorIcon section="settings" color={COLORS.textSecondary} size={18} />
-              </FocusablePressable>
-            )}
           </View>
         </View>
 
@@ -1275,23 +1262,200 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}
-            scrollEnabled={isTvMode}
+            scrollEnabled
             style={{ flex: 1 }}
-            contentContainerStyle={{ flexGrow: 1, gap: bodyGap }}
+            contentContainerStyle={{
+              flexGrow: 1,
+              gap: bodyGap,
+              paddingBottom: isTvMode ? 28 : 96
+            }}
           >
-          {isLandscape ? (
-            /* Android TV, Landscape Tablet & Landscape Phone: Bold Full-Height 4-Card Row */
+          {isTvMode ? (
+            /* Android TV Living-Room Dashboard: 2 Cinematic Hero Cards + 3 Quick Action Pills */
+            <View style={{ gap: tv.pad(12, 16) }}>
+              <View
+                style={[
+                  styles.landscapeRow,
+                  {
+                    height: tv.dim(156, 206),
+                    gap: tv.pad(14, 20),
+                    paddingHorizontal: 4
+                  }
+                ]}
+              >
+                {primaryCards.map((card, index) => {
+                  const isLive = card.key === "live";
+                  return (
+                    <FocusablePressable
+                      key={`tv-hero-${card.key}`}
+                      hasTVPreferredFocus={index === 0}
+                      disableFocusScale
+                      focusRadius={RADII.xl}
+                      accessibilityRole="button"
+                      containerStyle={{ flex: 1 }}
+                      onPress={() => onSelectSection(card.key)}
+                      style={[
+                        styles.landscapeCard,
+                        {
+                          flex: 1,
+                          height: "100%",
+                          backgroundColor: theme.surfaceElevated,
+                          borderColor: theme.borderTint
+                        }
+                      ]}
+                    >
+                      <CinemaCardBackdrop
+                        section={card.key}
+                        surfaceColor={theme.surfaceElevated}
+                        isTvMode
+                      />
+                      <View style={[styles.landscapeCardInner, { padding: tv.pad(18, 24) }]}>
+                        <View style={styles.landscapeCardTop}>
+                          <View
+                            style={[
+                              styles.iconBadge,
+                              {
+                                width: tv.dim(44, 56),
+                                height: tv.dim(44, 56),
+                                borderRadius: tv.dim(13, 16),
+                                backgroundColor: isLive ? theme.accentSoft : theme.card,
+                                borderColor: isLive ? theme.accentBorder : theme.borderTint
+                              }
+                            ]}
+                          >
+                            <HubVectorIcon
+                              section={card.key}
+                              color={isLive ? theme.accent : COLORS.text}
+                              size={tv.dim(22, 27)}
+                            />
+                          </View>
+                          {isLive && (
+                            <View
+                              style={[
+                                styles.eyebrowPill,
+                                {
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 4,
+                                  backgroundColor: theme.accentSoft,
+                                  borderColor: theme.accentBorder
+                                }
+                              ]}
+                            >
+                              <View style={[styles.liveDot, { backgroundColor: theme.accent }]} />
+                              <Text style={[styles.eyebrowText, { fontSize: tv.font(9, 12), color: theme.accent }]}>
+                                CANLI
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        <View style={styles.cardCopy}>
+                          <Text numberOfLines={1} style={[styles.landscapeTitle, { fontSize: tv.font(20, 28) }]}>
+                            {card.title}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.cardSubtitle, { fontSize: tv.font(12, 16), color: COLORS.textSecondary }]}
+                          >
+                            {card.subtitle}
+                          </Text>
+                        </View>
+                      </View>
+                    </FocusablePressable>
+                  );
+                })}
+              </View>
+
+              <View style={{ flexDirection: "row", gap: tv.pad(12, 16), paddingHorizontal: 4 }}>
+                {(
+                  [
+                    {
+                      key: "search" as HubSection,
+                      title: "Film & Dizi Ara",
+                      subtitle: "Tüm kaynaklarda hızlı arama"
+                    },
+                    {
+                      key: "plugins" as HubSection,
+                      title: "Eklentiler ve Repolar",
+                      subtitle: repoCount > 0 ? `${repoCount} repo • ${pluginCount} eklenti` : "Repo ve eklenti yönet"
+                    },
+                    {
+                      key: "settings" as HubSection,
+                      title: "Ayarlar",
+                      subtitle: "Tema, dil ve sistem"
+                    }
+                  ]
+                ).map(quick => (
+                  <FocusablePressable
+                    key={`tv-quick-${quick.key}`}
+                    disableFocusScale
+                    focusRadius={16}
+                    accessibilityRole="button"
+                    containerStyle={{ flex: 1 }}
+                    onPress={() => onSelectSection(quick.key)}
+                    style={{
+                      height: tv.dim(62, 74),
+                      borderRadius: 16,
+                      borderWidth: 1,
+                      paddingHorizontal: tv.pad(14, 18),
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                      backgroundColor: theme.surfaceElevated,
+                      borderColor: theme.borderTint
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: tv.dim(38, 44),
+                        height: tv.dim(38, 44),
+                        borderRadius: 12,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: quick.key === "search" ? theme.accentSoft : theme.card,
+                        borderWidth: 1,
+                        borderColor: quick.key === "search" ? theme.accentBorder : theme.borderTint
+                      }}
+                    >
+                      <HubVectorIcon
+                        section={quick.key}
+                        color={quick.key === "search" ? theme.accent : COLORS.text}
+                        size={tv.dim(18, 22)}
+                      />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: COLORS.text,
+                          fontSize: tv.font(14, 17),
+                          fontWeight: "800"
+                        }}
+                      >
+                        {quick.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: theme.textMuted,
+                          fontSize: tv.font(11, 13),
+                          marginTop: 1
+                        }}
+                      >
+                        {quick.subtitle}
+                      </Text>
+                    </View>
+                  </FocusablePressable>
+                ))}
+              </View>
+            </View>
+          ) : isLandscape ? (
+            /* Landscape Tablet & Landscape Phone: Bold Full-Height 4-Card Row */
             <View
               style={[
                 styles.landscapeRow,
                 {
                   flex: 1,
-                  minHeight: isTvMode ? tv.dim(128, 176) : 112
-                },
-                isTvMode && {
-                  gap: tv.pad(14, 20),
-                  paddingVertical: 6,
-                  paddingHorizontal: 6
+                  minHeight: 112
                 }
               ]}
             >
@@ -1301,7 +1465,6 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                 return (
                   <FocusablePressable
                     key={card.key}
-                    hasTVPreferredFocus={isTvMode && index === 0}
                     focusRadius={RADII.xl}
                     accessibilityRole="button"
                     containerStyle={{ flex: 1 }}
@@ -1319,15 +1482,14 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                       <CinemaCardBackdrop
                         section={card.key}
                         surfaceColor={theme.surfaceElevated}
-                        isTvMode={isTvMode}
+                        isTvMode={false}
                       />
                     )}
 
                     <View
                       style={[
                         styles.landscapeCardInner,
-                        isCompactLandscape && { padding: 13 },
-                        isTvMode && { padding: tv.pad(16, 24) }
+                        isCompactLandscape && { padding: 13 }
                       ]}
                     >
                       <View style={styles.landscapeCardTop}>
@@ -1335,11 +1497,6 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                           style={[
                             styles.iconBadge,
                             isCompactLandscape && { width: 38, height: 38, borderRadius: 11 },
-                            isTvMode && {
-                              width: tv.dim(44, 58),
-                              height: tv.dim(44, 58),
-                              borderRadius: tv.dim(13, 16)
-                            },
                             {
                               backgroundColor: isLive ? theme.accentSoft : theme.card,
                               borderColor: isLive ? theme.accentBorder : theme.borderTint
@@ -1349,7 +1506,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                           <HubVectorIcon
                             section={card.key}
                             color={isLive ? theme.accent : COLORS.text}
-                            size={isCompactLandscape ? 19 : tv.dim(21, 27)}
+                            size={isCompactLandscape ? 19 : 21}
                           />
                         </View>
 
@@ -1357,7 +1514,6 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                           <View
                             style={[
                               styles.eyebrowPill,
-                              isTvMode && { paddingHorizontal: 10, paddingVertical: 4 },
                               {
                                 backgroundColor: theme.accentSoft,
                                 borderColor: theme.accentBorder
@@ -1365,13 +1521,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                             ]}
                           >
                             <View style={[styles.liveDot, { backgroundColor: theme.accent }]} />
-                            <Text
-                              style={[
-                                styles.eyebrowText,
-                                isTvMode && { fontSize: tv.font(9, 12) },
-                                { color: theme.accent }
-                              ]}
-                            >
+                            <Text style={[styles.eyebrowText, { color: theme.accent }]}>
                               CANLI
                             </Text>
                           </View>
@@ -1383,8 +1533,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                           numberOfLines={1}
                           style={[
                             styles.landscapeTitle,
-                            isCompactLandscape && { fontSize: 16 },
-                            isTvMode && { fontSize: tv.font(18, 27) }
+                            isCompactLandscape && { fontSize: 16 }
                           ]}
                         >
                           {card.shortTitle || card.title}
@@ -1394,7 +1543,6 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                           style={[
                             styles.cardSubtitle,
                             isCompactLandscape && { fontSize: 11.5 },
-                            isTvMode && { fontSize: tv.font(12, 16) },
                             { color: isMedia ? COLORS.textSecondary : theme.textMuted }
                           ]}
                         >

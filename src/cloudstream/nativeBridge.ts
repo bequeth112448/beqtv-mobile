@@ -19,6 +19,8 @@ export type NativeScheduleOptions = {
   tag?: string;
   isCancelled?: () => boolean;
   dropIfPaused?: boolean;
+  execTimeoutMs?: number;
+  onExecTimeout?: () => void;
 };
 
 export type NativeCs3InstallResult = {
@@ -138,7 +140,9 @@ export async function installNativeCs3(
       priority: schedOpts?.priority ?? "normal",
       tag: schedOpts?.tag || `cs3-install-${pluginId}`,
       isCancelled: schedOpts?.isCancelled,
-      dropIfPaused: schedOpts?.dropIfPaused
+      dropIfPaused: schedOpts?.dropIfPaused,
+      execTimeoutMs: schedOpts?.execTimeoutMs,
+      onExecTimeout: schedOpts?.onExecTimeout
     },
     async () => {
       const raw = await mod.installCs3(pluginId, cs3Url);
@@ -243,7 +247,9 @@ export async function searchNativeCancellable(
       priority: schedOpts?.priority ?? "high",
       tag: schedOpts?.tag || requestId,
       isCancelled: schedOpts?.isCancelled,
-      dropIfPaused: schedOpts?.dropIfPaused
+      dropIfPaused: schedOpts?.dropIfPaused,
+      execTimeoutMs: schedOpts?.execTimeoutMs,
+      onExecTimeout: schedOpts?.onExecTimeout
     },
     async () => {
       const json =
@@ -338,58 +344,51 @@ export async function searchNativeBatch(
     throw new Error("Native searchBatch bu APK sürümünde desteklenmiyor.");
   }
   if (pluginIds.length === 0) return [];
+  if (schedOpts?.isCancelled?.()) return [];
 
-  return scheduleSearchTask(
-    {
-      lane: "dex",
-      priority: schedOpts?.priority ?? "high",
-      tag: schedOpts?.tag || requestId,
-      isCancelled: schedOpts?.isCancelled,
-      dropIfPaused: schedOpts?.dropIfPaused
-    },
-    async () => {
-      const limits = getSearchSchedulerLimits();
-      const clampedConcurrency = Math.max(1, Math.min(maxConcurrency, limits.maxDex));
-      const subscription = mod.addListener!("onSearchBatchResult", payload => {
-        if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
-        markDexPluginWarm(payload.pluginId);
-        let items: SearchResponseItem[] = [];
-        if (payload.ok && payload.itemsJson) {
-          try {
-            const parsed = JSON.parse(payload.itemsJson);
-            if (Array.isArray(parsed)) items = parsed as SearchResponseItem[];
-          } catch {
-            items = [];
-          }
-        }
-        onResult({
-          pluginId: payload.pluginId,
-          ok: Boolean(payload.ok),
-          elapsedMs: Number(payload.elapsedMs || 0),
-          items,
-          error: payload.error
-        });
-      });
-
+  // Kotlin searchBatch already enforces its own Semaphore(clampedConcurrency);
+  // do NOT hold the JS dex lane locked across the whole multi-plugin batch so
+  // critical detail load()/loadLinks() calls can execute immediately as hits stream in.
+  const limits = getSearchSchedulerLimits();
+  const clampedConcurrency = Math.max(1, Math.min(maxConcurrency, limits.maxDex));
+  const subscription = mod.addListener("onSearchBatchResult", payload => {
+    if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
+    markDexPluginWarm(payload.pluginId);
+    let items: SearchResponseItem[] = [];
+    if (payload.ok && payload.itemsJson) {
       try {
-        const raw = await mod.searchBatch!(
-          JSON.stringify(pluginIds),
-          query,
-          requestId,
-          clampedConcurrency,
-          perPluginTimeoutMs
-        );
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? (parsed as NativeSearchBatchSummary[]) : [];
-      } finally {
-        try {
-          subscription.remove();
-        } catch {
-          // ignore
-        }
+        const parsed = JSON.parse(payload.itemsJson);
+        if (Array.isArray(parsed)) items = parsed as SearchResponseItem[];
+      } catch {
+        items = [];
       }
     }
-  );
+    onResult({
+      pluginId: payload.pluginId,
+      ok: Boolean(payload.ok),
+      elapsedMs: Number(payload.elapsedMs || 0),
+      items,
+      error: payload.error
+    });
+  });
+
+  try {
+    const raw = await mod.searchBatch(
+      JSON.stringify(pluginIds),
+      query,
+      requestId,
+      clampedConcurrency,
+      perPluginTimeoutMs
+    );
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as NativeSearchBatchSummary[]) : [];
+  } finally {
+    try {
+      subscription.remove();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function createNativeCs3Provider(

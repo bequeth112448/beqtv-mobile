@@ -14,7 +14,7 @@ import {
 import { COLORS, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
 
-export type TvRailSection = "live" | "discover" | "plugins" | "settings";
+export type TvRailSection = "live" | "discover" | "search" | "plugins" | "settings";
 
 type TvNavRailProps = {
   activeScreen: "home" | TvRailSection;
@@ -88,7 +88,7 @@ export const TvNavRail = React.memo(function TvNavRail({
     {
       key: "search",
       label: "Ara",
-      active: false,
+      active: activeScreen === "search",
       accessibilityLabel: "Film veya dizi ara",
       icon: (color, size) => <SearchIcon size={size} color={color} />,
       onPress: onTriggerSearch

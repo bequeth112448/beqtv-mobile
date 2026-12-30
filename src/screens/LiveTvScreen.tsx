@@ -306,20 +306,24 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
 
   React.useEffect(() => {
     let active = true;
-    setEpgLoading(true);
-    void fetchTurkishEpg()
-      .then(map => {
-        if (!active || !map) return;
-        if (Object.keys(map).length > 0) {
-          setEpgMap(map);
-          setEpgVersion(v => v + 1);
-        }
-      })
-      .finally(() => {
-        if (active) setEpgLoading(false);
-      });
+    const timer = setTimeout(() => {
+      if (!active) return;
+      setEpgLoading(true);
+      void fetchTurkishEpg()
+        .then(map => {
+          if (!active || !map) return;
+          if (Object.keys(map).length > 0) {
+            setEpgMap(map);
+            setEpgVersion(v => v + 1);
+          }
+        })
+        .finally(() => {
+          if (active) setEpgLoading(false);
+        });
+    }, 600);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, []);
 

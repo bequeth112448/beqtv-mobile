@@ -24,28 +24,28 @@ export const SEARCH_PRIORITY_WEIGHT: Record<SearchPriority, number> = {
 const TIER_LIMITS: Record<DevicePerfTier, SchedulerLimits> = {
   low: {
     tier: "low",
-    maxDex: 1,
-    maxNetwork: 2,
-    dexSessionSoftCap: 12,
-    dexSessionHighCap: 16,
-    providerCacheMax: 6,
-    maxConcurrentProbes: 2
+    maxDex: 2,
+    maxNetwork: 4,
+    dexSessionSoftCap: 24,
+    dexSessionHighCap: 40,
+    providerCacheMax: 8,
+    maxConcurrentProbes: 3
   },
   mid: {
     tier: "mid",
-    maxDex: 3,
-    maxNetwork: 6,
-    dexSessionSoftCap: 40,
-    dexSessionHighCap: 60,
+    maxDex: 4,
+    maxNetwork: 8,
+    dexSessionSoftCap: 48,
+    dexSessionHighCap: 80,
     providerCacheMax: 24,
     maxConcurrentProbes: 8
   },
   high: {
     tier: "high",
-    maxDex: 4,
-    maxNetwork: 10,
-    dexSessionSoftCap: 80,
-    dexSessionHighCap: 120,
+    maxDex: 6,
+    maxNetwork: 12,
+    dexSessionSoftCap: 90,
+    dexSessionHighCap: 140,
     providerCacheMax: 48,
     maxConcurrentProbes: 12
   }
@@ -76,6 +76,13 @@ export type ScheduleTaskOptions = {
   dropIfPaused?: boolean;
   /** Optional max time the task may wait in the queue before cancelling. */
   maxQueueWaitMs?: number;
+  /**
+   * Optional execution timeout in ms. Unlike an outer withTimeout(), this timer
+   * ONLY starts AFTER the task acquires a lane slot and begins executing —
+   * preventing queued tasks from starving and timing out before they ever start.
+   */
+  execTimeoutMs?: number;
+  onExecTimeout?: () => void;
 };
 
 type QueuedTask<T> = {
@@ -86,13 +93,15 @@ type QueuedTask<T> = {
   tag: string;
   enqueuedAt: number;
   deadlineAt: number;
+  execTimeoutMs: number;
+  onExecTimeout?: () => void;
   isCancelled?: () => boolean;
   fn: () => Promise<T>;
   resolve: (value: T) => void;
   reject: (err: unknown) => void;
 };
 
-const MAX_QUEUE_PER_LANE = 120;
+const MAX_QUEUE_PER_LANE = 160;
 
 export function baseDexPluginId(pluginId: string): string {
   return String(pluginId || "").split("::")[0].trim();
@@ -132,7 +141,7 @@ export class SearchScheduler {
   }
 
   isPriorityPaused(priority: SearchPriority): boolean {
-    if (priority === "critical") return false;
+    if (priority === "critical" || priority === "high") return false;
     if (this.focusMode === "playing") {
       return priority === "background" || priority === "normal";
     }
@@ -157,8 +166,8 @@ export class SearchScheduler {
   }
 
   /**
-   * Protects low-RAM Android TVs from loading dozens of DexClassLoaders into JVM Metaspace.
-   * Already-warm DEX plugins and explicit "critical" user actions are always allowed.
+   * Protects low-RAM Android TVs from loading dozens of DexClassLoaders during automated background scans.
+   * Already-warm DEX plugins and user-initiated critical/high actions are generously allowed.
    */
   canLoadDexPlugin(pluginId: string, priority: SearchPriority = "normal"): boolean {
     const base = baseDexPluginId(pluginId);
@@ -187,6 +196,10 @@ export class SearchScheduler {
       typeof opts.maxQueueWaitMs === "number" && opts.maxQueueWaitMs > 0
         ? now + opts.maxQueueWaitMs
         : 0;
+    const execTimeoutMs =
+      typeof opts.execTimeoutMs === "number" && opts.execTimeoutMs > 0
+        ? opts.execTimeoutMs
+        : 0;
 
     return new Promise<T>((resolve, reject) => {
       const task: QueuedTask<T> = {
@@ -197,6 +210,8 @@ export class SearchScheduler {
         tag: opts.tag || "",
         enqueuedAt: now,
         deadlineAt,
+        execTimeoutMs,
+        onExecTimeout: opts.onExecTimeout,
         isCancelled: opts.isCancelled,
         fn,
         resolve,
@@ -274,12 +289,10 @@ export class SearchScheduler {
 
   private pump(lane: SearchLane): void {
     const queue = lane === "dex" ? this.dexQueue : this.networkQueue;
-    const maxSlots = lane === "dex" ? this.limits.maxDex : this.limits.maxNetwork;
+    const baseMax = lane === "dex" ? this.limits.maxDex : this.limits.maxNetwork;
 
     while (true) {
       const active = lane === "dex" ? this.activeDex : this.activeNetwork;
-      if (active >= maxSlots) return;
-
       const now = Date.now();
       let pickedIdx = -1;
       for (let i = 0; i < queue.length; i += 1) {
@@ -296,6 +309,11 @@ export class SearchScheduler {
         if (this.isPriorityPaused(candidate.priority)) {
           continue;
         }
+        // Express lane: critical tasks (detail load / play links) get +1 slot so they never starve behind searches
+        const effectiveMax = candidate.priority === "critical" ? baseMax + 1 : baseMax;
+        if (active >= effectiveMax) {
+          continue;
+        }
         pickedIdx = i;
         break;
       }
@@ -306,13 +324,42 @@ export class SearchScheduler {
       if (lane === "dex") this.activeDex += 1;
       else this.activeNetwork += 1;
 
-      Promise.resolve()
-        .then(() => {
-          if (task.isCancelled?.()) {
-            throw new SearchSchedulerCancelledError();
-          }
-          return task.fn();
-        })
+      const runWithOptionalExecTimeout = (): Promise<unknown> => {
+        if (task.isCancelled?.()) {
+          return Promise.reject(new SearchSchedulerCancelledError());
+        }
+        const execPromise = Promise.resolve().then(() => task.fn());
+        if (!task.execTimeoutMs) return execPromise;
+        return new Promise((res, rej) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try {
+              task.onExecTimeout?.();
+            } catch {
+              // ignore timeout callback error
+            }
+            rej(new Error("timeout"));
+          }, task.execTimeoutMs);
+          execPromise.then(
+            val => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              res(val);
+            },
+            err => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              rej(err);
+            }
+          );
+        });
+      };
+
+      runWithOptionalExecTimeout()
         .then(
           val => task.resolve(val),
           err => task.reject(err)

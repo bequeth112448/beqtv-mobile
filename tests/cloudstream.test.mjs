@@ -2182,58 +2182,92 @@ test("source host reliability demotes failing CDN hosts and promotes proven work
   resetSourceHostHealth();
 });
 
-test("SearchScheduler serializes TV DEX tasks (maxDex=1), honors priority ordering, focus pause, cancellation, and DEX budget", async () => {
+test("SearchScheduler enforces TV concurrency, critical express lane, execution-only timeouts, focus pause, cancellation, and DEX budget", async () => {
   const sched = new SearchScheduler();
   const lowLimits = sched.configureForTier("low");
-  assert.equal(lowLimits.maxDex, 1);
-  assert.equal(lowLimits.maxNetwork, 2);
-  assert.equal(lowLimits.providerCacheMax, 6);
+  assert.equal(lowLimits.maxDex, 2);
+  assert.equal(lowLimits.maxNetwork, 4);
+  assert.equal(lowLimits.providerCacheMax, 8);
 
-  // Verify strict DEX serialization and priority preemption (critical before background)
-  let inFlightDex = 0;
-  let maxSeenDex = 0;
-  const order = [];
   const delay = ms => new Promise(r => setTimeout(r, ms));
 
-  const p1 = sched.schedule({ lane: "dex", priority: "normal", tag: "run-1" }, async () => {
-    inFlightDex += 1;
-    maxSeenDex = Math.max(maxSeenDex, inFlightDex);
-    order.push("normal-first");
-    await delay(25);
-    inFlightDex -= 1;
-    return "p1";
+  // Verify maxDex=2 cap for normal/background tasks AND that queued tasks do NOT starve on execTimeoutMs
+  let inFlightNormal = 0;
+  let maxSeenNormal = 0;
+  const order = [];
+  const p1 = sched.schedule({ lane: "dex", priority: "normal", tag: "n1" }, async () => {
+    inFlightNormal += 1;
+    maxSeenNormal = Math.max(maxSeenNormal, inFlightNormal);
+    await delay(35);
+    inFlightNormal -= 1;
+    return "n1";
   });
+  const p2 = sched.schedule({ lane: "dex", priority: "normal", tag: "n2" }, async () => {
+    inFlightNormal += 1;
+    maxSeenNormal = Math.max(maxSeenNormal, inFlightNormal);
+    await delay(35);
+    inFlightNormal -= 1;
+    return "n2";
+  });
+  // Queued behind p1 & p2 for ~35ms, with execTimeoutMs=25ms -> MUST succeed because timer starts on execution!
+  const pQueued = sched.schedule(
+    { lane: "dex", priority: "high", tag: "q-high", execTimeoutMs: 25 },
+    async () => {
+      order.push("high-after-queue");
+      await delay(5);
+      return "ok-no-starve";
+    }
+  );
   const pBg = sched.schedule({ lane: "dex", priority: "background", tag: "bg-1" }, async () => {
-    inFlightDex += 1;
-    maxSeenDex = Math.max(maxSeenDex, inFlightDex);
     order.push("bg");
-    await delay(10);
-    inFlightDex -= 1;
     return "bg";
   });
-  const pCrit = sched.schedule({ lane: "dex", priority: "critical", tag: "crit-1" }, async () => {
-    inFlightDex += 1;
-    maxSeenDex = Math.max(maxSeenDex, inFlightDex);
-    order.push("critical");
-    await delay(10);
-    inFlightDex -= 1;
-    return "crit";
-  });
+  // Critical express lane (+1 slot) runs immediately even while 2 normal slots are busy!
+  const critStartedWhileBusy = await sched.schedule(
+    { lane: "dex", priority: "critical", tag: "crit-express" },
+    async () => {
+      order.push("critical-express");
+      return "crit";
+    }
+  );
+  assert.equal(critStartedWhileBusy, "crit");
+  assert.equal(order[0], "critical-express");
+
   const pCancel = sched.schedule({ lane: "dex", priority: "normal", tag: "stale-tag" }, async () => {
     order.push("should-not-run");
     return "nope";
   });
-
-  const cancelledCount = sched.cancelByTag("stale-tag");
-  assert.equal(cancelledCount, 1);
+  assert.equal(sched.cancelByTag("stale-tag"), 1);
   await assert.rejects(pCancel, err => isSearchSchedulerCancelledError(err));
 
-  const [r1, rCrit, rBg] = await Promise.all([p1, pCrit, pBg]);
-  assert.equal(r1, "p1");
-  assert.equal(rCrit, "crit");
+  const [r1, r2, rQueued, rBg] = await Promise.all([p1, p2, pQueued, pBg]);
+  assert.equal(r1, "n1");
+  assert.equal(r2, "n2");
+  assert.equal(rQueued, "ok-no-starve");
   assert.equal(rBg, "bg");
-  assert.equal(maxSeenDex, 1);
-  assert.deepEqual(order, ["normal-first", "critical", "bg"]);
+  assert.equal(maxSeenNormal, 2);
+  assert.deepEqual(order, ["critical-express", "high-after-queue", "bg"]);
+
+  // Verify execTimeoutMs fires when actual execution exceeds budget
+  let timeoutCbCalled = false;
+  await assert.rejects(
+    sched.schedule(
+      {
+        lane: "network",
+        priority: "high",
+        execTimeoutMs: 15,
+        onExecTimeout: () => {
+          timeoutCbCalled = true;
+        }
+      },
+      async () => {
+        await delay(60);
+        return "too-late";
+      }
+    ),
+    /timeout/
+  );
+  assert.equal(timeoutCbCalled, true);
 
   // Focus mode "playing" pauses background & normal tasks while allowing critical immediately
   sched.setFocusMode("playing");
@@ -2252,7 +2286,7 @@ test("SearchScheduler serializes TV DEX tasks (maxDex=1), honors priority orderi
   assert.equal(await pausedBg, "resumed");
   assert.equal(bgRanWhilePlaying, true);
 
-  // DEX session memory budget on TV: softCap=12, warm plugins & critical always allowed
+  // DEX session memory budget on TV: softCap=24, warm plugins & critical always allowed
   for (let i = 0; i < lowLimits.dexSessionSoftCap; i += 1) {
     assert.equal(sched.canLoadDexPlugin(`plug-${i}`, "normal"), true);
     sched.markDexPluginWarm(`plug-${i}::SubProvider`);
@@ -2260,7 +2294,7 @@ test("SearchScheduler serializes TV DEX tasks (maxDex=1), honors priority orderi
   assert.equal(sched.isDexPluginWarm("plug-0"), true);
   assert.equal(sched.canLoadDexPlugin("plug-0", "normal"), true); // already warm!
   assert.equal(sched.canLoadDexPlugin("brand-new-cold", "normal"), false); // softCap reached!
-  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "high"), true); // highCap (16) still open
+  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "high"), true); // highCap (40) still open
   assert.equal(sched.canLoadDexPlugin("brand-new-cold", "critical"), true); // critical always allowed
 });
 
