@@ -30,6 +30,7 @@ import {
   fetchTurkishEpg,
   formatNowNextBadge,
   getChannelNowNext,
+  getEpgProgressPct,
   type EpgProgramme
 } from "../epgService";
 import type { Channel } from "../playlist";
@@ -63,6 +64,7 @@ type ChannelRowProps = {
   selected: boolean;
   isFav: boolean;
   epgLabel?: string;
+  epgProgress?: number;
   isTvLayout: boolean;
   tv: TvScale;
   preferredFocus?: boolean;
@@ -79,6 +81,7 @@ const ChannelRow = React.memo(function ChannelRow({
   selected,
   isFav,
   epgLabel,
+  epgProgress = 0,
   isTvLayout,
   tv,
   preferredFocus = false,
@@ -149,10 +152,10 @@ const ChannelRow = React.memo(function ChannelRow({
               style={[
                 styles.channelCategory,
                 isTvLayout && { fontSize: tv.font(11, 16) },
-                epgLabel ? { color: "#93C5FD", fontWeight: "600" } : undefined
+                epgLabel ? { color: "#93C5FD", fontWeight: "700" } : undefined
               ]}
             >
-              {epgLabel || item.category}
+              {epgLabel ? `● ${epgLabel}` : item.category}
             </Text>
             {selected && (
               <View style={[styles.playingPill, { backgroundColor: theme.accentSoft }]}>
@@ -169,6 +172,26 @@ const ChannelRow = React.memo(function ChannelRow({
               </View>
             )}
           </View>
+          {!!epgLabel && epgProgress > 0 && (
+            <View
+              style={{
+                height: 2.5,
+                borderRadius: 2,
+                marginTop: 4,
+                backgroundColor: "rgba(148,163,184,0.22)",
+                overflow: "hidden",
+                maxWidth: 260
+              }}
+            >
+              <View
+                style={{
+                  height: "100%",
+                  width: `${epgProgress}%`,
+                  backgroundColor: theme.accent
+                }}
+              />
+            </View>
+          )}
         </View>
         <View
           style={[
@@ -248,7 +271,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
   const [searchFocused, setSearchFocused] = useState(false);
   const didGrantInitialFocusRef = React.useRef(false);
 
-  const rowHeight = isTvLayout ? tv.dim(66, 98) : 64;
+  const rowHeight = isTvLayout ? tv.dim(74, 106) : 72;
   const rowGap = isTvLayout ? tv.pad(8, 12) : 8;
   const colGapHalf = isTvLayout ? Math.round(tv.pad(10, 14) / 2) : 0;
 
@@ -301,23 +324,29 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
   }, []);
 
   const renderChannel = useCallback(
-    ({ item, index }: { item: Channel; index: number }) => (
-      <ChannelRow
-        item={item}
-        selected={selectedChannelId === item.id}
-        isFav={favoriteSet.has(item.url)}
-        epgLabel={epgVersion > 0 ? formatNowNextBadge(getChannelNowNext(item.name, epgMap)) : ""}
-        isTvLayout={isTvLayout}
-        tv={tv}
-        preferredFocus={isTvLayout && index === 0 && !didGrantInitialFocusRef.current}
-        onItemFocus={handleInitialItemFocus}
-        rowHeight={rowHeight}
-        rowGap={rowGap}
-        colGapHalf={colGapHalf}
-        onSelectChannel={onSelectChannel}
-        onToggleFavoriteChannel={onToggleFavoriteChannel}
-      />
-    ),
+    ({ item, index }: { item: Channel; index: number }) => {
+      const nn = epgVersion > 0 ? getChannelNowNext(item.name, epgMap) : { current: null, next: null };
+      const epgLabel = epgVersion > 0 ? formatNowNextBadge(nn) : "";
+      const epgProgress = nn.current ? getEpgProgressPct(nn.current) : 0;
+      return (
+        <ChannelRow
+          item={item}
+          selected={selectedChannelId === item.id}
+          isFav={favoriteSet.has(item.url)}
+          epgLabel={epgLabel}
+          epgProgress={epgProgress}
+          isTvLayout={isTvLayout}
+          tv={tv}
+          preferredFocus={isTvLayout && index === 0 && !didGrantInitialFocusRef.current}
+          onItemFocus={handleInitialItemFocus}
+          rowHeight={rowHeight}
+          rowGap={rowGap}
+          colGapHalf={colGapHalf}
+          onSelectChannel={onSelectChannel}
+          onToggleFavoriteChannel={onToggleFavoriteChannel}
+        />
+      );
+    },
     [colGapHalf, epgMap, epgVersion, favoriteSet, handleInitialItemFocus, isTvLayout, onSelectChannel, onToggleFavoriteChannel, rowGap, rowHeight, selectedChannelId, tv]
   );
 

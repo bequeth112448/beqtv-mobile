@@ -30,7 +30,7 @@ export function normalizeEpgChannelName(raw: string): string {
     .replace(/ı/g, "i")
     .replace(/ö/g, "o")
     .replace(/ç/g, "c")
-    .replace(/\b(raw|fhd|uhd|4k|hd|sd|hevc|h265|tr|turk|turkey|tv|yedek)\b/g, " ")
+    .replace(/\b(raw|fhd|uhd|4k|hd|sd|hevc|h265|tr|tv|yedek|standart)\b/g, " ")
     .replace(/\(\d+\)/g, " ")
     .replace(/[^a-z0-9]+/g, "")
     .trim();
@@ -88,6 +88,11 @@ export function getChannelNowNext(
     }
   }
   return { current, next };
+}
+
+export function getEpgProgressPct(prog: EpgProgramme | null, nowMs = Date.now()): number {
+  if (!prog || prog.e <= prog.s) return 0;
+  return Math.max(0, Math.min(100, Math.round(((nowMs - prog.s) / (prog.e - prog.s)) * 100)));
 }
 
 export function formatEpgTime(ms: number): string {

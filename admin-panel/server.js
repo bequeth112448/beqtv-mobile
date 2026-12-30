@@ -827,7 +827,7 @@ function normalizeEpgChannelName(raw) {
     .toLowerCase()
     .replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ş/g, "s")
     .replace(/ı/g, "i").replace(/ö/g, "o").replace(/ç/g, "c")
-    .replace(/\b(raw|fhd|uhd|4k|hd|sd|hevc|h265|tr|turk|turkey|tv|yedek)\b/g, " ")
+    .replace(/\b(raw|fhd|uhd|4k|hd|sd|hevc|h265|tr|tv|yedek|standart)\b/g, " ")
     .replace(/\(\d+\)/g, " ")
     .replace(/[^a-z0-9]+/g, "")
     .trim();
