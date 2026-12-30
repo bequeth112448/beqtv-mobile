@@ -779,25 +779,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         </View>
       )}
 
-      {/* CloudStream & Cihaz */}
-      <View
-        style={[
-          styles.card,
-          cardTvStyle,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
-        ]}
-      >
-        <Text style={[styles.cardTitle, titleTvStyle]}>Uygulama & Cihaz</Text>
-        <Text style={[styles.cardDesc, descTvStyle]}>
-          Aktif düzen: {isTvLayout ? "Android TV / Kumanda (D-Pad)" : "Mobil"}
-        </Text>
-        <Text style={[styles.cardHint, subTvStyle]}>
-          {isTvLayout
-            ? "Kumanda ipucu: Oynatıcıda OK kontrolleri açar, Geri önce panel/kontrolleri kapatır, Sağ/Sol 15 sn sarar, Yukarı/Aşağı kanalları değiştirir."
-            : "Tam ekranda: Geri önce panel/kontrolleri kapatır, Sağ/Sol çift dokunma 15 sn sarar, Yukarı/Aşağı kanalları değiştirir."}
-        </Text>
-        </View>
-
         {/* Bulut Yedekleme & Senkronizasyon (Telefon ↔ TV) */}
         {(onUploadCloudSync || onDownloadCloudSync) && (
           <View
@@ -952,7 +933,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             BeqTV
           </Text>
           <Text style={[styles.versionSub, isTvLayout && { fontSize: tv.font(12, 15) }]}>
-            Sürüm v{appVersion}
+            Sürüm v{appVersion} • {isTvLayout ? "Android TV" : "Mobil"}
             {deviceCode ? ` • Cihaz: ${deviceCode}` : ""}
           </Text>
         </Pressable>
