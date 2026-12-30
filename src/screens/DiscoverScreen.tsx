@@ -2848,7 +2848,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         active: true
       });
 
-      const maxPoolSize = isTvLayout ? 4 : 6;
+      const maxPoolSize = 8;
       const pool: InstalledPlugin[] = [];
       const addedPoolIds = new Set<string>();
       const pushPool = (p: InstalledPlugin) => {
@@ -2870,7 +2870,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
 
       // 3. Only warm cold repo bundles if we still have room in the pool (or for platform-specific matches)
-      const maxColdWarm = isTvLayout ? 2 : 4;
+      const maxColdWarm = 4;
       const healthyRepos = uninstalledRepoTargets
         .filter(
           t =>
@@ -2880,19 +2880,20 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         .sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin));
       const repoToWarm = [
         ...healthyRepos.filter(t => matchesPlatformPlugin(t.plugin)).slice(0, 2),
-        ...(pool.length < 6 ? healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 3) : [])
+        ...(pool.length < maxPoolSize ? healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 4) : [])
       ];
       const uniqueRepoTargets = Array.from(
         new Map(repoToWarm.map(t => [t.plugin.id, t])).values()
       ).slice(0, maxColdWarm);
 
+      const repoWarmTimeoutMs = isTvLayout ? 3600 : 2000;
       await Promise.all(
         uniqueRepoTargets.map(async t => {
           if (cancelled || platformMatchReqIdRef.current !== reqId) return;
           try {
             const loadedSubs = await withTimeout(
-              loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 1600 }),
-              1900
+              loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: repoWarmTimeoutMs }),
+              repoWarmTimeoutMs + 600
             );
             for (const sp of loadedSubs) {
               if (isVodCandidatePlugin(sp)) pushPool(sp);
@@ -2915,13 +2916,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
-      // Warm provider instances concurrently (fail fast at 1.5s)
+      // Warm provider instances concurrently
+      const providerLoadTimeoutMs = isTvLayout ? 3200 : 1800;
       const readyProviders: Array<{ plugin: InstalledPlugin; prov: CloudStreamJsProvider }> = [];
       await Promise.all(
         pool.slice(0, maxPoolSize).map(async p => {
           if (cancelled || platformMatchReqIdRef.current !== reqId) return;
           try {
-            const prov = await withTimeout(getOrLoadProvider(p), 1500);
+            const prov = await withTimeout(getOrLoadProvider(p), providerLoadTimeoutMs);
             if (!cancelled && platformMatchReqIdRef.current === reqId) {
               readyProviders.push({ plugin: p, prov });
             }
@@ -2960,6 +2962,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
+      const searchTimeoutMs = isTvLayout ? 3200 : 1600;
       const searchPromiseCache = new Map<string, Promise<SearchResponseItem[]>>();
       const failedInRun = new Map<string, number>();
       const cachedPluginSearch = (
@@ -2967,7 +2970,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         prov: CloudStreamJsProvider,
         variant: string
       ): Promise<SearchResponseItem[]> => {
-        if ((failedInRun.get(plugin.id) || 0) >= 2) {
+        if ((failedInRun.get(plugin.id) || 0) >= 4) {
           return Promise.resolve([]);
         }
         const key = `${plugin.id}::${normalizeSearchText(variant)}`;
@@ -2981,7 +2984,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           nativeReqId
             ? searchNativeCancellable(plugin.id, variant, nativeReqId)
             : prov.search(variant, bridge),
-          1100
+          searchTimeoutMs
         )
           .then(res => (Array.isArray(res) ? res : []))
           .catch(() => {
@@ -3052,7 +3055,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   cancelled ||
                   platformMatchReqIdRef.current !== reqId ||
                   matchedPluginIds.has(plugin.id) ||
-                  (failedInRun.get(plugin.id) || 0) >= 2
+                  (failedInRun.get(plugin.id) || 0) >= 4
                 ) {
                   return;
                 }
@@ -3085,7 +3088,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 12)));
                   flushUi(session!.matches.size <= 4);
                   if (!graceTimer && !variantDone) {
-                    graceTimer = setTimeout(finishVariant, 280);
+                    graceTimer = setTimeout(finishVariant, isTvLayout ? 900 : 350);
                   }
                 }
               });
