@@ -2149,7 +2149,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     if (!catalogCacheEnabled || !catalogCacheReady) return;
     const forceAll = catalogRefreshNonce > 0;
     let cancelled = false;
-    const startDelayMs = forceAll ? 250 : 2500;
+    const startDelayMs = forceAll ? 250 : isTvLayout ? 12000 : 2500;
 
     const timer = setTimeout(() => {
       if (cancelled || catalogRefreshRunningRef.current) return;
@@ -2181,7 +2181,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             t => t.plugin,
             preferredVideoLangRef.current
           );
-          const maxRefresh = 14;
+          const maxRefresh = isTvLayout ? (forceAll ? 8 : 3) : 14;
           const candidates: Array<
             | { kind: "installed"; plugin: InstalledPlugin }
             | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
@@ -2429,7 +2429,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       > = [
         ...matchesInstalled.map(plugin => ({ kind: "installed" as const, plugin })),
         ...matchesRepo.map(t => ({ kind: "uninstalled" as const, plugin: t.plugin, repo: t.repo }))
-      ].slice(0, 8);
+      ].slice(0, isTvLayout ? 3 : 8);
 
       if (targeted.length > 0) {
         void Promise.all(
@@ -3203,6 +3203,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return scoreVodTarget(b.plugin, bWarm) - scoreVodTarget(a.plugin, aWarm);
       });
 
+    if (isTvLayout) return;
     const maxPlugins = 12;
     const targets: Array<
       | { kind: "installed"; plugin: InstalledPlugin }
@@ -3233,7 +3234,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           dirty = false;
           setVodShowcaseVersion(v => v + 1);
         }
-      }, isTvLayout ? 300 : 220);
+      }, isTvLayout ? 1500 : 220);
     };
 
     const appendPluginPages = (p: InstalledPlugin, pages: HomePageList[]) => {
@@ -9588,8 +9589,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     if (!isTvLayout || tvFilterTrigger === lastTvFilterTriggerRef.current) return;
     lastTvFilterTriggerRef.current = tvFilterTrigger;
-    openFilterModal();
-  });
+    closeSearchHistory();
+    setSourceFilterQuery("");
+    setSourceFilterRepo("all");
+    setFilterModalTab(selectedFilterPlugin ? "source" : "category");
+    setSearchFilterVisible(true);
+  }, [closeSearchHistory, isTvLayout, selectedFilterPlugin, tvFilterTrigger]);
   useEffect(() => {
     if (!isTvLayout || !onTvFilterMetaChange) return;
     onTvFilterMetaChange({ label: activeFilterLabel, active: hasActiveFilter });
