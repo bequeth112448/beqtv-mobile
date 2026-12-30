@@ -452,8 +452,9 @@ export function AdminDevicePanel({
     setDefaultsErr("");
     setDefaultsMsg("");
     try {
-      const picked = await ExpoFile.pickFileAsync({ mimeTypes: "*/*" });
-      const fileObj = Array.isArray(picked) ? picked[0] : picked;
+      const result = await ExpoFile.pickFileAsync({ mimeTypes: "*/*" });
+      if (result.canceled) return;
+      const fileObj = result.result;
       if (!fileObj) return;
       const content = await fileObj.text();
       if (!content.trim() || !content.includes("#EXTINF")) {
@@ -1166,7 +1167,12 @@ export function AdminDevicePanel({
                 <ActivityIndicator size="small" color={theme.accent} />
               </View>
             ) : (
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+              <ScrollView
+                style={{ flexShrink: 1, flexGrow: 0 }}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator
+                contentContainerStyle={{ gap: 12, paddingBottom: 6 }}
+              >
                 <View style={{ gap: 6 }}>
                   <Text style={styles.sectionLabel}>
                     CloudStream Repoları ({managedRepos.length})
