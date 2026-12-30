@@ -1061,6 +1061,8 @@ export function AdminDevicePanel({
             {renderDurationChips(newDurationDays, setNewDurationDays)}
             <View style={styles.modalActions}>
               <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1 }}
                 onPress={() => setManualModalOpen(false)}
                 style={[
                   styles.modalBtnSecondary,
@@ -1070,6 +1072,8 @@ export function AdminDevicePanel({
                 <Text style={styles.modalBtnSecondaryText}>Vazgeç</Text>
               </FocusablePressable>
               <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1 }}
                 onPress={handleAddApprove}
                 style={[styles.modalBtnPrimary, { backgroundColor: "#22C55E" }]}
               >
@@ -1117,6 +1121,8 @@ export function AdminDevicePanel({
             {renderDurationChips(approveDurationDays, setApproveDurationDays)}
             <View style={styles.modalActions}>
               <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1 }}
                 onPress={() => setApproveTarget(null)}
                 style={[
                   styles.modalBtnSecondary,
@@ -1126,6 +1132,8 @@ export function AdminDevicePanel({
                 <Text style={styles.modalBtnSecondaryText}>Vazgeç</Text>
               </FocusablePressable>
               <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1 }}
                 onPress={confirmApproveModal}
                 style={[styles.modalBtnPrimary, { backgroundColor: "#22C55E" }]}
               >
@@ -1295,6 +1303,8 @@ export function AdminDevicePanel({
 
             <View style={styles.modalActions}>
               <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1 }}
                 disabled={defaultsBusy}
                 onPress={() => void handleSaveAndMaybePushDefaults(false)}
                 style={[
@@ -1307,6 +1317,8 @@ export function AdminDevicePanel({
                 </Text>
               </FocusablePressable>
               <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1.3 }}
                 disabled={defaultsBusy}
                 onPress={() => void handleSaveAndMaybePushDefaults(true)}
                 style={[styles.modalBtnPrimary, { backgroundColor: "#22C55E" }]}
@@ -1314,11 +1326,14 @@ export function AdminDevicePanel({
                 {defaultsBusy ? (
                   <ActivityIndicator size="small" color="#052E16" />
                 ) : (
-                  <Text style={styles.modalBtnPrimaryText}>Tüm Cihazlara Gönder</Text>
+                  <Text style={styles.modalBtnPrimaryText} numberOfLines={1}>
+                    Tüm Cihazlara Gönder
+                  </Text>
                 )}
               </FocusablePressable>
             </View>
             <FocusablePressable
+              disableFocusScale
               onPress={() => setDefaultsModalOpen(false)}
               style={[
                 styles.modalCloseBtn,
@@ -1625,12 +1640,14 @@ const styles = StyleSheet.create({
   },
   modalActions: {
     flexDirection: "row",
+    alignItems: "center",
     gap: 10,
-    marginTop: 2
+    marginTop: 2,
+    flexShrink: 0
   },
   modalBtnSecondary: {
-    flex: 1,
-    height: 40,
+    width: "100%",
+    height: 42,
     borderRadius: RADII.md,
     borderWidth: 1,
     alignItems: "center",
@@ -1642,8 +1659,8 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   modalBtnPrimary: {
-    flex: 1.2,
-    height: 40,
+    width: "100%",
+    height: 42,
     borderRadius: RADII.md,
     alignItems: "center",
     justifyContent: "center",
@@ -1655,10 +1672,12 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   },
   modalCloseBtn: {
-    height: 38,
+    width: "100%",
+    height: 40,
     borderRadius: RADII.md,
     borderWidth: 1,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
+    flexShrink: 0
   }
 });
