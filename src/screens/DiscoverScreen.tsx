@@ -2803,21 +2803,22 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         new Map(repoToWarm.map(t => [t.plugin.id, t])).values()
       ).slice(0, maxColdWarm);
 
-      for (const t of uniqueRepoTargets) {
-        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-        try {
-          const loadedSubs = await withTimeout(
-            loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 2600 }),
-            3200
-          );
-          for (const sp of loadedSubs) {
-            if (isVodCandidatePlugin(sp)) pushPool(sp);
+      await Promise.all(
+        uniqueRepoTargets.map(async t => {
+          if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+          try {
+            const loadedSubs = await withTimeout(
+              loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: 1600 }),
+              1900
+            );
+            for (const sp of loadedSubs) {
+              if (isVodCandidatePlugin(sp)) pushPool(sp);
+            }
+          } catch {
+            // Skip slow repo bundle cleanly
           }
-        } catch {
-          // Skip slow repo bundle cleanly
-        }
-        await new Promise<void>(resolve => setTimeout(resolve, 16));
-      }
+        })
+      );
 
       if (pool.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
         if (!cancelled && platformMatchReqIdRef.current === reqId) {
@@ -2831,13 +2832,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
-      // Warm provider instances (capped at 2.4s each)
+      // Warm provider instances concurrently (fail fast at 1.5s)
       const readyProviders: Array<{ plugin: InstalledPlugin; prov: CloudStreamJsProvider }> = [];
       await Promise.all(
         pool.slice(0, maxPoolSize).map(async p => {
           if (cancelled || platformMatchReqIdRef.current !== reqId) return;
           try {
-            const prov = await withTimeout(getOrLoadProvider(p), 2400);
+            const prov = await withTimeout(getOrLoadProvider(p), 1500);
             if (!cancelled && platformMatchReqIdRef.current === reqId) {
               readyProviders.push({ plugin: p, prov });
             }
@@ -2893,7 +2894,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           nativeReqId
             ? searchNativeCancellable(plugin.id, variant, nativeReqId)
             : prov.search(variant, bridge),
-          2400
+          1350
         )
           .then(res => (Array.isArray(res) ? res : []))
           .catch(() => {
@@ -2907,7 +2908,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let cursor = 0;
       let doneCount = 0;
       let lastFlushAt = 0;
-      const flushIntervalMs = isTvLayout ? 650 : 420;
+      const flushIntervalMs = isTvLayout ? 360 : 220;
       const flushUi = (force = false) => {
         if (cancelled || platformMatchReqIdRef.current !== reqId) return;
         const now = Date.now();
@@ -2922,7 +2923,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
       };
 
-      const titleConcurrency = isTvLayout ? 1 : 2;
+      const titleConcurrency = isTvLayout ? 3 : 5;
       const workers = Array.from({ length: titleConcurrency }, async () => {
         while (cursor < toSearch.length && !cancelled && platformMatchReqIdRef.current === reqId) {
           const item = toSearch[cursor++];
@@ -2946,8 +2947,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               break;
             }
             const variant = queryVariants[qIdx];
-            await Promise.all(
-              readyProviders.map(async ({ plugin, prov }) => {
+            let variantDone = false;
+            let graceTimer: ReturnType<typeof setTimeout> | null = null;
+            await new Promise<void>(resolveVariant => {
+              const finishVariant = () => {
+                if (variantDone) return;
+                variantDone = true;
+                if (graceTimer) {
+                  clearTimeout(graceTimer);
+                  graceTimer = null;
+                }
+                resolveVariant();
+              };
+              const tasks = readyProviders.map(async ({ plugin, prov }) => {
                 if (
                   cancelled ||
                   platformMatchReqIdRef.current !== reqId ||
@@ -2980,9 +2992,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     year: hit.year ?? extractYearFromTitle(hit.name),
                     rating: hit.rating
                   });
+                  // Immediately surface matched card and move on quickly after brief grace period
+                  session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 12)));
+                  flushUi(session!.matches.size <= 4);
+                  if (!graceTimer && !variantDone) {
+                    graceTimer = setTimeout(finishVariant, 450);
+                  }
                 }
-              })
-            );
+              });
+              void Promise.all(tasks).finally(finishVariant);
+            });
           }
 
           if (cancelled || platformMatchReqIdRef.current !== reqId) return;
@@ -2990,7 +3009,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           doneCount += 1;
           if (foundSources.length > 0) {
             session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 12)));
-            flushUi(session!.matches.size <= 3);
+            flushUi(session!.matches.size <= 4);
           } else {
             flushUi(false);
           }
