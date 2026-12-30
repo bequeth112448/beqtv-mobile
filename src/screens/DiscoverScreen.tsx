@@ -172,6 +172,11 @@ import {
   recordPluginSuccess
 } from "../adaptivePerf";
 import {
+  getResolvedSourcesForTitle,
+  recordResolvedSourceForTitle,
+  warmResolvedSourceCache
+} from "../resolvedSourceCache";
+import {
   canLoadDexPlugin,
   cancelScheduledTasksByTag,
   configureSearchSchedulerForTier,
@@ -1359,6 +1364,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     configureSearchSchedulerForTier(adaptivePerf.tier);
   }, [adaptivePerf.tier]);
+
+  useEffect(() => {
+    void warmResolvedSourceCache();
+  }, []);
 
   const useCompactBar = isTvLayout || isLandscape;
   const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
@@ -2870,6 +2879,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const existing = session!.matches.get(ck);
         if (existing) {
           pushLocalHit(it, foundSources, existing);
+        }
+        if (foundSources.length === 0) {
+          const cachedResolved = getResolvedSourcesForTitle(
+            [it.name, it.originalTitle],
+            it.type
+          );
+          for (const rec of cachedResolved) {
+            pushSourceUnique(foundSources, {
+              pluginId: rec.pluginId,
+              pluginName: rec.pluginName,
+              repoName: "",
+              url: rec.url,
+              type: rec.type,
+              name: rec.name || it.name,
+              posterUrl: it.posterUrl,
+              year: rec.year ?? it.year
+            });
+          }
         }
         const aliases = Array.from(
           new Set([
@@ -7006,24 +7033,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           };
 
           if (hasEpisodes) {
-            const probe = await checkProviderPlayableLinks(next.plugin, prov, loaded, 9500);
-            if (detailReqIdRef.current !== reqId) return;
-            if (probe.status === "empty" || probe.status === "error") return;
-            if (probe.status === "timeout") {
-              timedOutSeriesFallbacks.push({
-                candId: myCandId,
-                plugin: next.plugin,
-                match: next.match,
-                prov,
-                loaded,
-                merged,
-                quality: loadedCheck.quality
-              });
-              return;
-            }
-
-            const playable = probe.links;
+            // Instant series unlock: show episodes immediately once prov.load() succeeds (1-2s)
+            // instead of blocking the user for up to 9.5s on a hidden Episode 1 link probe!
             pushCuratedAltSource(next.plugin, next.match, loaded);
+            recordResolvedSourceForTitle([item.name, item.originalTitle, loaded.name], {
+              pluginId: next.plugin.id,
+              pluginName: next.plugin.name,
+              url: next.match.url,
+              name: loaded.name || next.match.name || item.name,
+              type: "TvSeries",
+              year: loaded.year ?? item.year
+            });
             didWin = claimOrUpgradeWin(
               myCandId,
               next.plugin,
@@ -7033,7 +7053,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               loadedCheck.quality
             );
             if (didWin && detailPreviewEnabled && winnerCandId === myCandId) {
-              setSeriesPreviewLinks(playable);
+              void checkProviderPlayableLinks(next.plugin, prov, loaded, 6000)
+                .then(probe => {
+                  if (
+                    detailReqIdRef.current === reqId &&
+                    winnerCandId === myCandId &&
+                    probe.status === "ok" &&
+                    probe.links.length > 0
+                  ) {
+                    setSeriesPreviewLinks(probe.links);
+                  }
+                })
+                .catch(() => {});
             }
             return;
           }
@@ -7089,6 +7120,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   pluginLanguage: l.pluginLanguage || next.plugin.language
                 }));
                 pushCuratedAltSource(next.plugin, next.match, loaded);
+                recordResolvedSourceForTitle([item.name, item.originalTitle, loaded.name], {
+                  pluginId: next.plugin.id,
+                  pluginName: next.plugin.name,
+                  url: next.match.url,
+                  name: loaded.name || next.match.name || item.name,
+                  type: "Movie",
+                  year: loaded.year ?? item.year
+                });
                 movieLinksByProvider.set(altKey, tagged);
                 if (winnerCandId === null) {
                   didWin = claimOrUpgradeWin(
@@ -7182,7 +7221,53 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       };
 
-      // Stage 0: Zero-ms scan of all already-cached plugin home pages before touching the network!
+      // Stage 0A: Zero-ms persistent resolved-source cache hit (instant repeat detail opens!)
+      const knownPluginsById = new Map<string, InstalledPlugin>();
+      for (const p of installedPool) knownPluginsById.set(p.id, p);
+      for (const [tid, tp] of tempPluginsRef.current.entries()) {
+        if (!knownPluginsById.has(tid)) knownPluginsById.set(tid, tp);
+      }
+      const rememberedSources = getResolvedSourcesForTitle(
+        [item.name, item.originalTitle],
+        curatedType
+      );
+      if (rememberedSources.length > 0) {
+        let addedRemembered = false;
+        for (const rec of rememberedSources) {
+          const plugin = knownPluginsById.get(rec.pluginId);
+          if (!plugin) continue;
+          const loadKey = `${plugin.id}@@${rec.url}`;
+          if (triedKeys.has(loadKey)) continue;
+          candidateQueue.push({
+            plugin,
+            match: {
+              name: rec.name || item.name,
+              url: rec.url,
+              type: rec.type,
+              posterUrl: item.posterUrl,
+              year: rec.year ?? item.year
+            },
+            score: 1000
+          });
+          addedRemembered = true;
+        }
+        if (addedRemembered) {
+          pumpResolvers();
+        }
+      }
+
+      // Stage 0B: Zero-ms scan of persistent disk catalogCache + in-memory home pages
+      if (catalogCacheEnabledRef.current && queryVariants[0]) {
+        const diskHits = queryCatalogCacheSearch(catalogCacheRef.current, queryVariants[0], {
+          preferredVideoLang: preferredVideoLangRef.current,
+          maxResults: 24
+        });
+        for (const hit of diskHits) {
+          const plugin = knownPluginsById.get(hit.pluginId);
+          if (!plugin) continue;
+          enqueueMatches(plugin, [hit]);
+        }
+      }
       for (const p of installedPool) {
         const cachedPages = homeCacheRef.current.get(p.id);
         if (!cachedPages) continue;
@@ -7284,7 +7369,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       readyQueue.sort((a, b) => matchPriority(b) - matchPriority(a));
 
       const variant1 = queryVariants[0];
-      const maxReadyWorkers = Platform.isTV ? 3 : 12;
+      const useDetailNativeBatch = hasNativeSearchBatch();
+      const nativeBatchTargets: InstalledPlugin[] = [];
+      if (useDetailNativeBatch) {
+        for (let i = readyQueue.length - 1; i >= 0; i -= 1) {
+          if (readyQueue[i].runtimeType === "cs3-dex") {
+            nativeBatchTargets.unshift(readyQueue.splice(i, 1)[0]);
+          }
+        }
+      }
+
+      const maxReadyWorkers = Platform.isTV ? 4 : 12;
       let activeReadyWorkers = 0;
       const readyTasks: Promise<void>[] = [];
       const pumpReadyQueue = () => {
@@ -7304,23 +7399,90 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       };
 
+      const runDetailNativeBatch = async () => {
+        if (nativeBatchTargets.length === 0) return;
+        const byId = new Map(nativeBatchTargets.map(p => [p.id, p]));
+        const batchReqId = `cs-cur-${reqId}-batch`;
+        const batchConcurrency = Platform.isTV ? 4 : 8;
+        try {
+          await searchNativeBatch(
+            nativeBatchTargets.map(p => p.id),
+            variant1,
+            batchReqId,
+            batchConcurrency,
+            3600,
+            event => {
+              if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
+              const plugin = byId.get(event.pluginId);
+              if (!plugin) return;
+              if (event.ok) {
+                pluginLatencyRef.current.set(plugin.id, event.elapsedMs);
+                pluginFailCountRef.current.delete(plugin.id);
+                if (event.items.length > 0) {
+                  enqueueMatches(plugin, event.items);
+                } else if (queryVariants.length > 1) {
+                  emptyVariant1Plugins.push(plugin);
+                }
+              } else {
+                pluginLatencyRef.current.set(plugin.id, UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS + 2000);
+                pluginFailCountRef.current.set(
+                  plugin.id,
+                  (pluginFailCountRef.current.get(plugin.id) || 0) + 1
+                );
+              }
+            }
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "";
+          const code = (err as { code?: string })?.code || "";
+          if (code === "CS3_SEARCH_CANCELLED" || /iptal edildi/i.test(msg)) return;
+          for (const p of nativeBatchTargets) {
+            readyQueue.push(p);
+          }
+          pumpReadyQueue();
+        }
+      };
+
       pumpReadyQueue();
       const warmPassPromise = (async () => {
-        while (readyTasks.length > 0) {
-          const batch = readyTasks.splice(0, readyTasks.length);
-          await Promise.all(batch);
-        }
+        await Promise.all([
+          runDetailNativeBatch(),
+          (async () => {
+            while (readyTasks.length > 0) {
+              const batch = readyTasks.splice(0, readyTasks.length);
+              await Promise.all(batch);
+            }
+          })()
+        ]);
       })();
 
-      // Expand disk-persisted bundles concurrently (keeps collecting ALL matching sources!)
+      // Defer disk-persisted bundle expansion slightly so warm native search + load() get 100% priority;
+      // skip completely if we already resolved >= 2 working sources!
       let diskWarmPromise: Promise<void> = Promise.resolve();
       if (diskWarmPool.length > 0) {
         diskWarmPromise = (async () => {
+          if (seenWarmIds.size >= 3) {
+            await Promise.race([
+              warmPassPromise,
+              new Promise<void>(resolve => setTimeout(resolve, 900))
+            ]);
+          }
+          if (
+            detailReqIdRef.current !== reqId ||
+            isPastMatchDeadline() ||
+            (resolvedSuccess && collectedAltSources.length >= 2)
+          ) {
+            return;
+          }
           let dIdx = 0;
-          const dWorkers = Math.min(isTvLayout ? 4 : 6, diskWarmPool.length);
+          const dWorkers = Math.min(isTvLayout ? 2 : 4, diskWarmPool.length);
           await Promise.all(
             Array.from({ length: dWorkers }, async () => {
-              while (dIdx < diskWarmPool.length && !isPastMatchDeadline()) {
+              while (
+                dIdx < diskWarmPool.length &&
+                !isPastMatchDeadline() &&
+                !(resolvedSuccess && collectedAltSources.length >= 3)
+              ) {
                 if (detailReqIdRef.current !== reqId) return;
                 const entry = diskWarmPool[dIdx++];
                 try {
@@ -7343,33 +7505,43 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         })();
       }
 
-      // Cold-download uninstalled bundles gently to match Search's full source count
+      // Only cold-download uninstalled bundles if warm search didn't already find a working source!
       let coldPromise: Promise<void> = Promise.resolve();
       if (coldUninstalledPool.length > 0) {
         coldPromise = (async () => {
-          if (seenWarmIds.size >= 4) {
+          if (seenWarmIds.size >= 2) {
             await Promise.race([
               warmPassPromise,
-              new Promise<void>(resolve => setTimeout(resolve, 1800))
+              new Promise<void>(resolve => setTimeout(resolve, 2200))
             ]);
           }
-          if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
+          if (
+            detailReqIdRef.current !== reqId ||
+            isPastMatchDeadline() ||
+            resolvedSuccess
+          ) {
+            return;
+          }
           let coldIdx = 0;
           const coldWorkerCount = Math.min(isTvLayout ? 2 : 3, coldUninstalledPool.length);
           await Promise.all(
             Array.from({ length: coldWorkerCount }, async () => {
-              while (coldIdx < coldUninstalledPool.length && !isPastMatchDeadline()) {
+              while (
+                coldIdx < coldUninstalledPool.length &&
+                !isPastMatchDeadline() &&
+                !resolvedSuccess
+              ) {
                 if (detailReqIdRef.current !== reqId) return;
                 const entry = coldUninstalledPool[coldIdx++];
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
                     timeoutMs: 4000
                   });
-                  if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
+                  if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || resolvedSuccess) {
                     return;
                   }
                   for (const sub of loadedSubs) {
-                    if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
+                    if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || resolvedSuccess) {
                       return;
                     }
                     await searchPluginWithVariant(sub, variant1, false);
@@ -9264,10 +9436,20 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       }
       if (mapped.length > 0) {
+        // Hybrid platform ordering: always surface repo-matched / ready titles first!
+        mapped.sort((a, b) => {
+          const aReady = a.pluginId !== "__curated__" ? 1 : 0;
+          const bReady = b.pluginId !== "__curated__" ? 1 : 0;
+          return bReady - aReady;
+        });
+        const readyCount = mapped.filter(m => m.pluginId !== "__curated__").length;
         out.push({
           id: sec.id,
           name: sec.name,
-          subtitle: sec.subtitle || `${pDef?.label || "Platform"} · Kaynak detaya girince bulunur`,
+          subtitle:
+            readyCount > 0
+              ? `${readyCount} içerik repolarda hazır • diğerleri tıklandığında bulunur`
+              : sec.subtitle || `${pDef?.label || "Platform"} · Kaynak detaya girince bulunur`,
           layout: sec.layout,
           items: mapped
         });

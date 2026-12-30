@@ -4619,44 +4619,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         )}
 
         {!!error && (
-          <View pointerEvents="box-none" style={styles.errorOverlay}>
-            <View style={styles.errorCard}>
-              <View style={styles.errorIconWrap}>
-                <AlertCircleIcon size={24} color={COLORS.error} />
-              </View>
-              <Text style={styles.errorTitle}>Yayın açılamadı</Text>
-              <Text numberOfLines={3} style={styles.errorMsg}>
+          <View
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+            style={styles.subtleErrorWrap}
+          >
+            <View style={styles.subtleErrorPill}>
+              <ActivityIndicator color="rgba(226, 232, 240, 0.72)" size="small" />
+              <Text numberOfLines={2} style={styles.subtleErrorText}>
                 {error}
               </Text>
-              <View style={styles.errorActionRow}>
-                <FocusablePressable
-                  disableFocusScale
-                  hasTVPreferredFocus={isTvUi}
-                  onPress={onRetry}
-                  style={[styles.retryBtn, { backgroundColor: theme.accent }]}
-                >
-                  <RefreshIcon size={14} color={theme.onAccent} />
-                  <Text style={[styles.retryBtnText, { color: theme.onAccent }]}>Tekrar Dene</Text>
-                </FocusablePressable>
-                {availableSources.length > 1 && onSelectSource && (
-                  <FocusablePressable
-                    onPress={() => setSourcePickerVisible(true)}
-                    style={[
-                      styles.retryBtn,
-                      {
-                        backgroundColor: theme.card,
-                        borderWidth: 1,
-                        borderColor: theme.accentBorder
-                      }
-                    ]}
-                  >
-                    <SlidersIcon size={14} color={theme.accent} />
-                    <Text style={[styles.retryBtnText, { color: theme.accent }]}>
-                      Kaynak Değiştir
-                    </Text>
-                  </FocusablePressable>
-                )}
-              </View>
             </View>
           </View>
         )}
@@ -4785,39 +4757,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         )}
 
         {!!error && (
-          <View style={styles.errorOverlay}>
-            <AlertCircleIcon size={18} color={COLORS.error} />
-            <Text numberOfLines={2} style={[styles.errorMsg, { marginTop: 4 }]}>
-              {error}
-            </Text>
-            <View style={styles.errorActionRow}>
-              <FocusablePressable
-                disableFocusScale
-                onPress={onRetry}
-                style={[styles.retryBtn, { backgroundColor: theme.accent }]}
-              >
-                <RefreshIcon size={12} color={theme.onAccent} />
-                <Text style={[styles.retryBtnText, { color: theme.onAccent }]}>Tekrar Dene</Text>
-              </FocusablePressable>
-              {availableSources.length > 1 && onSelectSource && (
-                <FocusablePressable
-                  disableFocusScale
-                  onPress={() => setSourcePickerVisible(true)}
-                  style={[
-                    styles.retryBtn,
-                    {
-                      backgroundColor: theme.card,
-                      borderWidth: 1,
-                      borderColor: theme.accentBorder
-                    }
-                  ]}
-                >
-                  <SlidersIcon size={12} color={theme.accent} />
-                  <Text style={[styles.retryBtnText, { color: theme.accent }]}>
-                    Kaynak
-                  </Text>
-                </FocusablePressable>
-              )}
+          <View
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+            style={styles.subtleErrorWrap}
+          >
+            <View style={styles.subtleErrorPill}>
+              <ActivityIndicator color="rgba(226, 232, 240, 0.72)" size="small" />
+              <Text numberOfLines={2} style={styles.subtleErrorText}>
+                {error}
+              </Text>
             </View>
           </View>
         )}
@@ -6092,6 +6041,33 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(8, 12, 20, 0.68)",
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.1)"
+  },
+  subtleErrorWrap: {
+    position: "absolute",
+    left: 20,
+    right: 20,
+    bottom: 24,
+    zIndex: 2,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  subtleErrorPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 14, 22, 0.54)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    maxWidth: 420
+  },
+  subtleErrorText: {
+    color: "rgba(226, 232, 240, 0.74)",
+    fontSize: 12,
+    fontWeight: "600",
+    flexShrink: 1
   },
   errorOverlay: {
     position: "absolute",

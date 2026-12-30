@@ -1661,13 +1661,10 @@ export default function App() {
       );
 
       if (!hasNextSource && liveReconnectCountRef.current >= 2) {
-        setIsBuffering(false);
-        setPlayerStatusHint("");
-        if (immediateOnError) {
-          setPlayerError(
-            "Yayın kesildi ve yedek kaynak bulunamadı. Başka bir kanal veya kaynak seçebilirsin."
-          );
-        }
+        // Reset tried set & cycle continuously while the player stays open
+        triedSourceUrlsRef.current.clear();
+        liveReconnectCountRef.current = 0;
+        setPlayerError("Yayın bağlantısı yeniden deneniyor…");
         return;
       }
 
@@ -4767,6 +4764,53 @@ export default function App() {
     setActiveScreen("live");
     handlePlayChannel(target);
   }
+
+  // Continuously cycle through all available sources (or retry single source)
+  // while the player remains open, so the user never has to click a retry button.
+  useEffect(() => {
+    if (!playerError || !playbackSource?.url) return;
+    const retryTimer = setTimeout(() => {
+      const currentSrc = playbackSourceRef.current;
+      if (!currentSrc || !currentSrc.url) return;
+      const list = availableSourcesRef.current;
+      if (list.length > 1) {
+        let nextIdx = list.findIndex(
+          s =>
+            s.url !== currentSrc.url &&
+            !triedSourceUrlsRef.current.has(s.url) &&
+            !isStreamMarkedUnplayable(s.url)
+        );
+        if (nextIdx < 0) {
+          // Completed a full pass over all sources — reset tried set and keep cycling cleanly
+          triedSourceUrlsRef.current.clear();
+          const curIdx = list.findIndex(s => s.url === currentSrc.url);
+          const candidateOrder = [
+            ...list.slice(curIdx + 1),
+            ...list.slice(0, Math.max(0, curIdx + 1))
+          ];
+          const preferred = candidateOrder.find(s => !isStreamMarkedUnplayable(s.url)) || candidateOrder[0];
+          nextIdx = preferred ? list.findIndex(s => s.url === preferred.url) : 0;
+        }
+        const nextSrc = list[nextIdx >= 0 ? nextIdx : 0];
+        if (nextSrc) {
+          setPlayerStatusHint(
+            `Kaynak deneniyor (${(nextIdx >= 0 ? nextIdx : 0) + 1}/${list.length})…`
+          );
+          setIsBuffering(true);
+          setPlayerError("");
+          setPlaybackSource({ ...nextSrc });
+          return;
+        }
+      }
+      // Single source (e.g., Live TV channel with no backup): keep reconnecting gently
+      triedSourceUrlsRef.current.clear();
+      setPlayerStatusHint("Kaynağa yeniden bağlanılıyor…");
+      setIsBuffering(true);
+      setPlayerError("");
+      setPlaybackSource({ ...currentSrc });
+    }, 2600);
+    return () => clearTimeout(retryTimer);
+  }, [playerError, playbackSource?.url]);
 
   function handleRetryPlayback() {
     if (!playbackSource) return;

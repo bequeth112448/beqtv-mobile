@@ -142,27 +142,25 @@ export const PLATFORM_FLAGSHIP_SEEDS: Record<string, PlatformSeedEntry[]> = {
     { name: "Adım Başı Kafe", type: "TvSeries", year: 2021, category: "turkish" }
   ],
   "platform-tabii": [
-    // Tabii Originals
+    // Tabii & TRT Flagship Series (high repo availability & clean searchable titles)
     { name: "Gassal", type: "TvSeries", year: 2024, category: "new" },
     { name: "Çırak", type: "TvSeries", year: 2024, category: "new" },
-    { name: "Mevlânâ Celâleddîn-i Rûmî", originalTitle: "Mevlana Celaleddin-i Rumi", type: "TvSeries", year: 2023, category: "best" },
     { name: "Siyah Bere", type: "TvSeries", year: 2025, category: "new" },
-    { name: "Marnalı", type: "TvSeries", year: 2024, category: "new" },
-    { name: "Yankı: İkinci Perde", type: "TvSeries", year: 2024, category: "turkish" },
-    { name: "Yüzde İki", type: "TvSeries", year: 2023, category: "turkish" },
-    { name: "Hay Sultan", type: "TvSeries", year: 2023, category: "turkish" },
-    { name: "Son Gün", type: "TvSeries", year: 2023, category: "turkish" },
-    { name: "Hür", type: "TvSeries", year: 2023, category: "turkish" },
-    { name: "Kız Babası", type: "TvSeries", year: 2024, category: "turkish" },
-    { name: "Yeşil Deniz Milenyum", type: "TvSeries", year: 2023, category: "turkish" },
+    { name: "Mevlana Celaleddin-i Rumi", originalTitle: "Mevlana", type: "TvSeries", year: 2023, category: "best" },
     { name: "Mehmed: Fetihler Sultanı", type: "TvSeries", year: 2024, category: "best" },
     { name: "Teşkilat", type: "TvSeries", year: 2021, category: "best" },
     { name: "Kudüs Fatihi Selahaddin Eyyubi", type: "TvSeries", year: 2023, category: "best" },
     { name: "Gönül Dağı", type: "TvSeries", year: 2020, category: "best" },
-    { name: "Akif", type: "TvSeries", year: 2023, category: "turkish" },
-    { name: "İbn-i Sina", type: "TvSeries", year: 2023, category: "turkish" },
-    { name: "Kızıl Elma: Bir Fetih Öyküsü", type: "TvSeries", year: 2023, category: "turkish" },
     { name: "Leyla ile Mecnun", type: "TvSeries", year: 2011, category: "best" },
+    { name: "Masumlar Apartmanı", type: "TvSeries", year: 2020, category: "best" },
+    { name: "Diriliş: Ertuğrul", originalTitle: "Resurrection: Ertugrul", type: "TvSeries", year: 2014, category: "best" },
+    { name: "Uyanış: Büyük Selçuklu", type: "TvSeries", year: 2020, category: "best" },
+    { name: "Alparslan: Büyük Selçuklu", type: "TvSeries", year: 2021, category: "best" },
+    { name: "Payitaht Abdülhamid", type: "TvSeries", year: 2017, category: "turkish" },
+    { name: "Yeşil Deniz Milenyum", type: "TvSeries", year: 2023, category: "turkish" },
+    { name: "Hür", type: "TvSeries", year: 2023, category: "turkish" },
+    { name: "Son Gün", type: "TvSeries", year: 2023, category: "turkish" },
+    { name: "Marnalı", type: "TvSeries", year: 2024, category: "turkish" },
     // Tabii Featured Movies
     { name: "Parasite", originalTitle: "Parazit", type: "Movie", year: 2019, category: "best" },
     { name: "John Wick", type: "Movie", year: 2014, category: "best" },
@@ -172,7 +170,9 @@ export const PLATFORM_FLAGSHIP_SEEDS: Record<string, PlatformSeedEntry[]> = {
     { name: "Captain Fantastic", type: "Movie", year: 2016, category: "best" },
     { name: "Aykut Enişte", type: "Movie", year: 2019, category: "turkish" },
     { name: "Cinayet Süsü", type: "Movie", year: 2019, category: "turkish" },
-    { name: "Kesişme: İyi ki Varsın Eren", type: "Movie", year: 2022, category: "turkish" }
+    { name: "Kesişme: İyi ki Varsın Eren", type: "Movie", year: 2022, category: "turkish" },
+    { name: "Ayla", originalTitle: "Ayla: The Daughter of War", type: "Movie", year: 2017, category: "best" },
+    { name: "7. Koğuştaki Mucize", originalTitle: "Miracle in Cell No. 7", type: "Movie", year: 2019, category: "best" }
   ],
   "platform-gain": [
     { name: "Şahsiyet", originalTitle: "Persona", type: "TvSeries", year: 2018, category: "best" },
@@ -361,7 +361,8 @@ export const PLATFORM_HUB_DEFS: PlatformHubDef[] = [
     monogram: "t",
     brandColor: "#00D4AA",
     brandTextColor: "#05201A",
-    justWatchAliases: ["tabii", "trt tabii", "tabi"],
+    justWatchAliases: ["tabii", "trt tabii"],
+    justWatchSlug: "tabii",
     pluginSearchRe: /tabii|trt\s*tabi/i
   },
   {
@@ -1284,9 +1285,10 @@ export async function fetchPlatformCatalog(
   // Always used when JustWatch fails or lacks platform (Tabii, Gain), and fills missing Movie/Series shelves!
   const needsSeedHydration =
     source === "unavailable" ||
-    bestMovies.length < 4 ||
-    bestSeries.length < 4 ||
-    popularAll.length < 4;
+    platformKey === "platform-tabii" ||
+    bestMovies.length < 6 ||
+    bestSeries.length < 6 ||
+    popularAll.length < 8;
 
   if (needsSeedHydration && (PLATFORM_FLAGSHIP_SEEDS[platformKey]?.length || 0) > 0) {
     const hydrated = await hydratePlatformSeeds(platformKey, 30, findLocalPoster);
