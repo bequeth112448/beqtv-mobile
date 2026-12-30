@@ -3005,72 +3005,107 @@ export default function App() {
           setRepos(dedupedRepos);
           setInstalledPlugins(syncedPlugins);
 
-          // First-time install ONLY: read GitHub-hosted default-repos.json and add ONLY
-          // those repo URLs (ZERO automatic plugin installs, NEVER re-added after removal).
-          if (!defaultReposSeededRef.current) {
-            defaultReposSeededRef.current = true;
-            void saveCloudStreamState({
-              repos: dedupedRepos,
-              installedPlugins: syncedPlugins,
-              defaultReposSeeded: true
-            });
-            requestAnimationFrame(() => setTimeout(() => {
-              void (async () => {
-                let seedUrls: string[] = [];
+          // Read GitHub-hosted default-repos.json and seed ONLY URLs never seeded on this device
+          // (ZERO automatic plugin installs, NEVER re-added after manual removal).
+          const existingSeededSet = new Set<string>(
+            (csState.seededRepoUrls || []).map(u => u.trim().toLowerCase())
+          );
+          if (existingSeededSet.size === 0 && defaultReposSeededRef.current) {
+            // Migrate legacy installs that only had WioLand seeded once
+            existingSeededSet.add(DEFAULT_CLOUDSTREAM_REPO_URL.trim().toLowerCase());
+            for (const r of dedupedRepos) {
+              if (r.url) existingSeededSet.add(r.url.trim().toLowerCase());
+            }
+          }
+          requestAnimationFrame(() => setTimeout(() => {
+            void (async () => {
+              let manifestUrls: string[] = [];
+              try {
+                const controller =
+                  typeof AbortController === "function" ? new AbortController() : null;
+                const timer = controller
+                  ? setTimeout(() => controller.abort(), 5000)
+                  : null;
                 try {
-                  const controller =
-                    typeof AbortController === "function" ? new AbortController() : null;
-                  const timer = controller
-                    ? setTimeout(() => controller.abort(), 5000)
-                    : null;
-                  try {
-                    const res = await fetch(DEFAULT_REPOS_MANIFEST_URL, {
-                      headers: { Accept: "application/json, text/plain, */*" },
-                      signal: controller?.signal
-                    });
-                    if (res.ok) {
-                      const parsed = parseDefaultReposList(await res.json());
-                      if (parsed.length > 0) seedUrls = parsed;
-                    }
-                  } finally {
-                    if (timer) clearTimeout(timer);
+                  const res = await fetch(`${DEFAULT_REPOS_MANIFEST_URL}?t=${Date.now()}`, {
+                    headers: {
+                      Accept: "application/json, text/plain, */*",
+                      "Cache-Control": "no-cache"
+                    },
+                    signal: controller?.signal
+                  });
+                  if (res.ok) {
+                    const parsed = parseDefaultReposList(await res.json());
+                    if (parsed.length > 0) manifestUrls = parsed;
                   }
-                } catch {
-                  // Fall back to default repo URLs if offline during first launch
+                } finally {
+                  if (timer) clearTimeout(timer);
                 }
-                if (seedUrls.length === 0) {
-                  seedUrls = [...DEFAULT_CLOUDSTREAM_REPO_URLS];
+              } catch {
+                // Fall back to default repo URLs if offline during launch
+              }
+              if (manifestUrls.length === 0) {
+                manifestUrls = [...DEFAULT_CLOUDSTREAM_REPO_URLS];
+              }
+              const pendingUrls = manifestUrls.filter(
+                url => !existingSeededSet.has(url.trim().toLowerCase())
+              );
+              if (pendingUrls.length === 0) {
+                if (!defaultReposSeededRef.current) {
+                  defaultReposSeededRef.current = true;
+                  await saveCloudStreamState({
+                    repos: reposRef.current,
+                    installedPlugins: installedPluginsRef.current,
+                    defaultReposSeeded: true,
+                    seededRepoUrls: Array.from(existingSeededSet)
+                  });
                 }
-                try {
-                  const settled = await Promise.allSettled(
-                    seedUrls.map(url => fetchCloudStreamRepos(url))
-                  );
-                  if (!mounted) return;
-                  const fetchedRepos: CloudStreamRepo[] = [];
-                  for (const item of settled) {
-                    if (item.status === "fulfilled") {
-                      fetchedRepos.push(...item.value);
-                    }
+                return;
+              }
+              const nextSeededSet = new Set(existingSeededSet);
+              for (const url of pendingUrls) {
+                nextSeededSet.add(url.trim().toLowerCase());
+              }
+              defaultReposSeededRef.current = true;
+              try {
+                const settled = await Promise.allSettled(
+                  pendingUrls.map(url => fetchCloudStreamRepos(url))
+                );
+                if (!mounted) return;
+                const fetchedRepos: CloudStreamRepo[] = [];
+                for (const item of settled) {
+                  if (item.status === "fulfilled") {
+                    fetchedRepos.push(...item.value);
                   }
-                  if (fetchedRepos.length === 0) return;
-                  const mergedRepos = deduplicateRepos([
-                    ...reposRef.current,
-                    ...fetchedRepos
-                  ]);
+                }
+                const mergedRepos =
+                  fetchedRepos.length > 0
+                    ? deduplicateRepos([...reposRef.current, ...fetchedRepos])
+                    : reposRef.current;
+                if (fetchedRepos.length > 0) {
                   reposRef.current = mergedRepos;
                   setRepos(mergedRepos);
-                  setPreferredRepoId(fetchedRepos[0].id);
-                  await saveCloudStreamState({
-                    repos: mergedRepos,
-                    installedPlugins: installedPluginsRef.current,
-                    defaultReposSeeded: true
-                  });
-                } catch {
-                  // Ignore if offline during first launch; user can add repos manually
+                  if (!preferredRepoId) {
+                    setPreferredRepoId(fetchedRepos[0].id);
+                  }
                 }
-              })();
-            }, 0));
-          }
+                await saveCloudStreamState({
+                  repos: mergedRepos,
+                  installedPlugins: installedPluginsRef.current,
+                  defaultReposSeeded: true,
+                  seededRepoUrls: Array.from(nextSeededSet)
+                });
+              } catch {
+                // Save seeded set so we don't spam retries on offline devices
+                await saveCloudStreamState({
+                  repos: reposRef.current,
+                  installedPlugins: installedPluginsRef.current,
+                  defaultReposSeeded: true,
+                  seededRepoUrls: Array.from(nextSeededSet)
+                });
+              }
+            })();
+          }, 0));
 
           const firstRunnable = syncedPlugins.find(
             p =>

@@ -7,12 +7,14 @@ export type CloudStreamPersistedState = {
   repos: CloudStreamRepo[];
   installedPlugins: InstalledPlugin[];
   defaultReposSeeded?: boolean;
+  seededRepoUrls?: string[];
 };
 
 const DEFAULT_STATE: CloudStreamPersistedState = {
   repos: [],
   installedPlugins: [],
-  defaultReposSeeded: false
+  defaultReposSeeded: false,
+  seededRepoUrls: []
 };
 
 export async function loadCloudStreamState(): Promise<CloudStreamPersistedState> {
@@ -30,11 +32,15 @@ export async function loadCloudStreamState(): Promise<CloudStreamPersistedState>
       parsed.defaultReposSeeded === true ||
       repos.length > 0 ||
       installedPlugins.length > 0;
+    const seededRepoUrls = Array.isArray(parsed.seededRepoUrls)
+      ? parsed.seededRepoUrls.filter(u => typeof u === "string" && u.trim().length > 0)
+      : [];
 
     return {
       repos,
       installedPlugins,
-      defaultReposSeeded
+      defaultReposSeeded,
+      seededRepoUrls
     };
   } catch {
     return DEFAULT_STATE;
@@ -45,7 +51,8 @@ export async function saveCloudStreamState(state: CloudStreamPersistedState): Pr
   await CLOUDSTREAM_STATE_FILE.write(
     JSON.stringify({
       ...state,
-      defaultReposSeeded: state.defaultReposSeeded ?? true
+      defaultReposSeeded: state.defaultReposSeeded ?? true,
+      ...(state.seededRepoUrls ? { seededRepoUrls: state.seededRepoUrls } : {})
     })
   );
 }
