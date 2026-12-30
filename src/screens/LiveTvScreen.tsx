@@ -11,6 +11,7 @@ import {
 import { FlashList } from "@shopify/flash-list";
 import { getCategoryIcon } from "../categoryIcons";
 import { ChannelLogo } from "../components/ChannelLogo";
+import { EpgScheduleModal } from "../components/EpgScheduleModal";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { TvTextInput } from "../components/TvTextInput";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
@@ -264,16 +265,36 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
 
   const [epgMap, setEpgMap] = useState<Record<string, EpgProgramme[]>>({});
   const [epgVersion, setEpgVersion] = useState(0);
+  const [epgModalVisible, setEpgModalVisible] = useState(false);
+  const [epgLoading, setEpgLoading] = useState(false);
 
-  React.useEffect(() => {
-    let active = true;
-    void fetchTurkishEpg().then(map => {
-      if (!active || !map) return;
-      if (Object.keys(map).length > 0) {
+  const loadEpg = useCallback(async (force = false) => {
+    setEpgLoading(true);
+    try {
+      const map = await fetchTurkishEpg(force);
+      if (map && Object.keys(map).length > 0) {
         setEpgMap(map);
         setEpgVersion(v => v + 1);
       }
-    });
+    } finally {
+      setEpgLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    let active = true;
+    setEpgLoading(true);
+    void fetchTurkishEpg()
+      .then(map => {
+        if (!active || !map) return;
+        if (Object.keys(map).length > 0) {
+          setEpgMap(map);
+          setEpgVersion(v => v + 1);
+        }
+      })
+      .finally(() => {
+        if (active) setEpgLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -404,22 +425,49 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               İzlemek için bir kanal seç
             </Text>
           </View>
-          <View
-            style={[
-              styles.countBadge,
-              isTvLayout && { height: tv.dim(26, 36), paddingHorizontal: tv.pad(10, 14) },
-              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
-            ]}
-          >
-            <Text
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <FocusablePressable
+              disableFocusScale
+              focusRadius={RADII.pill}
+              onPress={() => {
+                setEpgModalVisible(true);
+                if (Object.keys(epgMap).length === 0) {
+                  void loadEpg(false);
+                }
+              }}
               style={[
-                styles.countBadgeText,
-                isTvLayout && { fontSize: tv.font(12, 16) },
-                { color: theme.accent }
+                styles.countBadge,
+                isTvLayout && { height: tv.dim(28, 38), paddingHorizontal: tv.pad(12, 16) },
+                { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
               ]}
             >
-              {filteredChannels.length}
-            </Text>
+              <Text
+                style={[
+                  styles.countBadgeText,
+                  isTvLayout && { fontSize: tv.font(11, 15) },
+                  { color: theme.accent }
+                ]}
+              >
+                Yayın Akışı
+              </Text>
+            </FocusablePressable>
+            <View
+              style={[
+                styles.countBadge,
+                isTvLayout && { height: tv.dim(26, 36), paddingHorizontal: tv.pad(10, 14) },
+                { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+              ]}
+            >
+              <Text
+                style={[
+                  styles.countBadgeText,
+                  isTvLayout && { fontSize: tv.font(12, 16) },
+                  { color: theme.accent }
+                ]}
+              >
+                {filteredChannels.length}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -641,6 +689,17 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
             )}
           </View>
         }
+      />
+
+      <EpgScheduleModal
+        visible={epgModalVisible}
+        isTvLayout={isTvLayout}
+        channels={channels}
+        epgMap={epgMap}
+        loading={epgLoading}
+        onRefresh={() => void loadEpg(true)}
+        onSelectChannel={onSelectChannel}
+        onClose={() => setEpgModalVisible(false)}
       />
     </View>
   );
