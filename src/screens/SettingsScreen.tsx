@@ -351,17 +351,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           accentSoft={theme.accentSoft}
         />
 
-        <SettingToggleRow
-          label="Otomatik Logo Bulma"
-          sub="M3U içinde logosu olmayan kanallar için internetten logo arar"
-          value={settings.autoResolveLogos}
-          onToggle={value => onUpdateSettings({ autoResolveLogos: value })}
-          labelStyle={labelTvStyle}
-          subStyle={subTvStyle}
-          accent={theme.accent}
-          accentSoft={theme.accentSoft}
-        />
-
         <View style={styles.btnRow}>
           {onRefreshCatalogCache && settings.catalogCacheEnabled && (
             <FocusablePressable

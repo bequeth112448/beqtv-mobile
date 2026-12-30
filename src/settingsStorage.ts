@@ -102,10 +102,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
         parsed.liveFailoverTimeoutSeconds === 30
           ? parsed.liveFailoverTimeoutSeconds
           : DEFAULT_APP_SETTINGS.liveFailoverTimeoutSeconds,
-      autoResolveLogos:
-        typeof parsed.autoResolveLogos === "boolean"
-          ? parsed.autoResolveLogos
-          : DEFAULT_APP_SETTINGS.autoResolveLogos,
+      autoResolveLogos: true,
       autoCheckUpdates:
         typeof parsed.autoCheckUpdates === "boolean"
           ? parsed.autoCheckUpdates

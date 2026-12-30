@@ -2888,7 +2888,7 @@ export default function App() {
       .then(loadedSettings => {
         if (!mounted) return;
         setSettings(loadedSettings);
-        setAutoResolveLogos(loadedSettings.autoResolveLogos);
+        setAutoResolveLogos(true);
       })
       .catch(() => {})
       .finally(() => {
