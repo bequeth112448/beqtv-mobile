@@ -10751,9 +10751,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             Boolean(detailError) ||
             (Boolean(detailActiveSourceKey) &&
               failedDetailSourceKeys.includes(detailActiveSourceKey));
+          const isScanningDetail =
+            loadingDetail ||
+            curatedResolvingSource ||
+            loadingLinks ||
+            verifyingAltSources;
+          const hasConfirmedOrUsableSeries =
+            isSeries &&
+            !isScanningDetail &&
+            !activeProviderFailed &&
+            Boolean(detailData?.episodes?.length);
           const hasPlayableConfirmed =
-            detailHasConfirmedSource &&
-            (!activeProviderFailed || links.length > 0);
+            (detailHasConfirmedSource && (!activeProviderFailed || links.length > 0)) ||
+            hasConfirmedOrUsableSeries;
           const primaryBusy =
             loadingDetail ||
             curatedResolvingSource ||
