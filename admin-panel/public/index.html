@@ -275,9 +275,15 @@
         const typeTxt = d.deviceType === "tv" ? "Android TV" : "Telefon / Tablet";
         const badgeCls = d.status === "approved" ? "b-approved" : d.status === "blocked" ? "b-blocked" : "b-pending";
         const badgeTxt = d.status === "approved" ? "Onaylı" : d.status === "blocked" ? "Engelli" : "Bekliyor";
-        const displayName = (d.label || "").trim() || "İsimsiz Cihaz";
+        const customLabel = (d.label || "").trim();
+        const hwName = (d.deviceName || "").trim();
+        const displayName = customLabel || hwName || "İsimsiz Cihaz";
+        const hwLine = customLabel && hwName
+          ? `<div class="meta" style="color:#e2e8f0;font-weight:700;">Cihaz: ${escapeHtml(hwName)}</div>`
+          : "";
         info.innerHTML = `
           <div><span class="dev-name">${escapeHtml(displayName)}</span><span class="badge ${badgeCls}">${badgeTxt}</span></div>
+          ${hwLine}
           <div class="dev-presence" style="color:${presence.isOnline ? "#86efac" : "var(--muted)"}">
             <span class="dot ${presence.isOnline ? "dot-on" : "dot-off"}"></span>
             <span>${escapeHtml(presence.label)}</span>
@@ -292,7 +298,10 @@
           btnOk.className = "btn btn-green";
           btnOk.textContent = "Onayla";
           btnOk.onclick = async () => {
-            const label = prompt("Bu cihaz için ad girin (ör. Ahmet Telefon, Salon TV):", d.label || "");
+            const promptTitle = hwName
+              ? `Cihaz: ${hwName} (${d.code})\nBu cihaz için özel ad girin:`
+              : "Bu cihaz için ad girin (ör. Ahmet Telefon, Salon TV):";
+            const label = prompt(promptTitle, d.label || "");
             if (label === null) return;
             try {
               await api("/api/admin/devices/approve", {

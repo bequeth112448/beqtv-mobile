@@ -250,6 +250,7 @@ app.post("/api/device/check", async (req, res) => {
     }
     const deviceType = req.body?.deviceType === "tv" ? "tv" : "mobile";
     const appVersion = String(req.body?.appVersion || "").trim().slice(0, 24);
+    const deviceName = String(req.body?.deviceName || "").trim().slice(0, 60);
     const nowIso = new Date().toISOString();
 
     const [gate, devSnap] = await Promise.all([
@@ -265,6 +266,7 @@ app.post("/api/device/check", async (req, res) => {
         status: "pending",
         deviceType,
         ownerUid: `device:${code}`,
+        ...(deviceName ? { deviceName } : {}),
         ...(appVersion ? { appVersion } : {}),
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -275,6 +277,7 @@ app.post("/api/device/check", async (req, res) => {
       record = devSnap.data() || {};
       const patch = { lastSeenAt: nowIso, updatedAt: nowIso };
       if (appVersion) patch.appVersion = appVersion;
+      if (deviceName) patch.deviceName = deviceName;
       await ref.update(patch).catch(() => {});
       record = { ...record, ...patch };
     }
@@ -679,6 +682,7 @@ app.post("/api/admin/devices/approve", requireAdmin, async (req, res) => {
       status: "approved",
       deviceType: prev.deviceType || deviceType,
       ownerUid: prev.ownerUid || `device:${code}`,
+      ...(prev.deviceName ? { deviceName: prev.deviceName } : {}),
       ...(prev.appVersion ? { appVersion: prev.appVersion } : {}),
       ...(label ? { label } : prev.label ? { label: prev.label } : {}),
       ...(expiresAt ? { expiresAt } : {}),
@@ -711,6 +715,7 @@ app.post("/api/admin/devices/block", requireAdmin, async (req, res) => {
       status: "blocked",
       deviceType: prev.deviceType || "mobile",
       ownerUid: prev.ownerUid || `device:${code}`,
+      ...(prev.deviceName ? { deviceName: prev.deviceName } : {}),
       ...(prev.appVersion ? { appVersion: prev.appVersion } : {}),
       ...(label ? { label } : prev.label ? { label: prev.label } : {}),
       createdAt: prev.createdAt || nowIso,

@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import {
@@ -18,6 +19,25 @@ const REGISTRY_CACHE_FILE = new ExpoFile(Paths.document, "beqtv-device-registry-
 export const DEVICE_ADMIN_PANEL_URL =
   "https://beqtv-admin-panel-1036232014745.europe-west2.run.app";
 
+export function getLocalDeviceName(): string {
+  try {
+    const c = (Platform.constants || {}) as {
+      Model?: string;
+      Manufacturer?: string;
+      Brand?: string;
+    };
+    const model = String(c.Model || "").trim();
+    const rawMfg = String(c.Manufacturer || c.Brand || "").trim();
+    const mfg = rawMfg ? rawMfg.charAt(0).toUpperCase() + rawMfg.slice(1) : "";
+    if (mfg && model && !model.toLowerCase().startsWith(mfg.toLowerCase())) {
+      return `${mfg} ${model}`.slice(0, 60);
+    }
+    return (model || mfg || "").slice(0, 60);
+  } catch {
+    return "";
+  }
+}
+
 export type FirebaseDeviceCheckResponse = {
   gateEnabled: boolean;
   allowed: boolean;
@@ -29,6 +49,7 @@ export type AdminDeviceItem = {
   code: string;
   status?: "pending" | "approved" | "blocked" | string;
   label?: string;
+  deviceName?: string;
   deviceType?: "tv" | "mobile" | string;
   appVersion?: string;
   createdAt?: string;
@@ -200,6 +221,7 @@ export async function checkDeviceWithFirebaseServer(params: {
   code: string;
   deviceType: "tv" | "mobile";
   appVersion: string;
+  deviceName?: string;
   serverUrl?: string;
   timeoutMs?: number;
 }): Promise<FirebaseDeviceCheckResult> {
@@ -211,6 +233,7 @@ export async function checkDeviceWithFirebaseServer(params: {
   const timeoutMs = params.timeoutMs ?? 7000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const deviceName = (params.deviceName ?? getLocalDeviceName()).trim().slice(0, 60);
 
   try {
     const res = await fetch(`${baseUrl}/api/device/check`, {
@@ -223,7 +246,8 @@ export async function checkDeviceWithFirebaseServer(params: {
       body: JSON.stringify({
         code: cleanCode,
         deviceType: params.deviceType,
-        appVersion: params.appVersion
+        appVersion: params.appVersion,
+        ...(deviceName ? { deviceName } : {})
       })
     });
     if (!res.ok) {

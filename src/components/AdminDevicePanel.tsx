@@ -362,7 +362,9 @@ export function AdminDevicePanel({
   ) => {
     const typeLabel = d.deviceType === "tv" ? "Android TV" : "Telefon / Tablet";
     const presence = formatLastSeen(d.lastSeenAt || d.updatedAt || d.createdAt);
-    const displayName = (d.label || "").trim() || "İsimsiz Cihaz";
+    const customLabel = (d.label || "").trim();
+    const hwName = (d.deviceName || "").trim();
+    const displayName = customLabel || hwName || "İsimsiz Cihaz";
     const borderColor =
       mode === "blocked"
         ? "rgba(239,68,68,0.38)"
@@ -393,6 +395,11 @@ export function AdminDevicePanel({
             >
               {displayName}
             </Text>
+            {!!customLabel && !!hwName && (
+              <Text style={styles.deviceHwName} numberOfLines={1}>
+                Cihaz: {hwName}
+              </Text>
+            )}
             <View style={styles.presenceRow}>
               <View
                 style={[
@@ -747,6 +754,7 @@ export function AdminDevicePanel({
               {approveTarget?.status === "approved" ? "Cihaz Adını Düzenle" : "Cihazı Onayla"}
             </Text>
             <Text style={styles.modalSub}>
+              {approveTarget?.deviceName ? `${approveTarget.deviceName} • ` : ""}
               {approveTarget?.code} •{" "}
               {approveTarget?.deviceType === "tv" ? "Android TV" : "Telefon / Tablet"}
             </Text>
@@ -956,6 +964,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "900",
     letterSpacing: 0.2
+  },
+  deviceHwName: {
+    color: "#CBD5E1",
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 2
   },
   presenceRow: {
     flexDirection: "row",
