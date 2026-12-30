@@ -2199,7 +2199,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
           let cursor = 0;
           let showcaseDirty = false;
-          const workers = Math.min(2, candidates.length);
+          const workers = Math.min(isTvLayout ? 1 : 2, candidates.length);
           await Promise.all(
             Array.from({ length: workers }, async () => {
               while (cursor < candidates.length && !cancelled) {
@@ -2887,22 +2887,29 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ).slice(0, maxColdWarm);
 
       const repoWarmTimeoutMs = isTvLayout ? 3600 : 2000;
-      await Promise.all(
-        uniqueRepoTargets.map(async t => {
-          if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-          try {
-            const loadedSubs = await withTimeout(
-              loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: repoWarmTimeoutMs }),
-              repoWarmTimeoutMs + 600
-            );
-            for (const sp of loadedSubs) {
-              if (isVodCandidatePlugin(sp)) pushPool(sp);
-            }
-          } catch {
-            // Skip slow repo bundle cleanly
+      const warmOneRepo = async (t: typeof uniqueRepoTargets[number]) => {
+        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+        try {
+          const loadedSubs = await withTimeout(
+            loadTempRepoProviders(t.plugin, t.repo, { timeoutMs: repoWarmTimeoutMs }),
+            repoWarmTimeoutMs + 600
+          );
+          for (const sp of loadedSubs) {
+            if (isVodCandidatePlugin(sp)) pushPool(sp);
           }
-        })
-      );
+        } catch {
+          // Skip slow repo bundle cleanly
+        }
+      };
+      if (isTvLayout) {
+        for (const t of uniqueRepoTargets) {
+          if (cancelled || platformMatchReqIdRef.current !== reqId) break;
+          await warmOneRepo(t);
+          await new Promise<void>(r => setTimeout(r, 40));
+        }
+      } else {
+        await Promise.all(uniqueRepoTargets.map(warmOneRepo));
+      }
 
       if (pool.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
         if (!cancelled && platformMatchReqIdRef.current === reqId) {
@@ -2916,22 +2923,30 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return;
       }
 
-      // Warm provider instances concurrently
+      // Warm provider instances (batched gently on TV to prevent RAM/CPU spikes)
       const providerLoadTimeoutMs = isTvLayout ? 3200 : 1800;
       const readyProviders: Array<{ plugin: InstalledPlugin; prov: CloudStreamJsProvider }> = [];
-      await Promise.all(
-        pool.slice(0, maxPoolSize).map(async p => {
-          if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-          try {
-            const prov = await withTimeout(getOrLoadProvider(p), providerLoadTimeoutMs);
-            if (!cancelled && platformMatchReqIdRef.current === reqId) {
-              readyProviders.push({ plugin: p, prov });
-            }
-          } catch {
-            // Ignore broken provider
+      const poolSlice = pool.slice(0, maxPoolSize);
+      const loadOneProvider = async (p: InstalledPlugin) => {
+        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
+        try {
+          const prov = await withTimeout(getOrLoadProvider(p), providerLoadTimeoutMs);
+          if (!cancelled && platformMatchReqIdRef.current === reqId) {
+            readyProviders.push({ plugin: p, prov });
           }
-        })
-      );
+        } catch {
+          // Ignore broken provider
+        }
+      };
+      if (isTvLayout) {
+        for (let i = 0; i < poolSlice.length; i += 2) {
+          if (cancelled || platformMatchReqIdRef.current !== reqId) break;
+          await Promise.all(poolSlice.slice(i, i + 2).map(loadOneProvider));
+          await new Promise<void>(r => setTimeout(r, 30));
+        }
+      } else {
+        await Promise.all(poolSlice.map(loadOneProvider));
+      }
       readyProviders.sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin));
 
       if (readyProviders.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
@@ -2999,7 +3014,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let cursor = 0;
       let doneCount = 0;
       let lastFlushAt = 0;
-      const flushIntervalMs = isTvLayout ? 320 : 180;
+      const flushIntervalMs = isTvLayout ? 750 : 220;
       const flushUi = (force = false) => {
         if (cancelled || platformMatchReqIdRef.current !== reqId) return;
         const now = Date.now();
@@ -3014,7 +3029,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
       };
 
-      const titleConcurrency = 6;
+      const titleConcurrency = isTvLayout ? 1 : 6;
       const workers = Array.from({ length: titleConcurrency }, async () => {
         while (cursor < toSearch.length && !cancelled && platformMatchReqIdRef.current === reqId) {
           const item = toSearch[cursor++];
@@ -3105,7 +3120,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           } else {
             flushUi(false);
           }
-          await new Promise(resolve => setTimeout(resolve, isTvLayout ? 40 : 20));
+          await new Promise(resolve => setTimeout(resolve, isTvLayout ? 90 : 20));
         }
       });
 
@@ -3249,7 +3264,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     };
 
     let cursor = 0;
-    const concurrency = Math.min(3, pendingTargets.length);
+    const concurrency = Math.min(isTvLayout ? 1 : 3, pendingTargets.length);
     const workers = Array.from({ length: concurrency }, async () => {
       while (cursor < pendingTargets.length) {
         if (cancelled) return;
@@ -4687,7 +4702,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const probeQueue: Array<() => void> = [];
       let activeProbes = 0;
-      const MAX_CONCURRENT_PROBES = isTvLayout ? 8 : 12;
+      const MAX_CONCURRENT_PROBES = isTvLayout ? 3 : 12;
       const scheduleProbe = (link: ExtractorLink, mapped: PlaybackSource) => {
         pendingProbesCount += 1;
         const run = () => {
@@ -7404,7 +7419,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       readyQueue.sort((a, b) => matchPriority(b) - matchPriority(a));
 
       const variant1 = queryVariants[0];
-      const maxReadyWorkers = isTvLayout ? 12 : 18;
+      const maxReadyWorkers = isTvLayout ? 4 : 18;
       let activeReadyWorkers = 0;
       const readyTasks: Promise<void>[] = [];
       const pumpReadyQueue = () => {
