@@ -109,7 +109,7 @@ jobs:
         working-directory: android
         env:
           NODE_ENV: production
-          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a,armeabi-v7a
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a,armeabi-v7a,x86_64
         run: |
           set -euo pipefail
           chmod +x gradlew
@@ -137,6 +137,10 @@ jobs:
             }
             console.log("Verified APK archive (" + (stat.size / (1024 * 1024)).toFixed(1) + " MB)");
           '
+          echo "Checking packaged native ABIs inside BeqTV.apk:"
+          unzip -l BeqTV.apk | awk '/lib\/[^\/]+\// {split($4,a,"/"); print a[2]}' | sort -u
+          unzip -l BeqTV.apk | grep -q "lib/arm64-v8a/"
+          unzip -l BeqTV.apk | grep -q "lib/x86_64/"
 
       - name: Publish BeqTV.apk to GitHub Release
         env:
@@ -145,22 +149,21 @@ jobs:
           APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          NOTES=$(cat <<EOF
-          BeqTV Android APK ($TAG) — telefon ve Android TV uyumlu güncel sürüm.
+          NOTES=$(cat <<'EOF'
+          BeqTV Evrensel Android APK (__TAG__) — telefon, Android TV ve Windows 11 WSA uyumlu (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
 
-          ### Öne çıkan yenilikler ($TAG)
-          - **Native Kotlin paralel `searchBatch()` motoru (CloudStreamDex):** Tüm `.cs3` eklentileri tek köprü çağrısıyla Kotlin `Semaphore` üzerinde paralel aranıyor ve sonuçlar geldikçe `onSearchBatchResult` ile anında ekrana akıyor
+          ### Öne çıkan yenilikler (__TAG__)
+          - **Evrensel ABI desteği (`arm64-v8a`, `armeabi-v7a`, `x86_64`):** Android telefon/TV yanında Intel/AMD işlemcili Windows 11 Android Altsistemi (WSA) ve emülatörlerde doğal (`native x86_64`) çalışır
+          - **Tek öncelikli arama kuyruğu + TV bellek koruması:** Android TV'de aynı anda en fazla 1 DEX ve 2 ağ işlemi, oturum içi DEX bütçesi, sıkı önbellek sınırı ve oynatma sırasında arka plan duraklatma
+          - **Ortak sunucu kaynak indeksi:** Onaylı cihazların doğruladığı kaynaklar sunucuda önbelleklenir, TV ve diğer cihazlar tek hızlı istekle kaynakları açar
+          - **Native Kotlin paralel `searchBatch()` motoru (CloudStreamDex):** `.cs3` eklentileri cihaz seviyesine göre güvenli eşzamanlılıkla aranır ve sonuçlar geldikçe ekrana akıyor
           - **Kesin RAM/CPU donanım tespiti (`getDeviceHardwareInfo`):** `ActivityManager.memoryClass`, `isLowRamDevice` ve `Runtime.availableProcessors()` ile cihaz seviyesine (`low`/`mid`/`high`) göre otomatik eşzamanlılık ayarı
           - **Eklenti devre kesici + kaynak sunucu güvenilirlik puanlaması:** Art arda hata veren eklentiler geçici atlanıyor, açılmayan CDN/host kaynakları geri plana itilip çalışanlar öne çıkarılıyor
-          - **Ters (inverted) önek arama indeksi:** Önbellek içi aramalar `WeakMap` tabanlı önek indeksiyle milisaniyeler içinde dönüyor
-          - **expo-image (Glide) bellek + disk önbelleği:** Posterler ve kanal logoları downsampling ile çok daha hızlı yükleniyor ve tekrar açılışlarda anında geliyor
-          - **FlashList v2 gerçek görünüm geri dönüşümü:** Canlı TV listesi ve birleşik arama ızgarasında Android TV ve telefonda yağ gibi kaydırma ve daha düşük RAM tüketimi
-          - **İptal edilebilir native `.cs3` arama (CloudStreamDex):** Zaman aşımına uğrayan veya yenilenen aramalarda eski Kotlin coroutine işleri anında iptal ediliyor
-          - **PixelCopy off-UI-thread sabit kare monitörü (BeqTvFrameMonitor):** TextureView ve SurfaceView için API 26+ cihazlarda ana ekranı yormadan arka planda kare kontrolü
-          - **Sessiz uzak kontrol güncellemesi (BeqTvRemote):** Oynatma süresi güncellenirken gereksiz LAN UDP yayınları kesildi (`updateStatusQuiet`)
-          - **Kesintisiz tek-ağaç oynatıcı (VideoPlayerBar):** Tam ekran geçişlerinde ve döndürmede `VideoView` / ExoPlayer yeniden oluşturulmuyor; parça ve HUD durumu korunuyor
+          - **expo-image (Glide) bellek + disk önbelleği ve FlashList v2:** Daha akıcı kaydırma ve düşük RAM tüketimi
+          - **Kesintisiz tek-ağaç oynatıcı (VideoPlayerBar):** Tam ekran geçişlerinde ve döndürmede `VideoView` / ExoPlayer yeniden oluşturulmuyor; canlı yayında durdurma kaldırıldı
           EOF
           )
+          NOTES="${NOTES//__TAG__/$TAG}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" BeqTV.apk --clobber
             gh release edit "$TAG" --title "$TAG" --notes "$NOTES" --latest
