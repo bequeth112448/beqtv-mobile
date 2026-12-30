@@ -77,11 +77,8 @@ export function getGitHubOtaInfo(): GitHubOtaInfo | null {
   }
 }
 
-let lastManifestEtag = "";
-let lastCachedManifest: GitHubOtaManifest | null = null;
-
 export async function checkGitHubOtaUpdate(
-  forceFresh = false
+  _forceFresh = true
 ): Promise<{
   isAvailable: boolean;
   manifest?: GitHubOtaManifest;
@@ -95,34 +92,17 @@ export async function checkGitHubOtaUpdate(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const headers: Record<string, string> = {
-      Accept: "application/json"
-    };
-    if (!forceFresh && lastManifestEtag) {
-      headers["If-None-Match"] = lastManifestEtag;
-    } else {
-      headers["Cache-Control"] = "no-cache";
-    }
-    const url = forceFresh
-      ? `${GITHUB_OTA_MANIFEST_URL}?t=${Date.now()}`
-      : GITHUB_OTA_MANIFEST_URL;
-    const resp = await fetch(url, {
+    // Always append cache-buster ?t= so Android OkHttp / Azure Blob CDN never serve a stale manifest
+    const resp = await fetch(`${GITHUB_OTA_MANIFEST_URL}?t=${Date.now()}`, {
       method: "GET",
-      headers,
+      headers: {
+        "Cache-Control": "no-cache, no-store",
+        Pragma: "no-cache",
+        Accept: "application/json"
+      },
       signal: controller.signal
     });
-    if (resp.status === 304 && lastCachedManifest) {
-      if (
-        lastCachedManifest.appVersion === info.appVersion &&
-        lastCachedManifest.otaId !== info.activeOtaId
-      ) {
-        return { isAvailable: true, manifest: lastCachedManifest };
-      }
-      return { isAvailable: false };
-    }
     if (!resp.ok) return { isAvailable: false };
-    const etag = resp.headers?.get?.("etag");
-    if (etag) lastManifestEtag = etag;
     const manifest = (await resp.json()) as Partial<GitHubOtaManifest>;
     if (
       !manifest ||
@@ -142,7 +122,6 @@ export async function checkGitHubOtaUpdate(
       message: manifest.message,
       createdAt: manifest.createdAt
     };
-    lastCachedManifest = normalized;
     if (normalized.appVersion !== info.appVersion) {
       return { isAvailable: false };
     }

@@ -3453,7 +3453,9 @@ export default function App() {
         setOtaReleaseNotes((result.manifest.message || "").trim());
         setUpdateAvailable(true);
         setUpdateDismissed(false);
-        return "Yeni güncelleme bulundu! Üstteki veya aşağıdaki 'Hemen Güncelle' butonuna basabilirsin.";
+        setMandatoryOtaUpdate(true);
+        setMandatoryUpdateError("");
+        return "Yeni güncelleme bulundu! Güncelleme ekranı açılıyor.";
       }
       return "Uygulama zaten güncel.";
     } catch {
