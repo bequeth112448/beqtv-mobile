@@ -470,14 +470,19 @@ export async function downloadCloudSyncBackup<T = unknown>(
 }
 
 export type ManagedM3uItem = {
+  id?: string;
   name: string;
   url: string;
+  sourceType?: "url" | "file";
   enabled?: boolean;
 };
 
 export type AdminDefaultsPayload = {
   m3uLists: ManagedM3uItem[];
   repoUrls: string[];
+  removedRepoUrls?: string[];
+  removedM3uIds?: string[];
+  removedM3uUrls?: string[];
   pushVersion: number;
   updatedAt: string;
 };
@@ -496,6 +501,17 @@ export async function saveAdminDefaults(
   payload: { m3uLists: ManagedM3uItem[]; repoUrls: string[] }
 ): Promise<AdminDefaultsPayload> {
   return adminApiRequest("/api/admin/defaults", {
+    method: "POST",
+    token,
+    body: payload
+  });
+}
+
+export async function uploadAdminManagedM3u(
+  token: string,
+  payload: { name: string; content: string }
+): Promise<{ id: string; name: string; sourceType: "file"; bytes: number }> {
+  return adminApiRequest("/api/admin/defaults/m3u", {
     method: "POST",
     token,
     body: payload

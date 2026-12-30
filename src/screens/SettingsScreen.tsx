@@ -153,6 +153,8 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   const versionTapCountRef = React.useRef(0);
   const lastVersionTapAtRef = React.useRef(0);
 
+  const [timeoutPickerKind, setTimeoutPickerKind] = useState<"none" | "vod" | "live">("none");
+
   const handleVersionTap = () => {
     const now = Date.now();
     if (now - lastVersionTapAtRef.current > 2200) {
@@ -467,95 +469,71 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           accentSoft={theme.accentSoft}
         />
 
-        <SettingToggleRow
-          label="Otomatik Kaynak Arama ve Geçiş"
-          sub="Bir kaynak açılmazsa veya hata verirse sıradaki çalışan kaynağı otomatik dener"
-          value={settings.autoSourceSwitch}
-          onToggle={value => onUpdateSettings({ autoSourceSwitch: value })}
-          labelStyle={labelTvStyle}
-          subStyle={subTvStyle}
-          accent={theme.accent}
-          accentSoft={theme.accentSoft}
-        />
-
-        <SettingToggleRow
-          label="Canlı Yayında Donma & Kesilme Koruması"
-          sub="Yayın koparsa veya belirlenen süre boyunca donarsa yedek kaynağa otomatik geçer"
-          value={settings.liveFailoverEnabled}
-          onToggle={value => onUpdateSettings({ liveFailoverEnabled: value })}
-          labelStyle={labelTvStyle}
-          subStyle={subTvStyle}
-          accent={theme.accent}
-          accentSoft={theme.accentSoft}
-        />
-
-        <View style={styles.timeoutBlock}>
-          <Text style={[styles.settingLabel, labelTvStyle]}>
-            Donma & Kesilme Koruma Süresi
-          </Text>
-          <Text style={[styles.settingSub, subTvStyle]}>
-            Canlı yayın bu süre boyunca donarsa, siyah ekranda kalırsa veya koparsa yedek kaynağa geçilir (varsayılan: 10 sn)
-          </Text>
-          <View style={styles.pillRow}>
-            {([5, 10, 15, 20, 30] as const).map(sec => {
-              const active = settings.liveFailoverTimeoutSeconds === sec;
-              return (
-                <FocusablePressable
-                  key={sec}
-                  onPress={() => onUpdateSettings({ liveFailoverTimeoutSeconds: sec })}
-                  style={[
-                    styles.choicePill,
-                    pillTvStyle,
-                    { backgroundColor: theme.card },
-                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      pillTextTvStyle,
-                      active && { color: theme.accent, fontWeight: "700" }
-                    ]}
-                  >
-                    {sec} sn
-                  </Text>
-                </FocusablePressable>
-              );
-            })}
+        <View style={styles.toggleRow}>
+          <View style={styles.settingText}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>
+              Otomatik Kaynak Arama ve Geçiş
+            </Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
+              Yanıt alınamazsa veya hata verirse sıradaki çalışan kaynağı dener
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {settings.autoSourceSwitch && (
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={8}
+                onPress={() => setTimeoutPickerKind("vod")}
+                style={[
+                  styles.inlineComboBtn,
+                  { backgroundColor: theme.card, borderColor: theme.accentBorder }
+                ]}
+              >
+                <Text style={[styles.inlineComboText, { color: theme.accent }]}>
+                  {settings.autoSourceSwitchTimeoutSeconds} sn ▾
+                </Text>
+              </FocusablePressable>
+            )}
+            <Switch
+              value={settings.autoSourceSwitch}
+              onValueChange={value => onUpdateSettings({ autoSourceSwitch: value })}
+              trackColor={{ false: "#334155", true: theme.accentSoft }}
+              thumbColor={settings.autoSourceSwitch ? theme.accent : "#CBD5E1"}
+            />
           </View>
         </View>
 
-        <View style={styles.timeoutBlock}>
-          <Text style={[styles.settingLabel, labelTvStyle]}>Canlı Yayın Önbellek Süresi</Text>
-          <Text style={[styles.settingSub, subTvStyle]}>
-            Sadece canlı TV yayınlarında uygulanır. Film ve diziler otomatik olarak ileriyi önbelleğe alır.
-          </Text>
-          <View style={styles.pillRow}>
-            {([10, 20, 30, 60] as const).map(sec => {
-              const active = settings.bufferDurationSeconds === sec;
-              return (
-                <FocusablePressable
-                  key={sec}
-                  onPress={() => onUpdateSettings({ bufferDurationSeconds: sec })}
-                  style={[
-                    styles.choicePill,
-                    pillTvStyle,
-                    { backgroundColor: theme.card },
-                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      pillTextTvStyle,
-                      active && { color: theme.accent, fontWeight: "700" }
-                    ]}
-                  >
-                    {sec} sn
-                  </Text>
-                </FocusablePressable>
-              );
-            })}
+        <View style={styles.toggleRow}>
+          <View style={styles.settingText}>
+            <Text style={[styles.settingLabel, labelTvStyle]}>
+              Canlı Yayında Donma & Kesilme Koruması
+            </Text>
+            <Text style={[styles.settingSub, subTvStyle]}>
+              Yayın koparsa veya donarsa belirlenen süre sonunda yedek kaynağa geçer
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {settings.liveFailoverEnabled && (
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={8}
+                onPress={() => setTimeoutPickerKind("live")}
+                style={[
+                  styles.inlineComboBtn,
+                  { backgroundColor: theme.card, borderColor: theme.accentBorder }
+                ]}
+              >
+                <Text style={[styles.inlineComboText, { color: theme.accent }]}>
+                  {settings.liveFailoverTimeoutSeconds} sn ▾
+                </Text>
+              </FocusablePressable>
+            )}
+            <Switch
+              value={settings.liveFailoverEnabled}
+              onValueChange={value => onUpdateSettings({ liveFailoverEnabled: value })}
+              trackColor={{ false: "#334155", true: theme.accentSoft }}
+              thumbColor={settings.liveFailoverEnabled ? theme.accent : "#CBD5E1"}
+            />
           </View>
         </View>
 
@@ -752,19 +730,8 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         >
           <Text style={[styles.cardTitle, titleTvStyle]}>Uygulama Güncellemesi</Text>
           <Text style={[styles.cardDesc, descTvStyle]}>
-            Yeni özellikler ve düzeltmeler için güncellemeleri kontrol et
+            Güncellemeler otomatik kontrol edilir ve zorunlu olarak uygulanır.
           </Text>
-
-          <SettingToggleRow
-            label="Otomatik Güncelleme Kontrolü"
-            sub="Uygulama açıkken yeni GitHub OTA ve APK güncellemelerini otomatik kontrol eder"
-            value={settings.autoCheckUpdates}
-            onToggle={value => onUpdateSettings({ autoCheckUpdates: value })}
-            labelStyle={labelTvStyle}
-            subStyle={subTvStyle}
-            accent={theme.accent}
-            accentSoft={theme.accentSoft}
-          />
           <View style={styles.btnRow}>
             <FocusablePressable
               disabled={checkingUpdate || isUpdating}
@@ -829,18 +796,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             ? "Kumanda ipucu: Oynatıcıda OK kontrolleri açar, Geri önce panel/kontrolleri kapatır, Sağ/Sol 15 sn sarar, Yukarı/Aşağı kanalları değiştirir."
             : "Tam ekranda: Geri önce panel/kontrolleri kapatır, Sağ/Sol çift dokunma 15 sn sarar, Yukarı/Aşağı kanalları değiştirir."}
         </Text>
-        <View style={styles.btnRow}>
-          <FocusablePressable
-            disableFocusScale
-            focusRadius={RADII.md}
-            onPress={onGoToPlugins}
-            style={[styles.secondaryBtn, btnTvStyle, { backgroundColor: theme.card, borderColor: theme.accentBorder }]}
-          >
-            <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
-              Eklentileri Yönet
-            </Text>
-          </FocusablePressable>
-        </View>
         </View>
 
         {/* Bulut Yedekleme & Senkronizasyon (Telefon ↔ TV) */}
@@ -1002,6 +957,86 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           </Text>
         </Pressable>
       </ScrollView>
+
+      <Modal
+        visible={timeoutPickerKind !== "none"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setTimeoutPickerKind("none")}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }
+            ]}
+          >
+            <Text style={styles.modalTitle}>
+              {timeoutPickerKind === "live"
+                ? "Donma & Kesilme Koruma Süresi"
+                : "Kaynak Geçiş Bekleme Süresi"}
+            </Text>
+            <Text style={styles.modalSub}>
+              {timeoutPickerKind === "live"
+                ? "Canlı yayın bu süre boyunca donarsa veya koparsa yedek kaynağa geçer."
+                : "Bu süre boyunca yanıt alınamazsa otomatik olarak sonraki kaynak denenir."}
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {(timeoutPickerKind === "live"
+                ? ([5, 10, 15, 20, 30] as const)
+                : ([5, 8, 10, 15, 20, 30] as const)
+              ).map(sec => {
+                const active =
+                  timeoutPickerKind === "live"
+                    ? settings.liveFailoverTimeoutSeconds === sec
+                    : settings.autoSourceSwitchTimeoutSeconds === sec;
+                return (
+                  <FocusablePressable
+                    key={sec}
+                    onPress={() => {
+                      if (timeoutPickerKind === "live") {
+                        onUpdateSettings({
+                          liveFailoverTimeoutSeconds: sec as 5 | 10 | 15 | 20 | 30
+                        });
+                      } else {
+                        onUpdateSettings({
+                          autoSourceSwitchTimeoutSeconds: sec as 5 | 8 | 10 | 15 | 20 | 30
+                        });
+                      }
+                      setTimeoutPickerKind("none");
+                    }}
+                    style={[
+                      styles.choicePill,
+                      pillTvStyle,
+                      { backgroundColor: theme.card, borderColor: theme.borderTint },
+                      active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.choicePillText,
+                        pillTextTvStyle,
+                        active && { color: theme.accent, fontWeight: "800" }
+                      ]}
+                    >
+                      {sec} sn
+                    </Text>
+                  </FocusablePressable>
+                );
+              })}
+            </View>
+            <FocusablePressable
+              onPress={() => setTimeoutPickerKind("none")}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: theme.card, borderColor: theme.borderTint, alignItems: "center" }
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, { color: COLORS.text }]}>Kapat</Text>
+            </FocusablePressable>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={adminPinVisible}
@@ -1319,6 +1354,30 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontSize: 11,
     fontWeight: "600"
+  },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingVertical: 6
+  },
+  settingText: {
+    flex: 1,
+    minWidth: 0
+  },
+  inlineComboBtn: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    minWidth: 58,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  inlineComboText: {
+    fontSize: 12,
+    fontWeight: "800"
   },
   modalOverlay: {
     flex: 1,

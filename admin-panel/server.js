@@ -1022,10 +1022,14 @@ const DEFAULT_SEED_REPOS = [
 let defaultsCache = {
   m3uLists: [],
   repoUrls: [...DEFAULT_SEED_REPOS],
+  removedRepoUrls: [],
+  removedM3uIds: [],
+  removedM3uUrls: [],
   pushVersion: 0,
   updatedAt: "",
   fetchedAt: 0
 };
+const managedM3uContentCache = new Map();
 
 function sanitizeHttpUrl(raw) {
   const s = String(raw || "").trim();
@@ -1033,16 +1037,29 @@ function sanitizeHttpUrl(raw) {
   return s;
 }
 
+function sanitizeM3uId(raw) {
+  return String(raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+}
+
 function sanitizeM3uLists(raw) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
   const out = [];
   for (const item of raw.slice(0, 30)) {
-    const url = sanitizeHttpUrl(item?.url);
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
+    const sourceType = item?.sourceType === "file" ? "file" : "url";
     const name = String(item?.name || "").trim().slice(0, 60) || "M3U Liste";
-    out.push({ name, url, enabled: item?.enabled !== false });
+    if (sourceType === "file") {
+      const id = sanitizeM3uId(item?.id);
+      if (!id || seen.has(`file:${id}`)) continue;
+      seen.add(`file:${id}`);
+      out.push({ id, name, url: "", sourceType: "file", enabled: item?.enabled !== false });
+    } else {
+      const url = sanitizeHttpUrl(item?.url);
+      if (!url || seen.has(`url:${url}`)) continue;
+      seen.add(`url:${url}`);
+      const id = sanitizeM3uId(item?.id) || sha256Hex(url).slice(0, 12);
+      out.push({ id, name, url, sourceType: "url", enabled: item?.enabled !== false });
+    }
   }
   return out;
 }
@@ -1060,6 +1077,19 @@ function sanitizeRepoUrls(raw) {
   return out;
 }
 
+function sanitizeStringList(raw, max = 100) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw.slice(0, max)) {
+    const s = String(item || "").trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
 async function getManagedDefaults(force = false) {
   if (!force && defaultsCache.fetchedAt > 0 && Date.now() - defaultsCache.fetchedAt < 60_000) {
     return defaultsCache;
@@ -1069,6 +1099,9 @@ async function getManagedDefaults(force = false) {
     defaultsCache = {
       m3uLists: [],
       repoUrls: [...DEFAULT_SEED_REPOS],
+      removedRepoUrls: [],
+      removedM3uIds: [],
+      removedM3uUrls: [],
       pushVersion: liveDefaultsVersion,
       updatedAt: "",
       fetchedAt: Date.now()
@@ -1081,6 +1114,9 @@ async function getManagedDefaults(force = false) {
   defaultsCache = {
     m3uLists: sanitizeM3uLists(data.m3uLists),
     repoUrls: sanitizeRepoUrls(data.repoUrls),
+    removedRepoUrls: sanitizeStringList(data.removedRepoUrls, 100),
+    removedM3uIds: sanitizeStringList(data.removedM3uIds, 100),
+    removedM3uUrls: sanitizeStringList(data.removedM3uUrls, 100),
     pushVersion: pv,
     updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : "",
     fetchedAt: Date.now()
@@ -1099,6 +1135,9 @@ app.get("/api/admin/defaults", requireAdmin, async (_req, res) => {
     res.json({
       m3uLists: data.m3uLists,
       repoUrls: data.repoUrls,
+      removedRepoUrls: data.removedRepoUrls,
+      removedM3uIds: data.removedM3uIds,
+      removedM3uUrls: data.removedM3uUrls,
       pushVersion: data.pushVersion,
       updatedAt: data.updatedAt
     });
@@ -1108,26 +1147,95 @@ app.get("/api/admin/defaults", requireAdmin, async (_req, res) => {
   }
 });
 
+app.post("/api/admin/defaults/m3u", express.json({ limit: "1mb" }), requireAdmin, async (req, res) => {
+  try {
+    const name = String(req.body?.name || "").trim().slice(0, 60) || "Yüklenen M3U";
+    const content = typeof req.body?.content === "string" ? req.body.content : "";
+    if (!content.trim() || !content.includes("#EXTINF")) {
+      res.status(400).json({ error: "Geçersiz M3U dosyası (#EXTINF bulunamadı)." });
+      return;
+    }
+    if (content.length > 900_000) {
+      res.status(413).json({ error: "M3U dosyası 900 KB sınırını aşıyor." });
+      return;
+    }
+    const id = `m3u_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const updatedAt = new Date().toISOString();
+    await db.collection("privateAssets").doc(`adminM3u_${id}`).set({
+      id,
+      name,
+      content,
+      updatedAt
+    });
+    managedM3uContentCache.set(id, { content, fetchedAt: Date.now() });
+    res.json({ id, name, sourceType: "file", bytes: content.length });
+  } catch (err) {
+    console.error("admin defaults m3u upload error:", err?.message || err);
+    res.status(500).json({ error: "M3U dosyası sunucuya yüklenemedi." });
+  }
+});
+
 app.post("/api/admin/defaults", requireAdmin, async (req, res) => {
   try {
     const current = await getManagedDefaults(true);
     const m3uLists = sanitizeM3uLists(req.body?.m3uLists);
     const repoUrls = sanitizeRepoUrls(req.body?.repoUrls);
+
+    const nextRepoSet = new Set(repoUrls.map(u => u.toLowerCase()));
+    const nextM3uIdSet = new Set(m3uLists.map(i => i.id).filter(Boolean));
+    const nextM3uUrlSet = new Set(m3uLists.map(i => (i.url || "").toLowerCase()).filter(Boolean));
+
+    const removedRepoSet = new Set(current.removedRepoUrls.filter(u => !nextRepoSet.has(u.toLowerCase())));
+    for (const oldUrl of current.repoUrls) {
+      if (!nextRepoSet.has(oldUrl.toLowerCase())) removedRepoSet.add(oldUrl);
+    }
+
+    const removedM3uIdSet = new Set(current.removedM3uIds.filter(id => !nextM3uIdSet.has(id)));
+    const removedM3uUrlSet = new Set(current.removedM3uUrls.filter(u => !nextM3uUrlSet.has(u.toLowerCase())));
+    for (const oldItem of current.m3uLists) {
+      if (oldItem.sourceType === "file" && oldItem.id && !nextM3uIdSet.has(oldItem.id)) {
+        removedM3uIdSet.add(oldItem.id);
+        managedM3uContentCache.delete(oldItem.id);
+        await db.collection("privateAssets").doc(`adminM3u_${oldItem.id}`).delete().catch(() => {});
+      } else if (oldItem.url && !nextM3uUrlSet.has(oldItem.url.toLowerCase())) {
+        removedM3uUrlSet.add(oldItem.url);
+        if (oldItem.id) removedM3uIdSet.add(oldItem.id);
+      }
+    }
+
+    const removedRepoUrls = Array.from(removedRepoSet).slice(-100);
+    const removedM3uIds = Array.from(removedM3uIdSet).slice(-100);
+    const removedM3uUrls = Array.from(removedM3uUrlSet).slice(-100);
     const updatedAt = new Date().toISOString();
+
     await db.collection("privateAssets").doc("defaults").set({
       m3uLists,
       repoUrls,
+      removedRepoUrls,
+      removedM3uIds,
+      removedM3uUrls,
       pushVersion: current.pushVersion,
       updatedAt
     });
     defaultsCache = {
       m3uLists,
       repoUrls,
+      removedRepoUrls,
+      removedM3uIds,
+      removedM3uUrls,
       pushVersion: current.pushVersion,
       updatedAt,
       fetchedAt: Date.now()
     };
-    res.json({ m3uLists, repoUrls, pushVersion: current.pushVersion, updatedAt });
+    res.json({
+      m3uLists,
+      repoUrls,
+      removedRepoUrls,
+      removedM3uIds,
+      removedM3uUrls,
+      pushVersion: current.pushVersion,
+      updatedAt
+    });
   } catch (err) {
     console.error("admin defaults POST error:", err?.message || err);
     res.status(500).json({ error: "Kaynak ayarları kaydedilemedi." });
@@ -1142,6 +1250,9 @@ app.post("/api/admin/defaults/push", requireAdmin, async (_req, res) => {
     await db.collection("privateAssets").doc("defaults").set({
       m3uLists: current.m3uLists,
       repoUrls: current.repoUrls,
+      removedRepoUrls: current.removedRepoUrls,
+      removedM3uIds: current.removedM3uIds,
+      removedM3uUrls: current.removedM3uUrls,
       pushVersion: nextVersion,
       updatedAt
     });
@@ -1149,6 +1260,9 @@ app.post("/api/admin/defaults/push", requireAdmin, async (_req, res) => {
     defaultsCache = {
       m3uLists: current.m3uLists,
       repoUrls: current.repoUrls,
+      removedRepoUrls: current.removedRepoUrls,
+      removedM3uIds: current.removedM3uIds,
+      removedM3uUrls: current.removedM3uUrls,
       pushVersion: nextVersion,
       updatedAt,
       fetchedAt: Date.now()
@@ -1158,6 +1272,9 @@ app.post("/api/admin/defaults/push", requireAdmin, async (_req, res) => {
       ok: true,
       m3uLists: current.m3uLists,
       repoUrls: current.repoUrls,
+      removedRepoUrls: current.removedRepoUrls,
+      removedM3uIds: current.removedM3uIds,
+      removedM3uUrls: current.removedM3uUrls,
       pushVersion: nextVersion,
       updatedAt
     });
@@ -1189,12 +1306,64 @@ app.get("/api/device/defaults", async (req, res) => {
     res.json({
       m3uLists: data.m3uLists,
       repoUrls: data.repoUrls,
+      removedRepoUrls: data.removedRepoUrls,
+      removedM3uIds: data.removedM3uIds,
+      removedM3uUrls: data.removedM3uUrls,
       pushVersion: data.pushVersion,
       updatedAt: data.updatedAt
     });
   } catch (err) {
     console.error("device defaults GET error:", err?.message || err);
     res.status(500).json({ error: "Kaynaklar alınamadı." });
+  }
+});
+
+app.get("/api/device/defaults/m3u/:id", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`defsm3u:${ip}`, 30, 60_000)) {
+      res.status(429).send("Çok fazla istek.");
+      return;
+    }
+    const code = String(req.query?.code || "").trim().toUpperCase();
+    if (!CODE_RE.test(code)) {
+      res.status(403).send("Yetkisiz cihaz.");
+      return;
+    }
+    const state = computeDeviceStateResponse(code);
+    if (!state.allowed) {
+      res.status(403).send("Cihaz onaylı değil.");
+      return;
+    }
+    const id = sanitizeM3uId(req.params?.id);
+    if (!id) {
+      res.status(400).send("Geçersiz M3U kimliği.");
+      return;
+    }
+    const cached = managedM3uContentCache.get(id);
+    if (cached && Date.now() - cached.fetchedAt < 10 * 60_000) {
+      res.setHeader("Content-Type", "application/x-mpegURL; charset=utf-8");
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.send(cached.content);
+      return;
+    }
+    const snap = await db.collection("privateAssets").doc(`adminM3u_${id}`).get();
+    if (!snap.exists) {
+      res.status(404).send("M3U dosyası bulunamadı.");
+      return;
+    }
+    const content = typeof snap.data()?.content === "string" ? snap.data().content : "";
+    if (!content) {
+      res.status(404).send("M3U içeriği boş.");
+      return;
+    }
+    managedM3uContentCache.set(id, { content, fetchedAt: Date.now() });
+    res.setHeader("Content-Type", "application/x-mpegURL; charset=utf-8");
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.send(content);
+  } catch (err) {
+    console.error("device defaults m3u GET error:", err?.message || err);
+    res.status(500).send("M3U alınamadı.");
   }
 });
 

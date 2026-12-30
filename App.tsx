@@ -496,15 +496,19 @@ export default function App() {
     videoPlayer.timeUpdateEventInterval = Platform.isTV ? 1.0 : 0.5;
   });
 
+  const [adaptiveLiveBufferSec, setAdaptiveLiveBufferSec] = useState<number>(() =>
+    Platform.isTV ? 22 : 26
+  );
+
   useEffect(() => {
     try {
       const isLiveStream = Boolean(playbackSource?.isLive);
       player.timeUpdateEventInterval = isTvLayout ? 1.0 : 0.5;
       player.bufferOptions = isLiveStream
         ? {
-            preferredForwardBufferDuration: settings.bufferDurationSeconds || (isTvLayout ? 15 : 20),
-            minBufferForPlayback: isTvLayout ? 0.8 : 2.0,
-            maxBufferBytes: (isTvLayout ? 16 : 48) * 1024 * 1024,
+            preferredForwardBufferDuration: adaptiveLiveBufferSec,
+            minBufferForPlayback: isTvLayout ? 1.2 : 2.2,
+            maxBufferBytes: (isTvLayout ? 20 : 52) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           }
         : {
@@ -517,7 +521,7 @@ export default function App() {
     } catch {
       // Ignore on unsupported platforms
     }
-  }, [isTvLayout, player, playbackSource?.isLive, settings.bufferDurationSeconds]);
+  }, [adaptiveLiveBufferSec, isTvLayout, player, playbackSource?.isLive]);
 
   const persistProgressForSource = React.useCallback(
     (src: PlaybackSource | null, pos: number, dur: number, commitState = true) => {
@@ -3169,6 +3173,7 @@ export default function App() {
           void (async () => {
             try {
               const deviceId = await getOrCreateDeviceCode();
+              const fetchStartMs = Date.now();
               const ghRes = await fetch(
                 `${DEFAULT_GITHUB_PLAYLIST_URL}?code=${encodeURIComponent(deviceId)}&t=${Date.now()}`,
                 {
@@ -3179,6 +3184,16 @@ export default function App() {
                   }
                 }
               );
+              const rttMs = Date.now() - fetchStartMs;
+              if (mounted) {
+                const nextBuf =
+                  rttMs < 400
+                    ? isTvLayoutRef.current ? 18 : 20
+                    : rttMs < 1200
+                      ? isTvLayoutRef.current ? 24 : 30
+                      : isTvLayoutRef.current ? 35 : 45;
+                setAdaptiveLiveBufferSec(nextBuf);
+              }
               if (!ghRes.ok) return;
               const ghChannels = parseM3U(await ghRes.text());
               if (ghChannels.length === 0 || !mounted) return;
@@ -3355,7 +3370,7 @@ export default function App() {
     markGitHubOtaHealthy();
 
     const runBothChecks = (forceForeground = false) => {
-      if (!settingsReady || !settingsRef.current.autoCheckUpdates) return;
+      if (!settingsReady) return;
       if (AppState.currentState !== "active") return;
       if (!forceForeground && playbackSourceRef.current?.url) return;
       const now = Date.now();
@@ -3614,7 +3629,7 @@ export default function App() {
     const getWaitThresholdMs = (isLiveLike: boolean) =>
       isLiveLike
         ? Math.max(5, settingsRef.current.liveFailoverTimeoutSeconds || 10) * 1000
-        : 5000;
+        : Math.max(5, settingsRef.current.autoSourceSwitchTimeoutSeconds || 10) * 1000;
 
     const triggerFailover = (reasonLabel: string) => {
       const activeSrc = playbackSourceRef.current;
@@ -5235,9 +5250,24 @@ export default function App() {
         const lastVer = Number(lastRaw || "0");
         if (Number.isFinite(lastVer) && defaults.pushVersion <= lastVer) return;
 
-        // 1. Add any pushed CloudStream repos not already installed
+        // 1. Remove any repos deleted by admin
+        const removedRepoSet = new Set(
+          (defaults.removedRepoUrls || []).map(u => String(u || "").trim().toLowerCase()).filter(Boolean)
+        );
+        let removedRepos = 0;
+        for (const existing of reposRef.current || []) {
+          const u = (existing.url || "").trim().toLowerCase();
+          if (u && removedRepoSet.has(u)) {
+            appHandlersRef.current.handleRemoveRepo(existing.id);
+            removedRepos += 1;
+          }
+        }
+
+        // 2. Add any pushed CloudStream repos not already installed
         const existingRepoUrls = new Set(
-          (reposRef.current || []).map(r => (r.url || "").trim().toLowerCase())
+          (reposRef.current || [])
+            .filter(r => !removedRepoSet.has((r.url || "").trim().toLowerCase()))
+            .map(r => (r.url || "").trim().toLowerCase())
         );
         let addedRepos = 0;
         for (const repoUrl of defaults.repoUrls || []) {
@@ -5252,17 +5282,47 @@ export default function App() {
           }
         }
 
-        // 2. Fetch and add any pushed M3U playlists not already present
-        const currentPlaylists = playlistsRef.current || [];
+        // 3. Remove any M3U playlists deleted by admin
+        const removedM3uIdSet = new Set((defaults.removedM3uIds || []).filter(Boolean));
+        const removedM3uUrlSet = new Set(
+          (defaults.removedM3uUrls || []).map(u => String(u || "").trim().toLowerCase()).filter(Boolean)
+        );
+        let currentPlaylists = playlistsRef.current || [];
+        const beforeCount = currentPlaylists.length;
+        currentPlaylists = currentPlaylists.filter(pl => {
+          const plId = pl.id || "";
+          const rawAdminId = plId.startsWith("admin-m3u-") ? plId.slice("admin-m3u-".length) : "";
+          if (rawAdminId && removedM3uIdSet.has(rawAdminId)) return false;
+          const plUrl = (pl.url || "").trim().toLowerCase();
+          if (plUrl && removedM3uUrlSet.has(plUrl)) return false;
+          return true;
+        });
+        const removedPlaylists = beforeCount - currentPlaylists.length;
+
+        // 4. Fetch and add any pushed M3U playlists (remote URL or server-hosted uploaded file)
+        const existingPlaylistIds = new Set(currentPlaylists.map(pl => pl.id));
         const existingPlaylistUrls = new Set(
-          currentPlaylists.map(pl => (pl.url || "").trim().toLowerCase())
+          currentPlaylists.map(pl => (pl.url || "").trim().toLowerCase()).filter(Boolean)
         );
         const newPlaylists: SavedPlaylist[] = [];
         for (const item of defaults.m3uLists || []) {
-          const cleanUrl = String(item?.url || "").trim();
-          if (!cleanUrl || existingPlaylistUrls.has(cleanUrl.toLowerCase())) continue;
+          const isFile = item.sourceType === "file" && Boolean(item.id);
+          const id = item.id
+            ? `admin-m3u-${item.id}`
+            : `admin-m3u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const fetchUrl = isFile
+            ? `${DEVICE_ADMIN_PANEL_URL}/api/device/defaults/m3u/${encodeURIComponent(item.id!)}?code=${encodeURIComponent(code)}&t=${Date.now()}`
+            : `${String(item?.url || "").trim()}${String(item?.url || "").includes("?") ? "&" : "?"}t=${Date.now()}`;
+          const canonicalUrl = isFile
+            ? `${DEVICE_ADMIN_PANEL_URL}/api/device/defaults/m3u/${encodeURIComponent(item.id!)}`
+            : String(item?.url || "").trim();
+
+          if (!canonicalUrl) continue;
+          if (existingPlaylistIds.has(id) || existingPlaylistUrls.has(canonicalUrl.toLowerCase())) {
+            continue;
+          }
           try {
-            const res = await fetch(`${cleanUrl}${cleanUrl.includes("?") ? "&" : "?"}t=${Date.now()}`, {
+            const res = await fetch(fetchUrl, {
               headers: {
                 Accept: "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*",
                 "Cache-Control": "no-cache"
@@ -5271,31 +5331,31 @@ export default function App() {
             if (!res.ok) continue;
             const parsed = parseM3U(await res.text());
             if (parsed.length === 0) continue;
-            const id = `admin-m3u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
             newPlaylists.push({
               id,
               name: (item.name || "M3U Liste").trim(),
-              sourceType: "url",
-              url: cleanUrl,
+              sourceType: isFile ? "local" : "url",
+              url: canonicalUrl,
               enabled: item.enabled !== false,
               channels: prefixPlaylistChannels(id, parsed),
               updatedAt: new Date().toISOString()
             });
-            existingPlaylistUrls.add(cleanUrl.toLowerCase());
+            existingPlaylistIds.add(id);
+            existingPlaylistUrls.add(canonicalUrl.toLowerCase());
           } catch {
             // skip unreachable M3U
           }
         }
-        if (newPlaylists.length > 0 && active) {
+        if ((removedPlaylists > 0 || newPlaylists.length > 0) && active) {
           const merged = [...currentPlaylists, ...newPlaylists];
           setPlaylists(merged);
           await savePlaylists(merged);
         }
 
         await SecureStore.setItemAsync(ADMIN_DEFAULTS_VERSION_KEY, String(defaults.pushVersion));
-        if (active && (addedRepos > 0 || newPlaylists.length > 0)) {
+        if (active && (addedRepos > 0 || removedRepos > 0 || newPlaylists.length > 0 || removedPlaylists > 0)) {
           setLiveNotice(
-            `Yöneticiden yeni kaynak eklendi: ${addedRepos} repo, ${newPlaylists.length} M3U liste.`
+            `Kaynaklar güncellendi (+${addedRepos} repo / -${removedRepos}, +${newPlaylists.length} M3U / -${removedPlaylists}).`
           );
         }
       } catch {

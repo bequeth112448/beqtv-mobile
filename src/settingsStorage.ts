@@ -5,11 +5,13 @@ const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
 
 export type PreferredVideoLang = "all" | "tr" | "en";
 export type LiveFailoverTimeoutSeconds = 5 | 10 | 15 | 20 | 30;
+export type AutoSourceSwitchTimeoutSeconds = 5 | 8 | 10 | 15 | 20 | 30;
 
 export type AppSettings = {
   autoLandscapePlayer: boolean;
   autoPlayFirstChannel: boolean;
   autoSourceSwitch: boolean;
+  autoSourceSwitchTimeoutSeconds: AutoSourceSwitchTimeoutSeconds;
   liveFailoverEnabled: boolean;
   liveFailoverTimeoutSeconds: LiveFailoverTimeoutSeconds;
   autoResolveLogos: boolean;
@@ -28,6 +30,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoLandscapePlayer: true,
   autoPlayFirstChannel: true,
   autoSourceSwitch: true,
+  autoSourceSwitchTimeoutSeconds: 10,
   liveFailoverEnabled: true,
   liveFailoverTimeoutSeconds: 10,
   autoResolveLogos: true,
@@ -90,6 +93,15 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.autoSourceSwitch === "boolean"
           ? parsed.autoSourceSwitch
           : DEFAULT_APP_SETTINGS.autoSourceSwitch,
+      autoSourceSwitchTimeoutSeconds:
+        parsed.autoSourceSwitchTimeoutSeconds === 5 ||
+        parsed.autoSourceSwitchTimeoutSeconds === 8 ||
+        parsed.autoSourceSwitchTimeoutSeconds === 10 ||
+        parsed.autoSourceSwitchTimeoutSeconds === 15 ||
+        parsed.autoSourceSwitchTimeoutSeconds === 20 ||
+        parsed.autoSourceSwitchTimeoutSeconds === 30
+          ? parsed.autoSourceSwitchTimeoutSeconds
+          : DEFAULT_APP_SETTINGS.autoSourceSwitchTimeoutSeconds,
       liveFailoverEnabled:
         typeof parsed.liveFailoverEnabled === "boolean"
           ? parsed.liveFailoverEnabled
@@ -103,10 +115,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
           ? parsed.liveFailoverTimeoutSeconds
           : DEFAULT_APP_SETTINGS.liveFailoverTimeoutSeconds,
       autoResolveLogos: true,
-      autoCheckUpdates:
-        typeof parsed.autoCheckUpdates === "boolean"
-          ? parsed.autoCheckUpdates
-          : DEFAULT_APP_SETTINGS.autoCheckUpdates,
+      autoCheckUpdates: true,
       unifiedSearchEnabled:
         typeof parsed.unifiedSearchEnabled === "boolean"
           ? parsed.unifiedSearchEnabled

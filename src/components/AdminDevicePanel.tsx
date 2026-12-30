@@ -10,6 +10,7 @@ import {
   TextInput,
   View
 } from "react-native";
+import { File as ExpoFile } from "expo-file-system";
 import { normalizeDeviceCode, type DeviceRegistry } from "../deviceAuthLogic";
 import {
   DEVICE_ADMIN_PANEL_URL,
@@ -26,6 +27,7 @@ import {
   saveAdminSession,
   setGateEnabledViaApi,
   startAdminGooglePairing,
+  uploadAdminManagedM3u,
   watchAdminDevicesViaApi,
   type AdminDeviceItem,
   type ManagedM3uItem
@@ -438,10 +440,50 @@ export function AdminDevicePanel({
     const name = m3uNameInput.trim() || "M3U Liste";
     setDefaultsErr("");
     setManagedM3u(prev =>
-      prev.some(i => i.url === url) ? prev : [...prev, { name, url, enabled: true }]
+      prev.some(i => i.url === url)
+        ? prev
+        : [...prev, { name, url, sourceType: "url", enabled: true }]
     );
     setM3uNameInput("");
     setM3uUrlInput("");
+  };
+
+  const handlePickAndUploadM3u = async () => {
+    setDefaultsErr("");
+    setDefaultsMsg("");
+    try {
+      const picked = await ExpoFile.pickFileAsync({ mimeTypes: "*/*" });
+      const fileObj = Array.isArray(picked) ? picked[0] : picked;
+      if (!fileObj) return;
+      const content = await fileObj.text();
+      if (!content.trim() || !content.includes("#EXTINF")) {
+        setDefaultsErr("Seçilen dosya geçerli bir M3U listesi değil.");
+        return;
+      }
+      if (content.length > 900_000) {
+        setDefaultsErr("M3U dosyası 900 KB sınırını aşıyor.");
+        return;
+      }
+      const fallbackName =
+        (fileObj.name || "Yüklenen M3U").replace(/\.(m3u8?|txt)$/i, "").trim() || "Yüklenen M3U";
+      const name = m3uNameInput.trim() || fallbackName;
+      setDefaultsBusy(true);
+      const uploaded = await uploadAdminManagedM3u(adminToken, { name, content });
+      if (!mountedRef.current) return;
+      setManagedM3u(prev => [
+        ...prev,
+        { id: uploaded.id, name: uploaded.name, url: "", sourceType: "file", enabled: true }
+      ]);
+      setM3uNameInput("");
+      setDefaultsMsg(`"${uploaded.name}" sunucuya yüklendi. Kaydedip tüm cihazlara gönderin.`);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setDefaultsErr(
+        err instanceof Error ? err.message : "M3U dosyası seçilemedi veya yüklenemedi."
+      );
+    } finally {
+      if (mountedRef.current) setDefaultsBusy(false);
+    }
   };
 
   const handleAddManagedRepo = () => {
@@ -1173,7 +1215,7 @@ export function AdminDevicePanel({
                   </Text>
                   {managedM3u.map((item, idx) => (
                     <View
-                      key={`${item.url}-${idx}`}
+                      key={`${item.id || item.url}-${idx}`}
                       style={[styles.resourceItem, { backgroundColor: theme.card, borderColor: theme.borderTint }]}
                     >
                       <View style={{ flex: 1, minWidth: 0 }}>
@@ -1181,7 +1223,7 @@ export function AdminDevicePanel({
                           {item.name}
                         </Text>
                         <Text numberOfLines={1} style={styles.resourceUrl}>
-                          {item.url}
+                          {item.sourceType === "file" ? "Sunucu Dosyası (.m3u)" : item.url}
                         </Text>
                       </View>
                       <FocusablePressable
@@ -1222,6 +1264,22 @@ export function AdminDevicePanel({
                       <Text style={{ color: "#082F49", fontSize: 12, fontWeight: "800" }}>Ekle</Text>
                     </FocusablePressable>
                   </View>
+                  <FocusablePressable
+                    disabled={defaultsBusy}
+                    onPress={() => void handlePickAndUploadM3u()}
+                    style={[
+                      styles.smallBtn,
+                      {
+                        backgroundColor: theme.active,
+                        borderColor: theme.accentBorder,
+                        alignSelf: "flex-start"
+                      }
+                    ]}
+                  >
+                    <Text style={[styles.smallBtnText, { color: theme.accent }]}>
+                      + Dosyadan M3U Seç ve Yükle
+                    </Text>
+                  </FocusablePressable>
                 </View>
 
                 {!!defaultsMsg && <Text style={styles.successText}>{defaultsMsg}</Text>}
