@@ -192,7 +192,8 @@ import {
   getOrCreateDeviceCode,
   loadAdminUnlocked,
   loadCachedDeviceRegistry,
-  saveAdminUnlocked
+  saveAdminUnlocked,
+  watchDeviceWithFirebaseServer
 } from "./src/deviceAuthStorage";
 import appConfig from "./app.json";
 
@@ -3303,7 +3304,7 @@ export default function App() {
     if (settingsReady) {
       runBothChecks(true);
     }
-    const intervalId = setInterval(() => runBothChecks(false), 180_000);
+    const intervalId = setInterval(() => runBothChecks(false), 30_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
         runBothChecks(true);
@@ -5109,6 +5110,35 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    const startWatchLoop = (code: string) => {
+      let sig = "";
+      let watchController: AbortController | null = null;
+      const runWatch = async () => {
+        while (active) {
+          watchController = new AbortController();
+          try {
+            const watched = await watchDeviceWithFirebaseServer({
+              code,
+              since: sig,
+              signal: watchController.signal
+            });
+            if (!active) break;
+            sig = watched.sig;
+            if (watched.changed && watched.registry) {
+              setDeviceRegistry(watched.registry);
+              setDeviceAuthReady(true);
+            }
+          } catch {
+            if (!active) break;
+            await new Promise(r => setTimeout(r, 3000));
+          }
+        }
+      };
+      void runWatch();
+      return () => watchController?.abort();
+    };
+
+    let stopWatch: (() => void) | null = null;
     void (async () => {
       const [code, adminFlag, cached] = await Promise.all([
         getOrCreateDeviceCode(),
@@ -5131,6 +5161,7 @@ export default function App() {
       if (!active) return;
       setDeviceRegistry(result.registry ?? cached ?? EMPTY_DEVICE_REGISTRY);
       setDeviceAuthReady(true);
+      stopWatch = startWatchLoop(code);
     })();
     const sendHeartbeat = () => {
       const code = deviceCodeRef.current;
@@ -5153,6 +5184,7 @@ export default function App() {
     });
     return () => {
       active = false;
+      stopWatch?.();
       clearInterval(heartbeatTimer);
       appStateSub.remove();
     };

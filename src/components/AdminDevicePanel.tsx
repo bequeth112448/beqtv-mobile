@@ -22,6 +22,7 @@ import {
   saveAdminSession,
   setGateEnabledViaApi,
   startAdminGooglePairing,
+  watchAdminDevicesViaApi,
   type AdminDeviceItem
 } from "../deviceAuthStorage";
 import { FocusablePressable } from "./FocusablePressable";
@@ -116,6 +117,8 @@ export function AdminDevicePanel({
     };
   }, [stopPolling]);
 
+  const liveVersionRef = useRef(0);
+
   const loadDevicesList = useCallback(
     async (tokenOverride?: string, silent = false) => {
       const tok = (tokenOverride ?? adminToken).trim();
@@ -127,6 +130,9 @@ export function AdminDevicePanel({
       try {
         const res = await fetchAdminDevices(tok);
         if (!mountedRef.current) return;
+        if (typeof res.version === "number") {
+          liveVersionRef.current = res.version;
+        }
         setGateEnabled(res.gateEnabled !== false);
         setDevices(Array.isArray(res.devices) ? res.devices : []);
       } catch (err) {
@@ -165,14 +171,50 @@ export function AdminDevicePanel({
     };
   }, []);
 
-  // Auto-refresh live presence and pending devices every 25 seconds while panel is open
+  // Instant real-time long-poll (sub-second updates on any device register/approve/block/delete/ping)
   useEffect(() => {
     if (!adminToken) return;
-    const timer = setInterval(() => {
-      void loadDevicesList(adminToken, true);
-    }, 25_000);
-    return () => clearInterval(timer);
-  }, [adminToken, loadDevicesList]);
+    let active = true;
+    let controller: AbortController | null = null;
+    const loop = async () => {
+      while (active) {
+        controller = new AbortController();
+        try {
+          const res = await watchAdminDevicesViaApi({
+            token: adminToken,
+            sinceVersion: liveVersionRef.current,
+            signal: controller.signal
+          });
+          if (!active) break;
+          if (typeof res.version === "number") {
+            liveVersionRef.current = res.version;
+          }
+          if (res.changed) {
+            setGateEnabled(res.gateEnabled !== false);
+            setDevices(Array.isArray(res.devices) ? res.devices : []);
+          }
+        } catch (err) {
+          if (!active) break;
+          const status = (err as { status?: number } | null)?.status;
+          if (status === 401 || status === 403) {
+            await saveAdminSession("", "");
+            if (active) {
+              setAdminToken("");
+              setAdminEmail("");
+              setDevices([]);
+            }
+            break;
+          }
+          await new Promise(r => setTimeout(r, 3000));
+        }
+      }
+    };
+    void loop();
+    return () => {
+      active = false;
+      controller?.abort();
+    };
+  }, [adminToken]);
 
   const handleStartGoogleLogin = async () => {
     stopPolling();

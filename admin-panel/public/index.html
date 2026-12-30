@@ -361,15 +361,16 @@
       }
     }
 
-    async function loadDevices() {
-      const data = await api("/api/admin/devices");
+    let adminEventSource = null;
+
+    function applyDevicesSnapshot(data) {
       currentGateEnabled = data.gateEnabled !== false;
       $("gateToggleBtn").textContent = currentGateEnabled ? "Onay Sistemi: Açık" : "Onay Sistemi: Kapalı";
       $("gateToggleBtn").className = "btn " + (currentGateEnabled ? "btn-green" : "btn-amber");
-
-      const pending = data.devices.filter(d => d.status === "pending");
-      const approved = data.devices.filter(d => d.status === "approved");
-      const blocked = data.devices.filter(d => d.status === "blocked");
+      const list = Array.isArray(data.devices) ? data.devices : [];
+      const pending = list.filter(d => d.status === "pending");
+      const approved = list.filter(d => d.status === "approved");
+      const blocked = list.filter(d => d.status === "blocked");
       $("cntPending").textContent = pending.length;
       $("cntApproved").textContent = approved.length;
       $("cntBlocked").textContent = blocked.length;
@@ -378,11 +379,43 @@
       renderList("blockedList", blocked, "blocked");
     }
 
-    setInterval(() => {
-      if (currentUser && !$("appView").classList.contains("hidden")) {
-        loadDevices().catch(() => {});
+    async function loadDevices() {
+      const data = await api("/api/admin/devices");
+      applyDevicesSnapshot(data);
+    }
+
+    async function startAdminStream() {
+      stopAdminStream();
+      if (!currentUser) return;
+      try {
+        const token = await currentUser.getIdToken();
+        const es = new EventSource("/api/admin/stream?token=" + encodeURIComponent(token));
+        adminEventSource = es;
+        es.addEventListener("devices", ev => {
+          try {
+            applyDevicesSnapshot(JSON.parse(ev.data));
+          } catch {}
+        });
+        es.onerror = () => {
+          if (adminEventSource === es) {
+            es.close();
+            adminEventSource = null;
+            setTimeout(() => {
+              if (currentUser && !$("appView").classList.contains("hidden")) {
+                startAdminStream();
+              }
+            }, 4000);
+          }
+        };
+      } catch {}
+    }
+
+    function stopAdminStream() {
+      if (adminEventSource) {
+        adminEventSource.close();
+        adminEventSource = null;
       }
-    }, 25000);
+    }
 
     $("loginBtn").onclick = async () => {
       $("loginMsg").textContent = "";
@@ -393,7 +426,10 @@
       }
     };
 
-    $("logoutBtn").onclick = () => signOut(auth);
+    $("logoutBtn").onclick = () => {
+      stopAdminStream();
+      return signOut(auth);
+    };
     $("refreshBtn").onclick = () => loadDevices().catch(e => setMsg(e.message, true));
 
     $("gateToggleBtn").onclick = async () => {
@@ -453,12 +489,14 @@
     onAuthStateChanged(auth, async user => {
       currentUser = user;
       if (!user) {
+        stopAdminStream();
         $("loginView").classList.remove("hidden");
         $("pairView").classList.add("hidden");
         $("appView").classList.add("hidden");
         return;
       }
       if (pairSessionId) {
+        stopAdminStream();
         $("loginView").classList.add("hidden");
         $("appView").classList.add("hidden");
         $("pairView").classList.remove("hidden");
@@ -473,7 +511,9 @@
       $("appView").classList.remove("hidden");
       try {
         await loadDevices();
+        await startAdminStream();
       } catch (e) {
+        stopAdminStream();
         $("loginView").classList.remove("hidden");
         $("appView").classList.add("hidden");
         $("loginMsg").textContent = e.message;

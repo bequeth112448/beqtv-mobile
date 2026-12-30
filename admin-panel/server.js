@@ -1,5 +1,6 @@
 import express from "express";
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +25,110 @@ const firebaseApp = initializeApp({
 
 const db = getFirestore(firebaseApp, DATABASE_ID);
 const auth = getAuth(firebaseApp);
+
+// Shared real-time Firestore listener hub (1 listener total for entire Cloud Run instance)
+const liveEmitter = new EventEmitter();
+liveEmitter.setMaxListeners(250);
+let liveVersion = 1;
+let liveGate = { gateEnabled: true, updatedAt: new Date().toISOString() };
+const liveDevices = new Map();
+let liveReady = false;
+
+function bumpLiveState(reason) {
+  liveVersion += 1;
+  liveEmitter.emit("change", { version: liveVersion, reason });
+}
+
+function getSortedLiveDevices() {
+  const list = Array.from(liveDevices.values());
+  list.sort((a, b) =>
+    String(b.lastSeenAt || b.updatedAt || b.createdAt || "").localeCompare(
+      String(a.lastSeenAt || a.updatedAt || a.createdAt || "")
+    )
+  );
+  return list;
+}
+
+function computeDeviceStateResponse(code) {
+  const record = liveDevices.get(code) || null;
+  if (!liveGate.gateEnabled) {
+    return {
+      gateEnabled: false,
+      allowed: true,
+      reason: "gate_disabled",
+      entry: record || { code, status: "pending" },
+      deleted: !record
+    };
+  }
+  if (!record) {
+    return {
+      gateEnabled: true,
+      allowed: false,
+      reason: "pending",
+      entry: null,
+      deleted: true
+    };
+  }
+  if (record.status === "blocked") {
+    return { gateEnabled: true, allowed: false, reason: "blocked", entry: record, deleted: false };
+  }
+  if (record.status === "approved") {
+    if (record.expiresAt) {
+      const expMs = Date.parse(record.expiresAt);
+      if (Number.isFinite(expMs) && Date.now() > expMs) {
+        return { gateEnabled: true, allowed: false, reason: "expired", entry: record, deleted: false };
+      }
+    }
+    return { gateEnabled: true, allowed: true, reason: "approved", entry: record, deleted: false };
+  }
+  return { gateEnabled: true, allowed: false, reason: "pending", entry: record, deleted: false };
+}
+
+function buildDeviceSig(payload) {
+  return [
+    payload.gateEnabled ? "1" : "0",
+    payload.reason,
+    payload.deleted ? "del" : "ok",
+    payload.entry?.label || "",
+    payload.entry?.expiresAt || ""
+  ].join("|");
+}
+
+function startFirestoreWatchers() {
+  try {
+    db.collection("config").doc("gate").onSnapshot(
+      snap => {
+        if (snap.exists) {
+          const data = snap.data() || {};
+          liveGate = {
+            gateEnabled: data.gateEnabled !== false,
+            updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : new Date().toISOString()
+          };
+        }
+        liveReady = true;
+        bumpLiveState("gate");
+      },
+      err => console.error("gate onSnapshot error:", err?.message || err)
+    );
+
+    db.collection("devices").limit(500).onSnapshot(
+      snap => {
+        liveDevices.clear();
+        for (const doc of snap.docs) {
+          const data = doc.data() || {};
+          if (data.code) liveDevices.set(data.code, data);
+        }
+        liveReady = true;
+        bumpLiveState("devices");
+      },
+      err => console.error("devices onSnapshot error:", err?.message || err)
+    );
+  } catch (err) {
+    console.error("startFirestoreWatchers error:", err);
+  }
+}
+
+startFirestoreWatchers();
 
 function normalizeDeviceCode(raw) {
   const cleaned = String(raw || "")
@@ -368,6 +473,167 @@ app.post("/api/admin/logout", requireAdmin, async (req, res) => {
   }
 });
 
+// Public real-time long-poll for BeqTV mobile/TV devices (instant approve/block/delete/gate toggle)
+app.get("/api/device/watch", async (req, res) => {
+  const code = normalizeDeviceCode(req.query?.code);
+  if (!CODE_RE.test(code)) {
+    res.status(400).json({ error: "Geçersiz cihaz kodu." });
+    return;
+  }
+  const since = String(req.query?.since || "");
+  if (!liveReady) {
+    // Fallback brief fetch if server just cold-started
+    const [gate, snap] = await Promise.all([
+      getGateConfig().catch(() => liveGate),
+      db.collection("devices").doc(code).get().catch(() => null)
+    ]);
+    liveGate = gate;
+    if (snap && snap.exists) liveDevices.set(code, snap.data() || {});
+  }
+
+  const currentPayload = computeDeviceStateResponse(code);
+  const currentSig = buildDeviceSig(currentPayload);
+  if (!since || since !== currentSig) {
+    res.json({ ...currentPayload, sig: currentSig, changed: true });
+    return;
+  }
+
+  let finished = false;
+  const cleanup = () => {
+    clearTimeout(timer);
+    liveEmitter.off("change", onChange);
+  };
+  const sendNow = (payload, changed) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    res.json({ ...payload, sig: buildDeviceSig(payload), changed });
+  };
+  const onChange = () => {
+    const nextPayload = computeDeviceStateResponse(code);
+    if (buildDeviceSig(nextPayload) !== since) {
+      sendNow(nextPayload, true);
+    }
+  };
+  const timer = setTimeout(() => {
+    sendNow(computeDeviceStateResponse(code), false);
+  }, 25_000);
+
+  liveEmitter.on("change", onChange);
+  req.on("close", () => {
+    if (!finished) {
+      finished = true;
+      cleanup();
+    }
+  });
+});
+
+// Helper to authorize either Authorization header or ?token= (for browser EventSource SSE)
+async function authorizeAdminFromReq(req) {
+  const header = String(req.headers.authorization || "");
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  const token = (match ? match[1] : String(req.query?.token || "")).trim();
+  if (!token) {
+    const err = new Error("Yönetici oturumu gerekli.");
+    err.status = 401;
+    throw err;
+  }
+  if (token.startsWith("btv_adm_")) {
+    const tokenHash = sha256Hex(token);
+    const snap = await db.collection("adminSessions").doc(tokenHash).get();
+    if (!snap.exists) {
+      const err = new Error("Uygulama oturumu geçersiz.");
+      err.status = 401;
+      throw err;
+    }
+    const data = snap.data() || {};
+    const expMs = Date.parse(data.expiresAt || "");
+    if (data.email !== ADMIN_EMAIL || !Number.isFinite(expMs) || Date.now() > expMs) {
+      const err = new Error("Oturum süresi doldu.");
+      err.status = 401;
+      throw err;
+    }
+    return { email: data.email, sessionHash: tokenHash };
+  }
+  return await verifyFirebaseAdminBearer(token);
+}
+
+// Instant long-poll for in-app AdminDevicePanel (React Native Hermes friendly)
+app.get("/api/admin/watch", requireAdmin, async (req, res) => {
+  const since = Number(req.query?.since || 0);
+  if (!since || since !== liveVersion) {
+    res.json({
+      version: liveVersion,
+      gateEnabled: liveGate.gateEnabled,
+      updatedAt: liveGate.updatedAt,
+      devices: getSortedLiveDevices(),
+      changed: true
+    });
+    return;
+  }
+
+  let finished = false;
+  const cleanup = () => {
+    clearTimeout(timer);
+    liveEmitter.off("change", onChange);
+  };
+  const sendNow = changed => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    res.json({
+      version: liveVersion,
+      gateEnabled: liveGate.gateEnabled,
+      updatedAt: liveGate.updatedAt,
+      devices: getSortedLiveDevices(),
+      changed
+    });
+  };
+  const onChange = () => sendNow(true);
+  const timer = setTimeout(() => sendNow(false), 25_000);
+  liveEmitter.on("change", onChange);
+  req.on("close", () => {
+    if (!finished) {
+      finished = true;
+      cleanup();
+    }
+  });
+});
+
+// Server-Sent Events stream for Web Admin Panel (instant < 1s updates)
+app.get("/api/admin/stream", async (req, res) => {
+  try {
+    await authorizeAdminFromReq(req);
+  } catch (err) {
+    res.status(err?.status === 403 ? 403 : 401).json({ error: err?.message || "Yetkisiz." });
+    return;
+  }
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  const pushSnapshot = () => {
+    const payload = JSON.stringify({
+      version: liveVersion,
+      gateEnabled: liveGate.gateEnabled,
+      updatedAt: liveGate.updatedAt,
+      devices: getSortedLiveDevices()
+    });
+    res.write(`event: devices\ndata: ${payload}\n\n`);
+  };
+
+  pushSnapshot();
+  const onChange = () => pushSnapshot();
+  const keepAlive = setInterval(() => res.write(": ping\n\n"), 20_000);
+  liveEmitter.on("change", onChange);
+
+  req.on("close", () => {
+    clearInterval(keepAlive);
+    liveEmitter.off("change", onChange);
+  });
+});
+
 // Protected Admin Routes (Google Sign-In ID token OR paired app session token verified server-side)
 app.get("/api/admin/devices", requireAdmin, async (_req, res) => {
   try {
@@ -381,7 +647,12 @@ app.get("/api/admin/devices", requireAdmin, async (_req, res) => {
         String(a.lastSeenAt || a.updatedAt || a.createdAt || "")
       )
     );
-    res.json({ gateEnabled: gate.gateEnabled, updatedAt: gate.updatedAt, devices });
+    res.json({
+      version: liveVersion,
+      gateEnabled: gate.gateEnabled,
+      updatedAt: gate.updatedAt,
+      devices
+    });
   } catch (err) {
     console.error("admin/devices error:", err);
     res.status(500).json({ error: "Cihaz listesi alınamadı." });

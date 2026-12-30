@@ -38,6 +38,7 @@ export type AdminDeviceItem = {
 };
 
 export type AdminDevicesResponse = {
+  version?: number;
   gateEnabled: boolean;
   updatedAt: string;
   devices: AdminDeviceItem[];
@@ -363,4 +364,65 @@ export async function logoutAdminSessionViaApi(token: string): Promise<void> {
   } catch {
     // ignore network error on logout
   }
+}
+
+export async function watchDeviceWithFirebaseServer(params: {
+  code: string;
+  since: string;
+  signal?: AbortSignal;
+}): Promise<{ registry: DeviceRegistry | null; sig: string; changed: boolean }> {
+  const cleanCode = normalizeDeviceCode(params.code);
+  if (!cleanCode) {
+    return { registry: null, sig: params.since, changed: false };
+  }
+  const qs = `code=${encodeURIComponent(cleanCode)}&since=${encodeURIComponent(params.since)}`;
+  const res = await fetch(`${DEVICE_ADMIN_PANEL_URL}/api/device/watch?${qs}`, {
+    method: "GET",
+    signal: params.signal,
+    headers: { "Cache-Control": "no-cache" }
+  });
+  if (!res.ok) {
+    throw new Error(`watch failed (${res.status})`);
+  }
+  const payload = (await res.json()) as FirebaseDeviceCheckResponse & {
+    sig?: string;
+    changed?: boolean;
+  };
+  const registry = buildRegistrySnapshotFromServer(cleanCode, payload);
+  if (payload.changed) {
+    await saveCachedDeviceRegistry(registry);
+  }
+  return {
+    registry,
+    sig: payload.sig || params.since,
+    changed: Boolean(payload.changed)
+  };
+}
+
+export async function watchAdminDevicesViaApi(params: {
+  token: string;
+  sinceVersion: number;
+  signal?: AbortSignal;
+}): Promise<AdminDevicesResponse & { changed?: boolean }> {
+  const qs = `since=${encodeURIComponent(String(params.sinceVersion || 0))}`;
+  const res = await fetch(`${DEVICE_ADMIN_PANEL_URL}/api/admin/watch?${qs}`, {
+    method: "GET",
+    signal: params.signal,
+    headers: {
+      Authorization: `Bearer ${params.token}`,
+      "Cache-Control": "no-cache"
+    }
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    changed?: boolean;
+  } & AdminDevicesResponse;
+  if (!res.ok) {
+    const err = new Error(data.error || `Sunucu hatası (${res.status})`) as Error & {
+      status?: number;
+    };
+    err.status = res.status;
+    throw err;
+  }
+  return data;
 }
