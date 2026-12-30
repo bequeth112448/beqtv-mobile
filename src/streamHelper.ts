@@ -50,6 +50,7 @@ export function inferInitialContentType(
   if (
     /\.(?:m3u8|m3u|hls)(?:$|[?#&/_])/.test(lower) ||
     /\/hls\b|\/m3u8\b|master\.txt|chunklist|playlist\.m3u|mono\.m3u|index\.m3u|manifest\.m3u8|master\.m3u8/.test(lower) ||
+    /\/vavo\.php(?:$|[?#&])|vavoo\./.test(lower) ||
     /[?&](?:type|format|output|ext|fmt|mode)=(?:m3u8|hls)\b/.test(lower)
   ) {
     return "hls";
@@ -77,9 +78,22 @@ export function inferInitialContentType(
 const MAX_CONTENT_TYPE_CACHE = 300;
 const contentTypeCache = new Map<string, StreamContentType>();
 
+function getEndpointPatternKey(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.pathname || parsed.pathname === "/") return null;
+    return `ep:${parsed.origin}${parsed.pathname}`.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 export function getCachedStreamContentType(url: string): StreamContentType | null {
   if (!url) return null;
-  return contentTypeCache.get(url) ?? null;
+  const exact = contentTypeCache.get(url);
+  if (exact) return exact;
+  const epKey = getEndpointPatternKey(url);
+  return epKey ? contentTypeCache.get(epKey) ?? null : null;
 }
 
 export function cacheStreamContentType(url: string, type: StreamContentType): void {
@@ -88,6 +102,11 @@ export function cacheStreamContentType(url: string, type: StreamContentType): vo
     contentTypeCache.delete(url);
   }
   contentTypeCache.set(url, type);
+  const epKey = getEndpointPatternKey(url);
+  if (epKey && /\.php$/i.test(epKey)) {
+    if (contentTypeCache.has(epKey)) contentTypeCache.delete(epKey);
+    contentTypeCache.set(epKey, type);
+  }
   if (contentTypeCache.size > MAX_CONTENT_TYPE_CACHE) {
     const oldestKey = contentTypeCache.keys().next().value;
     if (oldestKey) contentTypeCache.delete(oldestKey);
