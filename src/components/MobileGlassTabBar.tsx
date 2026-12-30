@@ -94,11 +94,11 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 }: MobileGlassTabBarProps) {
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
-  const barHeight = isLandscape ? 54 : 62;
+  const barHeight = isLandscape ? 58 : 68;
   const barRadius = barHeight / 2;
   const pillHeight = barHeight - INSET * 2;
   const pillRadius = pillHeight / 2;
-  const barWidth = isLandscape ? Math.min(430, width - 40) : Math.min(416, width - 24);
+  const barWidth = isLandscape ? Math.min(470, width - 32) : Math.min(440, width - 16);
   const hasRealBlur = isNativeBlurAvailable() && Boolean(blurTargetRef);
 
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -309,11 +309,11 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                       pressed && styles.pressed
                     ]}
                   >
-                    {tab.icon(iconColor, isLandscape ? (active ? 17 : 16) : active ? 19 : 18)}
+                    {tab.icon(iconColor, isLandscape ? (active ? 21 : 20) : active ? 23 : 22)}
                     <Text
                       numberOfLines={tab.multiline ? 2 : 1}
                       adjustsFontSizeToFit
-                      minimumFontScale={0.78}
+                      minimumFontScale={0.82}
                       style={[
                         styles.tabLabel,
                         isLandscape && styles.tabLabelLandscape,
@@ -383,21 +383,21 @@ const styles = StyleSheet.create({
     height: "100%",
     alignItems: "center",
     justifyContent: "center",
-    gap: 2,
+    gap: 3,
     paddingHorizontal: 2
   },
   tabLabel: {
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: "600",
     letterSpacing: 0.05,
     textAlign: "center"
   },
   tabLabelLandscape: {
-    fontSize: 8.6
+    fontSize: 10
   },
   tabLabelCompact: {
-    fontSize: 8.0,
-    lineHeight: 9.2
+    fontSize: 9.5,
+    lineHeight: 10.6
   },
   tabLabelActive: {
     fontWeight: "700"
