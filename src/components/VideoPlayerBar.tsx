@@ -1703,11 +1703,14 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
   useEffect(() => {
     if (!source?.isLive || (!drawerOpen && !channelEpgVisible)) return;
+    if (Object.keys(epgMap).length === 0) {
+      void loadEpg(false);
+    }
     const id = setInterval(() => {
       setEpgVersion(v => v + 1);
     }, 60_000);
     return () => clearInterval(id);
-  }, [channelEpgVisible, drawerOpen, source?.isLive]);
+  }, [channelEpgVisible, drawerOpen, epgMap, loadEpg, source?.isLive]);
   const [videoContentFit, setVideoContentFit] = useState<"contain" | "cover">("contain");
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [activeSubtitleTrack, setActiveSubtitleTrack] = useState<SubtitleTrack | null>(() => {

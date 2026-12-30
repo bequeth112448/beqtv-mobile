@@ -261,7 +261,9 @@ export const ChannelLogo = React.memo(function ChannelLogo({
       activeUri
         ? activeUri.startsWith("data:")
           ? { uri: activeUri }
-          : { uri: activeUri, headers: LOGO_IMAGE_HEADERS }
+          : activeUri.includes("wikimedia.org")
+            ? { uri: activeUri, headers: LOGO_IMAGE_HEADERS }
+            : { uri: activeUri }
         : undefined,
     [activeUri]
   );

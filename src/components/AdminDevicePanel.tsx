@@ -500,7 +500,7 @@ export function AdminDevicePanel({
         const pushed = await pushAdminDefaults(adminToken);
         if (!mountedRef.current) return;
         setDefaultsPushVersion(pushed.pushVersion);
-        setDefaultsMsg(`Tüm cihazlara gönderildi (v${pushed.pushVersion}).`);
+        setDefaultsMsg("Tüm cihazlara gönderildi.");
       } else {
         setDefaultsMsg("Kaydedildi.");
       }
@@ -1110,7 +1110,6 @@ export function AdminDevicePanel({
           >
             <View style={styles.modalHeaderRow}>
               <Text style={[styles.modalTitle, { flex: 1 }]}>Kaynaklar</Text>
-              <Text style={styles.versionTag}>v{defaultsPushVersion}</Text>
             </View>
 
             {/* Segmented Tab Bar */}

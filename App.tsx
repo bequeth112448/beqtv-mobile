@@ -507,7 +507,7 @@ export default function App() {
       player.bufferOptions = isLiveStream
         ? {
             preferredForwardBufferDuration: adaptiveLiveBufferSec,
-            minBufferForPlayback: isTvLayout ? 1.2 : 2.2,
+            minBufferForPlayback: isTvLayout ? 0.6 : 1.5,
             maxBufferBytes: (isTvLayout ? 20 : 52) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           }
@@ -4496,19 +4496,7 @@ export default function App() {
       handleSendPeerCommand({ action: "play_source", source: src });
       return;
     }
-    const matchingBackups = findMatchingChannelBackups(channel, channels);
-    const backupSources: PlaybackSource[] =
-      matchingBackups.length > 1
-        ? matchingBackups.map((ch, idx) => ({
-            id: ch.id,
-            title: ch.name,
-            subtitle: ch.category,
-            serverName: idx === 0 ? "Ana Kaynak" : `Yedek ${idx}`,
-            url: ch.url,
-            isLive: true
-          }))
-        : [];
-    sourceRaceIdRef.current += 1;
+    const raceId = (sourceRaceIdRef.current += 1);
     clearStartupWatchdog();
     clearLiveFailoverTimer();
     liveHadPlayedRef.current = false;
@@ -4516,9 +4504,25 @@ export default function App() {
     triedSourceUrlsRef.current.clear();
     setFailedSourceUrls([]);
     setIsPip(false);
-    setAvailableSources(backupSources);
-    setPlaybackSource(backupSources[0] || src);
+    setAvailableSources([]);
+    setPlaybackSource(src);
     setManualFullscreen(true);
+
+    // Resolve backup channel entries off the tap critical path so Android TV opens instantaneously
+    setTimeout(() => {
+      if (sourceRaceIdRef.current !== raceId) return;
+      const matchingBackups = findMatchingChannelBackups(channel, channels);
+      if (matchingBackups.length <= 1) return;
+      const backupSources: PlaybackSource[] = matchingBackups.map((ch, idx) => ({
+        id: ch.id,
+        title: ch.name,
+        subtitle: ch.category,
+        serverName: idx === 0 ? "Ana Kaynak" : `Yedek ${idx}`,
+        url: ch.url,
+        isLive: true
+      }));
+      setAvailableSources(backupSources);
+    }, 0);
   }
 
   function handleUpdateSettings(patch: Partial<AppSettings>) {
