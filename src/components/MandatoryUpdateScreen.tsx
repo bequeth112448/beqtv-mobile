@@ -9,6 +9,7 @@ type MandatoryUpdateScreenProps = {
   isTvLayout?: boolean;
   mode: "apk" | "ota";
   versionLabel?: string;
+  releaseNotes?: string;
   updating: boolean;
   error?: string;
   onUpdate: () => void;
@@ -19,6 +20,7 @@ export function MandatoryUpdateScreen({
   isTvLayout = false,
   mode,
   versionLabel,
+  releaseNotes,
   updating,
   error,
   onUpdate,
@@ -28,6 +30,7 @@ export function MandatoryUpdateScreen({
   const tvUi = Boolean(Platform.isTV || isTvLayout);
   const tv = useTvScale(tvUi);
   const isApk = mode === "apk";
+  const cleanNotes = (releaseNotes || "").trim();
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
@@ -58,6 +61,25 @@ export function MandatoryUpdateScreen({
                 ? "Güncelleme indiriliyor ve uygulama yeniden başlatılacak…"
                 : "Yeni bir güncelleme bulundu. Güncellemeyi yapmak ister misin?"}
           </Text>
+
+          {!!cleanNotes && (
+            <View
+              style={[
+                styles.notesBox,
+                {
+                  backgroundColor: theme.card,
+                  borderColor: theme.borderTint
+                }
+              ]}
+            >
+              <Text style={[styles.notesLabel, { color: theme.accent }, tvUi && { fontSize: tv.font(11, 13) }]}>
+                GÜNCELLEME NOTU
+              </Text>
+              <Text style={[styles.notesText, tvUi && { fontSize: tv.font(12, 15), lineHeight: Math.round(tv.font(12, 15) * 1.45) }]}>
+                {cleanNotes}
+              </Text>
+            </View>
+          )}
 
           {updating && !isApk && (
             <View style={styles.progressRow}>
@@ -139,6 +161,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     textAlign: "center"
+  },
+  notesBox: {
+    width: "100%",
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 4
+  },
+  notesLabel: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.7
+  },
+  notesText: {
+    color: "#E2E8F0",
+    fontSize: 12,
+    lineHeight: 18
   },
   progressRow: {
     paddingVertical: 8

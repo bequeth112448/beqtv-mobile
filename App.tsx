@@ -371,6 +371,7 @@ export default function App() {
   const [mandatoryApkUpdate, setMandatoryApkUpdate] = useState(false);
   const [mandatoryOtaUpdate, setMandatoryOtaUpdate] = useState(false);
   const [mandatoryUpdateError, setMandatoryUpdateError] = useState("");
+  const [otaReleaseNotes, setOtaReleaseNotes] = useState("");
   const pendingOtaManifestRef = React.useRef<GitHubOtaManifest | null>(null);
   const reposRef = React.useRef<CloudStreamRepo[]>([]);
   reposRef.current = repos;
@@ -3278,6 +3279,7 @@ export default function App() {
           .then(result => {
             if (mounted && result.isAvailable && result.manifest) {
               pendingOtaManifestRef.current = result.manifest;
+              setOtaReleaseNotes((result.manifest.message || "").trim());
               setUpdateAvailable(true);
               setUpdateDismissed(false);
               setMandatoryOtaUpdate(true);
@@ -3405,6 +3407,7 @@ export default function App() {
       const result = await checkGitHubOtaUpdate();
       if (result.isAvailable && result.manifest) {
         pendingOtaManifestRef.current = result.manifest;
+        setOtaReleaseNotes((result.manifest.message || "").trim());
         setUpdateAvailable(true);
         setUpdateDismissed(false);
         return "Yeni güncelleme bulundu! Üstteki veya aşağıdaki 'Hemen Güncelle' butonuna basabilirsin.";
@@ -5247,6 +5250,7 @@ export default function App() {
           <MandatoryUpdateScreen
             isTvLayout={isTvLayout}
             mode="ota"
+            releaseNotes={otaReleaseNotes}
             updating={isUpdating}
             error={mandatoryUpdateError}
             onUpdate={stableCbs.applyUpdate}
