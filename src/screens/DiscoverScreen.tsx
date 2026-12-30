@@ -6980,6 +6980,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         setDetailActiveSourceKey(`${plugin.id}@@${match.url}`);
         setDetailPluginName(plugin.name);
         setDetailData(merged);
+        setDetailHasConfirmedSource(true);
         setCuratedResolvingSource(false);
         setCuratedSourceMessage("");
         if (initialLinks && initialLinks.length > 0) {
@@ -7654,18 +7655,100 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setLinks([]);
     setLoadingLinks(true);
     try {
-      const extracted = await loadLinksFast(
-        targetPlugin,
-        prov,
-        activeData.dataUrl,
-        activeData,
-        undefined,
-        lReqId,
-        { autoPlay: false, skipCache: true }
-      );
+      let extracted: ExtractorLink[] = [];
+      try {
+        extracted = await loadLinksFast(
+          targetPlugin,
+          prov,
+          activeData.dataUrl,
+          activeData,
+          undefined,
+          lReqId,
+          { autoPlay: true, skipCache: true }
+        );
+      } catch {
+        extracted = [];
+      }
+
       if (extracted.length > 0) {
         cacheLinks(`${targetPlugin.id}@@${activeData.dataUrl}`, extracted);
       }
+
+      // Automatically fail over across ALL matched movie providers before giving up
+      if (extracted.length === 0 && linksReqIdRef.current === lReqId) {
+        const seenKeys = new Set<string>();
+        const altMovieCandidates: UnifiedAltSourceEntry[] = [];
+        for (const alt of [...detailAltSourcesRef.current, ...bundledCompatAltSourcesRef.current]) {
+          if (!alt?.pluginId || !alt?.url || alt.pluginId === targetPlugin.id) continue;
+          const k = `${alt.pluginId}@@${alt.url}`;
+          if (seenKeys.has(k) || failedDetailSourceKeysRef.current.includes(k)) continue;
+          seenKeys.add(k);
+          altMovieCandidates.push(alt);
+          if (altMovieCandidates.length >= 10) break;
+        }
+
+        let altIdx = 0;
+        const workerCount = Math.min(3, altMovieCandidates.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (
+              altIdx < altMovieCandidates.length &&
+              extracted.length === 0 &&
+              linksReqIdRef.current === lReqId
+            ) {
+              const alt = altMovieCandidates[altIdx++];
+              try {
+                let altPlugin = findPluginById(alt.pluginId);
+                if (!altPlugin) {
+                  const baseId = alt.pluginId.split("::")[0];
+                  for (const repo of repos) {
+                    const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+                    if (match) {
+                      const loadedSubs = await withTimeout(
+                        loadTempRepoProviders(match, repo, { timeoutMs: 4000 }),
+                        4800
+                      );
+                      altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
+                      break;
+                    }
+                  }
+                }
+                if (!altPlugin || linksReqIdRef.current !== lReqId || extracted.length > 0) continue;
+                const altProv = await withTimeout(getOrLoadProvider(altPlugin), 5000);
+                const altDetailKey = `${altPlugin.id}@@${alt.url}`;
+                const altLoaded =
+                  detailCacheRef.current.get(altDetailKey) ||
+                  (await withTimeout(altProv.load(alt.url, bridge), 5500));
+                cacheDetail(altDetailKey, altLoaded);
+                const altDataUrl = altLoaded.dataUrl || altLoaded.episodes?.[0]?.data;
+                if (!altDataUrl || linksReqIdRef.current !== lReqId || extracted.length > 0) continue;
+                const altLinks = await loadLinksFast(
+                  altPlugin,
+                  altProv,
+                  altDataUrl,
+                  altLoaded,
+                  altLoaded.episodes?.[0],
+                  lReqId,
+                  { autoPlay: true, skipCache: true }
+                );
+                if (altLinks.length > 0 && extracted.length === 0) {
+                  cacheLinks(`${altPlugin.id}@@${altDataUrl}`, altLinks);
+                  extracted = altLinks;
+                  detailPluginIdRef.current = altPlugin.id;
+                  detailProviderRef.current = altProv;
+                  detailPluginNameRef.current = altPlugin.name;
+                  setDetailPluginName(altPlugin.name);
+                  setDetailActiveSourceKey(`${altPlugin.id}@@${alt.url}`);
+                  return;
+                }
+              } catch {
+                // Try next matched movie provider silently
+              }
+            }
+          })
+        );
+      }
+
       if (linksReqIdRef.current === lReqId) {
         setLinks(extracted);
         if (extracted.length === 0) {
@@ -7682,7 +7765,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         setLoadingLinks(false);
       }
     }
-  }, [activePlugin, cacheLinks, findPluginById, loadLinksFast, loadingLinks]);
+  }, [
+    activePlugin,
+    bridge,
+    cacheDetail,
+    cacheLinks,
+    findPluginById,
+    getOrLoadProvider,
+    loadLinksFast,
+    loadTempRepoProviders,
+    loadingLinks,
+    repos
+  ]);
 
   const handleSelectEpisode = useCallback(async (
     episode: EpisodeItem,
@@ -8021,25 +8115,31 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     try {
       const targetPlugin =
         resolvedPreferredPlugin || findPluginById(activePluginIdForCall) || null;
-      let extracted = activeData
-        ? await loadLinksFast(
-            targetPlugin,
-            prov,
-            episode.data,
-            activeData,
-            episode,
-            reqId,
-            { autoPlay: true, resumeAtSeconds, skipCache: true }
-          )
-        : await prov.loadLinks(episode.data, bridge);
+      let extracted: ExtractorLink[] = [];
+      try {
+        extracted = activeData
+          ? await loadLinksFast(
+              targetPlugin,
+              prov,
+              episode.data,
+              activeData,
+              episode,
+              reqId,
+              { autoPlay: true, resumeAtSeconds, skipCache: true }
+            )
+          : await prov.loadLinks(episode.data, bridge);
+      } catch {
+        // Primary provider failed/threw — fall through cleanly to all matched alternate providers!
+        extracted = [];
+      }
 
       if (extracted.length > 0) {
         cacheLinks(linksKey, extracted);
       }
 
-      // If the active provider returned 0 playable links for this episode, automatically try
-      // bundled alternate providers first, then search up to 4 fast healthy installed plugins
-      // (skipped when strictPin is active so Next Episode / Resume stays pinned to the watched repo & plugin!).
+      // If the active provider threw or returned 0 playable links, automatically fail over
+      // across ALL matched detail providers (detailAltSources + bundledCompatAltSources) in parallel,
+      // then search up to 8 fast healthy installed plugins.
       if (!isStrictPin && extracted.length === 0 && linksReqIdRef.current === reqId && activeData) {
         const currentPluginId = activePluginIdForCall;
         const triedAltPluginIds = new Set<string>(
@@ -8047,27 +8147,55 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
 
         const isSingleEpWrapper = (activeData.episodes?.length || 0) === 1;
+        const parseEpNumbers = (ep: EpisodeItem): { season?: number; episode?: number } => {
+          let sNum = typeof ep.season === "number" && ep.season > 0 ? ep.season : undefined;
+          let eNum = typeof ep.episode === "number" && ep.episode > 0 ? ep.episode : undefined;
+          const n = String(ep.name || "");
+          if (sNum === undefined || eNum === undefined) {
+            const se = n.match(/\bS0*(\d{1,2})\s*[.\-_xX ]?\s*E0*(\d{1,3})\b/i);
+            if (se) {
+              if (sNum === undefined) sNum = Number(se[1]);
+              if (eNum === undefined) eNum = Number(se[2]);
+            }
+          }
+          if (sNum === undefined) {
+            const sm = n.match(/\b0*(\d{1,2})\s*\.?\s*(?:sezon|season)\b/i);
+            if (sm) sNum = Number(sm[1]);
+          }
+          if (eNum === undefined) {
+            const em =
+              n.match(/\b0*(\d{1,3})\s*\.?\s*(?:b[öo]l[üu]m|episode|ep\.?)\b/i) ||
+              n.match(/\b(?:b[öo]l[üu]m|episode|ep\.?)\s*#?\s*0*(\d{1,3})\b/i) ||
+              n.match(/^\s*0*(\d{1,3})\s*[.\-)\]]/);
+            if (em) eNum = Number(em[1]);
+          }
+          return { season: sNum, episode: eNum };
+        };
+        const targetNums = parseEpNumbers(episode);
+        const targetEpIndex = (activeData.episodes || []).findIndex(
+          e => e.data === episode.data || (e.season === episode.season && e.episode === episode.episode && e.name === episode.name)
+        );
 
         const matchEpisodeInLoaded = (altLoaded: LoadResponse): EpisodeItem | undefined => {
           const eps = altLoaded.episodes;
           if (!eps || eps.length === 0) return undefined;
-          // 1. Exact season + episode match
-          if (typeof episode.season === "number" && typeof episode.episode === "number") {
-            const exact = eps.find(
-              e => e.season === episode.season && e.episode === episode.episode
-            );
+          // 1. Exact season + episode match (including parsed from title)
+          if (typeof targetNums.season === "number" && typeof targetNums.episode === "number") {
+            const exact = eps.find(e => {
+              const p = parseEpNumbers(e);
+              return p.season === targetNums.season && p.episode === targetNums.episode;
+            });
             if (exact) return exact;
           }
           // 2. Match episode number when either side omits season (or S1 default)
-          if (typeof episode.episode === "number") {
+          if (typeof targetNums.episode === "number") {
             const targetSeasonMissingOrOne =
-              episode.season === undefined || episode.season === 1;
+              targetNums.season === undefined || targetNums.season === 1;
             const loose = eps.find(e => {
-              if (e.episode !== episode.episode) return false;
-              const altSeasonMissingOrOne = e.season === undefined || e.season === 1;
-              return (
-                targetSeasonMissingOrOne && altSeasonMissingOrOne
-              );
+              const p = parseEpNumbers(e);
+              if (p.episode !== targetNums.episode) return false;
+              const altSeasonMissingOrOne = p.season === undefined || p.season === 1;
+              return targetSeasonMissingOrOne && altSeasonMissingOrOne;
             });
             if (loose) return loose;
           }
@@ -8077,7 +8205,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const byName = eps.find(e => e.name.trim().toLowerCase() === targetName);
             if (byName) return byName;
           }
-          // 4. Single-episode movie wrapper fallback
+          // 4. Fallback to matching ordinal index when episode numbers weren't provided
+          if (targetEpIndex >= 0 && targetEpIndex < eps.length && targetNums.season === undefined) {
+            return eps[targetEpIndex];
+          }
+          // 5. Single-episode movie wrapper fallback
           if (isSingleEpWrapper && eps.length === 1) return eps[0];
           return undefined;
         };
@@ -8085,38 +8217,41 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const tryAltEpisodeFromUrl = async (
           altPlugin: InstalledPlugin,
           altUrl: string,
-          fallbackName?: string
+          fallbackName?: string,
+          alreadyMatchedInDetail = false
         ): Promise<boolean> => {
           if (linksReqIdRef.current !== reqId || extracted.length > 0) return false;
           try {
-            const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3500);
+            const altProv = await withTimeout(getOrLoadProvider(altPlugin), 5000);
             const altDetailKey = `${altPlugin.id}@@${altUrl}`;
             const altLoaded =
               detailCacheRef.current.get(altDetailKey) ||
-              (await withTimeout(altProv.load(altUrl, bridge), 3500));
+              (await withTimeout(altProv.load(altUrl, bridge), 5500));
             cacheDetail(altDetailKey, altLoaded);
             if (linksReqIdRef.current !== reqId || extracted.length > 0) return false;
 
-            const epTargetType: ContentType | undefined =
-              activeData.type === "Movie"
-                ? "Movie"
-                : activeData.type === "TvSeries" || activeData.type === "Anime"
-                  ? "TvSeries"
-                  : !isSingleEpWrapper
+            if (!alreadyMatchedInDetail) {
+              const epTargetType: ContentType | undefined =
+                activeData.type === "Movie"
+                  ? "Movie"
+                  : activeData.type === "TvSeries" || activeData.type === "Anime"
                     ? "TvSeries"
-                    : activeData.type;
-            const epTargetYear = activeData.year ?? extractYearFromTitle(activeData.name);
-            const epTargetTitles = [activeData.name, curatedTargetRef.current?.originalTitle];
-            if (
-              !isValidLoadedCandidate(
-                epTargetTitles,
-                epTargetType,
-                epTargetYear,
-                altLoaded,
-                fallbackName
-              ).ok
-            ) {
-              return false;
+                    : !isSingleEpWrapper
+                      ? "TvSeries"
+                      : activeData.type;
+              const epTargetYear = activeData.year ?? extractYearFromTitle(activeData.name);
+              const epTargetTitles = [activeData.name, curatedTargetRef.current?.originalTitle];
+              if (
+                !isValidLoadedCandidate(
+                  epTargetTitles,
+                  epTargetType,
+                  epTargetYear,
+                  altLoaded,
+                  fallbackName
+                ).ok
+              ) {
+                return false;
+              }
             }
 
             const matchedEp = matchEpisodeInLoaded(altLoaded);
@@ -8124,7 +8259,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               ? matchedEp.data
               : isSingleEpWrapper && altLoaded.dataUrl
                 ? altLoaded.dataUrl
-                : "";
+                : !altLoaded.episodes?.length && altLoaded.dataUrl
+                  ? altLoaded.dataUrl
+                  : "";
             if (!targetDataUrl) return false;
 
             const altExtracted = await loadLinksFast(
@@ -8139,6 +8276,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             if (altExtracted.length > 0 && extracted.length === 0) {
               cacheLinks(`${altPlugin.id}@@${targetDataUrl}`, altExtracted);
               extracted = altExtracted;
+              // Promote the working provider so subsequent episodes open from it directly!
+              detailPluginIdRef.current = altPlugin.id;
+              detailProviderRef.current = altProv;
+              detailPluginNameRef.current = altPlugin.name;
+              setDetailPluginName(altPlugin.name);
+              setDetailActiveSourceKey(`${altPlugin.id}@@${altUrl}`);
               cancelNativeRequestsByPrefix(`cs-ep-${reqId}-`);
               return true;
             }
@@ -8148,35 +8291,76 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           return false;
         };
 
-        const altCandidates = detailAltSourcesRef.current
-          .filter(alt => alt.pluginId !== currentPluginId)
-          .slice(0, 5);
-        for (const alt of altCandidates) {
-          if (linksReqIdRef.current !== reqId) return;
-          try {
-            let altPlugin = findPluginById(alt.pluginId);
-            if (!altPlugin) {
-              const baseId = alt.pluginId.split("::")[0];
-              for (const repo of repos) {
-                const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
-                if (match) {
-                  const loadedSubs = await withTimeout(
-                    loadTempRepoProviders(match, repo, { timeoutMs: 3500 }),
-                    4200
-                  );
-                  altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
-                  break;
+        // Merge ALL matched providers visible on the detail screen (detailAltSources + bundledCompatAltSources)
+        const seenAltCandKeys = new Set<string>();
+        const altCandidates: UnifiedAltSourceEntry[] = [];
+        for (const alt of [...detailAltSourcesRef.current, ...bundledCompatAltSourcesRef.current]) {
+          if (!alt?.pluginId || !alt?.url) continue;
+          if (alt.pluginId === currentPluginId || triedAltPluginIds.has(alt.pluginId)) continue;
+          const k = `${alt.pluginId}@@${alt.url}`;
+          if (seenAltCandKeys.has(k) || failedDetailSourceKeysRef.current.includes(k)) continue;
+          seenAltCandKeys.add(k);
+          altCandidates.push(alt);
+          if (altCandidates.length >= 12) break;
+        }
+
+        if (altCandidates.length > 0) {
+          onStartResolvingStream({
+            id: `${linksKey}`,
+            title: activeData
+              ? `${activeData.name} • ${badge ? `${badge} ` : ""}${episode.name}`
+              : episode.name,
+            subtitle: `${altCandidates.length} alternatif sağlayıcı deneniyor…`,
+            isLive: false,
+            posterUrl: episode.posterUrl || activeData.posterUrl,
+            statusHint: `Diğer sağlayıcılarda bölüm aranıyor (${altCandidates.length})…`,
+            showTitle: activeData.name,
+            season: episode.season,
+            episode: episode.episode,
+            episodeName: episode.name,
+            episodeData: episode.data,
+            episodes: activeData.episodes,
+            resumeAtSeconds: resumeAtSeconds > 5 ? resumeAtSeconds : undefined
+          });
+        }
+
+        // Try matched providers in parallel waves of 3 so working sources start in 1-2s!
+        let altIdx = 0;
+        const altWorkerCount = Math.min(3, altCandidates.length);
+        await Promise.all(
+          Array.from({ length: altWorkerCount }, async () => {
+            while (
+              altIdx < altCandidates.length &&
+              extracted.length === 0 &&
+              linksReqIdRef.current === reqId
+            ) {
+              const alt = altCandidates[altIdx++];
+              try {
+                let altPlugin = findPluginById(alt.pluginId);
+                if (!altPlugin) {
+                  const baseId = alt.pluginId.split("::")[0];
+                  for (const repo of repos) {
+                    const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+                    if (match) {
+                      const loadedSubs = await withTimeout(
+                        loadTempRepoProviders(match, repo, { timeoutMs: 4000 }),
+                        4800
+                      );
+                      altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
+                      break;
+                    }
+                  }
                 }
+                if (!altPlugin || linksReqIdRef.current !== reqId || extracted.length > 0) continue;
+                triedAltPluginIds.add(altPlugin.id);
+                const ok = await tryAltEpisodeFromUrl(altPlugin, alt.url, alt.name, true);
+                if (ok) return;
+              } catch {
+                // Try next matched provider silently
               }
             }
-            if (!altPlugin || linksReqIdRef.current !== reqId) continue;
-            triedAltPluginIds.add(altPlugin.id);
-            const ok = await tryAltEpisodeFromUrl(altPlugin, alt.url, alt.name);
-            if (ok) break;
-          } catch {
-            // Try next bundled series provider silently
-          }
-        }
+          })
+        );
 
         // Parallel live backup fallback across up to 8 fastest healthy VOD plugins
         if (extracted.length === 0 && linksReqIdRef.current === reqId) {
