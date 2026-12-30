@@ -468,17 +468,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         />
 
         <SettingToggleRow
-          label="İlk Kanalı Otomatik Başlat"
-          sub="Canlı TV'ye girildiğinde ilk kanalı otomatik oynatır"
-          value={settings.autoPlayFirstChannel}
-          onToggle={value => onUpdateSettings({ autoPlayFirstChannel: value })}
-          labelStyle={labelTvStyle}
-          subStyle={subTvStyle}
-          accent={theme.accent}
-          accentSoft={theme.accentSoft}
-        />
-
-        <SettingToggleRow
           label="Otomatik Kaynak Arama ve Geçiş"
           sub="Bir kaynak açılmazsa veya hata verirse sıradaki çalışan kaynağı otomatik dener"
           value={settings.autoSourceSwitch}

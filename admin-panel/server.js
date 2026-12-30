@@ -31,6 +31,7 @@ const auth = getAuth(firebaseApp);
 const liveEmitter = new EventEmitter();
 liveEmitter.setMaxListeners(250);
 let liveVersion = 1;
+let liveDefaultsVersion = 0;
 let liveGate = { gateEnabled: true, updatedAt: new Date().toISOString() };
 const liveDevices = new Map();
 let liveReady = false;
@@ -91,7 +92,8 @@ function buildDeviceSig(payload) {
     payload.reason,
     payload.deleted ? "del" : "ok",
     payload.entry?.label || "",
-    payload.entry?.expiresAt || ""
+    payload.entry?.expiresAt || "",
+    `dv${liveDefaultsVersion}`
   ].join("|");
 }
 
@@ -1007,6 +1009,192 @@ app.post("/api/admin/playlist", express.json({ limit: "1mb" }), requireAdmin, as
   } catch (err) {
     console.error("playlist POST error:", err?.message || err);
     res.status(500).json({ error: "Kanal listesi kaydedilemedi." });
+  }
+});
+
+// ============================================================
+// Managed Default M3U Lists & CloudStream Repos (Admin -> All Devices)
+// ============================================================
+const DEFAULT_SEED_REPOS = [
+  "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json",
+  "https://repo.bigbullapp.com/repo.json"
+];
+let defaultsCache = {
+  m3uLists: [],
+  repoUrls: [...DEFAULT_SEED_REPOS],
+  pushVersion: 0,
+  updatedAt: "",
+  fetchedAt: 0
+};
+
+function sanitizeHttpUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!/^https?:\/\/\S+$/i.test(s) || s.length > 500) return "";
+  return s;
+}
+
+function sanitizeM3uLists(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw.slice(0, 30)) {
+    const url = sanitizeHttpUrl(item?.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const name = String(item?.name || "").trim().slice(0, 60) || "M3U Liste";
+    out.push({ name, url, enabled: item?.enabled !== false });
+  }
+  return out;
+}
+
+function sanitizeRepoUrls(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw.slice(0, 30)) {
+    const url = sanitizeHttpUrl(item);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push(url);
+  }
+  return out;
+}
+
+async function getManagedDefaults(force = false) {
+  if (!force && defaultsCache.fetchedAt > 0 && Date.now() - defaultsCache.fetchedAt < 60_000) {
+    return defaultsCache;
+  }
+  const snap = await db.collection("privateAssets").doc("defaults").get();
+  if (!snap.exists) {
+    defaultsCache = {
+      m3uLists: [],
+      repoUrls: [...DEFAULT_SEED_REPOS],
+      pushVersion: liveDefaultsVersion,
+      updatedAt: "",
+      fetchedAt: Date.now()
+    };
+    return defaultsCache;
+  }
+  const data = snap.data() || {};
+  const pv = Number.isFinite(Number(data.pushVersion)) ? Number(data.pushVersion) : 0;
+  liveDefaultsVersion = Math.max(liveDefaultsVersion, pv);
+  defaultsCache = {
+    m3uLists: sanitizeM3uLists(data.m3uLists),
+    repoUrls: sanitizeRepoUrls(data.repoUrls),
+    pushVersion: pv,
+    updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : "",
+    fetchedAt: Date.now()
+  };
+  return defaultsCache;
+}
+
+// Warm up liveDefaultsVersion on startup so device watch signatures match immediately
+setTimeout(() => {
+  void getManagedDefaults(true).catch(() => {});
+}, 1500).unref?.();
+
+app.get("/api/admin/defaults", requireAdmin, async (_req, res) => {
+  try {
+    const data = await getManagedDefaults(true);
+    res.json({
+      m3uLists: data.m3uLists,
+      repoUrls: data.repoUrls,
+      pushVersion: data.pushVersion,
+      updatedAt: data.updatedAt
+    });
+  } catch (err) {
+    console.error("admin defaults GET error:", err?.message || err);
+    res.status(500).json({ error: "Kaynak ayarları alınamadı." });
+  }
+});
+
+app.post("/api/admin/defaults", requireAdmin, async (req, res) => {
+  try {
+    const current = await getManagedDefaults(true);
+    const m3uLists = sanitizeM3uLists(req.body?.m3uLists);
+    const repoUrls = sanitizeRepoUrls(req.body?.repoUrls);
+    const updatedAt = new Date().toISOString();
+    await db.collection("privateAssets").doc("defaults").set({
+      m3uLists,
+      repoUrls,
+      pushVersion: current.pushVersion,
+      updatedAt
+    });
+    defaultsCache = {
+      m3uLists,
+      repoUrls,
+      pushVersion: current.pushVersion,
+      updatedAt,
+      fetchedAt: Date.now()
+    };
+    res.json({ m3uLists, repoUrls, pushVersion: current.pushVersion, updatedAt });
+  } catch (err) {
+    console.error("admin defaults POST error:", err?.message || err);
+    res.status(500).json({ error: "Kaynak ayarları kaydedilemedi." });
+  }
+});
+
+app.post("/api/admin/defaults/push", requireAdmin, async (_req, res) => {
+  try {
+    const current = await getManagedDefaults(true);
+    const nextVersion = Math.max(liveDefaultsVersion, current.pushVersion) + 1;
+    const updatedAt = new Date().toISOString();
+    await db.collection("privateAssets").doc("defaults").set({
+      m3uLists: current.m3uLists,
+      repoUrls: current.repoUrls,
+      pushVersion: nextVersion,
+      updatedAt
+    });
+    liveDefaultsVersion = nextVersion;
+    defaultsCache = {
+      m3uLists: current.m3uLists,
+      repoUrls: current.repoUrls,
+      pushVersion: nextVersion,
+      updatedAt,
+      fetchedAt: Date.now()
+    };
+    bumpLiveState("defaults_push");
+    res.json({
+      ok: true,
+      m3uLists: current.m3uLists,
+      repoUrls: current.repoUrls,
+      pushVersion: nextVersion,
+      updatedAt
+    });
+  } catch (err) {
+    console.error("admin defaults push error:", err?.message || err);
+    res.status(500).json({ error: "Kaynaklar cihazlara gönderilemedi." });
+  }
+});
+
+app.get("/api/device/defaults", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`defs:${ip}`, 30, 60_000)) {
+      res.status(429).json({ error: "Çok fazla istek." });
+      return;
+    }
+    const code = String(req.query?.code || "").trim().toUpperCase();
+    if (!CODE_RE.test(code)) {
+      res.status(403).json({ error: "Yetkisiz cihaz." });
+      return;
+    }
+    const state = computeDeviceStateResponse(code);
+    if (!state.allowed) {
+      res.status(403).json({ error: "Cihaz onaylı değil." });
+      return;
+    }
+    const data = await getManagedDefaults(false);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      m3uLists: data.m3uLists,
+      repoUrls: data.repoUrls,
+      pushVersion: data.pushVersion,
+      updatedAt: data.updatedAt
+    });
+  } catch (err) {
+    console.error("device defaults GET error:", err?.message || err);
+    res.status(500).json({ error: "Kaynaklar alınamadı." });
   }
 });
 

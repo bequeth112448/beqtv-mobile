@@ -191,6 +191,7 @@ import {
   DEVICE_ADMIN_PANEL_URL,
   checkDeviceWithFirebaseServer,
   downloadCloudSyncBackup,
+  fetchDeviceDefaults,
   getOrCreateDeviceCode,
   loadAdminUnlocked,
   loadCachedDeviceRegistry,
@@ -204,6 +205,8 @@ import appConfig from "./app.json";
 const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
 
 const PLAYLIST_KEY = "beqtv.playlist-url";
+const LAST_LIVE_CHANNEL_KEY = "beqtv.last-live-channel-id";
+const ADMIN_DEFAULTS_VERSION_KEY = "beqtv.admin-defaults-version";
 const DEFAULT_CLOUDSTREAM_REPO_URL =
   "https://raw.githubusercontent.com/Wiojelt/WioLand/builds/repo.json";
 const DEFAULT_CLOUDSTREAM_REPO_URLS = [
@@ -377,6 +380,8 @@ export default function App() {
   const [otaReleaseNotes, setOtaReleaseNotes] = useState("");
   const pendingOtaManifestRef = React.useRef<GitHubOtaManifest | null>(null);
   const reposRef = React.useRef<CloudStreamRepo[]>([]);
+  const playlistsRef = React.useRef<SavedPlaylist[]>([]);
+  playlistsRef.current = playlists;
   reposRef.current = repos;
   const installedPluginsRef = React.useRef<InstalledPlugin[]>([]);
   installedPluginsRef.current = installedPlugins;
@@ -2838,19 +2843,31 @@ export default function App() {
     }
     if (autoPlayedLiveEntryRef.current) return;
     if (connectedPeer && castToRemote) return;
-    if (settings.autoPlayFirstChannel && channels.length > 0 && !playbackSourceRef.current) {
+    if (channels.length > 0 && !playbackSourceRef.current) {
       autoPlayedLiveEntryRef.current = true;
-      const first = channels[0];
-      setPlaybackSource({
-        id: first.id,
-        title: first.name,
-        subtitle: first.category,
-        url: first.url,
-        isLive: true
-      });
-      setManualFullscreen(true);
+      void (async () => {
+        let target: Channel = channels[0];
+        try {
+          const lastId = await SecureStore.getItemAsync(LAST_LIVE_CHANNEL_KEY);
+          if (lastId) {
+            const matched = channels.find(ch => ch.id === lastId);
+            if (matched) target = matched;
+          }
+        } catch {
+          // fallback to first channel
+        }
+        if (playbackSourceRef.current) return;
+        setPlaybackSource({
+          id: target.id,
+          title: target.name,
+          subtitle: target.category,
+          url: target.url,
+          isLive: true
+        });
+        setManualFullscreen(true);
+      })();
     }
-  }, [activeScreen, castToRemote, channels, connectedPeer, settings.autoPlayFirstChannel]);
+  }, [activeScreen, castToRemote, channels, connectedPeer]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -4452,6 +4469,7 @@ export default function App() {
   }
 
   function handlePlayChannel(channel: Channel) {
+    void SecureStore.setItemAsync(LAST_LIVE_CHANNEL_KEY, channel.id).catch(() => {});
     const src: PlaybackSource = {
       id: channel.id,
       title: channel.name,
@@ -5209,6 +5227,82 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    const syncAdminPushedDefaults = async (code: string) => {
+      try {
+        const defaults = await fetchDeviceDefaults(code);
+        if (!active || !defaults || defaults.pushVersion <= 0) return;
+        const lastRaw = await SecureStore.getItemAsync(ADMIN_DEFAULTS_VERSION_KEY);
+        const lastVer = Number(lastRaw || "0");
+        if (Number.isFinite(lastVer) && defaults.pushVersion <= lastVer) return;
+
+        // 1. Add any pushed CloudStream repos not already installed
+        const existingRepoUrls = new Set(
+          (reposRef.current || []).map(r => (r.url || "").trim().toLowerCase())
+        );
+        let addedRepos = 0;
+        for (const repoUrl of defaults.repoUrls || []) {
+          const clean = String(repoUrl || "").trim();
+          if (!clean || existingRepoUrls.has(clean.toLowerCase())) continue;
+          try {
+            await appHandlersRef.current.handleAddRepo(clean);
+            existingRepoUrls.add(clean.toLowerCase());
+            addedRepos += 1;
+          } catch {
+            // skip unreachable repo
+          }
+        }
+
+        // 2. Fetch and add any pushed M3U playlists not already present
+        const currentPlaylists = playlistsRef.current || [];
+        const existingPlaylistUrls = new Set(
+          currentPlaylists.map(pl => (pl.url || "").trim().toLowerCase())
+        );
+        const newPlaylists: SavedPlaylist[] = [];
+        for (const item of defaults.m3uLists || []) {
+          const cleanUrl = String(item?.url || "").trim();
+          if (!cleanUrl || existingPlaylistUrls.has(cleanUrl.toLowerCase())) continue;
+          try {
+            const res = await fetch(`${cleanUrl}${cleanUrl.includes("?") ? "&" : "?"}t=${Date.now()}`, {
+              headers: {
+                Accept: "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*",
+                "Cache-Control": "no-cache"
+              }
+            });
+            if (!res.ok) continue;
+            const parsed = parseM3U(await res.text());
+            if (parsed.length === 0) continue;
+            const id = `admin-m3u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            newPlaylists.push({
+              id,
+              name: (item.name || "M3U Liste").trim(),
+              sourceType: "url",
+              url: cleanUrl,
+              enabled: item.enabled !== false,
+              channels: prefixPlaylistChannels(id, parsed),
+              updatedAt: new Date().toISOString()
+            });
+            existingPlaylistUrls.add(cleanUrl.toLowerCase());
+          } catch {
+            // skip unreachable M3U
+          }
+        }
+        if (newPlaylists.length > 0 && active) {
+          const merged = [...currentPlaylists, ...newPlaylists];
+          setPlaylists(merged);
+          await savePlaylists(merged);
+        }
+
+        await SecureStore.setItemAsync(ADMIN_DEFAULTS_VERSION_KEY, String(defaults.pushVersion));
+        if (active && (addedRepos > 0 || newPlaylists.length > 0)) {
+          setLiveNotice(
+            `Yöneticiden yeni kaynak eklendi: ${addedRepos} repo, ${newPlaylists.length} M3U liste.`
+          );
+        }
+      } catch {
+        // silent fallback if offline or not yet approved
+      }
+    };
+
     const startWatchLoop = (code: string) => {
       let sig = "";
       let watchController: AbortController | null = null;
@@ -5226,6 +5320,7 @@ export default function App() {
             if (watched.changed && watched.registry) {
               setDeviceRegistry(watched.registry);
               setDeviceAuthReady(true);
+              void syncAdminPushedDefaults(code);
             }
           } catch {
             if (!active) break;

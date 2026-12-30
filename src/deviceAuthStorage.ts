@@ -468,3 +468,56 @@ export async function downloadCloudSyncBackup<T = unknown>(
     method: "GET"
   });
 }
+
+export type ManagedM3uItem = {
+  name: string;
+  url: string;
+  enabled?: boolean;
+};
+
+export type AdminDefaultsPayload = {
+  m3uLists: ManagedM3uItem[];
+  repoUrls: string[];
+  pushVersion: number;
+  updatedAt: string;
+};
+
+export async function fetchAdminDefaults(
+  token: string
+): Promise<AdminDefaultsPayload> {
+  return adminApiRequest("/api/admin/defaults", {
+    method: "GET",
+    token
+  });
+}
+
+export async function saveAdminDefaults(
+  token: string,
+  payload: { m3uLists: ManagedM3uItem[]; repoUrls: string[] }
+): Promise<AdminDefaultsPayload> {
+  return adminApiRequest("/api/admin/defaults", {
+    method: "POST",
+    token,
+    body: payload
+  });
+}
+
+export async function pushAdminDefaults(
+  token: string
+): Promise<AdminDefaultsPayload & { ok: boolean }> {
+  return adminApiRequest("/api/admin/defaults/push", {
+    method: "POST",
+    token
+  });
+}
+
+export async function fetchDeviceDefaults(
+  code: string
+): Promise<AdminDefaultsPayload> {
+  const cleanCode = normalizeDeviceCode(code);
+  return adminApiRequest(
+    `/api/device/defaults?code=${encodeURIComponent(cleanCode)}`,
+    { method: "GET" }
+  );
+}
+
