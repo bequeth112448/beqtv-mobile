@@ -5368,7 +5368,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         matchQuality?: number
       ) => {
         if (detailReqIdRef.current !== reqId || startAsDirectLive) return;
-        if (lockedWorkingProviderKey && lockedWorkingProviderKey !== altKey) return;
+        if (
+          lockedWorkingProviderKey &&
+          lockedWorkingProviderKey !== altKey &&
+          !failedDetailSourceKeysRef.current.includes(lockedWorkingProviderKey)
+        ) {
+          return;
+        }
         const altHasEps = Boolean(altLoaded.episodes && altLoaded.episodes.length > 0);
         anyVerifiedWorking = true;
         if (playableLinks.length > 0) {
@@ -5567,6 +5573,22 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   });
                   addVerifiedDetailAltSource(verifiedEntry);
                   publishMergedLinks();
+                  if (
+                    tagged.length > 0 &&
+                    (!lockedWorkingProviderKey ||
+                      failedDetailSourceKeysRef.current.includes(lockedWorkingProviderKey) ||
+                      failedDetailSourceKeysRef.current.includes(providerKey)) &&
+                    !userSwitchedDetailProviderRef.current
+                  ) {
+                    promoteVerifiedWorkingProvider(
+                      altPlugin,
+                      altProv,
+                      altLoaded,
+                      altKey,
+                      tagged,
+                      2
+                    );
+                  }
                   // If the user already pressed Play for this movie, stream newly found links live into the player!
                   if (
                     isPlayerActiveRef.current &&
@@ -10730,8 +10752,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             (Boolean(detailActiveSourceKey) &&
               failedDetailSourceKeys.includes(detailActiveSourceKey));
           const hasPlayableConfirmed =
-            !activeProviderFailed &&
-            detailHasConfirmedSource;
+            detailHasConfirmedSource &&
+            (!activeProviderFailed || links.length > 0);
           const primaryBusy =
             loadingDetail ||
             curatedResolvingSource ||
