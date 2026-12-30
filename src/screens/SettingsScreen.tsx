@@ -5,6 +5,7 @@ import { FocusablePressable } from "../components/FocusablePressable";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CheckIcon } from "../components/PlayerIcons";
 import { verifyAdminPin, type DeviceRegistry } from "../deviceAuthLogic";
+import { clearAppErrorLogs, formatAppErrorLogText, getAppErrorLogs } from "../errorLog";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
 import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
@@ -46,6 +47,8 @@ type SettingsScreenProps = {
   onAdminUnlock?: () => void;
   onAdminLogout?: () => void;
   appVersion?: string;
+  onUploadCloudSync?: (syncKey: string) => Promise<string>;
+  onDownloadCloudSync?: (syncKey: string) => Promise<string>;
 };
 
 const SettingToggleRow = React.memo(function SettingToggleRow({
@@ -126,7 +129,9 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   onRefreshDeviceRegistry,
   onAdminUnlock,
   onAdminLogout,
-  appVersion = "1.6.0"
+  appVersion = "1.6.0",
+  onUploadCloudSync,
+  onDownloadCloudSync
 }: SettingsScreenProps) {
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
@@ -134,6 +139,11 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   const [updateNotice, setUpdateNotice] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
+  const [syncKeyInput, setSyncKeyInput] = useState(deviceCode || "");
+  const [syncNotice, setSyncNotice] = useState("");
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [showErrorLogs, setShowErrorLogs] = useState(false);
+  const [errorLogTick, setErrorLogTick] = useState(0);
   const [adminPinVisible, setAdminPinVisible] = useState(false);
   const [adminPinInput, setAdminPinInput] = useState("");
   const [adminPinError, setAdminPinError] = useState("");
@@ -842,6 +852,147 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             </Text>
           </FocusablePressable>
         </View>
+        </View>
+
+        {/* Bulut Yedekleme & Senkronizasyon (Telefon ↔ TV) */}
+        {(onUploadCloudSync || onDownloadCloudSync) && (
+          <View
+            style={[
+              styles.card,
+              cardTvStyle,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+            ]}
+          >
+            <Text style={[styles.cardTitle, titleTvStyle]}>
+              Bulut Yedekleme & Senkronizasyon
+            </Text>
+            <Text style={[styles.cardDesc, subTvStyle]}>
+              Favori kanallarını ve izleme listeni aynı kodla telefon ve TV arasında aktar.
+            </Text>
+            <TextInput
+              value={syncKeyInput}
+              onChangeText={setSyncKeyInput}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              placeholder={deviceCode || "Ör. BTV-XXXX-XX veya ortak kod"}
+              placeholderTextColor={COLORS.muted}
+              style={[
+                styles.pinInput,
+                {
+                  marginTop: 10,
+                  fontSize: 14,
+                  letterSpacing: 1.5,
+                  textAlign: "left",
+                  backgroundColor: theme.card,
+                  borderColor: theme.borderTint,
+                  color: "#F8FAFC"
+                }
+              ]}
+            />
+            <View style={styles.btnRow}>
+              {onUploadCloudSync && (
+                <FocusablePressable
+                  disabled={syncBusy}
+                  onPress={() => {
+                    const key = (syncKeyInput || deviceCode || "").trim();
+                    if (key.length < 6) {
+                      setSyncNotice("En az 6 karakterli bir senkron kodu gir.");
+                      return;
+                    }
+                    setSyncBusy(true);
+                    setSyncNotice("Buluta yedekleniyor…");
+                    void onUploadCloudSync(key)
+                      .then(msg => setSyncNotice(msg))
+                      .catch(err => setSyncNotice(err instanceof Error ? err.message : "Yedekleme başarısız."))
+                      .finally(() => setSyncBusy(false));
+                  }}
+                  style={[styles.primaryBtn, btnTvStyle, { backgroundColor: theme.accent }]}
+                >
+                  <Text style={[styles.primaryBtnText, btnTextTvStyle, { color: theme.onAccent }]}>
+                    Buluta Yedekle
+                  </Text>
+                </FocusablePressable>
+              )}
+              {onDownloadCloudSync && (
+                <FocusablePressable
+                  disabled={syncBusy}
+                  onPress={() => {
+                    const key = (syncKeyInput || deviceCode || "").trim();
+                    if (key.length < 6) {
+                      setSyncNotice("En az 6 karakterli bir senkron kodu gir.");
+                      return;
+                    }
+                    setSyncBusy(true);
+                    setSyncNotice("Buluttan alınıyor…");
+                    void onDownloadCloudSync(key)
+                      .then(msg => setSyncNotice(msg))
+                      .catch(err => setSyncNotice(err instanceof Error ? err.message : "Geri yükleme başarısız."))
+                      .finally(() => setSyncBusy(false));
+                  }}
+                  style={[styles.secondaryBtn, btnTvStyle, { backgroundColor: theme.card, borderColor: theme.accentBorder }]}
+                >
+                  <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
+                    Buluttan Geri Yükle
+                  </Text>
+                </FocusablePressable>
+              )}
+            </View>
+            {!!syncNotice && <Text style={styles.noticeText}>{syncNotice}</Text>}
+          </View>
+        )}
+
+        {/* Hata Günlüğü */}
+        <View
+          style={[
+            styles.card,
+            cardTvStyle,
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          ]}
+        >
+          <Text style={[styles.cardTitle, titleTvStyle]}>
+            Hata Günlüğü ({errorLogTick >= 0 ? getAppErrorLogs().length : 0})
+          </Text>
+          <Text style={[styles.cardDesc, subTvStyle]}>
+            Oynatıcı veya güncelleme sorunlarını kopyalayıp incelemek için son teknik kayıtlar.
+          </Text>
+          <View style={styles.btnRow}>
+            <FocusablePressable
+              onPress={() => {
+                setErrorLogTick(t => t + 1);
+                setShowErrorLogs(v => !v);
+              }}
+              style={[styles.secondaryBtn, btnTvStyle, { backgroundColor: theme.card, borderColor: theme.borderTint }]}
+            >
+              <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: "#F8FAFC" }]}>
+                {showErrorLogs ? "Gizle" : "Kayıtları Göster"}
+              </Text>
+            </FocusablePressable>
+            <FocusablePressable
+              onPress={() => {
+                clearAppErrorLogs();
+                setErrorLogTick(t => t + 1);
+              }}
+              style={[styles.dangerBtn, btnTvStyle]}
+            >
+              <Text style={[styles.dangerBtnText, btnTextTvStyle]}>Temizle</Text>
+            </FocusablePressable>
+          </View>
+          {showErrorLogs && (
+            <Text
+              selectable
+              style={{
+                marginTop: 10,
+                padding: 10,
+                borderRadius: 10,
+                backgroundColor: "rgba(15,23,42,0.75)",
+                color: "#CBD5E1",
+                fontSize: 11,
+                lineHeight: 16
+              }}
+            >
+              {formatAppErrorLogText()}
+            </Text>
+          )}
         </View>
 
         {/* Uygulama Sürüm Bilgileri (5 kez bas → Yönetici Girişi) */}

@@ -109,3 +109,16 @@ jobs:
           else
             gh release create ota-latest ota-dist/ota-manifest.json "$BUNDLE_ASSET" --title "OTA Latest ($APP_VERSION)" --notes "$NOTES" --prerelease --latest=false
           fi
+
+          # Prune old bundles, keeping only the 5 newest .hbc/.js assets (+ ota-manifest.json)
+          OLD_ASSETS=$(gh release view ota-latest --json assets --jq '
+            [.assets[] | select(.name != "ota-manifest.json")]
+            | sort_by(.createdAt)
+            | reverse
+            | .[5:]
+            | .[].name
+          ')
+          for asset in $OLD_ASSETS; do
+            echo "Pruning old OTA asset: $asset"
+            gh release delete-asset ota-latest "$asset" --yes || true
+          done

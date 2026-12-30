@@ -336,7 +336,7 @@ export function fetchAdminDevices(token: string): Promise<AdminDevicesResponse> 
 
 export function approveDeviceViaApi(
   token: string,
-  params: { code: string; label?: string; deviceType?: string }
+  params: { code: string; label?: string; deviceType?: string; durationDays?: number }
 ): Promise<{ ok: boolean; entry: AdminDeviceItem }> {
   return adminApiRequest("/api/admin/devices/approve", {
     method: "POST",
@@ -449,4 +449,22 @@ export async function watchAdminDevicesViaApi(params: {
     throw err;
   }
   return data;
+}
+
+export async function uploadCloudSyncBackup(
+  syncKey: string,
+  payload: unknown
+): Promise<{ ok: boolean; updatedAt: string }> {
+  return adminApiRequest("/api/device/sync", {
+    method: "POST",
+    body: { key: syncKey, payload }
+  });
+}
+
+export async function downloadCloudSyncBackup<T = unknown>(
+  syncKey: string
+): Promise<{ found: boolean; payload: T | null; updatedAt: string | null }> {
+  return adminApiRequest(`/api/device/sync?key=${encodeURIComponent(syncKey)}`, {
+    method: "GET"
+  });
 }

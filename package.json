@@ -8,7 +8,7 @@
     "android": "expo start --android",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/playlist.test.mjs tests/cloudstream.test.mjs tests/library.test.mjs tests/deviceAuth.test.mjs"
+    "test": "node --experimental-strip-types --test tests/playlist.test.mjs tests/cloudstream.test.mjs tests/library.test.mjs tests/deviceAuth.test.mjs tests/extras.test.mjs"
   },
   "dependencies": {
     "@shopify/flash-list": "~2.3.2",

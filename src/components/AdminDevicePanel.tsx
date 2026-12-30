@@ -37,7 +37,7 @@ type AdminDevicePanelProps = {
   onAdminLogout: () => void;
 };
 
-const ONLINE_WINDOW_MS = 120_000;
+const ONLINE_WINDOW_MS = 150_000;
 
 function formatLastSeen(iso?: string): { isOnline: boolean; label: string } {
   if (!iso) {
@@ -95,9 +95,10 @@ export function AdminDevicePanel({
   const [statusMsg, setStatusMsg] = useState("");
   const [statusErr, setStatusErr] = useState("");
 
-  // Modal for entering/editing device name while approving or renaming
+  // Modal for entering/editing device name and approval duration while approving or renaming
   const [approveTarget, setApproveTarget] = useState<AdminDeviceItem | null>(null);
   const [approveLabelInput, setApproveLabelInput] = useState("");
+  const [approveDurationDays, setApproveDurationDays] = useState<number>(0);
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mountedRef = useRef(true);
@@ -326,21 +327,31 @@ export function AdminDevicePanel({
   const openApproveModal = (d: AdminDeviceItem) => {
     setApproveTarget(d);
     setApproveLabelInput(d.label || "");
+    if (d.expiresAt) {
+      const expMs = Date.parse(d.expiresAt);
+      const daysLeft = Number.isFinite(expMs) ? Math.max(0, Math.ceil((expMs - Date.now()) / 86_400_000)) : 0;
+      setApproveDurationDays(daysLeft >= 60 ? 90 : daysLeft >= 15 ? 30 : daysLeft > 0 ? 7 : 0);
+    } else {
+      setApproveDurationDays(0);
+    }
   };
 
   const confirmApproveModal = () => {
     if (!approveTarget) return;
     const target = approveTarget;
     const cleanLabel = approveLabelInput.trim();
+    const durationDays = approveDurationDays;
     setApproveTarget(null);
+    const durSuffix = durationDays > 0 ? ` (${durationDays} gün)` : " (süresiz)";
     void runAdminAction(
       () =>
         approveDeviceViaApi(adminToken, {
           code: target.code,
           label: cleanLabel,
-          deviceType: target.deviceType || "mobile"
+          deviceType: target.deviceType || "mobile",
+          durationDays
         }),
-      `${cleanLabel || target.code} onaylandı.`
+      `${cleanLabel || target.code} onaylandı${durSuffix}.`
     );
   };
 
@@ -419,6 +430,14 @@ export function AdminDevicePanel({
             <Text style={styles.deviceMeta}>
               {d.code} • {typeLabel}
               {d.appVersion ? ` • v${d.appVersion}` : ""}
+              {d.expiresAt
+                ? (() => {
+                    const expMs = Date.parse(d.expiresAt);
+                    if (!Number.isFinite(expMs)) return "";
+                    const daysLeft = Math.ceil((expMs - Date.now()) / 86_400_000);
+                    return daysLeft > 0 ? ` • Kalan: ${daysLeft} gün` : " • Süresi doldu";
+                  })()
+                : ""}
             </Text>
           </View>
         </View>
@@ -442,7 +461,7 @@ export function AdminDevicePanel({
               style={[styles.chipBtn, { borderColor: theme.accentBorder }]}
             >
               <Text style={[styles.chipBtnText, { color: theme.accent }]}>
-                Adı Düzenle
+                Düzenle
               </Text>
             </FocusablePressable>
           )}
@@ -774,6 +793,38 @@ export function AdminDevicePanel({
                 }
               ]}
             />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {[
+                { days: 0, label: "Süresiz" },
+                { days: 7, label: "7 Gün" },
+                { days: 30, label: "30 Gün" },
+                { days: 90, label: "90 Gün" }
+              ].map(opt => {
+                const active = approveDurationDays === opt.days;
+                return (
+                  <FocusablePressable
+                    key={opt.days}
+                    onPress={() => setApproveDurationDays(opt.days)}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: active ? theme.accent : theme.card,
+                        borderColor: active ? theme.accent : theme.borderTint
+                      }
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipBtnText,
+                        { color: active ? "#082F49" : "#E2E8F0", fontWeight: active ? "900" : "700" }
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </FocusablePressable>
+                );
+              })}
+            </View>
             <View style={styles.modalActions}>
               <FocusablePressable
                 onPress={() => setApproveTarget(null)}

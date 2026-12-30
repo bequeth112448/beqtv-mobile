@@ -189,12 +189,15 @@ import {
 } from "./src/deviceAuthLogic";
 import {
   checkDeviceWithFirebaseServer,
+  downloadCloudSyncBackup,
   getOrCreateDeviceCode,
   loadAdminUnlocked,
   loadCachedDeviceRegistry,
   saveAdminUnlocked,
+  uploadCloudSyncBackup,
   watchDeviceWithFirebaseServer
 } from "./src/deviceAuthStorage";
+import { recordAppError } from "./src/errorLog";
 import appConfig from "./app.json";
 
 const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
@@ -3393,9 +3396,10 @@ export default function App() {
         result = await downloadAndApplyGitHubOta(manifest);
       } catch (firstErr) {
         // Retry once with a fresh manifest in case a newer OTA replaced the cached bundle URL
-        const refreshed = await checkGitHubOtaUpdate();
+        const refreshed = await checkGitHubOtaUpdate(true);
         if (refreshed.isAvailable && refreshed.manifest) {
           pendingOtaManifestRef.current = refreshed.manifest;
+          setOtaReleaseNotes((refreshed.manifest.message || "").trim());
           result = await downloadAndApplyGitHubOta(refreshed.manifest);
         } else {
           throw firstErr;
@@ -3414,6 +3418,7 @@ export default function App() {
           : "Güncelleme indirildi. Uygulamayı kapatıp yeniden açtığında aktif olacak."
       );
     } catch (err) {
+      recordAppError("ota", err);
       const detail =
         err instanceof Error && err.message ? err.message.trim().slice(0, 140) : "";
       setIsUpdating(false);
@@ -5149,6 +5154,53 @@ export default function App() {
     void saveAdminUnlocked(false);
   }, []);
 
+  const handleUploadCloudSync = React.useCallback(async (syncKey: string): Promise<string> => {
+    const payload = {
+      libraryState: libraryStateRef.current,
+      watchHistory: watchHistoryRef.current.slice(0, 60)
+    };
+    try {
+      await uploadCloudSyncBackup(syncKey, payload);
+      return `Yedeklendi (${payload.libraryState.favoriteChannels.length} favori, ${payload.libraryState.watchlist.length} liste, ${payload.watchHistory.length} geçmiş).`;
+    } catch (err) {
+      recordAppError("sync", err);
+      throw err;
+    }
+  }, []);
+
+  const handleDownloadCloudSync = React.useCallback(async (syncKey: string): Promise<string> => {
+    try {
+      const res = await downloadCloudSyncBackup<{
+        libraryState?: LibraryState;
+        watchHistory?: WatchHistoryItem[];
+      }>(syncKey);
+      if (!res.found || !res.payload) {
+        return "Bu kod için kayıtlı bir bulut yedeği bulunamadı.";
+      }
+      if (res.payload.libraryState) {
+        const nextLib: LibraryState = {
+          ...EMPTY_LIBRARY_STATE,
+          ...res.payload.libraryState
+        };
+        libraryStateRef.current = nextLib;
+        setLibraryState(nextLib);
+        void saveLibraryState(nextLib);
+      }
+      if (Array.isArray(res.payload.watchHistory)) {
+        watchHistoryRef.current = res.payload.watchHistory;
+        setWatchHistory(res.payload.watchHistory);
+        void saveWatchHistory(res.payload.watchHistory);
+      }
+      const favCount = res.payload.libraryState?.favoriteChannels?.length ?? 0;
+      const listCount = res.payload.libraryState?.watchlist?.length ?? 0;
+      const histCount = res.payload.watchHistory?.length ?? 0;
+      return `Geri yüklendi (${favCount} favori, ${listCount} liste, ${histCount} geçmiş).`;
+    } catch (err) {
+      recordAppError("sync", err);
+      throw err;
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     const startWatchLoop = (code: string) => {
@@ -5217,7 +5269,7 @@ export default function App() {
         }
       });
     };
-    const heartbeatTimer = setInterval(sendHeartbeat, 60_000);
+    const heartbeatTimer = setInterval(sendHeartbeat, 90_000);
     const appStateSub = AppState.addEventListener("change", nextState => {
       if (nextState === "active") {
         sendHeartbeat();
@@ -5642,6 +5694,8 @@ export default function App() {
                 onAdminUnlock={handleAdminUnlock}
                 onAdminLogout={handleAdminLogout}
                 appVersion={CURRENT_APP_VERSION}
+                onUploadCloudSync={handleUploadCloudSync}
+                onDownloadCloudSync={handleDownloadCloudSync}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onEditPlaylist={stableCbs.editPlaylist}
                 onRemoveSinglePlaylist={stableCbs.removeSinglePlaylist}

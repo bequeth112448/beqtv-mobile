@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -42,14 +42,6 @@ export function DeviceGateScreen({
   const [adminModalVisible, setAdminModalVisible] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
-
-  // Auto-recheck every 20 seconds while on the approval screen
-  useEffect(() => {
-    const timer = setInterval(() => {
-      onRecheck();
-    }, 20_000);
-    return () => clearInterval(timer);
-  }, [onRecheck]);
 
   const handleLogoTap = () => {
     const now = Date.now();

@@ -281,6 +281,14 @@
         const hwLine = customLabel && hwName
           ? `<div class="meta" style="color:#e2e8f0;font-weight:700;">Cihaz: ${escapeHtml(hwName)}</div>`
           : "";
+        const expiryText = d.expiresAt
+          ? (() => {
+              const expMs = Date.parse(d.expiresAt);
+              if (!Number.isFinite(expMs)) return "";
+              const daysLeft = Math.ceil((expMs - Date.now()) / 86400000);
+              return daysLeft > 0 ? ` • Kalan: ${daysLeft} gün` : " • Süresi doldu";
+            })()
+          : "";
         info.innerHTML = `
           <div><span class="dev-name">${escapeHtml(displayName)}</span><span class="badge ${badgeCls}">${badgeTxt}</span></div>
           ${hwLine}
@@ -288,7 +296,7 @@
             <span class="dot ${presence.isOnline ? "dot-on" : "dot-off"}"></span>
             <span>${escapeHtml(presence.label)}</span>
           </div>
-          <div class="meta"><span class="code">${escapeHtml(d.code)}</span> • ${typeTxt}${d.appVersion ? " • v" + escapeHtml(d.appVersion) : ""}</div>
+          <div class="meta"><span class="code">${escapeHtml(d.code)}</span> • ${typeTxt}${d.appVersion ? " • v" + escapeHtml(d.appVersion) : ""}${escapeHtml(expiryText)}</div>
         `;
         const actions = document.createElement("div");
         actions.className = "row";
@@ -303,12 +311,15 @@
               : "Bu cihaz için ad girin (ör. Ahmet Telefon, Salon TV):";
             const label = prompt(promptTitle, d.label || "");
             if (label === null) return;
+            const durStr = prompt("Süre (gün) — 0: Süresiz, 7, 30 veya 90:", "0");
+            if (durStr === null) return;
+            const durationDays = Math.max(0, parseInt(durStr, 10) || 0);
             try {
               await api("/api/admin/devices/approve", {
                 method: "POST",
-                body: JSON.stringify({ code: d.code, label: label.trim(), deviceType: d.deviceType })
+                body: JSON.stringify({ code: d.code, label: label.trim(), deviceType: d.deviceType, durationDays })
               });
-              setMsg((label.trim() || d.code) + " onaylandı.");
+              setMsg((label.trim() || displayName) + (durationDays > 0 ? ` (${durationDays} gün) onaylandı.` : " (süresiz) onaylandı."));
               await loadDevices();
             } catch (e) { setMsg(e.message, true); }
           };
@@ -318,16 +329,22 @@
         if (mode === "approved") {
           const btnRename = document.createElement("button");
           btnRename.className = "btn";
-          btnRename.textContent = "Adı Düzenle";
+          btnRename.textContent = "Düzenle";
           btnRename.onclick = async () => {
             const label = prompt("Yeni cihaz adı:", d.label || "");
             if (label === null) return;
+            const durStr = prompt("Süre güncelle (gün) — 0: Süresiz, 7, 30, 90 (boş = değiştirme):", "");
+            if (durStr === null) return;
+            const payload = { code: d.code, label: label.trim(), deviceType: d.deviceType };
+            if (durStr.trim() !== "") {
+              payload.durationDays = Math.max(0, parseInt(durStr, 10) || 0);
+            }
             try {
               await api("/api/admin/devices/approve", {
                 method: "POST",
-                body: JSON.stringify({ code: d.code, label: label.trim(), deviceType: d.deviceType })
+                body: JSON.stringify(payload)
               });
-              setMsg((label.trim() || d.code) + " güncellendi.");
+              setMsg((label.trim() || displayName) + " güncellendi.");
               await loadDevices();
             } catch (e) { setMsg(e.message, true); }
           };

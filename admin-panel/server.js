@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import { initializeApp, applicationDefault } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
@@ -240,9 +241,35 @@ app.get("/api/config", (_req, res) => {
   res.json(firebaseConfig);
 });
 
+// Simple in-memory IP rate limiter to prevent spam device registrations
+const rateBuckets = new Map();
+function getClientIp(req) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return fwd || req.ip || req.socket?.remoteAddress || "unknown";
+}
+function checkRateLimit(bucketKey, maxCount, windowMs) {
+  const now = Date.now();
+  const entry = rateBuckets.get(bucketKey);
+  if (!entry || now > entry.resetAt) {
+    if (rateBuckets.size > 2000) rateBuckets.clear();
+    rateBuckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxCount) return false;
+  entry.count += 1;
+  return true;
+}
+
+const LAST_SEEN_WRITE_MIN_MS = 90_000;
+
 // Public endpoint called by BeqTV mobile/TV app: auto-registers unknown devices as "pending"
 app.post("/api/device/check", async (req, res) => {
   try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`chk:${ip}`, 40, 60_000)) {
+      res.status(429).json({ error: "Çok fazla istek gönderildi. Lütfen biraz bekleyin." });
+      return;
+    }
     const code = normalizeDeviceCode(req.body?.code);
     if (!CODE_RE.test(code)) {
       res.status(400).json({ error: "Geçersiz cihaz kodu." });
@@ -251,7 +278,8 @@ app.post("/api/device/check", async (req, res) => {
     const deviceType = req.body?.deviceType === "tv" ? "tv" : "mobile";
     const appVersion = String(req.body?.appVersion || "").trim().slice(0, 24);
     const deviceName = String(req.body?.deviceName || "").trim().slice(0, 60);
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
 
     const [gate, devSnap] = await Promise.all([
       getGateConfig(),
@@ -261,6 +289,10 @@ app.post("/api/device/check", async (req, res) => {
     const ref = db.collection("devices").doc(code);
     let record;
     if (!devSnap.exists) {
+      if (!checkRateLimit(`reg:${ip}`, 10, 60 * 60_000)) {
+        res.status(429).json({ error: "Yeni cihaz kayıt limiti aşıldı." });
+        return;
+      }
       record = {
         code,
         status: "pending",
@@ -275,11 +307,21 @@ app.post("/api/device/check", async (req, res) => {
       await ref.set(record);
     } else {
       record = devSnap.data() || {};
+      const prevSeenMs = Date.parse(record.lastSeenAt || "");
+      const metaChanged =
+        (appVersion && appVersion !== record.appVersion) ||
+        (deviceName && deviceName !== record.deviceName);
+      const shouldWriteDb =
+        metaChanged || !Number.isFinite(prevSeenMs) || nowMs - prevSeenMs >= LAST_SEEN_WRITE_MIN_MS;
       const patch = { lastSeenAt: nowIso, updatedAt: nowIso };
       if (appVersion) patch.appVersion = appVersion;
       if (deviceName) patch.deviceName = deviceName;
-      await ref.update(patch).catch(() => {});
       record = { ...record, ...patch };
+      // Always keep live in-memory presence fresh
+      liveDevices.set(code, record);
+      if (shouldWriteDb) {
+        await ref.update(patch).catch(() => {});
+      }
     }
 
     if (!gate.gateEnabled) {
@@ -339,6 +381,11 @@ app.post("/api/device/check", async (req, res) => {
 // Browser-paired Google Sign-In flow for the in-app BeqTV Admin Panel (no WebView OAuth block)
 app.post("/api/admin/pair/start", async (req, res) => {
   try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`pair:${ip}`, 15, 10 * 60_000)) {
+      res.status(429).json({ error: "Çok fazla giriş denemesi. Lütfen biraz bekleyin." });
+      return;
+    }
     const sessionId = crypto.randomBytes(12).toString("hex");
     const pollSecret = crypto.randomBytes(16).toString("hex");
     const now = Date.now();
@@ -670,7 +717,17 @@ app.post("/api/admin/devices/approve", requireAdmin, async (req, res) => {
       return;
     }
     const label = String(req.body?.label || "").trim().slice(0, 60);
-    const expiresAt = String(req.body?.expiresAt || "").trim().slice(0, 40);
+    const hasDurationDays = req.body?.durationDays !== undefined && req.body?.durationDays !== null;
+    const durationDays = hasDurationDays ? Number(req.body.durationDays) : NaN;
+    let expiresAt = String(req.body?.expiresAt || "").trim().slice(0, 40);
+    if (Number.isFinite(durationDays)) {
+      if (durationDays <= 0) {
+        expiresAt = "";
+      } else {
+        const clampedDays = Math.min(3650, Math.round(durationDays));
+        expiresAt = new Date(Date.now() + clampedDays * 86_400_000).toISOString();
+      }
+    }
     const deviceType = req.body?.deviceType === "tv" ? "tv" : "mobile";
     const nowIso = new Date().toISOString();
 
@@ -756,6 +813,212 @@ app.post("/api/admin/gate", requireAdmin, async (req, res) => {
     res.status(500).json({ error: "Ayar güncellenemedi." });
   }
 });
+
+// ============================================================
+// Cached Turkish XMLTV EPG Endpoint (auto-fetched, zero user config needed)
+// ============================================================
+const DEFAULT_EPG_URL = "https://epgshare01.online/epgshare01/epg_ripper_TR1.xml.gz";
+const EPG_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+let epgCache = { fetchedAt: 0, updatedAt: "", channels: {} };
+let epgFetchPromise = null;
+
+function normalizeEpgChannelName(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ş/g, "s")
+    .replace(/ı/g, "i").replace(/ö/g, "o").replace(/ç/g, "c")
+    .replace(/\b(raw|fhd|uhd|4k|hd|sd|hevc|h265|tr|turk|turkey|tv|yedek)\b/g, " ")
+    .replace(/\(\d+\)/g, " ")
+    .replace(/[^a-z0-9]+/g, "")
+    .trim();
+}
+
+function parseXmltvTimestamp(raw) {
+  const m = String(raw || "").trim().match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-]\d{4}))?/);
+  if (!m) return 0;
+  const [, y, mo, d, h, mi, s, tz] = m;
+  const tzIso = tz ? `${tz.slice(0, 3)}:${tz.slice(3)}` : "Z";
+  const ms = Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s}${tzIso}`);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function decodeXmlEntities(str) {
+  return String(str || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)));
+}
+
+function parseCompactXmltv(xmlText) {
+  const idToNorm = new Map();
+  const chanRe = /<channel\b[^>]*id="([^"]+)"[^>]*>([\s\S]*?)<\/channel>/gi;
+  let cm;
+  while ((cm = chanRe.exec(xmlText)) !== null) {
+    const chId = cm[1];
+    const body = cm[2];
+    const dn = body.match(/<display-name[^>]*>([\s\S]*?)<\/display-name>/i);
+    const label = decodeXmlEntities(dn ? dn[1] : chId).trim();
+    const norm = normalizeEpgChannelName(label);
+    if (norm) idToNorm.set(chId, norm);
+  }
+
+  const now = Date.now();
+  const horizon = now + 6 * 60 * 60 * 1000;
+  const channels = {};
+  const progRe = /<programme\b[^>]*start="([^"]+)"[^>]*stop="([^"]+)"[^>]*channel="([^"]+)"[^>]*>([\s\S]*?)<\/programme>/gi;
+  let pm;
+  while ((pm = progRe.exec(xmlText)) !== null) {
+    const s = parseXmltvTimestamp(pm[1]);
+    const e = parseXmltvTimestamp(pm[2]);
+    if (!s || !e || e <= now - 5 * 60_000 || s > horizon) continue;
+    const norm = idToNorm.get(pm[3]) || normalizeEpgChannelName(pm[3]);
+    if (!norm) continue;
+    const tm = pm[4].match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = decodeXmlEntities(tm ? tm[1] : "").trim().slice(0, 90);
+    if (!title) continue;
+    if (!channels[norm]) channels[norm] = [];
+    if (channels[norm].length < 4) {
+      channels[norm].push({ t: title, s, e });
+    }
+  }
+  for (const key of Object.keys(channels)) {
+    channels[key].sort((a, b) => a.s - b.s);
+  }
+  return channels;
+}
+
+async function getCachedEpg() {
+  if (epgCache.fetchedAt && Date.now() - epgCache.fetchedAt < EPG_CACHE_TTL_MS) {
+    return epgCache;
+  }
+  if (epgFetchPromise) return epgFetchPromise;
+  epgFetchPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15_000);
+      const res = await fetch(DEFAULT_EPG_URL, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) return epgCache;
+      const buf = Buffer.from(await res.arrayBuffer());
+      const xml = zlib.gunzipSync(buf).toString("utf8");
+      const channels = parseCompactXmltv(xml);
+      epgCache = {
+        fetchedAt: Date.now(),
+        updatedAt: new Date().toISOString(),
+        channels
+      };
+      return epgCache;
+    } catch (err) {
+      console.error("EPG fetch error:", err?.message || err);
+      return epgCache;
+    } finally {
+      epgFetchPromise = null;
+    }
+  })();
+  return epgFetchPromise;
+}
+
+app.get("/api/epg", async (req, res) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`epg:${ip}`, 20, 60_000)) {
+    res.status(429).json({ error: "EPG istek limiti aşıldı." });
+    return;
+  }
+  const data = await getCachedEpg();
+  res.setHeader("Cache-Control", "public, max-age=900");
+  res.json({ updatedAt: data.updatedAt, channels: data.channels });
+});
+
+// ============================================================
+// Cloud Sync Backup (Favorites + Watch History across Phone ↔ TV)
+// ============================================================
+function normalizeSyncKey(raw) {
+  return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+}
+
+app.get("/api/device/sync", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`syncg:${ip}`, 30, 60_000)) {
+      res.status(429).json({ error: "Çok fazla senkronizasyon isteği." });
+      return;
+    }
+    const key = normalizeSyncKey(req.query?.key);
+    if (key.length < 6) {
+      res.status(400).json({ error: "Geçersiz senkron kodu (en az 6 karakter)." });
+      return;
+    }
+    const snap = await db.collection("deviceSync").doc(sha256Hex(`sync:${key}`)).get();
+    if (!snap.exists) {
+      res.json({ found: false, payload: null, updatedAt: null });
+      return;
+    }
+    const data = snap.data() || {};
+    res.json({ found: true, payload: data.payload || null, updatedAt: data.updatedAt || null });
+  } catch (err) {
+    console.error("sync GET error:", err?.message || err);
+    res.status(500).json({ error: "Bulut yedeği alınamadı." });
+  }
+});
+
+app.post("/api/device/sync", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`syncp:${ip}`, 20, 60_000)) {
+      res.status(429).json({ error: "Çok fazla senkronizasyon isteği." });
+      return;
+    }
+    const key = normalizeSyncKey(req.body?.key);
+    if (key.length < 6) {
+      res.status(400).json({ error: "Geçersiz senkron kodu (en az 6 karakter)." });
+      return;
+    }
+    const rawPayload = req.body?.payload;
+    if (!rawPayload || typeof rawPayload !== "object") {
+      res.status(400).json({ error: "Geçersiz yedek verisi." });
+      return;
+    }
+    const serialized = JSON.stringify(rawPayload);
+    if (serialized.length > 200_000) {
+      res.status(413).json({ error: "Yedek verisi çok büyük." });
+      return;
+    }
+    const updatedAt = new Date().toISOString();
+    await db.collection("deviceSync").doc(sha256Hex(`sync:${key}`)).set({
+      payload: rawPayload,
+      updatedAt
+    });
+    res.json({ ok: true, updatedAt });
+  } catch (err) {
+    console.error("sync POST error:", err?.message || err);
+    res.status(500).json({ error: "Bulut yedeği kaydedilemedi." });
+  }
+});
+
+// ============================================================
+// Hourly Expired Session Cleanup
+// ============================================================
+async function cleanupExpiredSessions() {
+  const now = Date.now();
+  for (const col of ["adminPairSessions", "adminSessions"]) {
+    try {
+      const snap = await db.collection(col).limit(200).get();
+      for (const doc of snap.docs) {
+        const expMs = Date.parse(doc.data()?.expiresAt || "");
+        if (!Number.isFinite(expMs) || now > expMs) {
+          await doc.ref.delete().catch(() => {});
+        }
+      }
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+setInterval(() => void cleanupExpiredSessions(), 60 * 60_000).unref?.();
+setTimeout(() => void cleanupExpiredSessions(), 30_000).unref?.();
 
 app.use(express.static(path.join(__dirname, "public")));
 app.use((_req, res) => {

@@ -25,6 +25,12 @@ import {
   StarIcon,
   TvIcon
 } from "../components/PlayerIcons";
+import {
+  fetchTurkishEpg,
+  formatNowNextBadge,
+  getChannelNowNext,
+  type EpgProgramme
+} from "../epgService";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
 import { COLORS, RADII, useTheme } from "../theme";
@@ -55,6 +61,7 @@ type ChannelRowProps = {
   item: Channel;
   selected: boolean;
   isFav: boolean;
+  epgLabel?: string;
   isTvLayout: boolean;
   tv: TvScale;
   preferredFocus?: boolean;
@@ -70,6 +77,7 @@ const ChannelRow = React.memo(function ChannelRow({
   item,
   selected,
   isFav,
+  epgLabel,
   isTvLayout,
   tv,
   preferredFocus = false,
@@ -139,10 +147,11 @@ const ChannelRow = React.memo(function ChannelRow({
               numberOfLines={1}
               style={[
                 styles.channelCategory,
-                isTvLayout && { fontSize: tv.font(11, 16) }
+                isTvLayout && { fontSize: tv.font(11, 16) },
+                epgLabel ? { color: "#93C5FD", fontWeight: "600" } : undefined
               ]}
             >
-              {item.category}
+              {epgLabel || item.category}
             </Text>
             {selected && (
               <View style={[styles.playingPill, { backgroundColor: theme.accentSoft }]}>
@@ -253,12 +262,30 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
     didGrantInitialFocusRef.current = true;
   }, []);
 
+  const [epgMap, setEpgMap] = useState<Record<string, EpgProgramme[]>>({});
+  const [epgVersion, setEpgVersion] = useState(0);
+
+  React.useEffect(() => {
+    let active = true;
+    void fetchTurkishEpg().then(map => {
+      if (!active || !map) return;
+      if (Object.keys(map).length > 0) {
+        setEpgMap(map);
+        setEpgVersion(v => v + 1);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const renderChannel = useCallback(
     ({ item, index }: { item: Channel; index: number }) => (
       <ChannelRow
         item={item}
         selected={selectedChannelId === item.id}
         isFav={favoriteSet.has(item.url)}
+        epgLabel={epgVersion > 0 ? formatNowNextBadge(getChannelNowNext(item.name, epgMap)) : ""}
         isTvLayout={isTvLayout}
         tv={tv}
         preferredFocus={isTvLayout && index === 0 && !didGrantInitialFocusRef.current}
@@ -270,7 +297,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         onToggleFavoriteChannel={onToggleFavoriteChannel}
       />
     ),
-    [colGapHalf, favoriteSet, handleInitialItemFocus, isTvLayout, onSelectChannel, onToggleFavoriteChannel, rowGap, rowHeight, selectedChannelId, tv]
+    [colGapHalf, epgMap, epgVersion, favoriteSet, handleInitialItemFocus, isTvLayout, onSelectChannel, onToggleFavoriteChannel, rowGap, rowHeight, selectedChannelId, tv]
   );
 
   if (playlists.length === 0 && channels.length === 0) {
@@ -566,7 +593,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         key={isTvLayout ? "tv-grid-2" : "mobile-list"}
         numColumns={isTvLayout ? 2 : 1}
         data={filteredChannels}
-        extraData={`${selectedChannelId || ""}|${favoriteKey}`}
+        extraData={`${selectedChannelId || ""}|${favoriteKey}|${epgVersion}`}
         keyExtractor={keyExtractor}
         renderItem={renderChannel}
         drawDistance={isTvLayout ? 300 : 450}

@@ -77,7 +77,12 @@ export function getGitHubOtaInfo(): GitHubOtaInfo | null {
   }
 }
 
-export async function checkGitHubOtaUpdate(): Promise<{
+let lastManifestEtag = "";
+let lastCachedManifest: GitHubOtaManifest | null = null;
+
+export async function checkGitHubOtaUpdate(
+  forceFresh = false
+): Promise<{
   isAvailable: boolean;
   manifest?: GitHubOtaManifest;
 }> {
@@ -90,15 +95,34 @@ export async function checkGitHubOtaUpdate(): Promise<{
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const resp = await fetch(`${GITHUB_OTA_MANIFEST_URL}?t=${Date.now()}`, {
+    const headers: Record<string, string> = {
+      Accept: "application/json"
+    };
+    if (!forceFresh && lastManifestEtag) {
+      headers["If-None-Match"] = lastManifestEtag;
+    } else {
+      headers["Cache-Control"] = "no-cache";
+    }
+    const url = forceFresh
+      ? `${GITHUB_OTA_MANIFEST_URL}?t=${Date.now()}`
+      : GITHUB_OTA_MANIFEST_URL;
+    const resp = await fetch(url, {
       method: "GET",
-      headers: {
-        "Cache-Control": "no-cache",
-        Accept: "application/json"
-      },
+      headers,
       signal: controller.signal
     });
+    if (resp.status === 304 && lastCachedManifest) {
+      if (
+        lastCachedManifest.appVersion === info.appVersion &&
+        lastCachedManifest.otaId !== info.activeOtaId
+      ) {
+        return { isAvailable: true, manifest: lastCachedManifest };
+      }
+      return { isAvailable: false };
+    }
     if (!resp.ok) return { isAvailable: false };
+    const etag = resp.headers?.get?.("etag");
+    if (etag) lastManifestEtag = etag;
     const manifest = (await resp.json()) as Partial<GitHubOtaManifest>;
     if (
       !manifest ||
@@ -110,22 +134,24 @@ export async function checkGitHubOtaUpdate(): Promise<{
     ) {
       return { isAvailable: false };
     }
-    if (manifest.appVersion !== info.appVersion) {
+    const normalized: GitHubOtaManifest = {
+      otaId: manifest.otaId,
+      appVersion: manifest.appVersion,
+      bundleUrl: manifest.bundleUrl,
+      sha256: typeof manifest.sha256 === "string" ? manifest.sha256 : "",
+      message: manifest.message,
+      createdAt: manifest.createdAt
+    };
+    lastCachedManifest = normalized;
+    if (normalized.appVersion !== info.appVersion) {
       return { isAvailable: false };
     }
-    if (manifest.otaId === info.activeOtaId) {
+    if (normalized.otaId === info.activeOtaId) {
       return { isAvailable: false };
     }
     return {
       isAvailable: true,
-      manifest: {
-        otaId: manifest.otaId,
-        appVersion: manifest.appVersion,
-        bundleUrl: manifest.bundleUrl,
-        sha256: typeof manifest.sha256 === "string" ? manifest.sha256 : "",
-        message: manifest.message,
-        createdAt: manifest.createdAt
-      }
+      manifest: normalized
     };
   } catch {
     return { isAvailable: false };
