@@ -477,15 +477,32 @@ export type ManagedM3uItem = {
   enabled?: boolean;
 };
 
+export type PrimaryServerPlaylistInfo = {
+  name: string;
+  channelCount: number;
+  bytes: number;
+  updatedAt: string;
+};
+
 export type AdminDefaultsPayload = {
   m3uLists: ManagedM3uItem[];
   repoUrls: string[];
+  primaryPlaylist?: PrimaryServerPlaylistInfo | null;
   removedRepoUrls?: string[];
   removedM3uIds?: string[];
   removedM3uUrls?: string[];
   pushVersion: number;
   updatedAt: string;
 };
+
+export async function deleteAdminPrimaryPlaylist(
+  token: string
+): Promise<{ ok: boolean }> {
+  return adminApiRequest("/api/admin/playlist", {
+    method: "DELETE",
+    token
+  });
+}
 
 export async function fetchAdminDefaults(
   token: string

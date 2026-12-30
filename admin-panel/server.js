@@ -1012,6 +1012,17 @@ app.post("/api/admin/playlist", express.json({ limit: "1mb" }), requireAdmin, as
   }
 });
 
+app.delete("/api/admin/playlist", requireAdmin, async (_req, res) => {
+  try {
+    await db.collection("privateAssets").doc("playlist").delete().catch(() => {});
+    playlistCache = { content: "", updatedAt: "", fetchedAt: Date.now() };
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("playlist DELETE error:", err?.message || err);
+    res.status(500).json({ error: "Ana kanal listesi silinemedi." });
+  }
+});
+
 // ============================================================
 // Managed Default M3U Lists & CloudStream Repos (Admin -> All Devices)
 // ============================================================
@@ -1131,10 +1142,24 @@ setTimeout(() => {
 
 app.get("/api/admin/defaults", requireAdmin, async (_req, res) => {
   try {
-    const data = await getManagedDefaults(true);
+    const [data, primary] = await Promise.all([
+      getManagedDefaults(true),
+      getPrivatePlaylist(false).catch(() => ({ content: "", updatedAt: "" }))
+    ]);
+    let primaryPlaylist = null;
+    if (primary && primary.content) {
+      const channelCount = (primary.content.match(/#EXTINF:/gi) || []).length;
+      primaryPlaylist = {
+        name: "BeqTV Kanallar (Sunucu Ana Listesi)",
+        channelCount,
+        bytes: primary.content.length,
+        updatedAt: primary.updatedAt || ""
+      };
+    }
     res.json({
       m3uLists: data.m3uLists,
       repoUrls: data.repoUrls,
+      primaryPlaylist,
       removedRepoUrls: data.removedRepoUrls,
       removedM3uIds: data.removedM3uIds,
       removedM3uUrls: data.removedM3uUrls,

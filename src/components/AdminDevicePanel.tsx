@@ -16,6 +16,7 @@ import {
   DEVICE_ADMIN_PANEL_URL,
   approveDeviceViaApi,
   blockDeviceViaApi,
+  deleteAdminPrimaryPlaylist,
   deleteDeviceViaApi,
   fetchAdminDefaults,
   fetchAdminDevices,
@@ -30,7 +31,8 @@ import {
   uploadAdminManagedM3u,
   watchAdminDevicesViaApi,
   type AdminDeviceItem,
-  type ManagedM3uItem
+  type ManagedM3uItem,
+  type PrimaryServerPlaylistInfo
 } from "../deviceAuthStorage";
 import { FocusablePressable } from "./FocusablePressable";
 import { COLORS, RADII, useTheme } from "../theme";
@@ -128,6 +130,7 @@ export function AdminDevicePanel({
   const [defaultsBusy, setDefaultsBusy] = useState(false);
   const [defaultsPushVersion, setDefaultsPushVersion] = useState(0);
   const [managedM3u, setManagedM3u] = useState<ManagedM3uItem[]>([]);
+  const [primaryPlaylist, setPrimaryPlaylist] = useState<PrimaryServerPlaylistInfo | null>(null);
   const [managedRepos, setManagedRepos] = useState<string[]>([]);
   const [m3uNameInput, setM3uNameInput] = useState("");
   const [m3uUrlInput, setM3uUrlInput] = useState("");
@@ -421,6 +424,7 @@ export function AdminDevicePanel({
       const data = await fetchAdminDefaults(adminToken);
       if (!mountedRef.current) return;
       setManagedM3u(Array.isArray(data.m3uLists) ? data.m3uLists : []);
+      setPrimaryPlaylist(data.primaryPlaylist ?? null);
       setManagedRepos(Array.isArray(data.repoUrls) ? data.repoUrls : []);
       setDefaultsPushVersion(data.pushVersion || 0);
     } catch (err) {
@@ -1225,8 +1229,53 @@ export function AdminDevicePanel({
 
                 <View style={{ gap: 6 }}>
                   <Text style={styles.sectionLabel}>
-                    M3U Listeleri ({managedM3u.length})
+                    M3U Listeleri ({managedM3u.length + (primaryPlaylist ? 1 : 0)})
                   </Text>
+                  {primaryPlaylist && (
+                    <View
+                      style={[
+                        styles.resourceItem,
+                        { backgroundColor: theme.active, borderColor: theme.accentBorder }
+                      ]}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={[styles.resourceName, { color: theme.accent }]}>
+                          {primaryPlaylist.name}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.resourceUrl}>
+                          {primaryPlaylist.channelCount} kanal •{" "}
+                          {Math.max(1, Math.round(primaryPlaylist.bytes / 1024))} KB • /api/playlist
+                        </Text>
+                      </View>
+                      <FocusablePressable
+                        disableFocusScale
+                        disabled={defaultsBusy}
+                        onPress={() => {
+                          void (async () => {
+                            setDefaultsBusy(true);
+                            setDefaultsErr("");
+                            setDefaultsMsg("");
+                            try {
+                              await deleteAdminPrimaryPlaylist(adminToken);
+                              if (!mountedRef.current) return;
+                              setPrimaryPlaylist(null);
+                              setDefaultsMsg("Sunucu ana kanal listesi silindi.");
+                            } catch (err) {
+                              if (!mountedRef.current) return;
+                              setDefaultsErr(
+                                err instanceof Error ? err.message : "Ana liste silinemedi."
+                              );
+                            } finally {
+                              if (mountedRef.current) setDefaultsBusy(false);
+                            }
+                          })();
+                        }}
+                        style={[styles.delMiniBtn, { borderColor: "rgba(239,68,68,0.5)" }]}
+                      >
+                        <Text style={{ color: "#FCA5A5", fontSize: 11, fontWeight: "700" }}>Sil</Text>
+                      </FocusablePressable>
+                    </View>
+                  )}
                   {managedM3u.map((item, idx) => (
                     <View
                       key={`${item.id || item.url}-${idx}`}
