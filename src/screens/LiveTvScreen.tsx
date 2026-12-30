@@ -421,36 +421,309 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
     );
   }
 
+  if (isTvLayout) {
+    return (
+      <View style={[styles.screenRoot, { backgroundColor: theme.background, flexDirection: "row" }]}>
+        <ScreenBackdrop />
+
+        {/* Left Vertical Categories Sidebar (TiviMate / StreamVault TV Pattern) */}
+        <View
+          style={{
+            width: tv.dim(196, 228),
+            borderRightWidth: 1,
+            borderRightColor: theme.borderTint,
+            backgroundColor: theme.surface,
+            paddingTop: tv.pad(10, 14),
+            paddingBottom: tv.pad(10, 14),
+            paddingHorizontal: tv.pad(8, 12),
+            gap: 8
+          }}
+        >
+          <View
+            style={[
+              styles.searchBox,
+              {
+                height: tv.dim(36, 42),
+                paddingHorizontal: 10,
+                backgroundColor: theme.surfaceElevated,
+                borderColor: searchFocused ? theme.accent : theme.borderTint,
+                marginBottom: 2
+              }
+            ]}
+          >
+            <View style={styles.searchIconWrap}>
+              <SearchIcon size={tv.dim(14, 17)} color={searchFocused ? theme.accent : COLORS.muted} />
+            </View>
+            <TvTextInput
+              isTvLayout
+              accessibilityLabel="Kanal ara"
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              onChangeText={onChangeSearch}
+              placeholder="Kanal ara…"
+              placeholderTextColor={COLORS.muted}
+              returnKeyType="search"
+              style={[styles.searchInput, { fontSize: tv.font(12, 14) }]}
+              value={search}
+            />
+            {!!search && (
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={8}
+                accessibilityLabel="Aramayı temizle"
+                onPress={() => onChangeSearch("")}
+                style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+              >
+                <CloseIcon size={15} color={COLORS.muted} />
+              </FocusablePressable>
+            )}
+          </View>
+
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ gap: 5, paddingBottom: 16 }}
+          >
+            {categories.map(category => {
+              const active = selectedCategory === category;
+              return (
+                <FocusablePressable
+                  key={`tv-cat-${category}`}
+                  disableFocusScale
+                  focusRadius={12}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => onSelectCategory(category)}
+                  style={{
+                    minHeight: tv.dim(38, 44),
+                    paddingHorizontal: 12,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    backgroundColor: active ? theme.active : "transparent",
+                    borderColor: active ? theme.accentBorder : "transparent"
+                  }}
+                >
+                  {category === "Favoriler" ? (
+                    <StarFilledIcon
+                      size={tv.dim(14, 16)}
+                      color={active ? theme.accent : COLORS.amber}
+                    />
+                  ) : (
+                    <Text style={{ fontSize: tv.font(12, 14) }}>{getCategoryIcon(category)}</Text>
+                  )}
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      flex: 1,
+                      color: active ? theme.accent : COLORS.text,
+                      fontSize: tv.font(12, 15),
+                      fontWeight: active ? "800" : "600"
+                    }}
+                  >
+                    {category}
+                  </Text>
+                </FocusablePressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* Right Channel Grid Pane */}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View
+            style={{
+              paddingHorizontal: tv.pad(14, 24),
+              paddingTop: tv.pad(10, 14),
+              paddingBottom: tv.pad(6, 8),
+              gap: 6
+            }}
+          >
+            {!!notice && <Text style={[styles.notice, { fontSize: tv.font(11, 13) }]}>{notice}</Text>}
+            {!!error && (
+              <Text accessibilityRole="alert" style={[styles.error, { fontSize: tv.font(11, 13) }]}>
+                {error}
+              </Text>
+            )}
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.sectionTitle, { fontSize: tv.font(17, 22) }]}
+                >
+                  {selectedCategory}
+                </Text>
+                <View
+                  style={[
+                    styles.countBadge,
+                    { height: tv.dim(24, 30), paddingHorizontal: 10, backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+                  ]}
+                >
+                  <Text style={[styles.countBadgeText, { fontSize: tv.font(11, 14), color: theme.accent }]}>
+                    {filteredChannels.length}
+                  </Text>
+                </View>
+              </View>
+
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={RADII.pill}
+                onPress={() => {
+                  setEpgModalVisible(true);
+                  if (Object.keys(epgMap).length === 0) {
+                    void loadEpg(false);
+                  }
+                }}
+                style={[
+                  styles.countBadge,
+                  {
+                    height: tv.dim(30, 36),
+                    paddingHorizontal: tv.pad(12, 16),
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder
+                  }
+                ]}
+              >
+                <Text style={[styles.countBadgeText, { fontSize: tv.font(11, 14), color: theme.accent }]}>
+                  Yayın Akışı
+                </Text>
+              </FocusablePressable>
+            </View>
+
+            {playlists.length > 1 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.horizontalRowScroll}
+                contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+              >
+                {playlists.map(pl => (
+                  <FocusablePressable
+                    key={pl.id}
+                    disableFocusScale
+                    focusRadius={RADII.pill}
+                    onPress={() => onTogglePlaylist(pl.id)}
+                    style={[
+                      styles.playlistChip,
+                      {
+                        paddingHorizontal: 12,
+                        paddingVertical: 5,
+                        gap: 6,
+                        backgroundColor: pl.enabled ? theme.active : theme.surfaceElevated,
+                        borderColor: pl.enabled ? theme.accentBorder : theme.borderTint
+                      }
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.playlistCheck,
+                        { width: 16, height: 16 },
+                        pl.enabled && { backgroundColor: theme.accent, borderColor: theme.accent }
+                      ]}
+                    >
+                      {pl.enabled && <CheckIcon size={10} color={theme.onAccent} />}
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.playlistChipText,
+                        { fontSize: tv.font(11, 13) },
+                        pl.enabled && { color: theme.accent, fontWeight: "700" }
+                      ]}
+                    >
+                      {pl.name} ({pl.channels.length})
+                    </Text>
+                  </FocusablePressable>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+
+          <FlashList
+            key="tv-grid-2-pane"
+            numColumns={2}
+            data={filteredChannels}
+            extraData={`${selectedChannelId || ""}|${favoriteKey}|${epgVersion}`}
+            keyExtractor={keyExtractor}
+            renderItem={renderChannel}
+            drawDistance={450}
+            maxItemsInRecyclePool={24}
+            style={styles.channelListContainer}
+            contentContainerStyle={[
+              styles.channelList,
+              {
+                paddingHorizontal: Math.max(0, tv.pad(14, 24) - colGapHalf),
+                paddingTop: 4,
+                paddingBottom: 24
+              }
+            ]}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={
+              <View style={styles.noResults}>
+                <Text style={[styles.noResultsTitle, { fontSize: tv.font(15, 20) }]}>
+                  Kanal bulunamadı
+                </Text>
+                <Text style={[styles.emptyText, { fontSize: tv.font(12, 16) }]}>
+                  Arama kelimesini veya sol taraftan kategoriyi değiştir.
+                </Text>
+                {!!search && (
+                  <FocusablePressable
+                    disableFocusScale
+                    focusRadius={RADII.pill}
+                    onPress={() => onChangeSearch("")}
+                    style={{
+                      marginTop: 14,
+                      paddingHorizontal: 20,
+                      paddingVertical: 10,
+                      borderRadius: RADII.pill,
+                      backgroundColor: theme.accent
+                    }}
+                  >
+                    <Text style={{ color: theme.onAccent, fontSize: tv.font(12, 15), fontWeight: "800" }}>
+                      Aramayı Temizle
+                    </Text>
+                  </FocusablePressable>
+                )}
+              </View>
+            }
+          />
+        </View>
+
+        <EpgScheduleModal
+          visible={epgModalVisible}
+          isTvLayout
+          channels={channels}
+          epgMap={epgMap}
+          loading={epgLoading}
+          onRefresh={() => void loadEpg(true)}
+          onSelectChannel={onSelectChannel}
+          onClose={() => setEpgModalVisible(false)}
+        />
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.screenRoot, { backgroundColor: theme.background }]}>
       <ScreenBackdrop />
       <View
         style={[
-          styles.browseHeader,
-          isTvLayout && {
-            paddingHorizontal: tv.pad(16, 36),
-            paddingTop: tv.pad(6, 12),
-            paddingBottom: 2
-          }
+          styles.browseHeader
         ]}
       >
-        {!!notice && <Text style={[styles.notice, isTvLayout && { fontSize: tv.font(11, 14) }]}>{notice}</Text>}
+        {!!notice && <Text style={styles.notice}>{notice}</Text>}
         {!!error && (
-          <Text accessibilityRole="alert" style={[styles.error, isTvLayout && { fontSize: tv.font(11, 14) }]}>
+          <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         )}
-        <View style={[styles.listHeading, isTvLayout && { marginBottom: tv.pad(6, 12) }]}>
+        <View style={styles.listHeading}>
           <View>
-            <Text style={[styles.sectionTitle, isTvLayout && { fontSize: tv.font(18, 26) }]}>
+            <Text style={styles.sectionTitle}>
               Kanallar
             </Text>
-            <Text
-              style={[
-                styles.sectionSubtitle,
-                isTvLayout && { fontSize: tv.font(11, 16) }
-              ]}
-            >
+            <Text style={styles.sectionSubtitle}>
               İzlemek için bir kanal seç
             </Text>
           </View>
@@ -466,34 +739,20 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               }}
               style={[
                 styles.countBadge,
-                isTvLayout && { height: tv.dim(28, 38), paddingHorizontal: tv.pad(12, 16) },
                 { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }
               ]}
             >
-              <Text
-                style={[
-                  styles.countBadgeText,
-                  isTvLayout && { fontSize: tv.font(11, 15) },
-                  { color: theme.accent }
-                ]}
-              >
+              <Text style={[styles.countBadgeText, { color: theme.accent }]}>
                 Yayın Akışı
               </Text>
             </FocusablePressable>
             <View
               style={[
                 styles.countBadge,
-                isTvLayout && { height: tv.dim(26, 36), paddingHorizontal: tv.pad(10, 14) },
                 { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
               ]}
             >
-              <Text
-                style={[
-                  styles.countBadgeText,
-                  isTvLayout && { fontSize: tv.font(12, 16) },
-                  { color: theme.accent }
-                ]}
-              >
+              <Text style={[styles.countBadgeText, { color: theme.accent }]}>
                 {filteredChannels.length}
               </Text>
             </View>
@@ -506,10 +765,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.horizontalRowScroll}
-            contentContainerStyle={[
-              styles.playlistToggleRow,
-              isTvLayout && { paddingBottom: tv.pad(6, 10) }
-            ]}
+            contentContainerStyle={styles.playlistToggleRow}
           >
             {playlists.map(pl => (
               <FocusablePressable
@@ -518,11 +774,6 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 onPress={() => onTogglePlaylist(pl.id)}
                 style={[
                   styles.playlistChip,
-                  isTvLayout && {
-                    paddingHorizontal: tv.pad(11, 16),
-                    paddingVertical: tv.pad(5, 9),
-                    gap: 8
-                  },
                   { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
                   pl.enabled && {
                     backgroundColor: theme.active,
@@ -533,20 +784,18 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 <View
                   style={[
                     styles.playlistCheck,
-                    isTvLayout && { width: 18, height: 18 },
                     pl.enabled && {
                       backgroundColor: theme.accent,
                       borderColor: theme.accent
                     }
                   ]}
                 >
-                  {pl.enabled && <CheckIcon size={isTvLayout ? 12 : 10} color={theme.onAccent} />}
+                  {pl.enabled && <CheckIcon size={10} color={theme.onAccent} />}
                 </View>
                 <Text
                   numberOfLines={1}
                   style={[
                     styles.playlistChipText,
-                    isTvLayout && { fontSize: tv.font(11, 16) },
                     pl.enabled && { color: theme.accent, fontWeight: "700" }
                   ]}
                 >
@@ -560,7 +809,6 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         <View
           style={[
             styles.searchBox,
-            isTvLayout && { height: tv.dim(38, 52), paddingHorizontal: tv.pad(12, 16) },
             {
               backgroundColor: theme.surfaceElevated,
               borderColor: searchFocused ? theme.accent : theme.borderTint
@@ -568,10 +816,10 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
           ]}
         >
           <View style={styles.searchIconWrap}>
-            <SearchIcon size={isTvLayout ? tv.dim(15, 22) : 16} color={searchFocused ? theme.accent : COLORS.muted} />
+            <SearchIcon size={16} color={searchFocused ? theme.accent : COLORS.muted} />
           </View>
           <TvTextInput
-            isTvLayout={isTvLayout}
+            isTvLayout={false}
             accessibilityLabel="Kanal ara"
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
@@ -579,10 +827,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
             placeholder="Kanal veya yayın ara…"
             placeholderTextColor={COLORS.muted}
             returnKeyType="search"
-            style={[
-              styles.searchInput,
-              isTvLayout && { fontSize: tv.font(13, 17) }
-            ]}
+            style={styles.searchInput}
             value={search}
           />
           {!!search && (
@@ -591,12 +836,9 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               focusRadius={10}
               accessibilityLabel="Aramayı temizle"
               onPress={() => onChangeSearch("")}
-              style={[
-                styles.clearSearchBtn,
-                isTvLayout && { width: 34, height: 34 }
-              ]}
+              style={styles.clearSearchBtn}
             >
-              <CloseIcon size={isTvLayout ? 18 : 15} color={COLORS.muted} />
+              <CloseIcon size={15} color={COLORS.muted} />
             </FocusablePressable>
           )}
         </View>
@@ -606,10 +848,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.horizontalRowScroll}
-            contentContainerStyle={[
-              styles.categoryList,
-              isTvLayout && { gap: tv.pad(8, 12), paddingVertical: tv.pad(6, 12) }
-            ]}
+            contentContainerStyle={styles.categoryList}
           >
             {categories.map(category => {
               const active = selectedCategory === category;
@@ -622,10 +861,6 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                   onPress={() => onSelectCategory(category)}
                   style={[
                     styles.categoryChip,
-                    isTvLayout && {
-                      minHeight: tv.dim(36, 46),
-                      paddingHorizontal: tv.pad(16, 22)
-                    },
                     { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint },
                     active && {
                       borderColor: theme.accentBorder,
@@ -635,12 +870,11 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 >
                   {category === "Favoriler" ? (
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <StarFilledIcon size={isTvLayout ? 15 : 13} color={active ? theme.accent : COLORS.amber} />
+                      <StarFilledIcon size={13} color={active ? theme.accent : COLORS.amber} />
                       <Text
                         numberOfLines={1}
                         style={[
                           styles.categoryText,
-                          isTvLayout && { fontSize: tv.font(11, 16) },
                           active && { color: theme.accent, fontWeight: "700" }
                         ]}
                       >
@@ -652,7 +886,6 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                       numberOfLines={1}
                       style={[
                         styles.categoryText,
-                        isTvLayout && { fontSize: tv.font(11, 16) },
                         active && { color: theme.accent, fontWeight: "700" }
                       ]}
                     >
@@ -667,29 +900,23 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
       </View>
 
       <FlashList
-        key={isTvLayout ? "tv-grid-2" : "mobile-list"}
-        numColumns={isTvLayout ? 2 : 1}
+        key="mobile-list"
+        numColumns={1}
         data={filteredChannels}
         extraData={`${selectedChannelId || ""}|${favoriteKey}|${epgVersion}`}
         keyExtractor={keyExtractor}
         renderItem={renderChannel}
-        drawDistance={isTvLayout ? 300 : 450}
-        maxItemsInRecyclePool={isTvLayout ? 16 : 24}
+        drawDistance={450}
+        maxItemsInRecyclePool={24}
         style={styles.channelListContainer}
-        contentContainerStyle={[
-          styles.channelList,
-          isTvLayout && {
-            paddingHorizontal: Math.max(0, tv.pad(16, 36) - colGapHalf),
-            paddingTop: tv.pad(6, 12)
-          }
-        ]}
+        contentContainerStyle={styles.channelList}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           <View style={styles.noResults}>
-            <Text style={[styles.noResultsTitle, isTvLayout && { fontSize: tv.font(14, 20) }]}>
+            <Text style={styles.noResultsTitle}>
               Kanal bulunamadı
             </Text>
-            <Text style={[styles.emptyText, isTvLayout && { fontSize: tv.font(12, 16) }]}>
+            <Text style={styles.emptyText}>
               Arama kelimesini veya seçili kategoriyi değiştir.
             </Text>
             {!!search && (
@@ -699,8 +926,8 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 onPress={() => onChangeSearch("")}
                 style={{
                   marginTop: 14,
-                  paddingHorizontal: isTvLayout ? 20 : 16,
-                  paddingVertical: isTvLayout ? 10 : 8,
+                  paddingHorizontal: 16,
+                  paddingVertical: 8,
                   borderRadius: RADII.pill,
                   backgroundColor: theme.accent
                 }}
@@ -708,7 +935,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 <Text
                   style={{
                     color: theme.onAccent,
-                    fontSize: isTvLayout ? tv.font(12, 15) : 13,
+                    fontSize: 13,
                     fontWeight: "800"
                   }}
                 >
@@ -722,7 +949,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
 
       <EpgScheduleModal
         visible={epgModalVisible}
-        isTvLayout={isTvLayout}
+        isTvLayout={false}
         channels={channels}
         epgMap={epgMap}
         loading={epgLoading}

@@ -59,9 +59,10 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const canFocus = Boolean(focusable) && !disabled;
   const showFocused = focused && canFocus;
 
+  const needsFlatStyle = showFocused && (typeof focusRadius !== "number" || !focusBorderColor);
   const flatStyle = useMemo(
-    () => (showFocused ? StyleSheet.flatten(style) : undefined),
-    [showFocused, style]
+    () => (needsFlatStyle ? StyleSheet.flatten(style) : undefined),
+    [needsFlatStyle, style]
   );
 
   const resolvedRadius =

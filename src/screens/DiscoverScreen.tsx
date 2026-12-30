@@ -182,14 +182,7 @@ import {
   setSearchSchedulerFocusMode,
   type SearchPriority
 } from "../searchScheduler";
-import {
-  buildCanonicalSourceKey,
-  lookupSharedSources,
-  lookupSharedSourcesBatch,
-  reportVerifiedSource,
-  setSourceIndexDeviceCode
-} from "../sourceIndexClient";
-import { getOrCreateDeviceCode } from "../deviceAuthStorage";
+
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
 import { type TvScale, useTvScale } from "../tvScale";
 import type { WatchHistoryItem } from "../watchHistoryStorage";
@@ -620,12 +613,14 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
   item,
   isTvLayout = false,
   tv,
-  onPress
+  onPress,
+  onCardFocus
 }: {
   item: DiscoverCardItem;
   isTvLayout?: boolean;
   tv?: TvScale;
   onPress: (item: DiscoverCardItem) => void;
+  onCardFocus?: () => void;
 }) {
   const cardW = isTvLayout ? Math.round(206 * (tv ? tv.k : 1)) : 228;
   const cardH = Math.round(cardW * 0.5625);
@@ -637,6 +632,7 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
     <FocusablePressable
       disableFocusScale
       focusRadius={RADII.md}
+      onFocus={onCardFocus}
       onPress={handlePress}
       style={[styles.wideCard, { width: cardW, height: cardH }]}
     >
@@ -677,17 +673,22 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
 
 const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   category,
+  rowIndex = -1,
   showPluginBadge = false,
   isTvLayout = false,
   tv,
-  onPressItem
+  onPressItem,
+  onRowFocus
 }: {
   category: CategoryRowData;
+  rowIndex?: number;
   showPluginBadge?: boolean;
   isTvLayout?: boolean;
   tv?: TvScale;
   onPressItem: (item: DiscoverCardItem) => void;
+  onRowFocus?: (rowIndex: number) => void;
 }) {
+  const hListRef = useRef<FlatList<DiscoverCardItem>>(null);
   const layout = category.layout || "standard";
   const isTop10 = layout === "top10";
   const isWide = layout === "wide";
@@ -702,8 +703,28 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         ? cardW + 6 + CARD_GAP
         : CARD_SLOT;
 
+  const handleCardFocusAt = useCallback(
+    (index: number) => {
+      if (!isTvLayout) return;
+      try {
+        hListRef.current?.scrollToIndex({
+          index,
+          viewPosition: 0.2,
+          animated: false
+        });
+      } catch {
+        // Ignore out-of-range focus scroll
+      }
+      if (rowIndex >= 0) {
+        onRowFocus?.(rowIndex);
+      }
+    },
+    [isTvLayout, onRowFocus, rowIndex]
+  );
+
   const renderPoster = useCallback(
     ({ item, index }: { item: DiscoverCardItem; index: number }) => {
+      const onFocusThis = isTvLayout ? () => handleCardFocusAt(index) : undefined;
       if (isWide) {
         return (
           <WideBackdropCard
@@ -711,6 +732,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
             isTvLayout={isTvLayout}
             tv={tv}
             onPress={onPressItem}
+            onCardFocus={onFocusThis}
           />
         );
       }
@@ -736,6 +758,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
                 isTvLayout={isTvLayout}
                 tv={tv}
                 onPress={onPressItem}
+                onCardFocus={onFocusThis}
               />
             </View>
           </View>
@@ -748,10 +771,11 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
           isTvLayout={isTvLayout}
           tv={tv}
           onPress={onPressItem}
+          onCardFocus={onFocusThis}
         />
       );
     },
-    [isTop10, isTvLayout, isWide, onPressItem, rankW, showPluginBadge, slotSize, tv]
+    [handleCardFocusAt, isTop10, isTvLayout, isWide, onPressItem, rankW, showPluginBadge, slotSize, tv]
   );
 
   const keyExtractor = useCallback(
@@ -765,6 +789,16 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
       offset: slotSize * index,
       index
     }),
+    [slotSize]
+  );
+
+  const handleScrollToIndexFailed = useCallback(
+    (info: { index: number; averageItemLength: number }) => {
+      hListRef.current?.scrollToOffset({
+        offset: Math.max(0, info.index * slotSize - 40),
+        animated: false
+      });
+    },
     [slotSize]
   );
 
@@ -798,15 +832,18 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         </Text>
       )}
       <FlatList
+        ref={hListRef}
         horizontal
         data={category.items}
         keyExtractor={keyExtractor}
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
+        onScrollToIndexFailed={handleScrollToIndexFailed}
+        removeClippedSubviews={false}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isWide ? 3 : isTvLayout ? 4 : 5}
-        maxToRenderPerBatch={isWide ? 2 : isTvLayout ? 3 : 5}
-        windowSize={3}
+        initialNumToRender={isWide ? 4 : isTvLayout ? 6 : 5}
+        maxToRenderPerBatch={isWide ? 3 : isTvLayout ? 4 : 5}
+        windowSize={isTvLayout ? 5 : 3}
         contentContainerStyle={[
           styles.carousel,
           isWide && { gap: CARD_GAP },
@@ -838,17 +875,27 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   onCardFocus?: () => void;
   deferImages?: boolean;
 }) {
+  const hListRef = useRef<FlatList<DiscoverCardItem>>(null);
   const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
   const slotSize = isTvLayout ? cardW + 6 + CARD_GAP : CARD_SLOT;
 
   const renderPoster = useCallback(
-    ({ item }: { item: DiscoverCardItem }) => (
+    ({ item, index }: { item: DiscoverCardItem; index: number }) => (
       <PosterCard
         item={item}
         isTvLayout={isTvLayout}
         tv={tv}
         onPress={onPressItem}
-        onCardFocus={onCardFocus}
+        onCardFocus={() => {
+          onCardFocus?.();
+          if (isTvLayout) {
+            try {
+              hListRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+            } catch {
+              // ignore
+            }
+          }
+        }}
         deferImage={deferImages}
       />
     ),
@@ -905,15 +952,23 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
       </View>
 
       <FlatList
+        ref={hListRef}
         horizontal
         data={group.items}
         keyExtractor={keyExtractor}
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
+        onScrollToIndexFailed={info => {
+          hListRef.current?.scrollToOffset({
+            offset: Math.max(0, info.index * slotSize - 40),
+            animated: false
+          });
+        }}
+        removeClippedSubviews={false}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isTvLayout ? 4 : 5}
-        maxToRenderPerBatch={isTvLayout ? 3 : 5}
-        windowSize={3}
+        initialNumToRender={isTvLayout ? 6 : 5}
+        maxToRenderPerBatch={isTvLayout ? 4 : 5}
+        windowSize={isTvLayout ? 5 : 3}
         style={sideBySide ? styles.searchPluginListFlex : undefined}
         contentContainerStyle={[
           sideBySide ? styles.searchPluginCarouselSide : styles.carousel,
@@ -1302,11 +1357,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     configureSearchSchedulerForTier(adaptivePerf.tier);
   }, [adaptivePerf.tier]);
-  useEffect(() => {
-    void getOrCreateDeviceCode()
-      .then(code => setSourceIndexDeviceCode(code))
-      .catch(() => {});
-  }, []);
+
   const useCompactBar = isTvLayout || isLandscape;
   const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
   const [tvPickerMode, setTvPickerMode] = useState<"none" | "repo" | "plugin">("none");
@@ -2222,8 +2273,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     if (!catalogCacheEnabled || !catalogCacheReady) return;
     const forceAll = catalogRefreshNonce > 0;
+    // Never run unsolicited background plugin home scraping while browsing on Android TV
+    if (isTvLayout && !forceAll) return;
     let cancelled = false;
-    const startDelayMs = forceAll ? 250 : isTvLayout ? 12000 : 2500;
+    const startDelayMs = forceAll ? 250 : 2500;
 
     const timer = setTimeout(() => {
       if (cancelled || catalogRefreshRunningRef.current) return;
@@ -2864,444 +2917,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       if (cancelled || platformMatchReqIdRef.current !== reqId) return;
       setSelectedPlatformVerifiedMap(new Map(session!.matches));
-
-      const scorePlugin = (
-        entry: Pick<
-          CloudStreamPluginEntry,
-          "id" | "url" | "name" | "internalName" | "description" | "language" | "runtimeType"
-        >
-      ) => {
-        let s = 0;
-        if (
-          pDef?.pluginSearchRe?.test(
-            `${entry.name || ""} ${entry.internalName || ""} ${entry.description || ""}`
-          )
-        ) {
-          s += 120;
-        }
-        const baseId = entry.id.split("::")[0];
-        s += scorePluginVideoLanguage(entry, preferredVideoLangRef.current);
-        if (isDexPluginWarm(entry.id)) s += 65;
-        if (providerCacheRef.current.has(`${entry.id}@@${entry.url}`)) s += 45;
-        if (loadedTempBundlesRef.current.has(baseId)) s += 38;
-        else if (persistedTempBundlesRef.current[baseId]?.kind === "provider") s += 20;
-        if (homeCacheRef.current.has(entry.id)) s += 20;
-        if (entry.runtimeType === "js-provider") s += 15;
-        const lat = pluginLatencyRef.current.get(entry.id);
-        if (typeof lat === "number") {
-          if (lat < 900) s += 30;
-          else if (lat < 1800) s += 15;
-          else if (lat >= 3200) s -= 40;
-        }
-        return s;
-      };
-
-      const isVodCandidatePlugin = (p: CloudStreamPluginEntry) => {
-        if ((pluginFailCountRef.current.get(p.id) || 0) >= 5) return false;
-        if (!shouldIncludePluginForVideoLang(p, preferredVideoLangRef.current)) return false;
-        const cats = classifyPluginCategories(p);
-        if (cats.includes("live") && cats.length === 1) return false;
-        if (cats.includes("sports") && cats.length === 1) return false;
-        return true;
-      };
-
-      const matchesPlatformPlugin = (p: CloudStreamPluginEntry) =>
-        Boolean(
-          pDef?.pluginSearchRe?.test(
-            `${p.name || ""} ${p.internalName || ""} ${p.description || ""}`
-          )
-        );
-
-      // Phase 1.5: Instant shared server source index batch lookup (1 lightweight HTTP call)
-      const preBatchUnmatched = allItems
-        .filter(it => !session!.matches.has(canonicalPlatformKey(it)))
-        .slice(0, 40);
-      if (preBatchUnmatched.length > 0 && !cancelled && platformMatchReqIdRef.current === reqId) {
-        try {
-          const sharedBatch = await lookupSharedSourcesBatch(
-            preBatchUnmatched.map(it => ({
-              title: it.name,
-              originalTitle: it.originalTitle,
-              type: it.type,
-              year: it.year
-            })),
-            isTvLayout ? 2400 : 1800
-          );
-          if (!cancelled && platformMatchReqIdRef.current === reqId && sharedBatch.size > 0) {
-            let sharedMatchedAny = false;
-            for (const it of preBatchUnmatched) {
-              const sk = buildCanonicalSourceKey(it.name, it.type);
-              const altSk = it.originalTitle
-                ? buildCanonicalSourceKey(it.originalTitle, it.type)
-                : "";
-              const sharedList =
-                (sk ? sharedBatch.get(sk) : undefined) ||
-                (altSk ? sharedBatch.get(altSk) : undefined);
-              if (!sharedList || sharedList.length === 0) continue;
-              const ck = canonicalPlatformKey(it);
-              const foundSources: UnifiedAltSourceEntry[] = [];
-              const prevMatch = session!.matches.get(ck);
-              if (prevMatch) pushLocalHit(it, foundSources, prevMatch);
-              for (const sh of sharedList) {
-                const knownPlugin = findPluginById(sh.pluginId);
-                pushSourceUnique(foundSources, {
-                  pluginId: sh.pluginId,
-                  pluginName: knownPlugin?.name || sh.pluginName || sh.pluginId,
-                  pluginLanguage: knownPlugin?.language || sh.pluginLanguage,
-                  repoName: knownPlugin?.repoName || sh.repoName || "",
-                  url: sh.url,
-                  type: sh.type || it.type,
-                  name: sh.name || it.name,
-                  pluginTvTypes: knownPlugin?.tvTypes,
-                  posterUrl: sh.posterUrl || it.posterUrl,
-                  quality: sh.quality,
-                  year: sh.year || it.year
-                });
-              }
-              if (foundSources.length > 0) {
-                session!.matches.set(ck, buildVerifiedCard(it, foundSources.slice(0, 12)));
-                sharedMatchedAny = true;
-              }
-            }
-            if (sharedMatchedAny) {
-              setSelectedPlatformVerifiedMap(new Map(session!.matches));
-            }
-          }
-        } catch {
-          // Shared server index is best-effort; fall through cleanly to local search
-        }
-      }
-
-      if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-
-      // Phase 2: Gentle background search across platform-matched + top TR/warm plugins
-      const initialUnmatched = allItems
-        .filter(it => {
-          const existing = session!.matches.get(canonicalPlatformKey(it));
-          if (!existing) return true;
-          const totalCount = 1 + (existing.altSources?.length || 0);
-          return totalCount < (isTvLayout ? 2 : 3);
-        })
-        .slice(0, isTvLayout ? 36 : 60);
-
-      if (initialUnmatched.length === 0) {
-        setPlatformMatchProgress({
-          done: allItems.length,
-          total: allItems.length,
-          matched: session!.matches.size,
-          active: false
-        });
-        return;
-      }
-
+      // Instant catalog-first browsing: never block or freeze devices by live-scraping plugins
+      // across every platform card upfront. Playable sources resolve lazily on Detail open!
       setPlatformMatchProgress({
-        done: 0,
-        total: initialUnmatched.length,
+        done: allItems.length,
+        total: allItems.length,
         matched: session!.matches.size,
-        active: true
+        active: false
       });
-
-      const maxPoolSize = isTvLayout ? 6 : 8;
-      const pool: InstalledPlugin[] = [];
-      const addedPoolIds = new Set<string>();
-      const pushPool = (p: InstalledPlugin) => {
-        if (addedPoolIds.has(p.id) || pool.length >= maxPoolSize) return;
-        if (isTvLayout && p.runtimeType === "cs3-dex" && !canLoadDexPlugin(p.id, "normal")) {
-          return;
-        }
-        addedPoolIds.add(p.id);
-        pool.push(p);
-      };
-
-      // 1. Healthy installed plugins matching this platform (e.g. Tabii, Gain, Exxen)
-      const healthyInstalled = runnablePlugins
-        .filter(p => !isInstallerOrMetaPlugin(p) && isVodCandidatePlugin(p))
-        .sort((a, b) => scorePlugin(b) - scorePlugin(a));
-      for (const p of healthyInstalled) {
-        if (matchesPlatformPlugin(p)) pushPool(p);
-      }
-      // 2. Top fastest/warm/TR installed VOD plugins
-      for (const p of healthyInstalled.slice(0, maxPoolSize)) {
-        pushPool(p);
-      }
-
-      // 3. Only warm cold repo bundles if we still have room in the pool (or for platform-specific matches)
-      const maxColdWarm = isTvLayout ? 1 : 4;
-      const healthyRepos = uninstalledRepoTargets
-        .filter(
-          t =>
-            !skippedTempBaseIdsRef.current.has(t.plugin.id.split("::")[0]) &&
-            isVodCandidatePlugin(t.plugin)
-        )
-        .sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin));
-      const repoToWarm = [
-        ...healthyRepos.filter(t => matchesPlatformPlugin(t.plugin)).slice(0, 2),
-        ...(pool.length < maxPoolSize ? healthyRepos.filter(t => !matchesPlatformPlugin(t.plugin)).slice(0, 4) : [])
-      ];
-      const uniqueRepoTargets = Array.from(
-        new Map(repoToWarm.map(t => [t.plugin.id, t])).values()
-      ).slice(0, maxColdWarm);
-
-      const repoWarmTimeoutMs = isTvLayout ? 3600 : 2000;
-      const warmOneRepo = async (t: typeof uniqueRepoTargets[number]) => {
-        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-        try {
-          const loadedSubs = await withTimeout(
-            loadTempRepoProviders(t.plugin, t.repo, {
-              timeoutMs: repoWarmTimeoutMs,
-              priority: "normal",
-              dropIfPaused: true,
-              isCancelled: () => cancelled || platformMatchReqIdRef.current !== reqId
-            }),
-            repoWarmTimeoutMs + 600
-          );
-          for (const sp of loadedSubs) {
-            if (isVodCandidatePlugin(sp)) pushPool(sp);
-          }
-        } catch {
-          // Skip slow repo bundle cleanly
-        }
-      };
-      if (isTvLayout) {
-        for (const t of uniqueRepoTargets) {
-          if (cancelled || platformMatchReqIdRef.current !== reqId) break;
-          await warmOneRepo(t);
-          await new Promise<void>(r => setTimeout(r, 40));
-        }
-      } else {
-        await Promise.all(uniqueRepoTargets.map(warmOneRepo));
-      }
-
-      if (pool.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
-        if (!cancelled && platformMatchReqIdRef.current === reqId) {
-          setPlatformMatchProgress({
-            done: initialUnmatched.length,
-            total: initialUnmatched.length,
-            matched: session!.matches.size,
-            active: false
-          });
-        }
-        return;
-      }
-
-      // Warm provider instances (batched gently on TV to prevent RAM/CPU spikes)
-      const providerLoadTimeoutMs = isTvLayout ? 3200 : 1800;
-      const readyProviders: Array<{ plugin: InstalledPlugin; prov: CloudStreamJsProvider }> = [];
-      const poolSlice = pool.slice(0, maxPoolSize);
-      const loadOneProvider = async (p: InstalledPlugin) => {
-        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-        try {
-          const prov = await withTimeout(getOrLoadProvider(p), providerLoadTimeoutMs);
-          if (!cancelled && platformMatchReqIdRef.current === reqId) {
-            readyProviders.push({ plugin: p, prov });
-          }
-        } catch {
-          // Ignore broken provider
-        }
-      };
-      if (isTvLayout) {
-        for (let i = 0; i < poolSlice.length; i += 2) {
-          if (cancelled || platformMatchReqIdRef.current !== reqId) break;
-          await Promise.all(poolSlice.slice(i, i + 2).map(loadOneProvider));
-          await new Promise<void>(r => setTimeout(r, 30));
-        }
-      } else {
-        await Promise.all(poolSlice.map(loadOneProvider));
-      }
-      readyProviders.sort((a, b) => scorePlugin(b.plugin) - scorePlugin(a.plugin));
-
-      if (readyProviders.length === 0 || cancelled || platformMatchReqIdRef.current !== reqId) {
-        if (!cancelled && platformMatchReqIdRef.current === reqId) {
-          setPlatformMatchProgress({
-            done: initialUnmatched.length,
-            total: initialUnmatched.length,
-            matched: session!.matches.size,
-            active: false
-          });
-        }
-        return;
-      }
-
-      const toSearch = initialUnmatched.filter(it => {
-        const ck = canonicalPlatformKey(it);
-        const prevCount = session!.checkedProviderCounts.get(ck) || 0;
-        return prevCount < readyProviders.length;
-      });
-
-      if (toSearch.length === 0) {
-        setPlatformMatchProgress({
-          done: allItems.length,
-          total: allItems.length,
-          matched: session!.matches.size,
-          active: false
-        });
-        return;
-      }
-
-      const searchTimeoutMs = isTvLayout ? 3200 : 1600;
-      const searchPromiseCache = new Map<string, Promise<SearchResponseItem[]>>();
-      const failedInRun = new Map<string, number>();
-      const cachedPluginSearch = (
-        plugin: InstalledPlugin,
-        prov: CloudStreamJsProvider,
-        variant: string
-      ): Promise<SearchResponseItem[]> => {
-        if ((failedInRun.get(plugin.id) || 0) >= 4) {
-          return Promise.resolve([]);
-        }
-        const key = `${plugin.id}::${normalizeSearchText(variant)}`;
-        const existing = searchPromiseCache.get(key);
-        if (existing) return existing;
-        const nativeReqId =
-          plugin.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
-            ? `cs-plat-${reqId}-${plugin.id}-${Math.random().toString(36).slice(2, 6)}`
-            : "";
-        const isPlatCancelled = () => cancelled || platformMatchReqIdRef.current !== reqId;
-        const promise = withTimeout(
-          nativeReqId
-            ? searchNativeCancellable(plugin.id, variant, nativeReqId, {
-                priority: "normal",
-                tag: `cs-plat-${reqId}`,
-                isCancelled: isPlatCancelled,
-                dropIfPaused: isPlayerActiveRef.current
-              })
-            : scheduleSearchTask(
-                {
-                  lane: "network",
-                  priority: "normal",
-                  tag: `cs-plat-${reqId}`,
-                  isCancelled: isPlatCancelled,
-                  dropIfPaused: isPlayerActiveRef.current
-                },
-                () => prov.search(variant, bridge)
-              ),
-          searchTimeoutMs
-        )
-          .then(res => (Array.isArray(res) ? res : []))
-          .catch(() => {
-            failedInRun.set(plugin.id, (failedInRun.get(plugin.id) || 0) + 1);
-            if (nativeReqId) cancelNativeRequest(nativeReqId);
-            return [];
-          });
-        searchPromiseCache.set(key, promise);
-        return promise;
-      };
-
-      let cursor = 0;
-      let doneCount = 0;
-      let lastFlushAt = 0;
-      const flushIntervalMs = isTvLayout ? 750 : 220;
-      const flushUi = (force = false) => {
-        if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-        const now = Date.now();
-        if (!force && now - lastFlushAt < flushIntervalMs) return;
-        lastFlushAt = now;
-        setSelectedPlatformVerifiedMap(new Map(session!.matches));
-        setPlatformMatchProgress({
-          done: doneCount,
-          total: toSearch.length,
-          matched: session!.matches.size,
-          active: doneCount < toSearch.length
-        });
-      };
-
-      const titleConcurrency = isTvLayout ? 1 : 6;
-      const workers = Array.from({ length: titleConcurrency }, async () => {
-        while (cursor < toSearch.length && !cancelled && platformMatchReqIdRef.current === reqId) {
-          const item = toSearch[cursor++];
-          const ck = canonicalPlatformKey(item);
-          const queryVariants = buildSearchRootQueries(item.name, item.originalTitle).slice(0, 2);
-
-          const foundSources: UnifiedAltSourceEntry[] = [];
-          const matchedPluginIds = new Set<string>();
-          const prevMatch = session!.matches.get(ck);
-          if (prevMatch) {
-            pushLocalHit(item, foundSources, prevMatch);
-            for (const s of foundSources) matchedPluginIds.add(s.pluginId);
-          }
-
-          for (let qIdx = 0; qIdx < queryVariants.length; qIdx++) {
-            if (
-              cancelled ||
-              platformMatchReqIdRef.current !== reqId ||
-              (qIdx > 0 && foundSources.length > 0)
-            ) {
-              break;
-            }
-            const variant = queryVariants[qIdx];
-            let variantDone = false;
-            let graceTimer: ReturnType<typeof setTimeout> | null = null;
-            await new Promise<void>(resolveVariant => {
-              const finishVariant = () => {
-                if (variantDone) return;
-                variantDone = true;
-                if (graceTimer) {
-                  clearTimeout(graceTimer);
-                  graceTimer = null;
-                }
-                resolveVariant();
-              };
-              const tasks = readyProviders.map(async ({ plugin, prov }) => {
-                if (
-                  cancelled ||
-                  platformMatchReqIdRef.current !== reqId ||
-                  matchedPluginIds.has(plugin.id) ||
-                  (failedInRun.get(plugin.id) || 0) >= 4
-                ) {
-                  return;
-                }
-                const res = await cachedPluginSearch(plugin, prov, variant);
-                if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-                const hit = res.find(
-                  c =>
-                    c?.url &&
-                    c?.name &&
-                    isCompatibleCand(item, c.type, c.year, c.name) &&
-                    matchesTargetTitle(item, c.name, c.year ?? extractYearFromTitle(c.name))
-                );
-                if (hit) {
-                  matchedPluginIds.add(plugin.id);
-                  pushSourceUnique(foundSources, {
-                    pluginId: plugin.id,
-                    pluginName: plugin.name,
-                    repoName: plugin.repoName,
-                    url: hit.url,
-                    type: hit.type,
-                    name: hit.name,
-                    pluginTvTypes: plugin.tvTypes,
-                    posterUrl: hit.posterUrl,
-                    posterHeaders: hit.posterHeaders,
-                    quality: hit.quality,
-                    year: hit.year ?? extractYearFromTitle(hit.name),
-                    rating: hit.rating
-                  });
-                  // Immediately surface matched card and move on quickly after brief grace period
-                  session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 12)));
-                  flushUi(session!.matches.size <= 4);
-                  if (!graceTimer && !variantDone) {
-                    graceTimer = setTimeout(finishVariant, isTvLayout ? 900 : 350);
-                  }
-                }
-              });
-              void Promise.all(tasks).finally(finishVariant);
-            });
-          }
-
-          if (cancelled || platformMatchReqIdRef.current !== reqId) return;
-          session!.checkedProviderCounts.set(ck, readyProviders.length);
-          doneCount += 1;
-          if (foundSources.length > 0) {
-            session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 12)));
-            flushUi(session!.matches.size <= 4);
-          } else {
-            flushUi(false);
-          }
-          await new Promise(resolve => setTimeout(resolve, isTvLayout ? 90 : 20));
-        }
-      });
-
-      await Promise.all(workers);
-      flushUi(true);
     };
 
     phaseTimer = setTimeout(() => {
@@ -5743,28 +5366,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (playableLinks.length > 0) {
           lockedWorkingProviderKey = altKey;
           setDetailHasConfirmedSource(true);
-          const verifiedUrl = altKey.includes("@@")
-            ? altKey.slice(altKey.indexOf("@@") + 2)
-            : altLoaded.url || item.url;
-          if (verifiedUrl && /^https?:\/\//i.test(verifiedUrl)) {
-            void reportVerifiedSource({
-              title: altLoaded.name || item.name,
-              originalTitle: item.name,
-              type: altHasEps ? "TvSeries" : item.type,
-              year: altLoaded.year || item.year,
-              source: {
-                pluginId: candPlugin.id,
-                pluginName: candPlugin.name,
-                pluginLanguage: candPlugin.language,
-                repoName: candPlugin.repoName || "",
-                url: verifiedUrl,
-                name: altLoaded.name || item.name,
-                type: altHasEps ? "TvSeries" : altLoaded.type || item.type,
-                year: altLoaded.year || item.year,
-                posterUrl: altLoaded.posterUrl || item.posterUrl
-              }
-            });
-          }
         }
         if (typeof matchQuality === "number" && matchQuality > bestSeriesQuality) {
           bestSeriesQuality = matchQuality;
@@ -6421,24 +6022,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   const playable = probe.links;
                   if (playable.length > 0) {
                     setDetailHasConfirmedSource(true);
-                    void reportVerifiedSource({
-                      title: primaryLoaded.name || item.name,
-                      originalTitle: item.name,
-                      type: "TvSeries",
-                      year: loadedEffYear || targetYear,
-                      source: {
-                        pluginId: candPlugin.id,
-                        pluginName: candPlugin.name,
-                        pluginLanguage: candPlugin.language,
-                        repoName: candPlugin.repoName || "",
-                        url: match.url,
-                        name: altLoaded.name || match.name,
-                        type: "TvSeries",
-                        year: loadedEffYear || match.year || targetYear,
-                        quality: match.quality,
-                        posterUrl: match.posterUrl || primaryLoaded.posterUrl
-                      }
-                    });
                   }
                   verifiedAltMap.set(altKey, {
                     plugin: candPlugin,
@@ -6484,24 +6067,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   const validAltLinks = probe.links;
                   if (validAltLinks.length > 0) {
                     setDetailHasConfirmedSource(true);
-                    void reportVerifiedSource({
-                      title: primaryLoaded.name || item.name,
-                      originalTitle: item.name,
-                      type: "Movie",
-                      year: loadedEffYear || targetYear,
-                      source: {
-                        pluginId: candPlugin.id,
-                        pluginName: candPlugin.name,
-                        pluginLanguage: candPlugin.language,
-                        repoName: candPlugin.repoName || "",
-                        url: match.url,
-                        name: altLoaded.name || match.name,
-                        type: "Movie",
-                        year: loadedEffYear || match.year || targetYear,
-                        quality: match.quality,
-                        posterUrl: match.posterUrl || primaryLoaded.posterUrl
-                      }
-                    });
                   }
                   verifiedAltMap.set(altKey, {
                     plugin: candPlugin,
@@ -6578,41 +6143,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               verifyQueue.push({ candPlugin, match });
               pumpVerify();
             };
-
-            // Stage 0.5: Shared server source index lookup (instant hit before local DEX scan!)
-            try {
-              const sharedHits = await lookupSharedSources({
-                title: primaryLoaded.name || item.name,
-                originalTitle: item.name !== primaryLoaded.name ? item.name : undefined,
-                type: itemType,
-                year: targetYear,
-                timeoutMs: isTvLayout ? 1800 : 1400
-              });
-              if (detailReqIdRef.current === reqId && sharedHits.length > 0) {
-                for (const sh of sharedHits) {
-                  const altKey = `${sh.pluginId}@@${sh.url}`;
-                  if (seenAltKeys.has(altKey) || failedDetailSourceKeysRef.current.includes(altKey)) {
-                    continue;
-                  }
-                  const candPlugin = findPluginById(sh.pluginId);
-                  if (!candPlugin) continue;
-                  verifyQueue.push({
-                    candPlugin,
-                    match: {
-                      name: sh.name || primaryLoaded.name || item.name,
-                      url: sh.url,
-                      type: sh.type || itemType,
-                      posterUrl: sh.posterUrl || primaryLoaded.posterUrl,
-                      year: sh.year || targetYear,
-                      quality: sh.quality
-                    }
-                  });
-                }
-                pumpVerify();
-              }
-            } catch {
-              // Shared server index is best-effort
-            }
 
             // Stage 1: Fast parallel search discovery (Kotlin searchBatch for cs3-dex + concurrent JS workers)
             const useNativeBatch = hasNativeSearchBatch();
@@ -7443,30 +6973,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           movieLinksByProvider.set(`${plugin.id}@@${match.url}`, initialLinks);
           publishCuratedMovieLinks();
         }
-        if (
-          match.url &&
-          /^https?:\/\//i.test(match.url) &&
-          ((initialLinks && initialLinks.length > 0) || epCount > 0)
-        ) {
-          void reportVerifiedSource({
-            title: item.name,
-            originalTitle: item.originalTitle,
-            type: epCount > 0 ? "TvSeries" : curatedType,
-            year: targetYear,
-            source: {
-              pluginId: plugin.id,
-              pluginName: plugin.name,
-              pluginLanguage: plugin.language,
-              repoName: plugin.repoName || "",
-              url: match.url,
-              name: merged.name || match.name,
-              type: epCount > 0 ? "TvSeries" : curatedType,
-              year: match.year || targetYear,
-              quality: match.quality,
-              posterUrl: match.posterUrl || item.posterUrl
-            }
-          });
-        }
         return true;
       };
 
@@ -7699,43 +7205,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       }
 
-      // Stage 0.5: Shared server source index lookup for instant TV/mobile hits!
-      try {
-        const sharedCuratedHits = await lookupSharedSources({
-          title: item.name,
-          originalTitle: item.originalTitle,
-          type: curatedType,
-          year: targetYear,
-          timeoutMs: isTvLayout ? 1800 : 1400
-        });
-        if (detailReqIdRef.current === reqId && sharedCuratedHits.length > 0) {
-          let addedShared = false;
-          for (const sh of sharedCuratedHits) {
-            const p = findPluginById(sh.pluginId);
-            if (!p) continue;
-            const loadKey = `${p.id}@@${sh.url}`;
-            if (triedKeys.has(loadKey)) continue;
-            candidateQueue.push({
-              plugin: p,
-              match: {
-                name: sh.name || item.name,
-                url: sh.url,
-                type: sh.type || curatedType,
-                posterUrl: sh.posterUrl || item.posterUrl,
-                year: sh.year || targetYear,
-                quality: sh.quality
-              },
-              score: 260
-            });
-            addedShared = true;
-          }
-          if (addedShared) {
-            pumpResolvers();
-          }
-        }
-      } catch {
-        // Shared server index is best-effort
-      }
+
 
       const searchPluginWithVariant = async (
         plugin: InstalledPlugin,
@@ -9769,34 +9239,51 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const seenCardKeys = new Set<string>();
       const mapped: DiscoverCardItem[] = [];
       for (const it of sec.items) {
-        const verified = selectedPlatformVerifiedMap.get(canonicalPlatformKey(it));
-        if (!verified) continue;
-        const cardKey = `${verified.pluginId}@@${verified.url}`;
+        const ck = canonicalPlatformKey(it);
+        const verified = selectedPlatformVerifiedMap.get(ck);
+        const card: DiscoverCardItem = verified
+          ? {
+              ...verified,
+              posterUrl: it.posterUrl || verified.posterUrl,
+              posterHeaders: it.posterUrl ? undefined : verified.posterHeaders,
+              backgroundPosterUrl: it.backgroundPosterUrl || verified.backgroundPosterUrl,
+              rating: it.rating || verified.rating,
+              year: it.year || verified.year,
+              description: it.description || verified.description,
+              genres: it.genres?.length ? it.genres : verified.genres,
+              curatedRawId: it.rawId || verified.curatedRawId
+            }
+          : {
+              name: it.name,
+              originalTitle: it.originalTitle,
+              url: `curated://platform/${unifiedPlatformFilter}/${it.rawId || ck}`,
+              type: it.type,
+              posterUrl: it.posterUrl,
+              backgroundPosterUrl: it.backgroundPosterUrl,
+              year: it.year,
+              rating: it.rating,
+              genres: it.genres,
+              description: it.description,
+              curatedRawId: it.rawId,
+              pluginId: "__curated__",
+              pluginName: pDef?.label || "Platform",
+              repoName: ""
+            };
+        const cardKey = verified ? `${verified.pluginId}@@${verified.url}` : `plat::${ck}`;
         if (seenCardKeys.has(cardKey)) continue;
         seenCardKeys.add(cardKey);
-        const enriched: DiscoverCardItem = {
-          ...verified,
-          posterUrl: it.posterUrl || verified.posterUrl,
-          posterHeaders: it.posterUrl ? undefined : verified.posterHeaders,
-          backgroundPosterUrl: it.backgroundPosterUrl || verified.backgroundPosterUrl,
-          rating: it.rating || verified.rating,
-          year: it.year || verified.year,
-          description: it.description || verified.description,
-          genres: it.genres?.length ? it.genres : verified.genres,
-          curatedRawId: it.rawId || verified.curatedRawId
-        };
         if (
           unifiedCategoryFilter === "all" ||
-          classifyUnifiedItemCategories(enriched).includes(unifiedCategoryFilter)
+          classifyUnifiedItemCategories(card).includes(unifiedCategoryFilter)
         ) {
-          mapped.push(enriched);
+          mapped.push(card);
         }
       }
       if (mapped.length > 0) {
         out.push({
           id: sec.id,
           name: sec.name,
-          subtitle: "Repo ve eklentilerinle eşleştirildi",
+          subtitle: sec.subtitle || `${pDef?.label || "Platform"} · Kaynak detaya girince bulunur`,
           layout: sec.layout,
           items: mapped
         });
@@ -9843,16 +9330,38 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     [openCuratedDetail, openItemDetail]
   );
 
+  const curatedHomeListRef = useRef<FlatList<CategoryRowData>>(null);
+  const tvPlatformScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const lastFocusedHomeRowRef = useRef<number>(-1);
+  const handleCuratedRowFocus = useCallback(
+    (rowIdx: number) => {
+      if (!isTvLayout || rowIdx < 0 || rowIdx === lastFocusedHomeRowRef.current) return;
+      lastFocusedHomeRowRef.current = rowIdx;
+      try {
+        curatedHomeListRef.current?.scrollToIndex({
+          index: rowIdx,
+          viewPosition: 0.22,
+          animated: false
+        });
+      } catch {
+        // Ignore if index not measured yet
+      }
+    },
+    [isTvLayout]
+  );
+
   const renderCuratedRow = useCallback(
-    ({ item }: { item: CategoryRowData }) => (
+    ({ item, index }: { item: CategoryRowData; index: number }) => (
       <CategoryCarouselRow
         category={item}
+        rowIndex={index}
         isTvLayout={isTvLayout}
         tv={tv}
         onPressItem={handlePressCuratedItem}
+        onRowFocus={handleCuratedRowFocus}
       />
     ),
-    [handlePressCuratedItem, isTvLayout, tv]
+    [handleCuratedRowFocus, handlePressCuratedItem, isTvLayout, tv]
   );
 
   const deferAllSearchImages = posterRevealCount === 0;
@@ -10034,16 +9543,20 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           <View style={{ flex: 1, minWidth: 0 }}>
             {showTvInlinePlatforms ? (
               <ScrollView
+                ref={tvPlatformScrollRef}
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={{ flexGrow: 0 }}
-                contentContainerStyle={{ gap: 8, paddingRight: 10, alignItems: "center" }}
+                contentContainerStyle={{ gap: 8, paddingRight: 16, alignItems: "center" }}
               >
                 <FocusablePressable
                   key="platform-hub-all"
                   disableFocusScale
                   focusRadius={10}
                   accessibilityLabel="Tüm Platformlar"
+                  onFocus={() => {
+                    tvPlatformScrollRef.current?.scrollTo({ x: 0, animated: false });
+                  }}
                   onPress={() => setUnifiedPlatformFilter("all")}
                   style={[
                     styles.platformHubIconTile,
@@ -10071,7 +9584,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   </View>
                 </FocusablePressable>
 
-                {PLATFORM_HUB_DEFS.map(def => {
+                {PLATFORM_HUB_DEFS.map((def, pIdx) => {
                   const active = unifiedPlatformFilter === def.key;
                   return (
                     <FocusablePressable
@@ -10079,6 +9592,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       disableFocusScale
                       focusRadius={10}
                       accessibilityLabel={def.label}
+                      onFocus={() => {
+                        const tileStep = tv.dim(54, 64) + 8;
+                        tvPlatformScrollRef.current?.scrollTo({
+                          x: Math.max(0, (pIdx + 1) * tileStep - 120),
+                          animated: false
+                        });
+                      }}
                       onPress={() =>
                         setUnifiedPlatformFilter(prev => (prev === def.key ? "all" : def.key))
                       }
@@ -11470,6 +10990,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         )
       ) : unifiedSearchEnabled ? (
         <FlatList
+          ref={curatedHomeListRef}
           key="curated-home-list"
           data={
             (unifiedCategoryFilter === "all" ||
@@ -11482,6 +11003,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
           keyExtractor={item => item.id}
           renderItem={renderCuratedRow}
+          removeClippedSubviews={false}
+          onScrollToIndexFailed={info => {
+            curatedHomeListRef.current?.scrollToOffset({
+              offset: Math.max(0, info.averageItemLength * info.index - 40),
+              animated: false
+            });
+          }}
           ListHeaderComponent={catalogHeroHeader ?? undefined}
           ListFooterComponent={
             (loadingSourceCategory ||
@@ -11584,9 +11112,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </View>
             )
           }
-          initialNumToRender={isTvLayout ? 2 : 3}
-          maxToRenderPerBatch={isTvLayout ? 2 : 3}
-          windowSize={isTvLayout ? 2 : 5}
+          initialNumToRender={isTvLayout ? 4 : 3}
+          maxToRenderPerBatch={isTvLayout ? 3 : 3}
+          windowSize={5}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
@@ -11599,6 +11127,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           data={loadingHome ? [] : categoryRows}
           keyExtractor={item => item.id}
           renderItem={renderCategoryRow}
+          removeClippedSubviews={false}
           ListHeaderComponent={catalogHeroHeader ?? undefined}
           onScrollBeginDrag={() => {
             Keyboard.dismiss();
@@ -11624,9 +11153,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </Text>
             ) : undefined
           }
-          initialNumToRender={isTvLayout ? 2 : 3}
-          maxToRenderPerBatch={isTvLayout ? 2 : 3}
-          windowSize={isTvLayout ? 2 : 5}
+          initialNumToRender={isTvLayout ? 4 : 3}
+          maxToRenderPerBatch={isTvLayout ? 3 : 3}
+          windowSize={5}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,

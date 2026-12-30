@@ -65,8 +65,9 @@ import { FocusablePressable } from "./src/components/FocusablePressable";
 import { HomeIcon } from "./src/components/HomeIcon";
 import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
 import { SourceModal } from "./src/components/SourceModal";
-import { PlusIcon, SearchIcon, SlidersIcon } from "./src/components/PlayerIcons";
+import { PlusIcon } from "./src/components/PlayerIcons";
 import { RemoteControlBar } from "./src/components/RemoteControlBar";
+import { TvNavRail } from "./src/components/TvNavRail";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
 import {
@@ -5610,9 +5611,33 @@ export default function App() {
           />
         </AnimatedScreenTransition>
       ) : (
-        <View style={styles.workspace}>
-          {/* Clean Section Header with HomeIcon + TV Section Pills */}
-          {!isFullscreen && (
+        <View style={[styles.workspace, isTvLayout && !isFullscreen && styles.rootLayoutTv]}>
+          {isTvLayout && !isFullscreen && (
+            <TvNavRail
+              activeScreen={activeScreen}
+              filterActive={discoverFilterMeta.active}
+              filterLabel={discoverFilterMeta.label}
+              onGoHome={stableCbs.goHome}
+              onSelectSection={stableCbs.selectSection}
+              onTriggerSearch={() => {
+                if (activeScreen !== "discover") {
+                  stableCbs.selectSection("discover");
+                }
+                setDiscoverSearchTrigger(n => n + 1);
+              }}
+              onTriggerFilter={() => {
+                if (activeScreen !== "discover") {
+                  stableCbs.selectSection("discover");
+                }
+                setDiscoverFilterTrigger(n => n + 1);
+              }}
+              onOpenSourceModal={stableCbs.openSourceModal}
+            />
+          )}
+
+          <View style={styles.workspace}>
+          {/* Mobile Section Header (hidden on Android TV where Left Navigation Rail is used) */}
+          {!isFullscreen && !isTvLayout && (
           <View
             style={[
               styles.header,
@@ -5621,8 +5646,7 @@ export default function App() {
                 borderBottomWidth: 1,
                 borderBottomColor: activeTheme.borderTint
               },
-              isTvLayout && { paddingHorizontal: tv.pad(16, 40), height: tv.dim(52, 64) },
-              width > height && height < 520 && !isTvLayout && { height: 42, paddingHorizontal: 12 }
+              width > height && height < 520 && { height: 42, paddingHorizontal: 12 }
             ]}
           >
             <FocusablePressable
@@ -5632,67 +5656,21 @@ export default function App() {
               onPress={stableCbs.goHome}
               style={[
                 styles.backHomeBtn,
-                isTvLayout && {
-                  height: tv.dim(34, 42),
-                  paddingHorizontal: tv.pad(10, 14),
-                  gap: 7
-                },
                 {
                   backgroundColor: activeTheme.surfaceElevated,
                   borderColor: activeTheme.borderTint
                 }
               ]}
             >
-              <HomeIcon size={isTvLayout ? tv.dim(15, 18) : 15} color={activeTheme.accent} />
-              <Text style={[styles.backHomeText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+              <HomeIcon size={15} color={activeTheme.accent} />
+              <Text style={styles.backHomeText}>
                 Ana Sayfa
               </Text>
             </FocusablePressable>
 
-            {isTvLayout ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: tv.pad(6, 8) }}>
-                {(["live", "discover", "plugins", "settings"] as const).map(sec => {
-                  const active = activeScreen === sec;
-                  return (
-                    <FocusablePressable
-                      key={`tv-top-${sec}`}
-                      disableFocusScale
-                      focusRadius={999}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => stableCbs.selectSection(sec)}
-                      style={[
-                        {
-                          height: tv.dim(34, 40),
-                          paddingHorizontal: tv.pad(12, 16),
-                          borderRadius: 999,
-                          borderWidth: 1,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: active ? activeTheme.active : activeTheme.surfaceElevated,
-                          borderColor: active ? activeTheme.accentBorder : activeTheme.borderTint
-                        }
-                      ]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: active ? activeTheme.accent : COLORS.textSecondary,
-                          fontSize: tv.font(12, 14.5),
-                          fontWeight: active ? "800" : "600"
-                        }}
-                      >
-                        {TV_NAV_LABELS[sec]}
-                      </Text>
-                    </FocusablePressable>
-                  );
-                })}
-              </View>
-            ) : (
-              <Text style={styles.headerSectionTitle}>
-                {activeScreen === "home" ? "" : SECTION_TITLES[activeScreen]}
-              </Text>
-            )}
+            <Text style={styles.headerSectionTitle}>
+              {activeScreen === "home" ? "" : SECTION_TITLES[activeScreen]}
+            </Text>
 
             {activeScreen === "live" ? (
               <FocusablePressable
@@ -5703,84 +5681,17 @@ export default function App() {
                 onPress={stableCbs.openSourceModal}
                 style={[
                   styles.headerButton,
-                  isTvLayout && {
-                    height: tv.dim(34, 42),
-                    paddingHorizontal: tv.pad(12, 16),
-                    gap: 7
-                  },
                   {
                     backgroundColor: activeTheme.surfaceElevated,
                     borderColor: activeTheme.borderTint
                   }
                 ]}
               >
-                <PlusIcon size={isTvLayout ? tv.dim(14, 18) : 14} color={activeTheme.accent} />
-                <Text style={[styles.headerButtonText, isTvLayout && { fontSize: tv.font(12, 15) }]}>
-                  {isTvLayout ? "Liste Ekle" : "M3U"}
-                </Text>
+                <PlusIcon size={14} color={activeTheme.accent} />
+                <Text style={styles.headerButtonText}>M3U</Text>
               </FocusablePressable>
-            ) : isTvLayout && activeScreen === "discover" ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <FocusablePressable
-                  disableFocusScale
-                  focusRadius={999}
-                  accessibilityRole="button"
-                  accessibilityLabel="Arama aç"
-                  onPress={() => setDiscoverSearchTrigger(n => n + 1)}
-                  style={{
-                    width: tv.dim(36, 42),
-                    height: tv.dim(34, 40),
-                    borderRadius: 999,
-                    borderWidth: 1,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: activeTheme.surfaceElevated,
-                    borderColor: activeTheme.borderTint
-                  }}
-                >
-                  <SearchIcon size={tv.dim(15, 18)} color={activeTheme.accent} />
-                </FocusablePressable>
-                <FocusablePressable
-                  disableFocusScale
-                  focusRadius={999}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Filtre: ${discoverFilterMeta.label}`}
-                  onPress={() => setDiscoverFilterTrigger(n => n + 1)}
-                  style={{
-                    height: tv.dim(34, 40),
-                    paddingHorizontal: tv.pad(11, 15),
-                    borderRadius: 999,
-                    borderWidth: 1,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    backgroundColor: discoverFilterMeta.active
-                      ? activeTheme.accent
-                      : activeTheme.surfaceElevated,
-                    borderColor: discoverFilterMeta.active
-                      ? activeTheme.accent
-                      : activeTheme.borderTint
-                  }}
-                >
-                  <SlidersIcon
-                    size={tv.dim(14, 17)}
-                    color={discoverFilterMeta.active ? activeTheme.onAccent : activeTheme.accent}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: discoverFilterMeta.active ? activeTheme.onAccent : COLORS.text,
-                      fontSize: tv.font(12, 14),
-                      fontWeight: "800",
-                      maxWidth: 120
-                    }}
-                  >
-                    {discoverFilterMeta.label}
-                  </Text>
-                </FocusablePressable>
-              </View>
             ) : (
-              <View style={isTvLayout ? { width: tv.dim(86, 98) } : styles.headerSpacer} />
+              <View style={styles.headerSpacer} />
             )}
           </View>
           )}
@@ -5954,6 +5865,7 @@ export default function App() {
             )}
           </AnimatedScreenTransition>
           )}
+          </View>
         </View>
       )}
 
