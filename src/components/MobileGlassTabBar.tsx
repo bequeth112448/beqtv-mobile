@@ -10,14 +10,7 @@ import {
   View,
   useWindowDimensions
 } from "react-native";
-import Svg, {
-  Defs,
-  Ellipse,
-  LinearGradient,
-  RadialGradient,
-  Rect,
-  Stop
-} from "react-native-svg";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { HomeIcon } from "./HomeIcon";
 import {
   EpisodesIcon,
@@ -82,14 +75,14 @@ const TABS: TabDef[] = [
   }
 ];
 
-const BAR_PADDING_H = 6;
+const INSET = 4;
 
 /**
- * Apple iOS 26 Liquid Glass floating bottom dock (matching WhatsApp iOS 26 style):
- * - Sleek, dark smoked-glass capsule with ultra-subtle hairline edge (no heavy white borders)
- * - Centered with maxWidth cap so landscape mobile never stretches across the full screen
- * - Clear convex sliding Liquid Glass droplet that gently bulges past the bar top/bottom
- *   with delicate hairline water-surface rim and subtle lower-edge chromatic refraction
+ * Refined Apple iOS 26 Liquid Glass floating dock:
+ * - Outer translucent dark frosted capsule with crisp, understated 0.85px glass hairline edge
+ * - Active sliding glass pill tucked 100% INSIDE the capsule (inset 4px, zero overhang/overflow)
+ * - Soft neutral frosted fill on the active tab with smooth spring glide between tabs
+ * - Centered with maxWidth cap so landscape mode stays compact and balanced
  */
 export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   activeScreen,
@@ -99,11 +92,9 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   const isLandscape = width > height;
   const barHeight = isLandscape ? 54 : 62;
   const barRadius = barHeight / 2;
-  const lensOverhangY = 3;
-  const lensOverhangX = 4;
-  const lensHeight = barHeight + lensOverhangY * 2;
-  const lensRadius = lensHeight / 2;
-  const maxBarWidth = isLandscape ? Math.min(430, width - 40) : Math.min(420, width - 24);
+  const pillHeight = barHeight - INSET * 2;
+  const pillRadius = pillHeight / 2;
+  const barWidth = isLandscape ? Math.min(430, width - 40) : Math.min(416, width - 24);
 
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [innerWidth, setInnerWidth] = useState(0);
@@ -116,7 +107,6 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
   const translateX = useRef(new Animated.Value(0)).current;
   const stretchX = useRef(new Animated.Value(1)).current;
-  const stretchY = useRef(new Animated.Value(1)).current;
   const initializedRef = useRef(false);
   const prevIndexRef = useRef(activeIndex);
 
@@ -143,51 +133,32 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
     const distance = Math.abs(activeIndex - prevIndexRef.current);
     prevIndexRef.current = activeIndex;
-
-    // Subtle organic liquid-droplet glide & swell
-    const peakScaleX = distance >= 2 ? 1.12 : 1.07;
-    const peakScaleY = distance >= 2 ? 1.06 : 1.04;
+    const peakScaleX = distance >= 2 ? 1.08 : 1.04;
 
     Animated.parallel([
       Animated.spring(translateX, {
         toValue: targetX,
-        stiffness: 280,
-        damping: 26,
-        mass: 0.8,
+        stiffness: 290,
+        damping: 27,
+        mass: 0.78,
         useNativeDriver: true
       }),
       Animated.sequence([
-        Animated.parallel([
-          Animated.timing(stretchX, {
-            toValue: peakScaleX,
-            duration: 90,
-            useNativeDriver: true
-          }),
-          Animated.timing(stretchY, {
-            toValue: peakScaleY,
-            duration: 90,
-            useNativeDriver: true
-          })
-        ]),
-        Animated.parallel([
-          Animated.spring(stretchX, {
-            toValue: 1,
-            stiffness: 300,
-            damping: 22,
-            mass: 0.7,
-            useNativeDriver: true
-          }),
-          Animated.spring(stretchY, {
-            toValue: 1,
-            stiffness: 300,
-            damping: 22,
-            mass: 0.7,
-            useNativeDriver: true
-          })
-        ])
+        Animated.timing(stretchX, {
+          toValue: peakScaleX,
+          duration: 85,
+          useNativeDriver: true
+        }),
+        Animated.spring(stretchX, {
+          toValue: 1,
+          stiffness: 310,
+          damping: 24,
+          mass: 0.7,
+          useNativeDriver: true
+        })
       ])
     ]).start();
-  }, [activeIndex, slotWidth, stretchX, stretchY, translateX]);
+  }, [activeIndex, slotWidth, stretchX, translateX]);
 
   const handleRowLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
@@ -200,64 +171,58 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
   return (
     <View pointerEvents="box-none" style={styles.rootAnchor}>
-      {/* Subtle dark bottom soft-focus fade so content melts smoothly under the floating dock */}
-      <View pointerEvents="none" style={[styles.bottomAtmosphere, { height: isLandscape ? 78 : 96 }]}>
+      {/* Subtle bottom soft-focus fade */}
+      <View pointerEvents="none" style={[styles.bottomAtmosphere, { height: isLandscape ? 74 : 92 }]}>
         <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
           <Defs>
-            <LinearGradient id="lg26-veil" x1="0" y1="0" x2="0" y2="1">
+            <LinearGradient id="lg-clean-veil" x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor="#07090E" stopOpacity="0" />
-              <Stop offset="55%" stopColor="#07090E" stopOpacity="0.42" />
-              <Stop offset="100%" stopColor="#07090E" stopOpacity="0.78" />
+              <Stop offset="58%" stopColor="#07090E" stopOpacity="0.40" />
+              <Stop offset="100%" stopColor="#07090E" stopOpacity="0.76" />
             </LinearGradient>
           </Defs>
-          <Rect x="0" y="0" width="100" height="100" fill="url(#lg26-veil)" />
+          <Rect x="0" y="0" width="100" height="100" fill="url(#lg-clean-veil)" />
         </Svg>
       </View>
 
       <View
         pointerEvents="box-none"
-        style={[
-          styles.dockWrap,
-          { paddingBottom: isLandscape ? 8 : 12 }
-        ]}
+        style={[styles.dockWrap, { paddingBottom: isLandscape ? 8 : 12 }]}
       >
         <View
           style={[
-            styles.capsuleHost,
+            styles.glassCapsule,
             {
-              width: maxBarWidth,
-              height: barHeight
+              width: barWidth,
+              height: barHeight,
+              borderRadius: barRadius
             }
           ]}
         >
-          {/* Clipped dark smoked-glass dock capsule (ultra-subtle hairline edge, zero bright white frame) */}
-          <View
-            pointerEvents="none"
-            style={[
-              styles.capsuleShell,
-              {
-                borderRadius: barRadius
-              }
-            ]}
-          >
+          {/* Clipped dark translucent glass shell + understated hairline rim */}
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <Svg width="100%" height="100%" viewBox="0 0 360 62" preserveAspectRatio="none">
               <Defs>
-                {/* Neutral dark smoked charcoal glass — matches iOS 26 dark Liquid Glass */}
-                <LinearGradient id="lg26-dock-fill" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#32353B" stopOpacity="0.74" />
-                  <Stop offset="45%" stopColor="#23262B" stopOpacity="0.80" />
-                  <Stop offset="100%" stopColor="#1B1D22" stopOpacity="0.84" />
+                <LinearGradient id="lg-clean-body" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#2B2E34" stopOpacity="0.72" />
+                  <Stop offset="48%" stopColor="#1D2025" stopOpacity="0.78" />
+                  <Stop offset="100%" stopColor="#16181D" stopOpacity="0.82" />
                 </LinearGradient>
-                {/* Ultra-subtle hairline edge — delicate top catchlight only */}
-                <LinearGradient id="lg26-dock-rim" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.18" />
-                  <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.06" />
-                  <Stop offset="75%" stopColor="#FFFFFF" stopOpacity="0.04" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.11" />
+                <LinearGradient id="lg-clean-topglow" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.09" />
+                  <Stop offset="40%" stopColor="#FFFFFF" stopOpacity="0.01" />
+                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                </LinearGradient>
+                <LinearGradient id="lg-clean-rim" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.22" />
+                  <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.08" />
+                  <Stop offset="70%" stopColor="#FFFFFF" stopOpacity="0.07" />
+                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.16" />
                 </LinearGradient>
               </Defs>
 
-              <Rect x="0" y="0" width="360" height="62" rx="31" fill="url(#lg26-dock-fill)" />
+              <Rect x="0" y="0" width="360" height="62" rx="31" fill="url(#lg-clean-body)" />
+              <Rect x="1" y="1" width="358" height="26" rx="26" fill="url(#lg-clean-topglow)" />
               <Rect
                 x="0.5"
                 y="0.5"
@@ -265,91 +230,52 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                 height="61"
                 rx="30.5"
                 fill="none"
-                stroke="url(#lg26-dock-rim)"
+                stroke="url(#lg-clean-rim)"
                 strokeWidth="0.9"
               />
             </Svg>
           </View>
 
-          {/* Interactive track (overflow visible so the crystal Liquid Glass droplet gently bulges out) */}
+          {/* Inner padded track — active pill stays strictly INSIDE the outer capsule */}
           <View style={styles.trackArea}>
             <View style={styles.pillRow} onLayout={handleRowLayout}>
-              {/* Sliding Clear Convex Apple Liquid Glass Droplet */}
               {slotWidth > 0 && (
                 <Animated.View
                   pointerEvents="none"
                   style={[
-                    styles.slidingDroplet,
+                    styles.activePill,
                     {
-                      width: slotWidth + lensOverhangX * 2,
-                      height: lensHeight,
-                      left: -lensOverhangX,
-                      top: -lensOverhangY,
-                      borderRadius: lensRadius,
-                      transform: [
-                        { translateX },
-                        { scaleX: stretchX },
-                        { scaleY: stretchY }
-                      ]
+                      width: slotWidth,
+                      height: pillHeight,
+                      borderRadius: pillRadius,
+                      transform: [{ translateX }, { scaleX: stretchX }]
                     }
                   ]}
                 >
-                  <Svg width="100%" height="100%" viewBox="0 0 120 68" preserveAspectRatio="none">
+                  <Svg width="100%" height="100%" viewBox="0 0 100 54" preserveAspectRatio="none">
                     <Defs>
-                      {/* Clear convex glass interior (dark transparent, NOT white!) */}
-                      <LinearGradient id="lg26-drop-body" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.14" />
-                        <Stop offset="26%" stopColor="#2A2D34" stopOpacity="0.12" />
-                        <Stop offset="74%" stopColor="#1A1D22" stopOpacity="0.18" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.12" />
+                      <LinearGradient id="lg-clean-active" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.17" />
+                        <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.11" />
+                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.14" />
                       </LinearGradient>
-
-                      {/* Razor-thin water-surface specular rim */}
-                      <LinearGradient id="lg26-drop-rim" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.52" />
-                        <Stop offset="22%" stopColor="#FFFFFF" stopOpacity="0.22" />
-                        <Stop offset="52%" stopColor="#FFFFFF" stopOpacity="0.10" />
-                        <Stop offset="82%" stopColor="#D8F2FF" stopOpacity="0.28" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.48" />
+                      <LinearGradient id="lg-clean-active-rim" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.18" />
+                        <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.04" />
+                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.10" />
                       </LinearGradient>
-
-                      {/* Delicate upper meniscus highlight */}
-                      <RadialGradient id="lg26-drop-top-arc" cx="50%" cy="6%" r="54%" fx="50%" fy="6%">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
-                        <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.05" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                      </RadialGradient>
-
-                      {/* Subtle lower-edge chromatic optical caustic refraction (cool cyan + warm amber) */}
-                      <RadialGradient id="lg26-prism-left" cx="26%" cy="94%" r="32%" fx="26%" fy="94%">
-                        <Stop offset="0%" stopColor="#FFCCA8" stopOpacity="0.34" />
-                        <Stop offset="55%" stopColor="#9EEBFF" stopOpacity="0.14" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                      </RadialGradient>
-                      <RadialGradient id="lg26-prism-right" cx="76%" cy="94%" r="34%" fx="76%" fy="94%">
-                        <Stop offset="0%" stopColor="#A6F0FF" stopOpacity="0.32" />
-                        <Stop offset="55%" stopColor="#E4D6FF" stopOpacity="0.12" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                      </RadialGradient>
                     </Defs>
 
-                    {/* Clear convex glass lens fill */}
-                    <Rect x="1" y="1" width="118" height="66" rx="33" fill="url(#lg26-drop-body)" />
-                    {/* Upper meniscus catchlight */}
-                    <Rect x="1" y="1" width="118" height="66" rx="33" fill="url(#lg26-drop-top-arc)" />
-                    {/* Subtle chromatic prism dispersion at bottom curved edge */}
-                    <Ellipse cx="32" cy="63" rx="28" ry="8" fill="url(#lg26-prism-left)" />
-                    <Ellipse cx="88" cy="63" rx="28" ry="8" fill="url(#lg26-prism-right)" />
-                    {/* Crisp hairline glass rim */}
+                    <Rect x="0" y="0" width="100" height="54" rx="27" fill="url(#lg-clean-active)" />
                     <Rect
-                      x="0.75"
-                      y="0.75"
-                      width="118.5"
-                      height="66.5"
-                      rx="33.25"
+                      x="0.5"
+                      y="0.5"
+                      width="99"
+                      height="53"
+                      rx="26.5"
                       fill="none"
-                      stroke="url(#lg26-drop-rim)"
-                      strokeWidth="1.0"
+                      stroke="url(#lg-clean-active-rim)"
+                      strokeWidth="0.7"
                     />
                   </Svg>
                 </Animated.View>
@@ -357,8 +283,8 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
               {TABS.map(tab => {
                 const active = activeScreen === tab.key;
-                const iconColor = active ? "#FFFFFF" : "rgba(244, 246, 250, 0.80)";
-                const textColor = active ? "#FFFFFF" : "rgba(236, 240, 246, 0.80)";
+                const iconColor = active ? "#FFFFFF" : "rgba(235, 240, 248, 0.78)";
+                const textColor = active ? "#FFFFFF" : "rgba(232, 237, 245, 0.78)";
                 return (
                   <Pressable
                     key={tab.key}
@@ -416,18 +342,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  capsuleHost: {
-    position: "relative",
-    overflow: "visible"
-  },
-  capsuleShell: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+  glassCapsule: {
     overflow: "hidden",
-    backgroundColor: "rgba(22, 24, 28, 0.56)",
+    backgroundColor: "rgba(20, 22, 26, 0.56)",
     elevation: 14,
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: 10 },
@@ -436,23 +353,19 @@ const styles = StyleSheet.create({
   },
   trackArea: {
     flex: 1,
-    paddingHorizontal: BAR_PADDING_H
+    padding: INSET
   },
   pillRow: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    position: "relative",
-    overflow: "visible"
+    position: "relative"
   },
-  slidingDroplet: {
+  activePill: {
     position: "absolute",
-    overflow: "hidden",
-    elevation: 6,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.34,
-    shadowRadius: 10
+    left: 0,
+    top: 0,
+    overflow: "hidden"
   },
   tabBtn: {
     flex: 1,
@@ -476,10 +389,10 @@ const styles = StyleSheet.create({
     lineHeight: 9.2
   },
   tabLabelActive: {
-    fontWeight: "800"
+    fontWeight: "700"
   },
   pressed: {
     opacity: 0.85,
-    transform: [{ scale: 0.94 }]
+    transform: [{ scale: 0.95 }]
   }
 });
