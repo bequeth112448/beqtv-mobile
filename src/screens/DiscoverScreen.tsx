@@ -1301,6 +1301,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   // "all" = unified homepage & search across all sources; plugin.id = dedicated page & search for that plugin
   const [selectedSourceFilterId, setSelectedSourceFilterId] = useState<string>("all");
   const [sourceFilterQuery, setSourceFilterQuery] = useState<string>("");
+  const [sourceFilterRepo, setSourceFilterRepo] = useState<string>("all");
+  const [filterModalTab, setFilterModalTab] = useState<"category" | "source">("category");
+  const [tvSearchExpanded, setTvSearchExpanded] = useState<boolean>(false);
   const selectedFilterPlugin = useMemo(
     () =>
       selectedSourceFilterId === "all"
@@ -9526,19 +9529,234 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     );
   }
 
+  const activeCategoryChips = searchResults !== null ? resultFilterChips : homeFilterChips;
+  const activeCategoryChipObj =
+    unifiedCategoryFilter !== "all"
+      ? activeCategoryChips.find(c => c.key === unifiedCategoryFilter)
+      : undefined;
+  const hasActiveFilter = Boolean(selectedFilterPlugin) || (unifiedSearchEnabled && unifiedCategoryFilter !== "all");
+  const activeFilterLabel = selectedFilterPlugin
+    ? selectedFilterPlugin.name
+    : activeCategoryChipObj
+      ? activeCategoryChipObj.label
+      : "Filtre";
+  const openFilterModal = () => {
+    closeSearchHistory();
+    setSourceFilterQuery("");
+    setSourceFilterRepo("all");
+    setFilterModalTab(selectedFilterPlugin ? "source" : "category");
+    setSearchFilterVisible(true);
+  };
+  const showTvSearchBar = !isTvLayout || tvSearchExpanded || searchResults !== null;
+  const showTvInlinePlatforms =
+    isTvLayout &&
+    !showTvSearchBar &&
+    unifiedSearchEnabled &&
+    (unifiedCategoryFilter === "all" ||
+      unifiedCategoryFilter === "movie" ||
+      unifiedCategoryFilter === "series");
+
   const topControlsHeader = (
     <View
       style={[
         styles.topControlsPinned,
         useCompactBar && styles.topControlsPinnedCompact,
         isTvLayout && {
-          paddingHorizontal: tv.pad(14, 34),
-          paddingTop: tv.pad(6, 6),
-          paddingBottom: tv.pad(8, 8)
+          paddingHorizontal: tv.pad(14, 28),
+          paddingTop: tv.pad(4, 5),
+          paddingBottom: tv.pad(5, 6),
+          gap: 4
         },
         { borderBottomColor: theme.borderTint }
       ]}
     >
+      {isTvLayout && !showTvSearchBar ? (
+        <View style={styles.compactSingleRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            {showTvInlinePlatforms ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ flexGrow: 0 }}
+                contentContainerStyle={{ gap: 8, paddingRight: 10, alignItems: "center" }}
+              >
+                <FocusablePressable
+                  key="platform-hub-all"
+                  disableFocusScale
+                  focusRadius={10}
+                  accessibilityLabel="Tüm Platformlar"
+                  onPress={() => setUnifiedPlatformFilter("all")}
+                  style={[
+                    styles.platformHubIconTile,
+                    {
+                      width: tv.dim(50, 60),
+                      height: tv.dim(34, 40),
+                      backgroundColor: getPlatformTileBg(
+                        "all",
+                        unifiedPlatformFilter === "all",
+                        theme.accent
+                      ),
+                      borderWidth: unifiedPlatformFilter === "all" ? 2 : 1,
+                      borderColor:
+                        unifiedPlatformFilter === "all" ? theme.accent : "rgba(255, 255, 255, 0.16)"
+                    }
+                  ]}
+                >
+                  <View style={styles.platformHubIconInner}>
+                    <PlatformLogoMark
+                      platformKey="all"
+                      active={unifiedPlatformFilter === "all"}
+                      accentColor={theme.accent}
+                      onAccentColor={theme.onAccent}
+                    />
+                  </View>
+                </FocusablePressable>
+
+                {PLATFORM_HUB_DEFS.map(def => {
+                  const active = unifiedPlatformFilter === def.key;
+                  return (
+                    <FocusablePressable
+                      key={`platform-hub-${def.key}`}
+                      disableFocusScale
+                      focusRadius={10}
+                      accessibilityLabel={def.label}
+                      onPress={() =>
+                        setUnifiedPlatformFilter(prev => (prev === def.key ? "all" : def.key))
+                      }
+                      style={[
+                        styles.platformHubIconTile,
+                        {
+                          width: tv.dim(54, 64),
+                          height: tv.dim(34, 40),
+                          backgroundColor: getPlatformTileBg(def.key, active, theme.accent),
+                          borderWidth: active ? 2 : 1,
+                          borderColor: active ? def.brandColor : "rgba(255, 255, 255, 0.16)",
+                          opacity: unifiedPlatformFilter === "all" || active ? 1 : 0.72
+                        }
+                      ]}
+                    >
+                      <View style={styles.platformHubIconInner}>
+                        <PlatformLogoMark platformKey={def.key} active={active} />
+                      </View>
+                    </FocusablePressable>
+                  );
+                })}
+              </ScrollView>
+            ) : (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    paddingHorizontal: 12,
+                    height: tv.dim(34, 40),
+                    borderRadius: RADII.pill,
+                    backgroundColor: theme.active,
+                    borderWidth: 1,
+                    borderColor: theme.accentBorder
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: theme.accent,
+                      fontSize: tv.font(12, 14),
+                      fontWeight: "800"
+                    }}
+                  >
+                    {selectedFilterPlugin
+                      ? `${selectedFilterPlugin.name}${selectedFilterPlugin.repoName ? ` • ${selectedFilterPlugin.repoName}` : ""}`
+                      : activeCategoryChipObj?.label || "Tüm İçerikler"}
+                  </Text>
+                </View>
+                <FocusablePressable
+                  disableFocusScale
+                  focusRadius={RADII.pill}
+                  accessibilityLabel="Filtreyi sıfırla"
+                  onPress={() => {
+                    setSelectedSourceFilterId("all");
+                    setUnifiedCategoryFilter("all");
+                    setUnifiedPlatformFilter("all");
+                  }}
+                  style={{
+                    height: tv.dim(34, 40),
+                    paddingHorizontal: 12,
+                    borderRadius: RADII.pill,
+                    borderWidth: 1,
+                    borderColor: theme.borderTint,
+                    backgroundColor: theme.surfaceElevated,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4
+                  }}
+                >
+                  <CloseIcon size={13} color={COLORS.textSecondary} />
+                  <Text style={{ color: COLORS.textSecondary, fontSize: tv.font(11, 13), fontWeight: "700" }}>
+                    Tümü
+                  </Text>
+                </FocusablePressable>
+              </View>
+            )}
+          </View>
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            <FocusablePressable
+              accessibilityLabel="Arama aç"
+              onPress={() => setTvSearchExpanded(true)}
+              style={[
+                styles.filterPillBtn,
+                styles.filterPillBtnCompact,
+                {
+                  width: tv.dim(38, 44),
+                  height: tv.dim(36, 42),
+                  paddingHorizontal: 0,
+                  borderRadius: RADII.pill,
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.borderTint
+                }
+              ]}
+            >
+              <SearchIcon size={tv.dim(15, 19)} color={theme.accent} />
+            </FocusablePressable>
+
+            <FocusablePressable
+              accessibilityLabel={`Filtre: ${activeFilterLabel}`}
+              onPress={openFilterModal}
+              style={[
+                styles.filterPillBtn,
+                styles.filterPillBtnCompact,
+                {
+                  height: tv.dim(36, 42),
+                  paddingHorizontal: tv.pad(11, 15),
+                  borderRadius: RADII.pill,
+                  gap: 6,
+                  backgroundColor: hasActiveFilter ? theme.accent : theme.surfaceElevated,
+                  borderColor: hasActiveFilter ? theme.accent : theme.borderTint
+                }
+              ]}
+            >
+              <SlidersIcon
+                size={tv.dim(14, 17)}
+                color={hasActiveFilter ? theme.onAccent : theme.accent}
+              />
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.filterPillText,
+                  {
+                    fontSize: tv.font(12, 14),
+                    maxWidth: 140,
+                    color: hasActiveFilter ? theme.onAccent : COLORS.text
+                  }
+                ]}
+              >
+                {activeFilterLabel}
+              </Text>
+            </FocusablePressable>
+          </View>
+        </View>
+      ) : (
       <View style={useCompactBar ? styles.compactSingleRow : styles.portraitStack}>
         {/* Search + Filter */}
         <View style={useCompactBar ? styles.searchRowCompact : styles.searchRow}>
@@ -9546,7 +9764,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             style={[
               styles.searchBox,
               useCompactBar && styles.searchBoxCompact,
-              isTvLayout && { height: tv.dim(38, 46), paddingHorizontal: tv.pad(10, 14) },
+              isTvLayout && { height: tv.dim(38, 44), paddingHorizontal: tv.pad(10, 14) },
               {
                 backgroundColor: theme.surfaceElevated,
                 borderColor: searchHistoryOpen ? theme.accentBorder : theme.borderTint
@@ -9558,6 +9776,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             </View>
             <TvTextInput
               isTvLayout={isTvLayout}
+              autoFocus={isTvLayout && tvSearchExpanded && searchResults === null}
               accessibilityLabel="Film veya dizi ara"
               onFocus={handleSearchAreaFocus}
               onBlur={handleSearchAreaBlur}
@@ -9578,12 +9797,20 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               style={[styles.searchInput, isTvLayout && { fontSize: tv.font(13, 16) }]}
               value={searchQuery}
             />
-            {!!searchQuery && (
+            {(!!searchQuery || isTvLayout) && (
               <FocusablePressable
                 disableFocusScale
                 focusRadius={8}
-                accessibilityLabel="Aramayı temizle"
-                onPress={clearSearch}
+                accessibilityLabel={searchQuery ? "Aramayı temizle" : "Aramayı kapat"}
+                onPress={() => {
+                  if (searchQuery) {
+                    clearSearch();
+                  } else if (isTvLayout) {
+                    Keyboard.dismiss();
+                    closeSearchHistory();
+                    setTvSearchExpanded(false);
+                  }
+                }}
                 style={[
                   styles.clearTouch,
                   isTvLayout && { width: 32, height: 32, alignItems: "center", justifyContent: "center" }
@@ -9595,25 +9822,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           </View>
 
           <FocusablePressable
-            accessibilityLabel={
-              selectedFilterPlugin
-                ? `Kaynak filtresi: ${selectedFilterPlugin.name}`
-                : "Kaynak filtresi: Tümü"
-            }
-            onPress={() => {
-              closeSearchHistory();
-              setSourceFilterQuery("");
-              setSearchFilterVisible(true);
-            }}
+            accessibilityLabel={`Filtre: ${activeFilterLabel}`}
+            onPress={openFilterModal}
             style={[
               styles.filterPillBtn,
               useCompactBar && styles.filterPillBtnCompact,
-              isTvLayout && { height: tv.dim(38, 46), paddingHorizontal: tv.pad(10, 16), gap: 7 },
+              isTvLayout && { height: tv.dim(38, 44), paddingHorizontal: tv.pad(11, 16), gap: 7, borderRadius: RADII.pill },
               {
-                backgroundColor: selectedFilterPlugin
+                backgroundColor: hasActiveFilter
                   ? theme.accent
                   : theme.surfaceElevated,
-                borderColor: selectedFilterPlugin
+                borderColor: hasActiveFilter
                   ? theme.accent
                   : theme.borderTint
               }
@@ -9621,20 +9840,20 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           >
             <SlidersIcon
               size={isTvLayout ? tv.dim(14, 18) : 14}
-              color={selectedFilterPlugin ? theme.onAccent : theme.accent}
+              color={hasActiveFilter ? theme.onAccent : theme.accent}
             />
             <Text
               numberOfLines={1}
               style={[
                 styles.filterPillText,
-                isTvLayout && { fontSize: tv.font(12, 15), maxWidth: 160 },
+                isTvLayout && { fontSize: tv.font(12, 14), maxWidth: 160 },
                 !isTvLayout && { maxWidth: 108 },
                 {
-                  color: selectedFilterPlugin ? theme.onAccent : COLORS.text
+                  color: hasActiveFilter ? theme.onAccent : COLORS.text
                 }
               ]}
             >
-              {selectedFilterPlugin ? selectedFilterPlugin.name : "Filtre"}
+              {activeFilterLabel}
             </Text>
           </FocusablePressable>
         </View>
@@ -9739,6 +9958,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           </View>
         )}
       </View>
+      )}
 
       {searchQuery.trim().length >= 2 &&
         searchSuggestions.length > 0 &&
@@ -9996,6 +10216,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             onPress={() => {
               closeSearchHistory();
               clearSearch();
+              if (isTvLayout) setTvSearchExpanded(false);
             }}
           >
             <Text style={[styles.linkText, { color: theme.accent }]}>
@@ -10005,7 +10226,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         </View>
       )}
 
-      {unifiedSearchEnabled && (() => {
+      {!isTvLayout && unifiedSearchEnabled && (() => {
         const chips = searchResults !== null ? resultFilterChips : homeFilterChips;
         if (chips.length <= 1) return null;
         return (
@@ -10055,7 +10276,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
       })()}
 
-      {unifiedSearchEnabled &&
+      {!isTvLayout &&
+        unifiedSearchEnabled &&
         searchResults === null &&
         (unifiedCategoryFilter === "all" ||
           unifiedCategoryFilter === "movie" ||
@@ -10301,7 +10523,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   );
 
   const heroBannerHeight = isTvLayout
-    ? tv.dim(204, 272)
+    ? tv.dim(186, 246)
     : isLandscape && screenHeight < 520
       ? 156
       : screenWidth >= 680
@@ -10313,7 +10535,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       <View
         style={[
           styles.heroBillboardWrap,
-          isTvLayout && { paddingHorizontal: tv.pad(14, 34), paddingTop: 10, paddingBottom: 6 }
+          isTvLayout && { paddingHorizontal: tv.pad(14, 28), paddingTop: 6, paddingBottom: 4 }
         ]}
       >
         <View
@@ -11985,7 +12207,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           >
             <View style={styles.tvPickerHeader}>
               <Text style={[styles.tvPickerTitle, isTvLayout && { fontSize: tv.font(17, 22) }]}>
-                Kaynak / Eklenti Seç
+                Filtrele
               </Text>
               <FocusablePressable
                 disableFocusScale
@@ -12001,6 +12223,139 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </FocusablePressable>
             </View>
 
+            {/* Segmented tabs: Kategoriler | Eklenti & Repo */}
+            <View
+              style={{
+                flexDirection: "row",
+                gap: 8,
+                padding: 4,
+                borderRadius: RADII.md,
+                backgroundColor: theme.card,
+                borderWidth: 1,
+                borderColor: theme.borderTint
+              }}
+            >
+              <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1 }}
+                focusRadius={RADII.sm}
+                onPress={() => setFilterModalTab("category")}
+                style={{
+                  width: "100%",
+                  height: isTvLayout ? tv.dim(36, 42) : 36,
+                  borderRadius: RADII.sm,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: filterModalTab === "category" ? theme.accent : "transparent"
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: isTvLayout ? tv.font(13, 15) : 13,
+                    fontWeight: "800",
+                    color: filterModalTab === "category" ? theme.onAccent : COLORS.textSecondary
+                  }}
+                >
+                  Kategoriler
+                </Text>
+              </FocusablePressable>
+              <FocusablePressable
+                disableFocusScale
+                containerStyle={{ flex: 1 }}
+                focusRadius={RADII.sm}
+                onPress={() => setFilterModalTab("source")}
+                style={{
+                  width: "100%",
+                  height: isTvLayout ? tv.dim(36, 42) : 36,
+                  borderRadius: RADII.sm,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: filterModalTab === "source" ? theme.accent : "transparent"
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: isTvLayout ? tv.font(13, 15) : 13,
+                    fontWeight: "800",
+                    color: filterModalTab === "source" ? theme.onAccent : COLORS.textSecondary
+                  }}
+                >
+                  {`Eklenti & Repo (${runnablePlugins.length})`}
+                </Text>
+              </FocusablePressable>
+            </View>
+
+            {filterModalTab === "category" ? (
+              <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 6 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: isTvLayout ? 10 : 8
+                  }}
+                >
+                  {activeCategoryChips.map(chip => {
+                    const active = unifiedSearchEnabled && unifiedCategoryFilter === chip.key;
+                    return (
+                      <FocusablePressable
+                        key={`modal-cat-${chip.key}`}
+                        disableFocusScale
+                        hasTVPreferredFocus={isTvLayout && active}
+                        focusRadius={RADII.md}
+                        onPress={() => {
+                          if (!unifiedSearchEnabled) {
+                            setSelectedSourceFilterId("all");
+                          }
+                          setUnifiedCategoryFilter(chip.key);
+                          setSearchFilterVisible(false);
+                        }}
+                        style={{
+                          minWidth: isTvLayout ? 176 : "46%",
+                          flexGrow: 1,
+                          height: isTvLayout ? tv.dim(44, 52) : 44,
+                          paddingHorizontal: 14,
+                          borderRadius: RADII.md,
+                          borderWidth: 1,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          backgroundColor: active ? theme.accent : theme.card,
+                          borderColor: active ? theme.accent : theme.borderTint
+                        }}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontSize: isTvLayout ? tv.font(13, 16) : 13,
+                            fontWeight: active ? "800" : "700",
+                            color: active ? theme.onAccent : COLORS.text
+                          }}
+                        >
+                          {chip.label}
+                        </Text>
+                        {typeof chip.count === "number" ? (
+                          <Text
+                            style={{
+                              fontSize: isTvLayout ? tv.font(11, 13) : 11,
+                              fontWeight: "700",
+                              color: active ? theme.onAccent : COLORS.muted
+                            }}
+                          >
+                            {chip.count}
+                          </Text>
+                        ) : active ? (
+                          <CheckIcon size={isTvLayout ? 15 : 13} color={theme.onAccent} />
+                        ) : null}
+                      </FocusablePressable>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            ) : (
+            <>
             {runnablePlugins.length > 6 && (
               <View
                 style={[
@@ -12039,7 +12394,55 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </View>
             )}
 
-            <ScrollView contentContainerStyle={styles.tvPickerList}>
+            {repoGroups.length > 1 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ flexGrow: 0 }}
+                contentContainerStyle={{ gap: 6, paddingRight: 8, alignItems: "center" }}
+              >
+                {[
+                  { repoName: "all", label: "Tüm Repolar" },
+                  ...repoGroups.map(g => ({
+                    repoName: g.repoName,
+                    label: `${g.repoName} (${g.plugins.length})`
+                  }))
+                ].map(rc => {
+                  const active = sourceFilterRepo === rc.repoName;
+                  return (
+                    <FocusablePressable
+                      key={`repo-chip-${rc.repoName}`}
+                      disableFocusScale
+                      focusRadius={RADII.pill}
+                      onPress={() => setSourceFilterRepo(rc.repoName)}
+                      style={{
+                        height: isTvLayout ? tv.dim(30, 36) : 30,
+                        paddingHorizontal: 12,
+                        borderRadius: RADII.pill,
+                        borderWidth: 1,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: active ? theme.accent : theme.card,
+                        borderColor: active ? theme.accent : theme.borderTint
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: isTvLayout ? tv.font(11, 13) : 11,
+                          fontWeight: active ? "800" : "600",
+                          color: active ? theme.onAccent : COLORS.textSecondary
+                        }}
+                      >
+                        {rc.label}
+                      </Text>
+                    </FocusablePressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.tvPickerList}>
               <FocusablePressable
                 disableFocusScale
                 hasTVPreferredFocus={isTvLayout && !selectedFilterPlugin}
@@ -12090,8 +12493,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
               {(() => {
                 const fq = normalizeSearchText(sourceFilterQuery);
+                const repoFiltered =
+                  sourceFilterRepo === "all"
+                    ? repoGroups
+                    : repoGroups.filter(g => g.repoName === sourceFilterRepo);
                 const visibleGroups = fq
-                  ? repoGroups
+                  ? repoFiltered
                       .map(g => ({
                         ...g,
                         plugins: g.plugins.filter(
@@ -12101,7 +12508,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                         )
                       }))
                       .filter(g => g.plugins.length > 0)
-                  : repoGroups;
+                  : repoFiltered;
 
                 if (visibleGroups.length === 0) {
                   return (
@@ -12190,6 +12597,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 ));
               })()}
             </ScrollView>
+            </>
+            )}
           </AnimatedModalCard>
         </View>
       </Modal>
