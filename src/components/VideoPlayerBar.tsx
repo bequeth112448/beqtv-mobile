@@ -204,7 +204,9 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
   isM3u8,
   headers,
   targetTime,
-  posterUrl
+  posterUrl,
+  isTvUi = false,
+  active = true
 }: {
   url: string;
   contentType?: StreamContentType;
@@ -212,10 +214,13 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
   headers?: Record<string, string>;
   targetTime: number;
   posterUrl?: string;
+  isTvUi?: boolean;
+  active?: boolean;
 }) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const initialTimeRef = useRef(targetTime);
-  const didSkipInitialSeekRef = useRef(false);
+  const lastSeekAtRef = useRef(0);
+  const lastSeekTargetRef = useRef(-1);
   const seekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const previewSource = useMemo(
@@ -232,11 +237,11 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
       p.muted = true;
       p.volume = 0;
       p.loop = false;
-      p.maxResolution = { width: 426, height: 240 };
+      p.maxResolution = isTvUi ? { width: 320, height: 180 } : { width: 426, height: 240 };
       p.bufferOptions = {
-        preferredForwardBufferDuration: 2,
-        minBufferForPlayback: 0.25,
-        maxBufferBytes: 4 * 1024 * 1024
+        preferredForwardBufferDuration: isTvUi ? 1 : 1.5,
+        minBufferForPlayback: 0.1,
+        maxBufferBytes: (isTvUi ? 2 : 3) * 1024 * 1024
       };
       p.pause();
       if (initialTimeRef.current > 0) {
@@ -263,31 +268,40 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
   });
 
   useEffect(() => {
+    if (!active) return;
     if (seekTimerRef.current) {
       clearTimeout(seekTimerRef.current);
       seekTimerRef.current = null;
     }
-    if (!didSkipInitialSeekRef.current && targetTime === initialTimeRef.current) {
-      didSkipInitialSeekRef.current = true;
-      return;
-    }
-    didSkipInitialSeekRef.current = true;
-    const clamped = Math.max(0, targetTime);
-    seekTimerRef.current = setTimeout(() => {
+    const clamped = Math.max(0, Math.round(targetTime));
+    if (clamped === lastSeekTargetRef.current) return;
+
+    const applySeek = () => {
+      lastSeekAtRef.current = Date.now();
+      lastSeekTargetRef.current = clamped;
       try {
         previewPlayer.pause();
         previewPlayer.currentTime = clamped;
       } catch {
         // Ignore if preview decoder is not ready or failed
       }
-    }, 140);
+    };
+
+    const elapsed = Date.now() - lastSeekAtRef.current;
+    // Leading-edge immediate seek for instant frame response, throttled to 45ms while dragging
+    if (elapsed >= 45) {
+      applySeek();
+    } else {
+      seekTimerRef.current = setTimeout(applySeek, 45 - elapsed);
+    }
+
     return () => {
       if (seekTimerRef.current) {
         clearTimeout(seekTimerRef.current);
         seekTimerRef.current = null;
       }
     };
-  }, [previewPlayer, targetTime]);
+  }, [active, previewPlayer, targetTime]);
 
   if (status === "error") {
     return posterUrl ? (
@@ -301,7 +315,7 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
         <Image
           source={{ uri: posterUrl }}
           resizeMode="cover"
-          style={[styles.seekPreviewImage, { opacity: 0.28 }]}
+          style={[styles.seekPreviewImage, { opacity: 0.35 }]}
         />
       )}
       <VideoView
@@ -313,7 +327,7 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
         allowsPictureInPicture={false}
         startsPictureInPictureAutomatically={false}
       />
-      {status !== "ready" && (
+      {status !== "ready" && active && (
         <View style={styles.seekPreviewSpinner}>
           <ActivityIndicator size="small" color="#ffffff" />
         </View>
@@ -3027,47 +3041,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           />
         )}
 
-        {/* Brief pill when zapping channels or showing notices (e.g. PiP unsupported) */}
-        {!!zapPillText && !drawerOpen && (
+        {/* Unified subtle buttonless notice pill (channel zap, PiP notice, status updates) */}
+        {!!zapPillText && !drawerOpen && !error && (
           <View
             pointerEvents="none"
-            style={[
-              styles.zapPillContainer,
-              isTvUi && { top: tv.pad(20, 28), left: tv.pad(22, 32) }
-            ]}
+            importantForAccessibility="no-hide-descendants"
+            style={[styles.subtleErrorWrap, hudVisible && { bottom: 92 }]}
           >
-            <View
-              style={[
-                styles.zapPill,
-                isTvUi && {
-                  maxWidth: tv.dim(320, 560),
-                  paddingHorizontal: tv.pad(14, 22),
-                  paddingVertical: tv.pad(8, 13),
-                  gap: tv.pad(8, 12)
-                }
-              ]}
-            >
-              <Animated.View
-                style={[
-                  styles.livePulseDot,
-                  isTvUi && {
-                    width: tv.dim(8, 12),
-                    height: tv.dim(8, 12),
-                    borderRadius: tv.dim(4, 6)
-                  },
-                  {
-                    backgroundColor: source.isLive ? "#ff3b5c" : theme.accent,
-                    opacity: source.isLive ? livePulse : 1
-                  }
-                ]}
-              />
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.zapPillText,
-                  isTvUi && { fontSize: tv.font(13, 24) }
-                ]}
-              >
+            <View style={styles.subtleErrorPill}>
+              <Text numberOfLines={2} style={styles.subtleErrorText}>
                 {zapPillText}
               </Text>
             </View>
@@ -3867,7 +3849,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     {...seekPanResponder.panHandlers}
                     style={[styles.progressTrackHit, isTvUi && { height: tv.dim(30, 40) }]}
                   >
-                    {showScrubPreview && (() => {
+                    {(showScrubPreview || (hudMounted && !source.isLive && Boolean(source.url) && hasDuration && !isDesktopOrWsa)) && (() => {
                       const cardW = isTvUi ? tv.dim(210, 256) : 176;
                       const frameH = Math.round((cardW * 9) / 16);
                       const rawLeft = trackWidth > 0 ? (progressPct / 100) * trackWidth - cardW / 2 : 0;
@@ -3884,6 +3866,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                         0,
                         Math.min(100, Math.round((currentTime / duration) * 100))
                       );
+                      const useLiveFramePreview =
+                        !source.isLive && Boolean(source.url) && !isDesktopOrWsa;
                       return (
                         <View
                           pointerEvents="none"
@@ -3894,23 +3878,26 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                               width: cardW,
                               bottom: isTvUi ? tv.dim(34, 46) : 34,
                               borderColor: theme.accentBorder,
-                              backgroundColor: "rgba(12, 13, 17, 0.96)"
+                              backgroundColor: "rgba(12, 13, 17, 0.96)",
+                              opacity: showScrubPreview ? 1 : 0
                             }
                           ]}
                         >
-                          {!source.isLive && Boolean(source.url) && !isTvUi && (
+                          {useLiveFramePreview && (
                             <View style={[styles.seekPreviewMedia, { height: frameH }]}>
                               <SeekFramePreview
                                 url={source.url}
                                 contentType={source.contentType}
                                 isM3u8={source.isM3u8}
                                 headers={source.headers}
-                                targetTime={seekPreviewTime}
+                                targetTime={showScrubPreview ? seekPreviewTime : currentTime}
                                 posterUrl={source.posterUrl}
+                                isTvUi={isTvUi}
+                                active={showScrubPreview}
                               />
                             </View>
                           )}
-                          {!source.isLive && isTvUi && !!source.posterUrl && (
+                          {!useLiveFramePreview && !source.isLive && !!source.posterUrl && (
                             <View style={[styles.seekPreviewMedia, { height: Math.round(frameH * 0.72) }]}>
                               <Image
                                 source={{ uri: source.posterUrl }}
@@ -4610,12 +4597,24 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         )}
 
         {isBuffering && !error && (
-          <View pointerEvents="none" style={styles.bufferingOverlay}>
-            <ActivityIndicator color={theme.accent} size="large" />
+          <>
+            <View pointerEvents="none" style={styles.bufferingOverlay}>
+              <ActivityIndicator color={theme.accent} size="large" />
+            </View>
             {!!statusHint && (
-              <Text style={styles.statusHintText}>{statusHint}</Text>
+              <View
+                pointerEvents="none"
+                importantForAccessibility="no-hide-descendants"
+                style={[styles.subtleErrorWrap, hudVisible && { bottom: 92 }]}
+              >
+                <View style={styles.subtleErrorPill}>
+                  <Text numberOfLines={2} style={styles.subtleErrorText}>
+                    {statusHint}
+                  </Text>
+                </View>
+              </View>
             )}
-          </View>
+          </>
         )}
 
         {!!error && (
@@ -4748,12 +4747,24 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         )}
 
         {isBuffering && !error && (
-          <View pointerEvents="none" style={styles.bufferingOverlay}>
-            <ActivityIndicator color={theme.accent} size="small" />
+          <>
+            <View pointerEvents="none" style={styles.bufferingOverlay}>
+              <ActivityIndicator color={theme.accent} size="small" />
+            </View>
             {!!statusHint && (
-              <Text style={styles.statusHintText}>{statusHint}</Text>
+              <View
+                pointerEvents="none"
+                importantForAccessibility="no-hide-descendants"
+                style={styles.subtleErrorWrap}
+              >
+                <View style={styles.subtleErrorPill}>
+                  <Text numberOfLines={2} style={styles.subtleErrorText}>
+                    {statusHint}
+                  </Text>
+                </View>
+              </View>
             )}
-          </View>
+          </>
         )}
 
         {!!error && (

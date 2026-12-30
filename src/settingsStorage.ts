@@ -42,28 +42,33 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   preferredSubtitleLang: "",
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
-  themeColor: "neon-night"
+  themeColor: "obsidian-crimson"
 };
 
 function migrateThemeKey(raw: unknown): ThemePresetKey {
   switch (raw) {
-    case "neon-night":
-    case "netflix-crimson":
-    case "cyber-violet":
-    case "emerald-pulse":
-    case "sapphire-ice":
+    case "obsidian-crimson":
+    case "carbon-platinum":
+    case "midnight-cobalt":
+    case "noir-emerald":
+    case "noir-gold":
       return raw;
-    case "liquid-glass":
-      return "neon-night";
+    case "netflix-crimson":
     case "crimson-flare":
     case "crimson":
-      return "netflix-crimson";
+      return "obsidian-crimson";
+    case "cyber-violet":
     case "violet":
-      return "cyber-violet";
-    case "emerald":
-      return "emerald-pulse";
+    case "liquid-glass":
+      return "carbon-platinum";
+    case "neon-night":
     case "cobalt":
-      return "sapphire-ice";
+      return "midnight-cobalt";
+    case "emerald-pulse":
+    case "emerald":
+      return "noir-emerald";
+    case "sapphire-ice":
+      return "noir-gold";
     default:
       return DEFAULT_APP_SETTINGS.themeColor;
   }

@@ -66,6 +66,7 @@ import { HomeIcon } from "./src/components/HomeIcon";
 import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
 import { SourceModal } from "./src/components/SourceModal";
 import { MobileGlassTabBar } from "./src/components/MobileGlassTabBar";
+import { SafeBlurTargetView } from "./src/components/SafeBlurView";
 import { PlusIcon } from "./src/components/PlayerIcons";
 import { RemoteControlBar } from "./src/components/RemoteControlBar";
 import { TvNavRail } from "./src/components/TvNavRail";
@@ -332,6 +333,20 @@ export default function App() {
   >(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [playerError, setPlayerError] = useState("");
+  const mobileBlurTargetRef = React.useRef<React.ComponentRef<typeof View>>(null);
+  const rescanAttemptCountRef = React.useRef(0);
+  const rescanTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoExitPlayerTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearRescanTimers = React.useCallback(() => {
+    if (rescanTimerRef.current) {
+      clearTimeout(rescanTimerRef.current);
+      rescanTimerRef.current = null;
+    }
+    if (autoExitPlayerTimerRef.current) {
+      clearTimeout(autoExitPlayerTimerRef.current);
+      autoExitPlayerTimerRef.current = null;
+    }
+  }, []);
   const [playerStatusHint, setPlayerStatusHint] = useState("");
   const [isBuffering, setIsBuffering] = useState(false);
   const [remotePeers, setRemotePeers] = useState<RemotePeer[]>([]);
@@ -2121,6 +2136,8 @@ export default function App() {
 
   function closePlayerCompletely() {
     sourceRaceIdRef.current += 1;
+    rescanAttemptCountRef.current = 0;
+    clearRescanTimers();
     clearStartupWatchdog();
     clearLiveFailoverTimer();
     triedSourceUrlsRef.current.clear();
@@ -4765,59 +4782,162 @@ export default function App() {
     handlePlayChannel(target);
   }
 
-  // Continuously cycle through all available sources (or retry single source)
-  // while the player remains open, so the user never has to click a retry button.
+  function triggerFullRescanOrExit(reasonLabel?: string) {
+    const currentSrc = playbackSourceRef.current;
+    if (!currentSrc) return;
+    clearRescanTimers();
+    const attempt = (rescanAttemptCountRef.current += 1);
+    if (attempt > 3) {
+      setIsBuffering(false);
+      setPlayerStatusHint("");
+      setPlayerError("Kaynak bulunamadı, oynatıcı kapatılıyor…");
+      autoExitPlayerTimerRef.current = setTimeout(() => {
+        autoExitPlayerTimerRef.current = null;
+        closePlayerCompletely();
+      }, 1700);
+      return;
+    }
+
+    const prefix = reasonLabel && /bulunamadı/i.test(reasonLabel) ? "Kaynak bulunamadı • " : "";
+    setIsBuffering(true);
+    setPlayerError("");
+    setPlayerStatusHint(`${prefix}Kaynaklar baştan taranıyor (${attempt}/3)…`);
+
+    rescanTimerRef.current = setTimeout(() => {
+      rescanTimerRef.current = null;
+      const latestSrc = playbackSourceRef.current;
+      if (!latestSrc) return;
+      triedSourceUrlsRef.current.clear();
+      reextractedResumeKeyRef.current = null;
+      setFailedSourceUrls([]);
+
+      // 1) Series episode: trigger full fresh multi-provider scan (strictPin: false)
+      if (!latestSrc.isLive && latestSrc.episodeData) {
+        const matchedIdx = findEpisodeIndex(activeEpisodesRef.current, {
+          episodeData: latestSrc.episodeData,
+          season: latestSrc.season,
+          episode: latestSrc.episode,
+          episodeName: latestSrc.episodeName
+        });
+        const matchedEp: EpisodeItem =
+          matchedIdx >= 0
+            ? activeEpisodesRef.current[matchedIdx]
+            : {
+                name: latestSrc.episodeName || latestSrc.title,
+                data: latestSrc.episodeData,
+                season: latestSrc.season,
+                episode: latestSrc.episode,
+                posterUrl: latestSrc.posterUrl
+              };
+        const resumeAt = Math.max(currentTimeRef.current || 0, latestSrc.resumeAtSeconds || 0);
+        if (episodeLoaderRef.current) {
+          episodeLoaderRef.current(matchedEp, {
+            strictPin: false,
+            resumeAtSeconds: resumeAt > 5 ? resumeAt : undefined,
+            showTitle: latestSrc.showTitle || latestSrc.title,
+            posterUrl: matchedEp.posterUrl || latestSrc.posterUrl,
+            episodes: activeEpisodesRef.current
+          });
+          return;
+        }
+        void loadEpisodeDirectly(matchedEp, false, {
+          preferredPluginId: latestSrc.pluginId,
+          preferredPluginName: latestSrc.pluginName,
+          preferredServerName: latestSrc.serverName,
+          preferredPluginUrl: latestSrc.pluginUrl,
+          preferredRepoId: latestSrc.repoId,
+          preferredRepoName: latestSrc.repoName,
+          preferredRepoUrl: latestSrc.repoUrl,
+          seriesUrl: latestSrc.seriesUrl,
+          strictPin: false,
+          resumeAtSeconds: resumeAt > 5 ? resumeAt : undefined
+        });
+        return;
+      }
+
+      // 2) Movie / multi-source list: fresh pass from first source
+      const list = availableSourcesRef.current;
+      if (list.length > 0) {
+        const nextSrc = list[0];
+        setPlaybackSource({ ...nextSrc });
+        return;
+      }
+      if (latestSrc.url) {
+        setPlaybackSource({ ...latestSrc });
+        return;
+      }
+
+      // 3) No URL & no episode loader left -> advance toward exit after 3 tries
+      triggerFullRescanOrExit("Oynatılabilir kaynak bulunamadı.");
+    }, 1300);
+  }
+
+  // Continuously cycle through untried sources while player is open;
+  // for VOD, perform up to 3 full re-scans then exit player cleanly if nothing works.
   useEffect(() => {
-    if (!playerError || !playbackSource?.url) return;
+    if (!playerError || !playbackSource) return;
+    if (/kapatılıyor/i.test(playerError)) return;
     const retryTimer = setTimeout(() => {
       const currentSrc = playbackSourceRef.current;
-      if (!currentSrc || !currentSrc.url) return;
+      if (!currentSrc) return;
+      if (!currentSrc.url) {
+        triggerFullRescanOrExit(playerError);
+        return;
+      }
       const list = availableSourcesRef.current;
       if (list.length > 1) {
-        let nextIdx = list.findIndex(
+        const nextIdx = list.findIndex(
           s =>
             s.url !== currentSrc.url &&
             !triedSourceUrlsRef.current.has(s.url) &&
             !isStreamMarkedUnplayable(s.url)
         );
-        if (nextIdx < 0) {
-          // Completed a full pass over all sources — reset tried set and keep cycling cleanly
-          triedSourceUrlsRef.current.clear();
-          const curIdx = list.findIndex(s => s.url === currentSrc.url);
-          const candidateOrder = [
-            ...list.slice(curIdx + 1),
-            ...list.slice(0, Math.max(0, curIdx + 1))
-          ];
-          const preferred = candidateOrder.find(s => !isStreamMarkedUnplayable(s.url)) || candidateOrder[0];
-          nextIdx = preferred ? list.findIndex(s => s.url === preferred.url) : 0;
-        }
-        const nextSrc = list[nextIdx >= 0 ? nextIdx : 0];
-        if (nextSrc) {
-          setPlayerStatusHint(
-            `Kaynak deneniyor (${(nextIdx >= 0 ? nextIdx : 0) + 1}/${list.length})…`
-          );
+        if (nextIdx >= 0) {
+          const nextSrc = list[nextIdx];
+          setPlayerStatusHint(`Kaynak deneniyor (${nextIdx + 1}/${list.length})…`);
           setIsBuffering(true);
           setPlayerError("");
           setPlaybackSource({ ...nextSrc });
           return;
         }
+        if (!currentSrc.isLive) {
+          triggerFullRescanOrExit("Kaynaklar yanıt vermedi");
+          return;
+        }
+        // Live TV: keep cycling backup sources continuously while open
+        triedSourceUrlsRef.current.clear();
+        const curIdx = list.findIndex(s => s.url === currentSrc.url);
+        const nextLive = list[(curIdx + 1) % list.length];
+        if (nextLive) {
+          setPlayerStatusHint("Yedek kaynak deneniyor…");
+          setIsBuffering(true);
+          setPlayerError("");
+          setPlaybackSource({ ...nextLive });
+          return;
+        }
       }
-      // Single source (e.g., Live TV channel with no backup): keep reconnecting gently
+      if (!currentSrc.isLive) {
+        triggerFullRescanOrExit(playerError);
+        return;
+      }
+      // Single Live TV channel: keep reconnecting while open
       triedSourceUrlsRef.current.clear();
       setPlayerStatusHint("Kaynağa yeniden bağlanılıyor…");
       setIsBuffering(true);
       setPlayerError("");
       setPlaybackSource({ ...currentSrc });
-    }, 2600);
+    }, 2200);
     return () => clearTimeout(retryTimer);
-  }, [playerError, playbackSource?.url]);
+  }, [playerError, playbackSource]);
 
   function handleRetryPlayback() {
     if (!playbackSource) return;
+    rescanAttemptCountRef.current = 0;
+    clearRescanTimers();
     setPlaybackSource({ ...playbackSource });
   }
 
-  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["neon-night"];
+  const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["obsidian-crimson"];
   const settingsPlaylists = useMemo(
     () => playlists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID),
     [playlists]
@@ -4843,6 +4963,7 @@ export default function App() {
     handleToggleEpisodeWatched,
     resetNativeFrameMonitor,
     handleRetryPlayback,
+    triggerFullRescanOrExit,
     handleApplyUpdate,
     handleResumeHistory,
     handleRemoveHistory,
@@ -4878,6 +4999,7 @@ export default function App() {
     handleToggleEpisodeWatched,
     resetNativeFrameMonitor,
     handleRetryPlayback,
+    triggerFullRescanOrExit,
     handleApplyUpdate,
     handleResumeHistory,
     handleRemoveHistory,
@@ -4933,6 +5055,8 @@ export default function App() {
         firstFrameRenderedRef.current = true;
         firstFrameWaitStartedAtRef.current = 0;
         lastPlaybackProgressAtRef.current = Date.now();
+        rescanAttemptCountRef.current = 0;
+        clearRescanTimers();
         appHandlersRef.current.resetNativeFrameMonitor();
       },
       toggleFullscreen: () => setManualFullscreen(prev => !prev),
@@ -5018,6 +5142,10 @@ export default function App() {
         if (connectedPeerRef.current && castToRemoteRef.current) {
           return;
         }
+        clearRescanTimers();
+        if (playbackSourceRef.current?.id !== meta.id) {
+          rescanAttemptCountRef.current = 0;
+        }
         triedSourceUrlsRef.current.clear();
         loadedEpisodeDataForPlayerRef.current = null;
         lastAutoNextFromEpisodeRef.current = null;
@@ -5062,6 +5190,8 @@ export default function App() {
       },
       resolveStreamFailed: (message: string) => {
         if (!message) {
+          rescanAttemptCountRef.current = 0;
+          clearRescanTimers();
           setPlaybackSource(null);
           setAvailableSources([]);
           setActiveEpisodes([]);
@@ -5071,9 +5201,7 @@ export default function App() {
           setIsBuffering(false);
           return;
         }
-        setIsBuffering(false);
-        setPlayerStatusHint("");
-        setPlayerError(message);
+        appHandlersRef.current.triggerFullRescanOrExit(message);
       },
       appendSources: (extraSources: PlaybackSource[]) => {
         if (!extraSources || extraSources.length === 0) return;
@@ -5645,7 +5773,10 @@ export default function App() {
         />
       )}
 
-      <View style={[styles.workspace, isTvLayout && !isFullscreen && styles.rootLayoutTv]}>
+      <SafeBlurTargetView
+        ref={mobileBlurTargetRef}
+        style={[styles.workspace, isTvLayout && !isFullscreen && styles.rootLayoutTv]}
+      >
         {isTvLayout && !isFullscreen && (
           <TvNavRail
             activeScreen={activeScreen}
@@ -5913,12 +6044,13 @@ export default function App() {
           </AnimatedScreenTransition>
           )}
         </View>
-      </View>
+      </SafeBlurTargetView>
 
       {!isFullscreen && !isTvLayout && (
         <MobileGlassTabBar
           activeScreen={activeScreen}
           onSelectScreen={stableCbs.selectSection}
+          blurTargetRef={mobileBlurTargetRef}
         />
       )}
 

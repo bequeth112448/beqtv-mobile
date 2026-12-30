@@ -13,6 +13,7 @@
   "dependencies": {
     "@shopify/flash-list": "~2.3.2",
     "expo": "~58.1.5",
+    "expo-blur": "~58.0.7",
     "expo-file-system": "~58.0.18",
     "expo-image": "~58.0.19",
     "expo-screen-orientation": "~58.0.4",
