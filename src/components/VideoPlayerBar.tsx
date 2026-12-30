@@ -2400,11 +2400,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     const side: "left" | "right" =
       isTouchTap && locationX < centerWidth / 2 ? "left" : "right";
 
-    // Android TV OK while HUD is hidden: reveal controls (pause only on VOD, keep Live TV flowing)
+    // Android TV OK while HUD is hidden: Live TV opens channel drawer; VOD pauses and reveals controls
     if (isTvUi && !hudVisible && !isTouchTap) {
       if (singleTapTimerRef.current) {
         clearTimeout(singleTapTimerRef.current);
         singleTapTimerRef.current = null;
+      }
+      if (source?.isLive && channels.length > 0) {
+        openDrawer();
+        return;
       }
       if (!source?.isLive) {
         try {
@@ -2973,9 +2977,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 />
                 <Pressable
                   focusable
-                  accessibilityLabel="Kanal listesini aç"
-                  onFocus={() => openDrawer()}
+                  accessibilityLabel="Oynatıcı kontrollerini göster"
+                  onFocus={() => showHudTemporarily()}
                   style={styles.leftEdgeTrigger}
+                />
+                <Pressable
+                  focusable
+                  accessibilityLabel="Oynatıcı kontrollerini göster"
+                  onFocus={() => showHudTemporarily()}
+                  style={styles.rightEdgeTrigger}
                 />
               </>
             )}
@@ -3592,43 +3602,72 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 </FocusablePressable>
               )}
 
-              <FocusablePressable
-                focusable={!scrubLocked}
-                disabled={scrubLocked}
-                hasTVPreferredFocus={isTvUi && hudVisible && !scrubLocked}
-                focusBorderColor="#ffffff"
-                focusRadius={isTvUi ? tv.dim(35, 44) : 35}
-                accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
-                onFocus={showHudTemporarily}
-                onPress={
-                  scrubLocked
-                    ? undefined
-                    : () => {
-                        commitPendingDpadSeek();
-                        handleTogglePlay();
+              {source.isLive ? (
+                channels.length > 0 ? (
+                  <FocusablePressable
+                    focusable={!scrubLocked}
+                    disabled={scrubLocked}
+                    hasTVPreferredFocus={isTvUi && hudVisible && !scrubLocked}
+                    focusBorderColor="#ffffff"
+                    focusRadius={isTvUi ? tv.dim(32, 40) : 32}
+                    accessibilityLabel="Kanal listesi"
+                    onFocus={showHudTemporarily}
+                    onPress={openDrawer}
+                    style={[
+                      styles.centerPlayBtn,
+                      isTvUi && {
+                        width: tv.dim(64, 78),
+                        height: tv.dim(64, 78),
+                        borderRadius: tv.dim(32, 39)
+                      },
+                      {
+                        backgroundColor: theme.accent,
+                        shadowColor: theme.accent
                       }
-                }
-                style={[
-                  styles.centerPlayBtn,
-                  isTvUi && {
-                    width: tv.dim(70, 88),
-                    height: tv.dim(70, 88),
-                    borderRadius: tv.dim(35, 44)
-                  },
-                  {
-                    backgroundColor: theme.accent,
-                    shadowColor: theme.accent
+                    ]}
+                  >
+                    <ChannelsIcon size={isTvUi ? tv.dim(26, 32) : 26} color={theme.onAccent} />
+                  </FocusablePressable>
+                ) : null
+              ) : (
+                <FocusablePressable
+                  focusable={!scrubLocked}
+                  disabled={scrubLocked}
+                  hasTVPreferredFocus={isTvUi && hudVisible && !scrubLocked}
+                  focusBorderColor="#ffffff"
+                  focusRadius={isTvUi ? tv.dim(35, 44) : 35}
+                  accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
+                  onFocus={showHudTemporarily}
+                  onPress={
+                    scrubLocked
+                      ? undefined
+                      : () => {
+                          commitPendingDpadSeek();
+                          handleTogglePlay();
+                        }
                   }
-                ]}
-              >
-                {isPaused ? (
-                  <View style={{ marginLeft: 3 }}>
-                    <PlayIcon size={isTvUi ? tv.dim(28, 36) : 28} color={theme.onAccent} />
-                  </View>
-                ) : (
-                  <PauseIcon size={isTvUi ? tv.dim(28, 36) : 28} color={theme.onAccent} />
-                )}
-              </FocusablePressable>
+                  style={[
+                    styles.centerPlayBtn,
+                    isTvUi && {
+                      width: tv.dim(70, 88),
+                      height: tv.dim(70, 88),
+                      borderRadius: tv.dim(35, 44)
+                    },
+                    {
+                      backgroundColor: theme.accent,
+                      shadowColor: theme.accent
+                    }
+                  ]}
+                >
+                  {isPaused ? (
+                    <View style={{ marginLeft: 3 }}>
+                      <PlayIcon size={isTvUi ? tv.dim(28, 36) : 28} color={theme.onAccent} />
+                    </View>
+                  ) : (
+                    <PauseIcon size={isTvUi ? tv.dim(28, 36) : 28} color={theme.onAccent} />
+                  )}
+                </FocusablePressable>
+              )}
 
               {!source.isLive && (
                 <FocusablePressable
@@ -4873,25 +4912,27 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </FocusablePressable>
           )}
 
-          <FocusablePressable
-            disableFocusScale
-            accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
-            onPress={handleTogglePlay}
-            style={[
-              styles.stripBtn,
-              styles.stripPlayBtn,
-              isTvUi && { width: tv.dim(36, 44), height: tv.dim(36, 44) },
-              { backgroundColor: theme.accent }
-            ]}
-          >
-            {isPaused ? (
-              <View style={{ marginLeft: 1 }}>
-                <PlayIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
-              </View>
-            ) : (
-              <PauseIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
-            )}
-          </FocusablePressable>
+          {!source.isLive && (
+            <FocusablePressable
+              disableFocusScale
+              accessibilityLabel={isPaused ? "Oynat" : "Duraklat"}
+              onPress={handleTogglePlay}
+              style={[
+                styles.stripBtn,
+                styles.stripPlayBtn,
+                isTvUi && { width: tv.dim(36, 44), height: tv.dim(36, 44) },
+                { backgroundColor: theme.accent }
+              ]}
+            >
+              {isPaused ? (
+                <View style={{ marginLeft: 1 }}>
+                  <PlayIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
+                </View>
+              ) : (
+                <PauseIcon size={isTvUi ? 15 : 13} color={theme.onAccent} />
+              )}
+            </FocusablePressable>
+          )}
 
           {source.url && !isTvUi ? (
             <FocusablePressable
