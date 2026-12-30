@@ -4143,6 +4143,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             probeTargets.push(ep.data);
           }
         }
+        if (loaded.episodes.length >= 3) {
+          const lastEp = loaded.episodes[loaded.episodes.length - 1];
+          if (lastEp?.data && !probeTargets.includes(lastEp.data)) {
+            probeTargets.push(lastEp.data);
+          }
+        }
       } else if (loaded.dataUrl) {
         probeTargets.push(loaded.dataUrl);
       }
@@ -5789,7 +5795,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       altPlugin,
                       altProv,
                       altLoaded,
-                      5500
+                      8500
                     );
                     if (detailReqIdRef.current !== reqId) return;
                     if (probe.status === "empty" || probe.status === "error") {
@@ -5927,7 +5933,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
         const searchTimeoutMs = isTvLayout ? 2400 : 2600;
         const loadTimeoutMs = 3200;
-        const probeTimeoutMs = 5500;
+        const probeTimeoutMs = 8500;
 
         beginBgVerify();
         void (async () => {
@@ -6370,7 +6376,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 probeTargetPlugin,
                 prov,
                 loaded,
-                5500
+                8500
               );
               if (detailReqIdRef.current !== reqId) return;
               if (probe.status === "ok") {
@@ -8460,6 +8466,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     failedDetailSourceKeysRef.current = [];
     setFailedDetailSourceKeys([]);
     setVerifyingAltSources(false);
+    setDetailHasConfirmedSource(false);
     setCuratedResolvingSource(false);
     setCuratedSourceMessage("");
     setCuratedCastLine("");

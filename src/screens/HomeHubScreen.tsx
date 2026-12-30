@@ -44,6 +44,7 @@ import {
   WifiIcon
 } from "../components/PlayerIcons";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
+import { SmartPosterImage } from "../components/SmartPosterImage";
 import type { FavoriteChannelItem, WatchlistItem } from "../libraryLogic";
 import type { RemotePeer } from "../remote/remoteBridge";
 import { COLORS, RADII, useTheme } from "../theme";
@@ -417,30 +418,25 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
           {selectedHistoryItem && (
             <>
               <View style={styles.historyModalHeader}>
-                {selectedHistoryItem.posterUrl ? (
-                  <Image
-                    source={{ uri: selectedHistoryItem.posterUrl }}
-                    fadeDuration={isTvMode ? 0 : 120}
-                    resizeMethod={Platform.OS === "android" ? "resize" : undefined}
-                    style={[
-                      styles.historyModalPoster,
-                      isTvMode && { width: tv.dim(58, 80), height: tv.dim(84, 114) },
-                      { backgroundColor: theme.card }
-                    ]}
-                    resizeMode="cover"
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.historyModalPoster,
-                      isTvMode && { width: tv.dim(58, 80), height: tv.dim(84, 114) },
-                      styles.historyPosterFallback,
-                      { backgroundColor: theme.card }
-                    ]}
-                  >
-                    <PlayIcon size={isTvMode ? 26 : 18} color={COLORS.textSecondary} />
-                  </View>
-                )}
+                <SmartPosterImage
+                  uri={selectedHistoryItem.posterUrl}
+                  pageUrl={selectedHistoryItem.seriesUrl || selectedHistoryItem.url}
+                  title={selectedHistoryItem.showTitle || selectedHistoryItem.title}
+                  contentType={selectedHistoryItem.showTitle ? "TvSeries" : "Movie"}
+                  style={[
+                    styles.historyModalPoster,
+                    isTvMode && { width: tv.dim(58, 80), height: tv.dim(84, 114) },
+                    { backgroundColor: theme.card }
+                  ]}
+                  fallbackStyle={[
+                    styles.historyModalPoster,
+                    isTvMode && { width: tv.dim(58, 80), height: tv.dim(84, 114) },
+                    styles.historyPosterFallback,
+                    { backgroundColor: theme.card }
+                  ]}
+                  fallbackLabel={selectedHistoryItem.showTitle || selectedHistoryItem.title}
+                  resizeMode="cover"
+                />
                 <View style={styles.historyModalCopy}>
                   <Text
                     numberOfLines={2}
@@ -702,33 +698,28 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                 ]}
               >
                 <View style={styles.historyPosterWrap}>
-                  {item.posterUrl ? (
-                    <Image
-                      source={{ uri: item.posterUrl }}
-                      fadeDuration={isTvMode ? 0 : 120}
-                      resizeMethod={Platform.OS === "android" ? "resize" : undefined}
-                      style={{
+                  <SmartPosterImage
+                    uri={item.posterUrl}
+                    pageUrl={item.seriesUrl || item.url}
+                    title={item.showTitle || item.title}
+                    contentType={item.showTitle ? "TvSeries" : "Movie"}
+                    style={{
+                      width: historyPosterW,
+                      height: historyPosterH,
+                      borderRadius: 7
+                    }}
+                    fallbackStyle={[
+                      {
                         width: historyPosterW,
                         height: historyPosterH,
-                        borderRadius: 7
-                      }}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View
-                      style={[
-                        {
-                          width: historyPosterW,
-                          height: historyPosterH,
-                          borderRadius: 7,
-                          backgroundColor: theme.card
-                        },
-                        styles.historyPosterFallback
-                      ]}
-                    >
-                      <PlayIcon size={isTvMode ? 20 : 15} color={COLORS.textSecondary} />
-                    </View>
-                  )}
+                        borderRadius: 7,
+                        backgroundColor: theme.card
+                      },
+                      styles.historyPosterFallback
+                    ]}
+                    fallbackLabel={item.showTitle || item.title}
+                    resizeMode="cover"
+                  />
                   <View style={styles.historyPlayOverlay}>
                     <PlayIcon size={9} color="#FFFFFF" />
                   </View>
