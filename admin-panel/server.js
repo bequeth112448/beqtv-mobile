@@ -1459,6 +1459,325 @@ app.post("/api/device/sync", async (req, res) => {
 });
 
 // ============================================================
+// Shared Crowd Source Index (Instant TV/Mobile Source Lookup)
+// ============================================================
+const SOURCE_INDEX_CACHE_MAX = 1500;
+const SOURCE_INDEX_CACHE_TTL_MS = 15 * 60 * 1000;
+const SOURCE_INDEX_ENTRY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SOURCE_INDEX_WRITE_DEDUP_MS = 6 * 60 * 60 * 1000;
+const SOURCE_INDEX_MAX_PER_TITLE = 12;
+const sourceIndexCache = new Map();
+
+function normalizeSourceBucket(type) {
+  const t = String(type || "").trim().toLowerCase();
+  if (t === "tvseries" || t === "anime" || t === "series" || t === "tv") {
+    return "series";
+  }
+  return "movie";
+}
+
+function normalizeSourceTitleSlug(title) {
+  return String(title || "")
+    .replace(/[İIı]/g, "i")
+    .replace(/[Ğğ]/g, "g")
+    .replace(/[Üü]/g, "u")
+    .replace(/[Şş]/g, "s")
+    .replace(/[Öö]/g, "o")
+    .replace(/[Çç]/g, "c")
+    .toLowerCase()
+    .replace(/\((?:19|20)\d{2}\)|\[(?:19|20)\d{2}\]/g, " ")
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 80);
+}
+
+function buildCanonicalSourceKey(title, type) {
+  const slug = normalizeSourceTitleSlug(title);
+  if (slug.length < 2) return "";
+  return `${normalizeSourceBucket(type)}::${slug}`;
+}
+
+function sourceDocId(key) {
+  return sha256Hex(`src:${key}`);
+}
+
+function getCachedSourceIndex(key) {
+  const hit = sourceIndexCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.fetchedAt > SOURCE_INDEX_CACHE_TTL_MS) {
+    sourceIndexCache.delete(key);
+    return null;
+  }
+  sourceIndexCache.delete(key);
+  sourceIndexCache.set(key, hit);
+  return hit.sources;
+}
+
+function setCachedSourceIndex(key, sources) {
+  sourceIndexCache.delete(key);
+  sourceIndexCache.set(key, { sources, fetchedAt: Date.now() });
+  while (sourceIndexCache.size > SOURCE_INDEX_CACHE_MAX) {
+    const oldest = sourceIndexCache.keys().next().value;
+    if (!oldest) break;
+    sourceIndexCache.delete(oldest);
+  }
+}
+
+function pruneAndSortSources(list, now = Date.now()) {
+  if (!Array.isArray(list)) return [];
+  const valid = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const pluginId = String(item.pluginId || "").trim().slice(0, 120);
+    const url = String(item.url || "").trim().slice(0, 500);
+    if (!pluginId || !/^https?:\/\/[^\s]{4,}$/i.test(url)) continue;
+    const ts = Date.parse(item.lastVerifiedAt || "");
+    if (Number.isFinite(ts) && now - ts > SOURCE_INDEX_ENTRY_TTL_MS) continue;
+    const dk = `${pluginId}@@${url}`;
+    if (seen.has(dk)) continue;
+    seen.add(dk);
+    valid.push({
+      pluginId,
+      pluginName: String(item.pluginName || pluginId).trim().slice(0, 100),
+      pluginLanguage: String(item.pluginLanguage || "").trim().slice(0, 16),
+      repoName: String(item.repoName || "").trim().slice(0, 80),
+      url,
+      name: String(item.name || "").trim().slice(0, 160),
+      type: typeof item.type === "string" ? item.type.trim().slice(0, 24) : undefined,
+      year:
+        typeof item.year === "number" && item.year >= 1900 && item.year <= 2100
+          ? Math.round(item.year)
+          : undefined,
+      quality: typeof item.quality === "string" ? item.quality.trim().slice(0, 24) : undefined,
+      posterUrl:
+        typeof item.posterUrl === "string" && /^https?:\/\/[^\s]{4,}$/i.test(item.posterUrl.trim())
+          ? item.posterUrl.trim().slice(0, 500)
+          : undefined,
+      verifiedCount: Math.max(1, Math.min(10000, Number(item.verifiedCount || 1))),
+      lastVerifiedAt:
+        typeof item.lastVerifiedAt === "string" && item.lastVerifiedAt
+          ? item.lastVerifiedAt
+          : new Date(now).toISOString()
+    });
+  }
+  valid.sort((a, b) => {
+    const countDiff = (b.verifiedCount || 1) - (a.verifiedCount || 1);
+    if (countDiff !== 0) return countDiff;
+    return String(b.lastVerifiedAt || "").localeCompare(String(a.lastVerifiedAt || ""));
+  });
+  return valid.slice(0, SOURCE_INDEX_MAX_PER_TITLE);
+}
+
+function isAllowedSourceDeviceCode(rawCode) {
+  const code = String(rawCode || "").trim().toUpperCase();
+  if (!CODE_RE.test(code)) return false;
+  return computeDeviceStateResponse(code).allowed;
+}
+
+async function loadSourcesForKeys(keys) {
+  const result = new Map();
+  const uncached = [];
+  for (const key of keys) {
+    if (!key || result.has(key)) continue;
+    const cached = getCachedSourceIndex(key);
+    if (cached !== null) {
+      result.set(key, cached);
+    } else {
+      uncached.push(key);
+    }
+  }
+  if (uncached.length > 0) {
+    const refs = uncached.map(k => db.collection("sourceIndex").doc(sourceDocId(k)));
+    const snaps = await db.getAll(...refs);
+    for (let i = 0; i < uncached.length; i += 1) {
+      const k = uncached[i];
+      const snap = snaps[i];
+      const sources = snap && snap.exists ? pruneAndSortSources(snap.data()?.sources) : [];
+      setCachedSourceIndex(k, sources);
+      result.set(k, sources);
+    }
+  }
+  return result;
+}
+
+app.get("/api/sources/lookup", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`srcget:${ip}`, 120, 60_000)) {
+      res.status(429).json({ error: "Çok fazla kaynak arama isteği." });
+      return;
+    }
+    if (!isAllowedSourceDeviceCode(req.query?.code)) {
+      res.status(403).json({ error: "Yetkisiz cihaz." });
+      return;
+    }
+    const title = String(req.query?.title || "").trim();
+    const originalTitle = String(req.query?.originalTitle || "").trim();
+    const type = normalizeSourceBucket(req.query?.type);
+    const primaryKey = buildCanonicalSourceKey(title, type);
+    const altKey = originalTitle ? buildCanonicalSourceKey(originalTitle, type) : "";
+    const keys = [primaryKey, altKey].filter((k, idx, arr) => Boolean(k) && arr.indexOf(k) === idx);
+    if (keys.length === 0) {
+      res.json({ found: false, key: "", sources: [] });
+      return;
+    }
+    const loaded = await loadSourcesForKeys(keys);
+    const merged = pruneAndSortSources(
+      keys.flatMap(k => loaded.get(k) || [])
+    );
+    res.setHeader("Cache-Control", "private, max-age=180");
+    res.json({ found: merged.length > 0, key: primaryKey || altKey, sources: merged });
+  } catch (err) {
+    console.error("sources lookup GET error:", err?.message || err);
+    res.status(500).json({ error: "Kaynak indeksi okunamadı." });
+  }
+});
+
+app.post("/api/sources/lookup-batch", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`srcbatch:${ip}`, 40, 60_000)) {
+      res.status(429).json({ error: "Çok fazla toplu kaynak arama isteği." });
+      return;
+    }
+    if (!isAllowedSourceDeviceCode(req.body?.code)) {
+      res.status(403).json({ error: "Yetkisiz cihaz." });
+      return;
+    }
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 40) : [];
+    const allKeys = [];
+    const keySet = new Set();
+    for (const item of rawItems) {
+      if (!item || typeof item !== "object") continue;
+      const type = normalizeSourceBucket(item.type);
+      const k1 = buildCanonicalSourceKey(item.title, type);
+      const k2 = item.originalTitle ? buildCanonicalSourceKey(item.originalTitle, type) : "";
+      for (const k of [k1, k2]) {
+        if (k && !keySet.has(k) && allKeys.length < 60) {
+          keySet.add(k);
+          allKeys.push(k);
+        }
+      }
+    }
+    if (allKeys.length === 0) {
+      res.json({ results: {} });
+      return;
+    }
+    const loaded = await loadSourcesForKeys(allKeys);
+    const results = {};
+    for (const [k, list] of loaded.entries()) {
+      if (list.length > 0) results[k] = list;
+    }
+    res.json({ results });
+  } catch (err) {
+    console.error("sources lookup-batch POST error:", err?.message || err);
+    res.status(500).json({ error: "Toplu kaynak araması başarısız." });
+  }
+});
+
+app.post("/api/sources/report", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`srcrep:${ip}`, 90, 60_000)) {
+      res.status(429).json({ error: "Çok fazla kaynak bildirim isteği." });
+      return;
+    }
+    if (!isAllowedSourceDeviceCode(req.body?.code)) {
+      res.status(403).json({ error: "Yetkisiz cihaz." });
+      return;
+    }
+    const title = String(req.body?.title || "").trim().slice(0, 160);
+    const originalTitle = String(req.body?.originalTitle || "").trim().slice(0, 160);
+    const type = normalizeSourceBucket(req.body?.type);
+    const rawSource = req.body?.source;
+    if (!rawSource || typeof rawSource !== "object") {
+      res.status(400).json({ error: "Geçersiz kaynak verisi." });
+      return;
+    }
+    const pluginId = String(rawSource.pluginId || "").trim().slice(0, 120);
+    const url = String(rawSource.url || "").trim().slice(0, 500);
+    if (!pluginId || !/^https?:\/\/[^\s]{4,}$/i.test(url)) {
+      res.status(400).json({ error: "Geçersiz eklenti veya kaynak adresi." });
+      return;
+    }
+    const primaryKey = buildCanonicalSourceKey(title, type);
+    const altKey = originalTitle ? buildCanonicalSourceKey(originalTitle, type) : "";
+    const keys = [primaryKey, altKey].filter((k, idx, arr) => Boolean(k) && arr.indexOf(k) === idx);
+    if (keys.length === 0) {
+      res.status(400).json({ error: "Geçersiz içerik başlığı." });
+      return;
+    }
+
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const incoming = {
+      pluginId,
+      pluginName: String(rawSource.pluginName || pluginId).trim().slice(0, 100),
+      pluginLanguage: String(rawSource.pluginLanguage || "").trim().slice(0, 16),
+      repoName: String(rawSource.repoName || "").trim().slice(0, 80),
+      url,
+      name: String(rawSource.name || title).trim().slice(0, 160),
+      type: typeof rawSource.type === "string" ? rawSource.type.trim().slice(0, 24) : undefined,
+      year:
+        typeof rawSource.year === "number" && rawSource.year >= 1900 && rawSource.year <= 2100
+          ? Math.round(rawSource.year)
+          : undefined,
+      quality:
+        typeof rawSource.quality === "string" ? rawSource.quality.trim().slice(0, 24) : undefined,
+      posterUrl:
+        typeof rawSource.posterUrl === "string" &&
+        /^https?:\/\/[^\s]{4,}$/i.test(rawSource.posterUrl.trim())
+          ? rawSource.posterUrl.trim().slice(0, 500)
+          : undefined,
+      verifiedCount: 1,
+      lastVerifiedAt: nowIso
+    };
+
+    const existingMap = await loadSourcesForKeys(keys);
+    let wroteAny = false;
+    for (const key of keys) {
+      const current = existingMap.get(key) || [];
+      const prevMatch = current.find(s => s.pluginId === pluginId && s.url === url);
+      if (prevMatch) {
+        const prevTs = Date.parse(prevMatch.lastVerifiedAt || "");
+        if (Number.isFinite(prevTs) && now - prevTs < SOURCE_INDEX_WRITE_DEDUP_MS) {
+          continue;
+        }
+      }
+      const nextEntry = {
+        ...incoming,
+        verifiedCount: (prevMatch?.verifiedCount || 0) + 1,
+        lastVerifiedAt: nowIso
+      };
+      const merged = pruneAndSortSources(
+        [nextEntry, ...current.filter(s => !(s.pluginId === pluginId && s.url === url))],
+        now
+      );
+      await db
+        .collection("sourceIndex")
+        .doc(sourceDocId(key))
+        .set(
+          {
+            key,
+            title: title || originalTitle,
+            bucket: type,
+            sources: merged,
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+      setCachedSourceIndex(key, merged);
+      wroteAny = true;
+    }
+
+    res.json({ ok: true, wrote: wroteAny, keys });
+  } catch (err) {
+    console.error("sources report POST error:", err?.message || err);
+    res.status(500).json({ error: "Kaynak indeksi güncellenemedi." });
+  }
+});
+
+// ============================================================
 // Hourly Expired Session Cleanup
 // ============================================================
 async function cleanupExpiredSessions() {

@@ -30,12 +30,12 @@ export type DeviceHardwareHints = {
 const TIER_PROFILES: Record<DevicePerfTier, AdaptivePerfProfile> = {
   low: {
     tier: "low",
-    fastSearchConcurrency: 4,
+    fastSearchConcurrency: 2,
     coldSearchConcurrency: 1,
-    coldSearchCap: 18,
-    activeColdSearches: 2,
+    coldSearchCap: 4,
+    activeColdSearches: 1,
     altVerifyWorkers: 2,
-    movieBgStreamWorkers: 2,
+    movieBgStreamWorkers: 1,
     platformPoolSize: 6,
     platformTitleConcurrency: 1,
     searchFlushFirstMs: 220,

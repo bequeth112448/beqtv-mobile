@@ -39,6 +39,19 @@ import {
   resetPluginCircuitBreaker
 } from "../src/adaptivePerf.ts";
 import {
+  SearchScheduler,
+  isSearchSchedulerCancelledError
+} from "../src/searchScheduler.ts";
+import {
+  buildCanonicalSourceKey,
+  lookupSharedSources,
+  lookupSharedSourcesBatch,
+  reportVerifiedSource,
+  resetSourceIndexClientForTests,
+  setSourceIndexBaseUrl,
+  setSourceIndexDeviceCode
+} from "../src/sourceIndexClient.ts";
+import {
   buildProviderQueryVariants,
   buildSearchRootQueries,
   extractYearFromTitle,
@@ -2177,4 +2190,190 @@ test("source host reliability demotes failing CDN hosts and promotes proven work
   assert.equal(ranked[0].url, goodUrl);
   resetSourceHostHealth();
 });
+
+test("SearchScheduler serializes TV DEX tasks (maxDex=1), honors priority ordering, focus pause, cancellation, and DEX budget", async () => {
+  const sched = new SearchScheduler();
+  const lowLimits = sched.configureForTier("low");
+  assert.equal(lowLimits.maxDex, 1);
+  assert.equal(lowLimits.maxNetwork, 2);
+  assert.equal(lowLimits.providerCacheMax, 6);
+
+  // Verify strict DEX serialization and priority preemption (critical before background)
+  let inFlightDex = 0;
+  let maxSeenDex = 0;
+  const order = [];
+  const delay = ms => new Promise(r => setTimeout(r, ms));
+
+  const p1 = sched.schedule({ lane: "dex", priority: "normal", tag: "run-1" }, async () => {
+    inFlightDex += 1;
+    maxSeenDex = Math.max(maxSeenDex, inFlightDex);
+    order.push("normal-first");
+    await delay(25);
+    inFlightDex -= 1;
+    return "p1";
+  });
+  const pBg = sched.schedule({ lane: "dex", priority: "background", tag: "bg-1" }, async () => {
+    inFlightDex += 1;
+    maxSeenDex = Math.max(maxSeenDex, inFlightDex);
+    order.push("bg");
+    await delay(10);
+    inFlightDex -= 1;
+    return "bg";
+  });
+  const pCrit = sched.schedule({ lane: "dex", priority: "critical", tag: "crit-1" }, async () => {
+    inFlightDex += 1;
+    maxSeenDex = Math.max(maxSeenDex, inFlightDex);
+    order.push("critical");
+    await delay(10);
+    inFlightDex -= 1;
+    return "crit";
+  });
+  const pCancel = sched.schedule({ lane: "dex", priority: "normal", tag: "stale-tag" }, async () => {
+    order.push("should-not-run");
+    return "nope";
+  });
+
+  const cancelledCount = sched.cancelByTag("stale-tag");
+  assert.equal(cancelledCount, 1);
+  await assert.rejects(pCancel, err => isSearchSchedulerCancelledError(err));
+
+  const [r1, rCrit, rBg] = await Promise.all([p1, pCrit, pBg]);
+  assert.equal(r1, "p1");
+  assert.equal(rCrit, "crit");
+  assert.equal(rBg, "bg");
+  assert.equal(maxSeenDex, 1);
+  assert.deepEqual(order, ["normal-first", "critical", "bg"]);
+
+  // Focus mode "playing" pauses background & normal tasks while allowing critical immediately
+  sched.setFocusMode("playing");
+  let bgRanWhilePlaying = false;
+  const pausedBg = sched.schedule({ lane: "network", priority: "background", tag: "bg-play" }, async () => {
+    bgRanWhilePlaying = true;
+    return "resumed";
+  });
+  const critWhilePlaying = await sched.schedule({ lane: "network", priority: "critical" }, async () => "ok-crit");
+  assert.equal(critWhilePlaying, "ok-crit");
+  await delay(15);
+  assert.equal(bgRanWhilePlaying, false);
+
+  // Returning to idle resumes queued background task
+  sched.setFocusMode("idle");
+  assert.equal(await pausedBg, "resumed");
+  assert.equal(bgRanWhilePlaying, true);
+
+  // DEX session memory budget on TV: softCap=12, warm plugins & critical always allowed
+  for (let i = 0; i < lowLimits.dexSessionSoftCap; i += 1) {
+    assert.equal(sched.canLoadDexPlugin(`plug-${i}`, "normal"), true);
+    sched.markDexPluginWarm(`plug-${i}::SubProvider`);
+  }
+  assert.equal(sched.isDexPluginWarm("plug-0"), true);
+  assert.equal(sched.canLoadDexPlugin("plug-0", "normal"), true); // already warm!
+  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "normal"), false); // softCap reached!
+  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "high"), true); // highCap (16) still open
+  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "critical"), true); // critical always allowed
+});
+
+test("sourceIndexClient normalizes Turkish titles, caches lookups, batches, deduplicates reports, and backs off on 404", async () => {
+  resetSourceIndexClientForTests();
+  assert.equal(buildCanonicalSourceKey("Şahsiyet (2018)", "TvSeries"), "series::sahsiyet");
+  assert.equal(buildCanonicalSourceKey("Çukur", "series"), "series::cukur");
+  assert.equal(buildCanonicalSourceKey("Inception [2010]", "Movie"), "movie::inception");
+
+  const origFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    setSourceIndexBaseUrl("https://mock-source-index.test");
+    setSourceIndexDeviceCode("BTV-ABCD-12");
+
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method || "GET", body: init?.body ? String(init.body) : "" });
+      if (String(url).includes("/api/sources/lookup-batch")) {
+        return new Response(
+          JSON.stringify({
+            results: {
+              "series::sahsiyet": [
+                {
+                  pluginId: "dizibox",
+                  pluginName: "DiziBox",
+                  url: "https://dizibox.example/sahsiyet",
+                  name: "Şahsiyet",
+                  type: "TvSeries"
+                }
+              ]
+            }
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (String(url).includes("/api/sources/report")) {
+        return new Response(JSON.stringify({ ok: true, wrote: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      return new Response(JSON.stringify({ found: false, sources: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    };
+
+    const batch = await lookupSharedSourcesBatch([
+      { title: "Şahsiyet (2018)", type: "TvSeries" },
+      { title: "Bilinmeyen Film", type: "Movie" }
+    ]);
+    assert.equal(batch.get("series::sahsiyet")?.length, 1);
+    assert.equal(batch.get("series::sahsiyet")?.[0].pluginId, "dizibox");
+    assert.equal(calls.length, 1);
+
+    // Subsequent single lookup hits local cache without another network request
+    const cachedSingle = await lookupSharedSources({ title: "Şahsiyet", type: "TvSeries" });
+    assert.equal(cachedSingle.length, 1);
+    assert.equal(calls.length, 1);
+
+    // Report deduplicates identical source within session
+    const rep1 = await reportVerifiedSource({
+      title: "Inception",
+      type: "Movie",
+      year: 2010,
+      source: {
+        pluginId: "hdfilmcehennemi",
+        pluginName: "HDFilmCehennemi",
+        url: "https://hdfc.example/inception",
+        name: "Inception"
+      }
+    });
+    const rep2 = await reportVerifiedSource({
+      title: "Inception",
+      type: "Movie",
+      year: 2010,
+      source: {
+        pluginId: "hdfilmcehennemi",
+        pluginName: "HDFilmCehennemi",
+        url: "https://hdfc.example/inception",
+        name: "Inception"
+      }
+    });
+    assert.equal(rep1, true);
+    assert.equal(rep2, false);
+    assert.equal(calls.length, 2);
+
+    // 404 backoff prevents redundant requests when backend isn't deployed yet
+    resetSourceIndexClientForTests();
+    setSourceIndexBaseUrl("https://mock-source-index.test");
+    let count404 = 0;
+    globalThis.fetch = async () => {
+      count404 += 1;
+      return new Response("Not Found", { status: 404 });
+    };
+    const r404a = await lookupSharedSources({ title: "Matrix", type: "Movie" });
+    const r404b = await lookupSharedSources({ title: "Interstellar", type: "Movie" });
+    assert.deepEqual(r404a, []);
+    assert.deepEqual(r404b, []);
+    assert.equal(count404, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    resetSourceIndexClientForTests();
+  }
+});
+
 

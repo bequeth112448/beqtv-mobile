@@ -6,6 +6,20 @@ import type {
   LoadResponse,
   SearchResponseItem
 } from "./types";
+import {
+  cancelScheduledTasksByTag,
+  getSearchSchedulerLimits,
+  markDexPluginWarm,
+  scheduleSearchTask,
+  type SearchPriority
+} from "../searchScheduler";
+
+export type NativeScheduleOptions = {
+  priority?: SearchPriority;
+  tag?: string;
+  isCancelled?: () => boolean;
+  dropIfPaused?: boolean;
+};
 
 export type NativeCs3InstallResult = {
   kind: "provider" | "repo-installer" | "utility";
@@ -111,22 +125,35 @@ export function isNativeCs3Supported(): boolean {
 
 export async function installNativeCs3(
   pluginId: string,
-  cs3Url: string
+  cs3Url: string,
+  schedOpts?: NativeScheduleOptions
 ): Promise<NativeCs3InstallResult> {
   const mod = getNativeModule();
   if (!mod) {
     throw new Error("Native .cs3 DEX modülü bu ortamda aktif değil.");
   }
-  const raw = await mod.installCs3(pluginId, cs3Url);
-  try {
-    return JSON.parse(raw) as NativeCs3InstallResult;
-  } catch {
-    return {
-      kind: "provider",
-      name: pluginId,
-      hasMainApi: true
-    };
-  }
+  return scheduleSearchTask(
+    {
+      lane: "dex",
+      priority: schedOpts?.priority ?? "normal",
+      tag: schedOpts?.tag || `cs3-install-${pluginId}`,
+      isCancelled: schedOpts?.isCancelled,
+      dropIfPaused: schedOpts?.dropIfPaused
+    },
+    async () => {
+      const raw = await mod.installCs3(pluginId, cs3Url);
+      markDexPluginWarm(pluginId);
+      try {
+        return JSON.parse(raw) as NativeCs3InstallResult;
+      } catch {
+        return {
+          kind: "provider",
+          name: pluginId,
+          hasMainApi: true
+        };
+      }
+    }
+  );
 }
 
 export async function removeNativeCs3(pluginId: string): Promise<void> {
@@ -150,34 +177,45 @@ export async function loadNativeLinksStream(
     throw new Error("Native .cs3 DEX modülü bu ortamda aktif değil.");
   }
 
-  if (typeof mod.loadLinksStream !== "function" || typeof mod.addListener !== "function") {
-    const json = await mod.loadLinks(pluginId, data);
-    const all = JSON.parse(json) as ExtractorLink[];
-    for (const item of all) onLink(item);
-    return all;
-  }
+  return scheduleSearchTask(
+    {
+      lane: "dex",
+      priority: "critical",
+      tag: `cs3-links-${pluginId}`
+    },
+    async () => {
+      if (typeof mod.loadLinksStream !== "function" || typeof mod.addListener !== "function") {
+        const json = await mod.loadLinks(pluginId, data);
+        markDexPluginWarm(pluginId);
+        const all = JSON.parse(json) as ExtractorLink[];
+        for (const item of all) onLink(item);
+        return all;
+      }
 
-  const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const subscription = mod.addListener("onLinkFound", payload => {
-    if (!payload || payload.requestId !== requestId || !payload.linkJson) return;
-    try {
-      const parsed = JSON.parse(payload.linkJson) as ExtractorLink;
-      if (parsed?.url) onLink(parsed);
-    } catch {
-      // Ignore malformed single event
-    }
-  });
+      const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const subscription = mod.addListener("onLinkFound", payload => {
+        if (!payload || payload.requestId !== requestId || !payload.linkJson) return;
+        try {
+          const parsed = JSON.parse(payload.linkJson) as ExtractorLink;
+          if (parsed?.url) onLink(parsed);
+        } catch {
+          // Ignore malformed single event
+        }
+      });
 
-  try {
-    const json = await mod.loadLinksStream(pluginId, data, requestId);
-    return JSON.parse(json) as ExtractorLink[];
-  } finally {
-    try {
-      subscription.remove();
-    } catch {
-      // ignore
+      try {
+        const json = await mod.loadLinksStream(pluginId, data, requestId);
+        markDexPluginWarm(pluginId);
+        return JSON.parse(json) as ExtractorLink[];
+      } finally {
+        try {
+          subscription.remove();
+        } catch {
+          // ignore
+        }
+      }
     }
-  }
+  );
 }
 
 export function hasNativeCancellableSearch(): boolean {
@@ -192,20 +230,36 @@ export function hasNativeCancellableSearch(): boolean {
 export async function searchNativeCancellable(
   pluginId: string,
   query: string,
-  requestId: string
+  requestId: string,
+  schedOpts?: NativeScheduleOptions
 ): Promise<SearchResponseItem[]> {
   const mod = getNativeModule();
   if (!mod) {
     throw new Error("Native .cs3 DEX modülü bu ortamda aktif değil.");
   }
-  const json =
-    typeof mod.searchCancellable === "function"
-      ? await mod.searchCancellable(pluginId, query, requestId)
-      : await mod.search(pluginId, query);
-  return JSON.parse(json) as SearchResponseItem[];
+  return scheduleSearchTask(
+    {
+      lane: "dex",
+      priority: schedOpts?.priority ?? "high",
+      tag: schedOpts?.tag || requestId,
+      isCancelled: schedOpts?.isCancelled,
+      dropIfPaused: schedOpts?.dropIfPaused
+    },
+    async () => {
+      const json =
+        typeof mod.searchCancellable === "function"
+          ? await mod.searchCancellable(pluginId, query, requestId)
+          : await mod.search(pluginId, query);
+      markDexPluginWarm(pluginId);
+      return JSON.parse(json) as SearchResponseItem[];
+    }
+  );
 }
 
 export function cancelNativeRequest(requestId: string): void {
+  if (requestId) {
+    cancelScheduledTasksByTag(requestId);
+  }
   const mod = getNativeModule();
   if (!mod || !requestId || typeof mod.cancelRequest !== "function") return;
   try {
@@ -216,6 +270,9 @@ export function cancelNativeRequest(requestId: string): void {
 }
 
 export function cancelNativeRequestsByPrefix(prefix: string): void {
+  if (prefix) {
+    cancelScheduledTasksByTag(prefix);
+  }
   const mod = getNativeModule();
   if (!mod || !prefix || typeof mod.cancelRequestsByPrefix !== "function") return;
   try {
@@ -273,7 +330,8 @@ export async function searchNativeBatch(
   requestId: string,
   maxConcurrency: number,
   perPluginTimeoutMs: number,
-  onResult: (event: NativeSearchBatchEvent) => void
+  onResult: (event: NativeSearchBatchEvent) => void,
+  schedOpts?: NativeScheduleOptions
 ): Promise<NativeSearchBatchSummary[]> {
   const mod = getNativeModule();
   if (!mod || typeof mod.searchBatch !== "function" || typeof mod.addListener !== "function") {
@@ -281,43 +339,57 @@ export async function searchNativeBatch(
   }
   if (pluginIds.length === 0) return [];
 
-  const subscription = mod.addListener("onSearchBatchResult", payload => {
-    if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
-    let items: SearchResponseItem[] = [];
-    if (payload.ok && payload.itemsJson) {
+  return scheduleSearchTask(
+    {
+      lane: "dex",
+      priority: schedOpts?.priority ?? "high",
+      tag: schedOpts?.tag || requestId,
+      isCancelled: schedOpts?.isCancelled,
+      dropIfPaused: schedOpts?.dropIfPaused
+    },
+    async () => {
+      const limits = getSearchSchedulerLimits();
+      const clampedConcurrency = Math.max(1, Math.min(maxConcurrency, limits.maxDex));
+      const subscription = mod.addListener!("onSearchBatchResult", payload => {
+        if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
+        markDexPluginWarm(payload.pluginId);
+        let items: SearchResponseItem[] = [];
+        if (payload.ok && payload.itemsJson) {
+          try {
+            const parsed = JSON.parse(payload.itemsJson);
+            if (Array.isArray(parsed)) items = parsed as SearchResponseItem[];
+          } catch {
+            items = [];
+          }
+        }
+        onResult({
+          pluginId: payload.pluginId,
+          ok: Boolean(payload.ok),
+          elapsedMs: Number(payload.elapsedMs || 0),
+          items,
+          error: payload.error
+        });
+      });
+
       try {
-        const parsed = JSON.parse(payload.itemsJson);
-        if (Array.isArray(parsed)) items = parsed as SearchResponseItem[];
-      } catch {
-        items = [];
+        const raw = await mod.searchBatch!(
+          JSON.stringify(pluginIds),
+          query,
+          requestId,
+          clampedConcurrency,
+          perPluginTimeoutMs
+        );
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? (parsed as NativeSearchBatchSummary[]) : [];
+      } finally {
+        try {
+          subscription.remove();
+        } catch {
+          // ignore
+        }
       }
     }
-    onResult({
-      pluginId: payload.pluginId,
-      ok: Boolean(payload.ok),
-      elapsedMs: Number(payload.elapsedMs || 0),
-      items,
-      error: payload.error
-    });
-  });
-
-  try {
-    const raw = await mod.searchBatch(
-      JSON.stringify(pluginIds),
-      query,
-      requestId,
-      maxConcurrency,
-      perPluginTimeoutMs
-    );
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as NativeSearchBatchSummary[]) : [];
-  } finally {
-    try {
-      subscription.remove();
-    } catch {
-      // ignore
-    }
-  }
+  );
 }
 
 export function createNativeCs3Provider(
@@ -332,20 +404,44 @@ export function createNativeCs3Provider(
     name: plugin.name,
     lang: plugin.language,
     async getMainPage(): Promise<HomePageList[]> {
-      const json = await mod.getMainPage(plugin.id);
-      return JSON.parse(json) as HomePageList[];
+      return scheduleSearchTask(
+        { lane: "dex", priority: "normal", tag: `cs3-home-${plugin.id}` },
+        async () => {
+          const json = await mod.getMainPage(plugin.id);
+          markDexPluginWarm(plugin.id);
+          return JSON.parse(json) as HomePageList[];
+        }
+      );
     },
     async search(query: string): Promise<SearchResponseItem[]> {
-      const json = await mod.search(plugin.id, query);
-      return JSON.parse(json) as SearchResponseItem[];
+      return scheduleSearchTask(
+        { lane: "dex", priority: "high", tag: `cs3-search-${plugin.id}` },
+        async () => {
+          const json = await mod.search(plugin.id, query);
+          markDexPluginWarm(plugin.id);
+          return JSON.parse(json) as SearchResponseItem[];
+        }
+      );
     },
     async load(url: string): Promise<LoadResponse> {
-      const json = await mod.load(plugin.id, url);
-      return JSON.parse(json) as LoadResponse;
+      return scheduleSearchTask(
+        { lane: "dex", priority: "critical", tag: `cs3-load-${plugin.id}` },
+        async () => {
+          const json = await mod.load(plugin.id, url);
+          markDexPluginWarm(plugin.id);
+          return JSON.parse(json) as LoadResponse;
+        }
+      );
     },
     async loadLinks(data: string): Promise<ExtractorLink[]> {
-      const json = await mod.loadLinks(plugin.id, data);
-      return JSON.parse(json) as ExtractorLink[];
+      return scheduleSearchTask(
+        { lane: "dex", priority: "critical", tag: `cs3-links-${plugin.id}` },
+        async () => {
+          const json = await mod.loadLinks(plugin.id, data);
+          markDexPluginWarm(plugin.id);
+          return JSON.parse(json) as ExtractorLink[];
+        }
+      );
     }
   };
 }
