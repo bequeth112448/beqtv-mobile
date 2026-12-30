@@ -1280,7 +1280,7 @@ function cacheProbeVerdict(url: string, status: "working" | "dead"): void {
 export async function probeStreamReachable(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 850,
+  timeoutMs = 2400,
   isLive = false,
   skipCache = false
 ): Promise<StreamProbeResult> {
@@ -1310,7 +1310,7 @@ export async function probeStreamReachable(
   const second = await probeStreamOnce(
     url,
     headers,
-    Math.min(timeoutMs, 500),
+    Math.min(timeoutMs, 1600),
     isLive,
     altUa
   );

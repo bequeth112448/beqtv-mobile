@@ -4696,7 +4696,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           void probeStreamReachable(
             mapped.url,
             mapped.headers,
-            850,
+            isTvLayout ? 3200 : 2400,
             isLiveStream,
             skipProbeCache
           )
@@ -4735,6 +4735,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     startWithList([mapped]);
                   }
                 } else {
+                  onAppendSources?.([mapped]);
+                }
+                return;
+              }
+              // status === "unknown" (timeout or Range-GET rejected by CDN, NOT 404/410 dead):
+              // Still allow ExoPlayer to try it as a fallback on TV/slower networks when no confirmed working link exists yet.
+              if (status === "unknown" && !deadUrls.has(link.url)) {
+                if (!shouldAutoPlay && workingLinks.length === 0) {
+                  workingLinks.push(link);
+                  workingSources.push(mapped);
+                  syncDetailLinks(true);
+                } else if (shouldAutoPlay && startedPlayback) {
                   onAppendSources?.([mapped]);
                 }
               }
@@ -6058,9 +6070,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           Math.max(isTvLayout ? 3 : 5, perf.altVerifyWorkers),
           10
         );
-        const searchTimeoutMs = isTvLayout ? 2400 : 2600;
-        const loadTimeoutMs = 3200;
-        const probeTimeoutMs = 8500;
+        const searchTimeoutMs = isTvLayout ? 3600 : 2800;
+        const loadTimeoutMs = isTvLayout ? 4800 : 3800;
+        const probeTimeoutMs = isTvLayout ? 9500 : 8500;
 
         beginBgVerify();
         void (async () => {
@@ -10372,16 +10384,57 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     { width: heroSlideWidth, height: heroBannerHeight }
                   ]}
                 >
-                  <SmartPosterImage
-                    uri={slide.backgroundPosterUrl || slide.posterUrl}
-                    pageUrl={isCuratedSlide ? undefined : slide.url}
-                    headers={slide.posterHeaders}
-                    title={slide.name}
-                    contentType={slide.type}
-                    resizeMode="cover"
-                    style={StyleSheet.absoluteFill}
-                    fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.surfaceElevated }]}
-                  />
+                  {slide.backgroundPosterUrl ? (
+                    <SmartPosterImage
+                      uri={slide.backgroundPosterUrl}
+                      pageUrl={isCuratedSlide ? undefined : slide.url}
+                      headers={slide.posterHeaders}
+                      title={slide.name}
+                      contentType={slide.type}
+                      resizeMode="cover"
+                      style={StyleSheet.absoluteFill}
+                      fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.surfaceElevated }]}
+                    />
+                  ) : (
+                    <>
+                      <SmartPosterImage
+                        uri={slide.posterUrl}
+                        pageUrl={isCuratedSlide ? undefined : slide.url}
+                        headers={slide.posterHeaders}
+                        title={slide.name}
+                        contentType={slide.type}
+                        resizeMode="cover"
+                        style={[StyleSheet.absoluteFill, { opacity: 0.34 }]}
+                        fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.surfaceElevated }]}
+                      />
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          position: "absolute",
+                          top: 10,
+                          bottom: 10,
+                          right: isTvLayout ? 24 : 14,
+                          width: isTvLayout ? Math.round(heroBannerHeight * 0.68) : Math.round(heroBannerHeight * 0.62),
+                          borderRadius: 12,
+                          overflow: "hidden",
+                          backgroundColor: "rgba(0,0,0,0.4)",
+                          borderWidth: 1,
+                          borderColor: "rgba(255,255,255,0.12)"
+                        }}
+                      >
+                        <SmartPosterImage
+                          uri={slide.posterUrl}
+                          pageUrl={isCuratedSlide ? undefined : slide.url}
+                          headers={slide.posterHeaders}
+                          title={slide.name}
+                          contentType={slide.type}
+                          resizeMode="contain"
+                          style={StyleSheet.absoluteFill}
+                          fallbackStyle={[StyleSheet.absoluteFill, { backgroundColor: theme.card }]}
+                        />
+                      </View>
+                    </>
+                  )}
 
                   <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                     {isTvLayout || Platform.isTV ? (
