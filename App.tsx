@@ -181,6 +181,22 @@ import {
   extractReleaseTagFromUrl,
   isRemoteVersionNewer
 } from "./src/versionUtils";
+import { DeviceGateScreen } from "./src/components/DeviceGateScreen";
+import {
+  EMPTY_DEVICE_REGISTRY,
+  evaluateDeviceAccess,
+  type DeviceRegistry
+} from "./src/deviceAuthLogic";
+import {
+  fetchDeviceRegistry,
+  getOrCreateDeviceCode,
+  loadAdminGithubPat,
+  loadAdminUnlocked,
+  loadCachedDeviceRegistry,
+  saveAdminGithubPat,
+  saveAdminUnlocked,
+  saveDeviceRegistryToGithub
+} from "./src/deviceAuthStorage";
 import appConfig from "./app.json";
 
 const CURRENT_APP_VERSION = appConfig.expo?.version || "1.0.0";
@@ -368,6 +384,12 @@ export default function App() {
   const [libraryState, setLibraryState] = useState<LibraryState>(EMPTY_LIBRARY_STATE);
   const libraryStateRef = React.useRef<LibraryState>(EMPTY_LIBRARY_STATE);
   libraryStateRef.current = libraryState;
+  const [deviceAuthReady, setDeviceAuthReady] = useState(false);
+  const [deviceCode, setDeviceCode] = useState("");
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+  const [adminPat, setAdminPat] = useState("");
+  const [deviceRegistry, setDeviceRegistry] = useState<DeviceRegistry | null>(null);
+  const [checkingDeviceAuth, setCheckingDeviceAuth] = useState(false);
   const [pendingDetailItem, setPendingDetailItem] = useState<WatchlistItem | null>(null);
   const lastSavedAtRef = React.useRef<number>(0);
   const pendingResumeSeekRef = React.useRef<number | null>(null);
@@ -5039,7 +5061,82 @@ export default function App() {
     []
   );
 
-  if (!settingsReady) {
+  const refreshDeviceRegistry = React.useCallback(async () => {
+    setCheckingDeviceAuth(true);
+    try {
+      const remote = await fetchDeviceRegistry();
+      if (remote) {
+        setDeviceRegistry(remote);
+      } else {
+        setDeviceRegistry(prev => prev ?? EMPTY_DEVICE_REGISTRY);
+      }
+    } finally {
+      setCheckingDeviceAuth(false);
+    }
+  }, []);
+
+  const handleAdminUnlock = React.useCallback(() => {
+    setIsAdminUnlocked(true);
+    void saveAdminUnlocked(true);
+    void refreshDeviceRegistry();
+  }, [refreshDeviceRegistry]);
+
+  const handleAdminLogout = React.useCallback(() => {
+    setIsAdminUnlocked(false);
+    void saveAdminUnlocked(false);
+  }, []);
+
+  const handleSaveAdminPat = React.useCallback((pat: string) => {
+    setAdminPat(pat);
+    void saveAdminGithubPat(pat);
+  }, []);
+
+  const handleSaveDeviceRegistry = React.useCallback(
+    async (next: DeviceRegistry) => {
+      const saved = await saveDeviceRegistryToGithub(next, adminPat);
+      setDeviceRegistry(saved);
+    },
+    [adminPat]
+  );
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [code, adminFlag, pat, cached] = await Promise.all([
+        getOrCreateDeviceCode(),
+        loadAdminUnlocked(),
+        loadAdminGithubPat(),
+        loadCachedDeviceRegistry()
+      ]);
+      if (!active) return;
+      setDeviceCode(code);
+      setIsAdminUnlocked(adminFlag);
+      setAdminPat(pat);
+      if (cached) {
+        setDeviceRegistry(cached);
+        setDeviceAuthReady(true);
+      }
+      const remote = await fetchDeviceRegistry();
+      if (!active) return;
+      setDeviceRegistry(remote ?? cached ?? EMPTY_DEVICE_REGISTRY);
+      setDeviceAuthReady(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const deviceAccess = useMemo(
+    () =>
+      evaluateDeviceAccess({
+        deviceCode,
+        isAdminUnlocked,
+        registry: deviceRegistry
+      }),
+    [deviceCode, deviceRegistry, isAdminUnlocked]
+  );
+
+  if (!settingsReady || !deviceAuthReady) {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: "#101722", alignItems: "center", justifyContent: "center" }]}>
         <StatusBar barStyle="light-content" hidden={isTvLayout} />
@@ -5047,6 +5144,28 @@ export default function App() {
           BeqTV yükleniyor…
         </Text>
       </SafeAreaView>
+    );
+  }
+
+  if (!deviceAccess.allowed) {
+    return (
+      <ErrorBoundary>
+        <TvModeContext.Provider value={isTvLayout}>
+          <ThemeContext.Provider value={activeTheme}>
+            <SafeAreaView style={[styles.safeArea, { backgroundColor: activeTheme.background }]}>
+              <StatusBar barStyle="light-content" hidden={isTvLayout} />
+              <DeviceGateScreen
+                isTvLayout={isTvLayout}
+                deviceCode={deviceCode}
+                access={deviceAccess}
+                checking={checkingDeviceAuth}
+                onRecheck={() => void refreshDeviceRegistry()}
+                onAdminUnlock={handleAdminUnlock}
+              />
+            </SafeAreaView>
+          </ThemeContext.Provider>
+        </TvModeContext.Provider>
+      </ErrorBoundary>
     );
   }
 
@@ -5409,6 +5528,14 @@ export default function App() {
                 onRefreshCatalogCache={stableCbs.refreshCatalogCache}
                 onClearCatalogCache={stableCbs.clearCatalogCache}
                 onClearWatchHistory={stableCbs.clearWatchHistory}
+                deviceCode={deviceCode}
+                isAdminUnlocked={isAdminUnlocked}
+                deviceRegistry={deviceRegistry}
+                adminPat={adminPat}
+                onSaveAdminPat={handleSaveAdminPat}
+                onRefreshDeviceRegistry={refreshDeviceRegistry}
+                onSaveDeviceRegistry={handleSaveDeviceRegistry}
+                onAdminLogout={handleAdminLogout}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onEditPlaylist={stableCbs.editPlaylist}
                 onRemoveSinglePlaylist={stableCbs.removeSinglePlaylist}

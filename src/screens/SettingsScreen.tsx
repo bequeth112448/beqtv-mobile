@@ -1,8 +1,10 @@
 import React, { useState } from "react";
 import { Alert, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { AdminDevicePanel } from "../components/AdminDevicePanel";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CheckIcon } from "../components/PlayerIcons";
+import type { DeviceRegistry } from "../deviceAuthLogic";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
 import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
@@ -37,6 +39,14 @@ type SettingsScreenProps = {
   apkUpdateUrl?: string | null;
   apkUpdateVersion?: string;
   onDownloadApkUpdate?: () => void;
+  deviceCode?: string;
+  isAdminUnlocked?: boolean;
+  deviceRegistry?: DeviceRegistry | null;
+  adminPat?: string;
+  onSaveAdminPat?: (pat: string) => void;
+  onRefreshDeviceRegistry?: () => Promise<void>;
+  onSaveDeviceRegistry?: (next: DeviceRegistry) => Promise<void>;
+  onAdminLogout?: () => void;
 };
 
 const SettingToggleRow = React.memo(function SettingToggleRow({
@@ -110,7 +120,15 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   onApplyUpdate,
   apkUpdateUrl,
   apkUpdateVersion,
-  onDownloadApkUpdate
+  onDownloadApkUpdate,
+  deviceCode = "",
+  isAdminUnlocked = false,
+  deviceRegistry,
+  adminPat = "",
+  onSaveAdminPat,
+  onRefreshDeviceRegistry,
+  onSaveDeviceRegistry,
+  onAdminLogout
 }: SettingsScreenProps) {
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
@@ -183,6 +201,24 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           isTvLayout && { maxWidth: 1280, paddingHorizontal: tv.pad(24, 48), paddingVertical: tv.pad(16, 26), gap: tv.pad(12, 16) }
         ]}
       >
+        {isAdminUnlocked &&
+          deviceRegistry &&
+          onSaveAdminPat &&
+          onRefreshDeviceRegistry &&
+          onSaveDeviceRegistry &&
+          onAdminLogout && (
+            <AdminDevicePanel
+              isTvLayout={isTvLayout}
+              deviceCode={deviceCode}
+              registry={deviceRegistry}
+              adminPat={adminPat}
+              onSavePat={onSaveAdminPat}
+              onRefreshRegistry={onRefreshDeviceRegistry}
+              onSaveRegistry={onSaveDeviceRegistry}
+              onAdminLogout={onAdminLogout}
+            />
+          )}
+
         {/* Renk Temaları */}
         <View
           style={[
