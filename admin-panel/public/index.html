@@ -129,6 +129,13 @@
       <div id="loginMsg" class="msg err"></div>
     </div>
 
+    <div id="pairView" class="card login-box hidden">
+      <h1>BeqTV Uygulama Girişi</h1>
+      <p id="pairDesc" class="sub">Google hesabınız doğrulandı. BeqTV uygulama içi yönetim paneline erişim vermek için onaylayın.</p>
+      <button id="pairAuthorizeBtn" class="btn btn-green" style="width:100%;margin-top:12px;">Uygulamaya Yetki Ver</button>
+      <div id="pairMsg" class="msg"></div>
+    </div>
+
     <div id="appView" class="hidden">
       <div class="card header">
         <div>
@@ -354,15 +361,49 @@
       }
     };
 
+    const pairSessionId = new URLSearchParams(window.location.search).get("pair") || "";
+
+    $("pairAuthorizeBtn").onclick = async () => {
+      if (!pairSessionId || !currentUser) return;
+      const btn = $("pairAuthorizeBtn");
+      btn.disabled = true;
+      $("pairMsg").textContent = "Yetki veriliyor…";
+      $("pairMsg").className = "msg";
+      try {
+        await api("/api/admin/pair/authorize", {
+          method: "POST",
+          body: JSON.stringify({ sessionId: pairSessionId })
+        });
+        $("pairMsg").textContent = "Giriş onaylandı! Artık BeqTV uygulamasına dönebilirsiniz.";
+        $("pairMsg").className = "msg ok";
+        btn.textContent = "Onaylandı";
+      } catch (e) {
+        $("pairMsg").textContent = e.message || "Yetki verilemedi.";
+        $("pairMsg").className = "msg err";
+        btn.disabled = false;
+      }
+    };
+
     onAuthStateChanged(auth, async user => {
       currentUser = user;
       if (!user) {
         $("loginView").classList.remove("hidden");
+        $("pairView").classList.add("hidden");
         $("appView").classList.add("hidden");
+        return;
+      }
+      if (pairSessionId) {
+        $("loginView").classList.add("hidden");
+        $("appView").classList.add("hidden");
+        $("pairView").classList.remove("hidden");
+        $("pairDesc").textContent =
+          (user.email || "Google hesabı") +
+          " ile BeqTV uygulama içi yönetim paneline giriş izni verin.";
         return;
       }
       $("adminEmailText").textContent = user.email || "";
       $("loginView").classList.add("hidden");
+      $("pairView").classList.add("hidden");
       $("appView").classList.remove("hidden");
       try {
         await loadDevices();

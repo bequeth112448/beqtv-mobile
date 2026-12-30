@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,6 +49,30 @@ async function getGateConfig() {
   };
 }
 
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PAIR_TTL_MS = 10 * 60 * 1000;
+
+function sha256Hex(value) {
+  return crypto.createHash("sha256").update(String(value || ""), "utf8").digest("hex");
+}
+
+function safeEqualHex(a, b) {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function verifyFirebaseAdminBearer(token) {
+  const decoded = await auth.verifyIdToken(token);
+  if (decoded.email !== ADMIN_EMAIL || decoded.email_verified !== true) {
+    const err = new Error("Bu panel yalnızca yönetici hesabına açıktır.");
+    err.status = 403;
+    throw err;
+  }
+  return decoded;
+}
+
 async function requireAdmin(req, res, next) {
   try {
     const header = String(req.headers.authorization || "");
@@ -56,15 +81,33 @@ async function requireAdmin(req, res, next) {
       res.status(401).json({ error: "Yönetici oturumu gerekli." });
       return;
     }
-    const decoded = await auth.verifyIdToken(match[1]);
-    if (decoded.email !== ADMIN_EMAIL || decoded.email_verified !== true) {
-      res.status(403).json({ error: "Bu panel yalnızca yönetici hesabına açıktır." });
+    const token = match[1].trim();
+    if (token.startsWith("btv_adm_")) {
+      const tokenHash = sha256Hex(token);
+      const snap = await db.collection("adminSessions").doc(tokenHash).get();
+      if (!snap.exists) {
+        res.status(401).json({ error: "Uygulama oturumu geçersiz. Lütfen Google ile tekrar giriş yapın." });
+        return;
+      }
+      const data = snap.data() || {};
+      const expMs = Date.parse(data.expiresAt || "");
+      if (data.email !== ADMIN_EMAIL || !Number.isFinite(expMs) || Date.now() > expMs) {
+        await db.collection("adminSessions").doc(tokenHash).delete().catch(() => {});
+        res.status(401).json({ error: "Oturum süresi doldu. Lütfen Google ile tekrar giriş yapın." });
+        return;
+      }
+      req.adminUser = { email: data.email, sessionHash: tokenHash };
+      next();
       return;
     }
+    const decoded = await verifyFirebaseAdminBearer(token);
     req.adminUser = decoded;
     next();
-  } catch {
-    res.status(401).json({ error: "Geçersiz veya süresi dolmuş oturum." });
+  } catch (err) {
+    const status = err && err.status === 403 ? 403 : 401;
+    res.status(status).json({
+      error: status === 403 ? err.message : "Geçersiz veya süresi dolmuş oturum."
+    });
   }
 }
 
@@ -185,7 +228,147 @@ app.post("/api/device/check", async (req, res) => {
   }
 });
 
-// Protected Admin Routes (Google Sign-In ID token verified server-side)
+// Browser-paired Google Sign-In flow for the in-app BeqTV Admin Panel (no WebView OAuth block)
+app.post("/api/admin/pair/start", async (req, res) => {
+  try {
+    const sessionId = crypto.randomBytes(12).toString("hex");
+    const pollSecret = crypto.randomBytes(16).toString("hex");
+    const now = Date.now();
+    const createdAt = new Date(now).toISOString();
+    const expiresAt = new Date(now + PAIR_TTL_MS).toISOString();
+
+    await db.collection("adminPairSessions").doc(sessionId).set({
+      status: "pending",
+      pollSecretHash: sha256Hex(pollSecret),
+      createdAt,
+      expiresAt
+    });
+
+    const host = req.get("x-forwarded-host") || req.get("host");
+    const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+    const origin = `${proto}://${host}`;
+    res.json({
+      sessionId,
+      pollSecret,
+      expiresAt,
+      pairUrl: `${origin}/?pair=${encodeURIComponent(sessionId)}`
+    });
+  } catch (err) {
+    console.error("pair/start error:", err);
+    res.status(500).json({ error: "Giriş oturumu başlatılamadı." });
+  }
+});
+
+app.post("/api/admin/pair/authorize", async (req, res) => {
+  try {
+    const header = String(req.headers.authorization || "");
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    if (!match) {
+      res.status(401).json({ error: "Google oturumu gerekli." });
+      return;
+    }
+    const decoded = await verifyFirebaseAdminBearer(match[1].trim());
+    const sessionId = String(req.body?.sessionId || "").trim();
+    if (!/^[a-f0-9]{24}$/.test(sessionId)) {
+      res.status(400).json({ error: "Geçersiz eşleştirme kodu." });
+      return;
+    }
+    const pairRef = db.collection("adminPairSessions").doc(sessionId);
+    const snap = await pairRef.get();
+    if (!snap.exists) {
+      res.status(404).json({ error: "Eşleştirme oturumu bulunamadı." });
+      return;
+    }
+    const data = snap.data() || {};
+    const expMs = Date.parse(data.expiresAt || "");
+    if (!Number.isFinite(expMs) || Date.now() > expMs) {
+      await pairRef.delete().catch(() => {});
+      res.status(410).json({ error: "Eşleştirme süresi doldu. Uygulamadan tekrar deneyin." });
+      return;
+    }
+    if (data.status !== "pending") {
+      res.status(409).json({ error: "Bu eşleştirme oturumu zaten kullanıldı." });
+      return;
+    }
+
+    const adminToken = `btv_adm_${crypto.randomBytes(24).toString("hex")}`;
+    const now = Date.now();
+    const tokenCreatedAt = new Date(now).toISOString();
+    const tokenExpiresAt = new Date(now + SESSION_TTL_MS).toISOString();
+
+    await db.collection("adminSessions").doc(sha256Hex(adminToken)).set({
+      email: decoded.email,
+      createdAt: tokenCreatedAt,
+      expiresAt: tokenExpiresAt
+    });
+
+    await pairRef.update({
+      status: "authorized",
+      token: adminToken,
+      email: decoded.email,
+      authorizedAt: tokenCreatedAt
+    });
+
+    res.json({ ok: true, email: decoded.email });
+  } catch (err) {
+    const status = err && err.status === 403 ? 403 : 401;
+    res.status(status).json({
+      error: status === 403 ? err.message : "Google oturumu doğrulanamadı."
+    });
+  }
+});
+
+app.post("/api/admin/pair/poll", async (req, res) => {
+  try {
+    const sessionId = String(req.body?.sessionId || "").trim();
+    const pollSecret = String(req.body?.pollSecret || "").trim();
+    if (!/^[a-f0-9]{24}$/.test(sessionId) || !/^[a-f0-9]{32}$/.test(pollSecret)) {
+      res.status(400).json({ error: "Geçersiz eşleştirme bilgisi." });
+      return;
+    }
+    const pairRef = db.collection("adminPairSessions").doc(sessionId);
+    const snap = await pairRef.get();
+    if (!snap.exists) {
+      res.json({ status: "expired" });
+      return;
+    }
+    const data = snap.data() || {};
+    if (!safeEqualHex(data.pollSecretHash, sha256Hex(pollSecret))) {
+      res.status(403).json({ error: "Eşleştirme doğrulaması başarısız." });
+      return;
+    }
+    const expMs = Date.parse(data.expiresAt || "");
+    if (!Number.isFinite(expMs) || Date.now() > expMs) {
+      await pairRef.delete().catch(() => {});
+      res.json({ status: "expired" });
+      return;
+    }
+    if (data.status === "authorized" && typeof data.token === "string") {
+      const token = data.token;
+      const email = data.email || ADMIN_EMAIL;
+      await pairRef.delete().catch(() => {});
+      res.json({ status: "authorized", token, email });
+      return;
+    }
+    res.json({ status: "pending" });
+  } catch (err) {
+    console.error("pair/poll error:", err);
+    res.status(500).json({ error: "Eşleştirme kontrol edilemedi." });
+  }
+});
+
+app.post("/api/admin/logout", requireAdmin, async (req, res) => {
+  try {
+    if (req.adminUser && req.adminUser.sessionHash) {
+      await db.collection("adminSessions").doc(req.adminUser.sessionHash).delete().catch(() => {});
+    }
+    res.json({ ok: true });
+  } catch {
+    res.json({ ok: true });
+  }
+});
+
+// Protected Admin Routes (Google Sign-In ID token OR paired app session token verified server-side)
 app.get("/api/admin/devices", requireAdmin, async (_req, res) => {
   try {
     const [gate, snap] = await Promise.all([

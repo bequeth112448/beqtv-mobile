@@ -11,6 +11,8 @@ import {
 
 const DEVICE_CODE_KEY = "beqtv_device_code_v1";
 const ADMIN_UNLOCK_KEY = "beqtv_admin_unlocked_v1";
+const ADMIN_SESSION_TOKEN_KEY = "beqtv_admin_session_token_v1";
+const ADMIN_SESSION_EMAIL_KEY = "beqtv_admin_session_email_v1";
 const REGISTRY_CACHE_FILE = new ExpoFile(Paths.document, "beqtv-device-registry-cache.json");
 
 export const DEVICE_ADMIN_PANEL_URL =
@@ -20,17 +22,38 @@ export type FirebaseDeviceCheckResponse = {
   gateEnabled: boolean;
   allowed: boolean;
   reason: "gate_disabled" | "approved" | "pending" | "blocked" | "expired";
-  entry?: {
-    code?: string;
-    status?: string;
-    label?: string;
-    deviceType?: string;
-    appVersion?: string;
-    createdAt?: string;
-    updatedAt?: string;
-    expiresAt?: string;
-    lastSeenAt?: string;
-  };
+  entry?: AdminDeviceItem;
+};
+
+export type AdminDeviceItem = {
+  code: string;
+  status?: "pending" | "approved" | "blocked" | string;
+  label?: string;
+  deviceType?: "tv" | "mobile" | string;
+  appVersion?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  expiresAt?: string;
+  lastSeenAt?: string;
+};
+
+export type AdminDevicesResponse = {
+  gateEnabled: boolean;
+  updatedAt: string;
+  devices: AdminDeviceItem[];
+};
+
+export type AdminPairStartResponse = {
+  sessionId: string;
+  pollSecret: string;
+  expiresAt: string;
+  pairUrl: string;
+};
+
+export type AdminPairPollResponse = {
+  status: "pending" | "authorized" | "expired";
+  token?: string;
+  email?: string;
 };
 
 export type FirebaseDeviceCheckResult = {
@@ -71,6 +94,39 @@ export async function saveAdminUnlocked(unlocked: boolean): Promise<void> {
       await SecureStore.setItemAsync(ADMIN_UNLOCK_KEY, "1");
     } else {
       await SecureStore.deleteItemAsync(ADMIN_UNLOCK_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadAdminSession(): Promise<{ token: string; email: string }> {
+  try {
+    const [token, email] = await Promise.all([
+      SecureStore.getItemAsync(ADMIN_SESSION_TOKEN_KEY),
+      SecureStore.getItemAsync(ADMIN_SESSION_EMAIL_KEY)
+    ]);
+    return {
+      token: (token || "").trim(),
+      email: (email || "").trim()
+    };
+  } catch {
+    return { token: "", email: "" };
+  }
+}
+
+export async function saveAdminSession(token: string, email: string): Promise<void> {
+  try {
+    const cleanToken = (token || "").trim();
+    const cleanEmail = (email || "").trim();
+    if (cleanToken) {
+      await SecureStore.setItemAsync(ADMIN_SESSION_TOKEN_KEY, cleanToken);
+      if (cleanEmail) {
+        await SecureStore.setItemAsync(ADMIN_SESSION_EMAIL_KEY, cleanEmail);
+      }
+    } else {
+      await SecureStore.deleteItemAsync(ADMIN_SESSION_TOKEN_KEY);
+      await SecureStore.deleteItemAsync(ADMIN_SESSION_EMAIL_KEY);
     }
   } catch {
     // ignore
@@ -192,5 +248,119 @@ export async function checkDeviceWithFirebaseServer(params: {
     };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function adminApiRequest<T>(
+  path: string,
+  options: { method?: string; token?: string; body?: unknown; timeoutMs?: number } = {}
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000);
+  try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-cache"
+    };
+    if (options.token) {
+      headers.Authorization = `Bearer ${options.token}`;
+    }
+    const res = await fetch(`${DEVICE_ADMIN_PANEL_URL}${path}`, {
+      method: options.method || "GET",
+      signal: controller.signal,
+      headers,
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {})
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+    if (!res.ok) {
+      const err = new Error(data.error || `Sunucu hatası (${res.status})`) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function startAdminGooglePairing(): Promise<AdminPairStartResponse> {
+  return adminApiRequest<AdminPairStartResponse>("/api/admin/pair/start", {
+    method: "POST",
+    body: {}
+  });
+}
+
+export function pollAdminGooglePairing(
+  sessionId: string,
+  pollSecret: string
+): Promise<AdminPairPollResponse> {
+  return adminApiRequest<AdminPairPollResponse>("/api/admin/pair/poll", {
+    method: "POST",
+    body: { sessionId, pollSecret }
+  });
+}
+
+export function fetchAdminDevices(token: string): Promise<AdminDevicesResponse> {
+  return adminApiRequest<AdminDevicesResponse>("/api/admin/devices", {
+    method: "GET",
+    token
+  });
+}
+
+export function approveDeviceViaApi(
+  token: string,
+  params: { code: string; label?: string; deviceType?: string }
+): Promise<{ ok: boolean; entry: AdminDeviceItem }> {
+  return adminApiRequest("/api/admin/devices/approve", {
+    method: "POST",
+    token,
+    body: params
+  });
+}
+
+export function blockDeviceViaApi(
+  token: string,
+  params: { code: string; label?: string }
+): Promise<{ ok: boolean; entry: AdminDeviceItem }> {
+  return adminApiRequest("/api/admin/devices/block", {
+    method: "POST",
+    token,
+    body: params
+  });
+}
+
+export function deleteDeviceViaApi(
+  token: string,
+  code: string
+): Promise<{ ok: boolean; code: string }> {
+  return adminApiRequest(`/api/admin/devices/${encodeURIComponent(code)}`, {
+    method: "DELETE",
+    token
+  });
+}
+
+export function setGateEnabledViaApi(
+  token: string,
+  gateEnabled: boolean
+): Promise<{ ok: boolean; gateEnabled: boolean; updatedAt: string }> {
+  return adminApiRequest("/api/admin/gate", {
+    method: "POST",
+    token,
+    body: { gateEnabled }
+  });
+}
+
+export async function logoutAdminSessionViaApi(token: string): Promise<void> {
+  if (!token) return;
+  try {
+    await adminApiRequest("/api/admin/logout", {
+      method: "POST",
+      token,
+      body: {}
+    });
+  } catch {
+    // ignore network error on logout
   }
 }

@@ -5141,29 +5141,8 @@ export default function App() {
     );
   }
 
-  if (!deviceAccess.allowed) {
-    return (
-      <ErrorBoundary>
-        <TvModeContext.Provider value={isTvLayout}>
-          <ThemeContext.Provider value={activeTheme}>
-            <SafeAreaView style={[styles.safeArea, { backgroundColor: activeTheme.background }]}>
-              <StatusBar barStyle="light-content" hidden={isTvLayout} />
-              <DeviceGateScreen
-                isTvLayout={isTvLayout}
-                deviceCode={deviceCode}
-                access={deviceAccess}
-                checking={checkingDeviceAuth}
-                onRecheck={() => void refreshDeviceRegistry()}
-                onAdminUnlock={handleAdminUnlock}
-              />
-            </SafeAreaView>
-          </ThemeContext.Provider>
-        </TvModeContext.Provider>
-      </ErrorBoundary>
-    );
-  }
-
-  // Mandatory update prompt: user chooses "Güncelle" or "Çıkış"
+  // Mandatory updates MUST run even while a device is waiting for admin approval
+  // so pending devices always receive the latest APK/OTA immediately.
   if (mandatoryApkUpdate && apkUpdateUrl) {
     return (
       <ErrorBoundary>
@@ -5204,6 +5183,28 @@ export default function App() {
             onExit={() => BackHandler.exitApp()}
           />
         </ThemeContext.Provider>
+        </TvModeContext.Provider>
+      </ErrorBoundary>
+    );
+  }
+
+  if (!deviceAccess.allowed) {
+    return (
+      <ErrorBoundary>
+        <TvModeContext.Provider value={isTvLayout}>
+          <ThemeContext.Provider value={activeTheme}>
+            <SafeAreaView style={[styles.safeArea, { backgroundColor: activeTheme.background }]}>
+              <StatusBar barStyle="light-content" hidden={isTvLayout} />
+              <DeviceGateScreen
+                isTvLayout={isTvLayout}
+                deviceCode={deviceCode}
+                access={deviceAccess}
+                checking={checkingDeviceAuth}
+                onRecheck={() => void refreshDeviceRegistry()}
+                onAdminUnlock={handleAdminUnlock}
+              />
+            </SafeAreaView>
+          </ThemeContext.Provider>
         </TvModeContext.Provider>
       </ErrorBoundary>
     );
@@ -5526,7 +5527,9 @@ export default function App() {
                 isAdminUnlocked={isAdminUnlocked}
                 deviceRegistry={deviceRegistry}
                 onRefreshDeviceRegistry={refreshDeviceRegistry}
+                onAdminUnlock={handleAdminUnlock}
                 onAdminLogout={handleAdminLogout}
+                appVersion={CURRENT_APP_VERSION}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onEditPlaylist={stableCbs.editPlaylist}
                 onRemoveSinglePlaylist={stableCbs.removeSinglePlaylist}

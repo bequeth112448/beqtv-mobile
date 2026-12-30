@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Alert, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { AdminDevicePanel } from "../components/AdminDevicePanel";
 import { FocusablePressable } from "../components/FocusablePressable";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CheckIcon } from "../components/PlayerIcons";
-import type { DeviceRegistry } from "../deviceAuthLogic";
+import { verifyAdminPin, type DeviceRegistry } from "../deviceAuthLogic";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
 import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
@@ -43,7 +43,9 @@ type SettingsScreenProps = {
   isAdminUnlocked?: boolean;
   deviceRegistry?: DeviceRegistry | null;
   onRefreshDeviceRegistry?: () => Promise<void>;
+  onAdminUnlock?: () => void;
   onAdminLogout?: () => void;
+  appVersion?: string;
 };
 
 const SettingToggleRow = React.memo(function SettingToggleRow({
@@ -122,7 +124,9 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   isAdminUnlocked = false,
   deviceRegistry,
   onRefreshDeviceRegistry,
-  onAdminLogout
+  onAdminUnlock,
+  onAdminLogout,
+  appVersion = "1.6.0"
 }: SettingsScreenProps) {
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
@@ -130,8 +134,47 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   const [updateNotice, setUpdateNotice] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
+  const [adminPinVisible, setAdminPinVisible] = useState(false);
+  const [adminPinInput, setAdminPinInput] = useState("");
+  const [adminPinError, setAdminPinError] = useState("");
   const mountedRef = React.useRef(true);
   const didGrantInitialFocusRef = React.useRef(false);
+  const scrollViewRef = React.useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const versionTapCountRef = React.useRef(0);
+  const lastVersionTapAtRef = React.useRef(0);
+
+  const handleVersionTap = () => {
+    const now = Date.now();
+    if (now - lastVersionTapAtRef.current > 2200) {
+      versionTapCountRef.current = 0;
+    }
+    lastVersionTapAtRef.current = now;
+    versionTapCountRef.current += 1;
+    if (versionTapCountRef.current >= 5) {
+      versionTapCountRef.current = 0;
+      if (isAdminUnlocked) {
+        scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+        return;
+      }
+      setAdminPinInput("");
+      setAdminPinError("");
+      setAdminPinVisible(true);
+    }
+  };
+
+  const handleAdminPinSubmit = () => {
+    if (verifyAdminPin(adminPinInput)) {
+      setAdminPinVisible(false);
+      setAdminPinInput("");
+      setAdminPinError("");
+      onAdminUnlock?.();
+      setTimeout(() => {
+        scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+      }, 150);
+    } else {
+      setAdminPinError("Yönetici şifresi hatalı.");
+    }
+  };
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -189,6 +232,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
     <View style={{ flex: 1, backgroundColor: theme.background }}>
       <ScreenBackdrop />
       <ScrollView
+        ref={scrollViewRef}
         style={styles.container}
         contentContainerStyle={[
           styles.content,
@@ -810,7 +854,88 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           </FocusablePressable>
         </View>
         </View>
+
+        {/* Uygulama Sürüm Bilgileri (5 kez bas → Yönetici Girişi) */}
+        <Pressable
+          onPress={handleVersionTap}
+          hitSlop={10}
+          style={[
+            styles.versionFooter,
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+          ]}
+        >
+          <Text style={[styles.versionTitle, isTvLayout && { fontSize: tv.font(14, 17) }]}>
+            BeqTV
+          </Text>
+          <Text style={[styles.versionSub, isTvLayout && { fontSize: tv.font(12, 15) }]}>
+            Sürüm v{appVersion}
+            {deviceCode ? ` • Cihaz: ${deviceCode}` : ""}
+          </Text>
+        </Pressable>
       </ScrollView>
+
+      <Modal
+        visible={adminPinVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAdminPinVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.borderTint
+              }
+            ]}
+          >
+            <Text style={styles.modalTitle}>Yönetici Girişi</Text>
+            <Text style={styles.modalSub}>
+              Uygulama içi cihaz onay panelini açmak için yönetici şifresini girin.
+            </Text>
+            <TextInput
+              value={adminPinInput}
+              onChangeText={text => {
+                setAdminPinInput(text);
+                if (adminPinError) setAdminPinError("");
+              }}
+              secureTextEntry
+              keyboardType="number-pad"
+              placeholder="Yönetici şifresi"
+              placeholderTextColor={theme.textMuted}
+              onSubmitEditing={handleAdminPinSubmit}
+              autoFocus
+              style={[
+                styles.pinInput,
+                {
+                  backgroundColor: theme.card,
+                  borderColor: adminPinError ? "#EF4444" : theme.borderTint,
+                  color: "#F8FAFC"
+                }
+              ]}
+            />
+            {!!adminPinError && <Text style={styles.pinErrorText}>{adminPinError}</Text>}
+            <View style={styles.modalActions}>
+              <FocusablePressable
+                onPress={() => setAdminPinVisible(false)}
+                style={[
+                  styles.modalBtnSecondary,
+                  { backgroundColor: theme.card, borderColor: theme.borderTint }
+                ]}
+              >
+                <Text style={styles.modalBtnSecondaryText}>Vazgeç</Text>
+              </FocusablePressable>
+              <FocusablePressable
+                onPress={handleAdminPinSubmit}
+                style={[styles.modalBtnPrimary, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.modalBtnPrimaryText}>Giriş Yap</Text>
+              </FocusablePressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 });
@@ -1045,5 +1170,95 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontSize: 11,
     marginTop: 2
+  },
+  versionFooter: {
+    marginTop: 6,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    alignItems: "center",
+    gap: 3
+  },
+  versionTitle: {
+    color: "#F8FAFC",
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.3
+  },
+  versionSub: {
+    color: COLORS.muted,
+    fontSize: 11,
+    fontWeight: "600"
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 360,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12
+  },
+  modalTitle: {
+    color: "#F8FAFC",
+    fontSize: 17,
+    fontWeight: "800"
+  },
+  modalSub: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    lineHeight: 18
+  },
+  pinInput: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 18,
+    fontWeight: "700",
+    letterSpacing: 4,
+    textAlign: "center"
+  },
+  pinErrorText: {
+    color: "#F87171",
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  modalActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 4
+  },
+  modalBtnSecondary: {
+    flex: 1,
+    height: 42,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  modalBtnSecondaryText: {
+    color: "#F8FAFC",
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  modalBtnPrimary: {
+    flex: 1,
+    height: 42,
+    borderRadius: RADII.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  modalBtnPrimaryText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800"
   }
 });
