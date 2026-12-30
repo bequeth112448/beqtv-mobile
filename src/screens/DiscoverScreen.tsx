@@ -197,6 +197,9 @@ type DiscoverScreenProps = {
   catalogCacheEnabled?: boolean;
   catalogRefreshNonce?: number;
   catalogClearNonce?: number;
+  tvSearchTrigger?: number;
+  tvFilterTrigger?: number;
+  onTvFilterMetaChange?: (meta: { label: string; active: boolean }) => void;
   onCatalogCacheStats?: (stats: { pluginCount: number; itemCount: number }) => void;
   detailPreviewEnabled?: boolean;
   preferredVideoLang?: VideoLangPref;
@@ -782,8 +785,8 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isWide ? 4 : isTvLayout ? 6 : 5}
-        maxToRenderPerBatch={isWide ? 3 : isTvLayout ? 4 : 5}
+        initialNumToRender={isWide ? 3 : isTvLayout ? 4 : 5}
+        maxToRenderPerBatch={isWide ? 2 : isTvLayout ? 3 : 5}
         windowSize={3}
         contentContainerStyle={[
           styles.carousel,
@@ -889,8 +892,8 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isTvLayout ? 6 : 5}
-        maxToRenderPerBatch={isTvLayout ? 4 : 5}
+        initialNumToRender={isTvLayout ? 4 : 5}
+        maxToRenderPerBatch={isTvLayout ? 3 : 5}
         windowSize={3}
         style={sideBySide ? styles.searchPluginListFlex : undefined}
         contentContainerStyle={[
@@ -1195,6 +1198,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   catalogCacheEnabled = true,
   catalogRefreshNonce = 0,
   catalogClearNonce = 0,
+  tvSearchTrigger = 0,
+  tvFilterTrigger = 0,
+  onTvFilterMetaChange,
   onCatalogCacheStats,
   detailPreviewEnabled = false,
   preferredVideoLang = "tr",
@@ -9565,6 +9571,30 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setFilterModalTab(selectedFilterPlugin ? "source" : "category");
     setSearchFilterVisible(true);
   };
+  const lastTvSearchTriggerRef = useRef(tvSearchTrigger);
+  const lastTvFilterTriggerRef = useRef(tvFilterTrigger);
+  useEffect(() => {
+    if (!isTvLayout || tvSearchTrigger === lastTvSearchTriggerRef.current) return;
+    lastTvSearchTriggerRef.current = tvSearchTrigger;
+    setTvSearchExpanded(prev => {
+      if (prev && !searchQuery.trim()) {
+        Keyboard.dismiss();
+        closeSearchHistory();
+        return false;
+      }
+      return true;
+    });
+  }, [closeSearchHistory, isTvLayout, searchQuery, tvSearchTrigger]);
+  useEffect(() => {
+    if (!isTvLayout || tvFilterTrigger === lastTvFilterTriggerRef.current) return;
+    lastTvFilterTriggerRef.current = tvFilterTrigger;
+    openFilterModal();
+  });
+  useEffect(() => {
+    if (!isTvLayout || !onTvFilterMetaChange) return;
+    onTvFilterMetaChange({ label: activeFilterLabel, active: hasActiveFilter });
+  }, [activeFilterLabel, hasActiveFilter, isTvLayout, onTvFilterMetaChange]);
+
   const showTvSearchBar = !isTvLayout || tvSearchExpanded || searchResults !== null;
   const showTvInlinePlatforms =
     isTvLayout &&
@@ -9718,61 +9748,62 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             )}
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <FocusablePressable
-              accessibilityLabel="Arama aç"
-              onPress={() => setTvSearchExpanded(true)}
-              style={[
-                styles.filterPillBtn,
-                styles.filterPillBtnCompact,
-                {
-                  width: tv.dim(38, 44),
-                  height: tv.dim(36, 42),
-                  paddingHorizontal: 0,
-                  borderRadius: RADII.pill,
-                  backgroundColor: theme.surfaceElevated,
-                  borderColor: theme.borderTint
-                }
-              ]}
-            >
-              <SearchIcon size={tv.dim(15, 19)} color={theme.accent} />
-            </FocusablePressable>
-
-            <FocusablePressable
-              accessibilityLabel={`Filtre: ${activeFilterLabel}`}
-              onPress={openFilterModal}
-              style={[
-                styles.filterPillBtn,
-                styles.filterPillBtnCompact,
-                {
-                  height: tv.dim(36, 42),
-                  paddingHorizontal: tv.pad(11, 15),
-                  borderRadius: RADII.pill,
-                  gap: 6,
-                  backgroundColor: hasActiveFilter ? theme.accent : theme.surfaceElevated,
-                  borderColor: hasActiveFilter ? theme.accent : theme.borderTint
-                }
-              ]}
-            >
-              <SlidersIcon
-                size={tv.dim(14, 17)}
-                color={hasActiveFilter ? theme.onAccent : theme.accent}
-              />
-              <Text
-                numberOfLines={1}
+          {!onTvFilterMetaChange && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              <FocusablePressable
+                accessibilityLabel="Arama aç"
+                onPress={() => setTvSearchExpanded(true)}
                 style={[
-                  styles.filterPillText,
+                  styles.filterPillBtn,
+                  styles.filterPillBtnCompact,
                   {
-                    fontSize: tv.font(12, 14),
-                    maxWidth: 140,
-                    color: hasActiveFilter ? theme.onAccent : COLORS.text
+                    width: tv.dim(38, 44),
+                    height: tv.dim(36, 42),
+                    paddingHorizontal: 0,
+                    borderRadius: RADII.pill,
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: theme.borderTint
                   }
                 ]}
               >
-                {activeFilterLabel}
-              </Text>
-            </FocusablePressable>
-          </View>
+                <SearchIcon size={tv.dim(15, 19)} color={theme.accent} />
+              </FocusablePressable>
+              <FocusablePressable
+                accessibilityLabel={`Filtre: ${activeFilterLabel}`}
+                onPress={openFilterModal}
+                style={[
+                  styles.filterPillBtn,
+                  styles.filterPillBtnCompact,
+                  {
+                    height: tv.dim(36, 42),
+                    paddingHorizontal: tv.pad(11, 15),
+                    borderRadius: RADII.pill,
+                    gap: 6,
+                    backgroundColor: hasActiveFilter ? theme.accent : theme.surfaceElevated,
+                    borderColor: hasActiveFilter ? theme.accent : theme.borderTint
+                  }
+                ]}
+              >
+                <SlidersIcon
+                  size={tv.dim(14, 17)}
+                  color={hasActiveFilter ? theme.onAccent : theme.accent}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.filterPillText,
+                    {
+                      fontSize: tv.font(12, 14),
+                      maxWidth: 140,
+                      color: hasActiveFilter ? theme.onAccent : COLORS.text
+                    }
+                  ]}
+                >
+                  {activeFilterLabel}
+                </Text>
+              </FocusablePressable>
+            </View>
+          )}
         </View>
       ) : (
       <View style={useCompactBar ? styles.compactSingleRow : styles.portraitStack}>
@@ -10470,9 +10501,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     });
   }, [featuredHeroItems.length, heroSlideWidth]);
 
-  // Auto-slide horizontally every 5 seconds unless hidden, searching, inspecting details, or dragging
+  // Auto-slide horizontally every 5 seconds unless on TV, hidden, searching, inspecting details, or dragging
   useEffect(() => {
     if (
+      isTvLayout ||
       featuredHeroItems.length <= 1 ||
       isHidden ||
       detailVisible ||
@@ -10507,13 +10539,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const clamped = Math.max(0, Math.min(featuredHeroItems.length - 1, idx));
       heroDraggingRef.current = false;
       setHeroSlideIdx(clamped);
-      heroScrollRef.current?.scrollTo({
-        x: clamped * heroSlideWidth,
-        animated: true
-      });
+      if (!isTvLayout) {
+        heroScrollRef.current?.scrollTo({
+          x: clamped * heroSlideWidth,
+          animated: true
+        });
+      }
       setHeroTimerKey(k => k + 1);
     },
-    [featuredHeroItems.length, heroSlideWidth]
+    [featuredHeroItems.length, heroSlideWidth, isTvLayout]
   );
 
   const handleHeroDetails = useCallback(
@@ -10614,7 +10648,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               }
             }}
           >
-            {featuredHeroItems.map((slide, idx) => {
+            {(isTvLayout ? [featuredHeroItems[safeHeroSlideIdx]].filter(Boolean) : featuredHeroItems).map((slide, idx) => {
               const isCuratedSlide = slide.pluginId === "__curated__";
               return (
                 <View
@@ -11139,9 +11173,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </View>
             )
           }
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          windowSize={isTvLayout ? 3 : 5}
+          initialNumToRender={isTvLayout ? 2 : 3}
+          maxToRenderPerBatch={isTvLayout ? 2 : 3}
+          windowSize={isTvLayout ? 2 : 5}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
@@ -11179,9 +11213,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </Text>
             ) : undefined
           }
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          windowSize={isTvLayout ? 3 : 5}
+          initialNumToRender={isTvLayout ? 2 : 3}
+          maxToRenderPerBatch={isTvLayout ? 2 : 3}
+          windowSize={isTvLayout ? 2 : 5}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
