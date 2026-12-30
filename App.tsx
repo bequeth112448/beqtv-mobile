@@ -188,6 +188,7 @@ import {
   type DeviceRegistry
 } from "./src/deviceAuthLogic";
 import {
+  DEVICE_ADMIN_PANEL_URL,
   checkDeviceWithFirebaseServer,
   downloadCloudSyncBackup,
   getOrCreateDeviceCode,
@@ -212,8 +213,7 @@ const DEFAULT_CLOUDSTREAM_REPO_URLS = [
 const DEFAULT_REPOS_MANIFEST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/default-repos.json";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
-const DEFAULT_GITHUB_PLAYLIST_URL =
-  "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u";
+const DEFAULT_GITHUB_PLAYLIST_URL = `${DEVICE_ADMIN_PANEL_URL}/api/playlist`;
 const GITHUB_RELEASES_ATOM_URL =
   "https://github.com/bequeth112448/beqtv-mobile/releases.atom";
 const GITHUB_LATEST_RELEASE_URL =
@@ -3148,16 +3148,20 @@ export default function App() {
 
           setPlaylists(initialPlaylists);
 
-          // Silent refresh from GitHub kanallar.m3u
+          // Silent refresh from private device-gated server endpoint (/api/playlist)
           void (async () => {
             try {
-              const ghRes = await fetch(`${DEFAULT_GITHUB_PLAYLIST_URL}?t=${Date.now()}`, {
-                headers: {
-                  Accept:
-                    "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*",
-                  "Cache-Control": "no-cache"
+              const deviceId = await getOrCreateDeviceCode();
+              const ghRes = await fetch(
+                `${DEFAULT_GITHUB_PLAYLIST_URL}?code=${encodeURIComponent(deviceId)}&t=${Date.now()}`,
+                {
+                  headers: {
+                    Accept:
+                      "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*",
+                    "Cache-Control": "no-cache"
+                  }
                 }
-              });
+              );
               if (!ghRes.ok) return;
               const ghChannels = parseM3U(await ghRes.text());
               if (ghChannels.length === 0 || !mounted) return;
@@ -3168,7 +3172,7 @@ export default function App() {
                 !existingGh || existingGh.url !== DEFAULT_GITHUB_PLAYLIST_URL;
               const ghPlaylist: SavedPlaylist = {
                 id: DEFAULT_GITHUB_PLAYLIST_ID,
-                name: "kanallar.m3u",
+                name: "BeqTV Kanallar",
                 sourceType: "url",
                 url: DEFAULT_GITHUB_PLAYLIST_URL,
                 enabled: migratingFromLegacy ? true : existingGh.enabled,
@@ -3188,7 +3192,7 @@ export default function App() {
                 });
               }
             } catch {
-              // Embedded list remains active
+              // Existing cached list remains active
             }
           })();
 

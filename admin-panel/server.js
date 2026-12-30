@@ -933,6 +933,84 @@ app.get("/api/epg", async (req, res) => {
 });
 
 // ============================================================
+// Private Device-Gated Live TV Playlist (hidden from public GitHub)
+// ============================================================
+const PLAYLIST_CACHE_TTL_MS = 10 * 60_000;
+let playlistCache = { content: "", updatedAt: "", fetchedAt: 0 };
+
+async function getPrivatePlaylist(force = false) {
+  if (!force && playlistCache.content && Date.now() - playlistCache.fetchedAt < PLAYLIST_CACHE_TTL_MS) {
+    return playlistCache;
+  }
+  const snap = await db.collection("privateAssets").doc("playlist").get();
+  if (!snap.exists) {
+    return { content: "", updatedAt: "", fetchedAt: Date.now() };
+  }
+  const data = snap.data() || {};
+  playlistCache = {
+    content: typeof data.content === "string" ? data.content : "",
+    updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : "",
+    fetchedAt: Date.now()
+  };
+  return playlistCache;
+}
+
+app.get("/api/playlist", async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`playlist:${ip}`, 20, 60_000)) {
+      res.status(429).send("Çok fazla istek.");
+      return;
+    }
+    const code = String(req.query?.code || "").trim().toUpperCase();
+    if (!CODE_RE.test(code)) {
+      res.status(403).send("Yetkisiz cihaz.");
+      return;
+    }
+    const state = computeDeviceStateResponse(code);
+    if (!state.allowed) {
+      res.status(403).send("Cihaz onaylı değil.");
+      return;
+    }
+    const data = await getPrivatePlaylist(false);
+    if (!data.content) {
+      res.status(404).send("Kanal listesi bulunamadı.");
+      return;
+    }
+    res.setHeader("Content-Type", "application/x-mpegURL; charset=utf-8");
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.send(data.content);
+  } catch (err) {
+    console.error("playlist GET error:", err?.message || err);
+    res.status(500).send("Kanal listesi alınamadı.");
+  }
+});
+
+app.post("/api/admin/playlist", express.json({ limit: "1mb" }), requireAdmin, async (req, res) => {
+  try {
+    const content = typeof req.body?.content === "string" ? req.body.content : "";
+    if (!content.trim() || !content.includes("#EXTINF")) {
+      res.status(400).json({ error: "Geçersiz M3U içeriği." });
+      return;
+    }
+    if (content.length > 900_000) {
+      res.status(413).json({ error: "Kanal listesi boyutu sınırı aştı." });
+      return;
+    }
+    const updatedAt = new Date().toISOString();
+    await db.collection("privateAssets").doc("playlist").set({
+      content,
+      updatedAt
+    });
+    playlistCache = { content, updatedAt, fetchedAt: Date.now() };
+    res.json({ ok: true, updatedAt, bytes: content.length });
+  } catch (err) {
+    console.error("playlist POST error:", err?.message || err);
+    res.status(500).json({ error: "Kanal listesi kaydedilemedi." });
+  }
+});
+
+// ============================================================
 // Cloud Sync Backup (Favorites + Watch History across Phone ↔ TV)
 // ============================================================
 function normalizeSyncKey(raw) {

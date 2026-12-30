@@ -2785,6 +2785,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const activeChannelObj = source.isLive
     ? channels.find(c => c.id === source.id) || null
     : null;
+  const activeChannelNowNext =
+    source.isLive && epgVersion > 0
+      ? getChannelNowNext(activeChannelObj?.name || source.title, epgMap)
+      : { current: null, next: null };
+  const activeChannelEpgLine = source.isLive ? formatNowNextBadge(activeChannelNowNext) : "";
 
   const sharedModals = (
     <>
@@ -3336,7 +3341,19 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       </View>
                     )}
                   </View>
-                  {!!subtitleText && (
+                  {activeChannelEpgLine ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.hudSubtitle,
+                        { color: "#93C5FD", fontWeight: "600" },
+                        isTvUi && { fontSize: tv.font(12, 15), marginTop: 2 }
+                      ]}
+                    >
+                      {activeChannelNowNext.current ? "● " : ""}
+                      {activeChannelEpgLine}
+                    </Text>
+                  ) : !!subtitleText ? (
                     <Text
                       numberOfLines={1}
                       style={[
@@ -3346,7 +3363,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     >
                       {subtitleText}
                     </Text>
-                  )}
+                  ) : null}
                 </View>
               </View>
 
