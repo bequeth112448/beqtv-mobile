@@ -2968,6 +2968,12 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   onFocus={() => handleStepChannel(1, true)}
                   style={styles.bottomEdgeTrigger}
                 />
+                <Pressable
+                  focusable
+                  accessibilityLabel="Kanal listesini aç"
+                  onFocus={() => openDrawer()}
+                  style={styles.leftEdgeTrigger}
+                />
               </>
             )}
             {hasDuration && !source.isLive && (
@@ -4104,12 +4110,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               style={[
                 styles.drawerPanel,
                 isTvUi && {
-                  width: tv.dim(300, 420),
-                  maxWidth: "52%",
+                  width: tv.dim(340, 470),
+                  maxWidth: "56%",
                   paddingTop: tv.pad(14, 22),
                   paddingHorizontal: tv.pad(12, 18)
                 },
-                { backgroundColor: "rgba(12, 13, 17, 0.97)" }
+                {
+                  backgroundColor: "rgba(9, 11, 16, 0.96)",
+                  borderRightWidth: 1,
+                  borderRightColor: "rgba(255,255,255,0.08)"
+                }
               ]}
             >
               <View style={styles.drawerHeader}>
@@ -4287,7 +4297,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 }}
                 onScrollToIndexFailed={() => {}}
                 contentContainerStyle={[styles.drawerList, isTvUi && { paddingHorizontal: 4 }]}
-                renderItem={({ item }) => {
+                renderItem={({ item, index }) => {
                   const active = item.id === source.id;
                   const nowNext =
                     epgVersion > 0 ? getChannelNowNext(item.name, epgMap) : { current: null, next: null };
@@ -4296,18 +4306,22 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   return (
                     <FocusablePressable
                       disableFocusScale
-                      focusRadius={10}
+                      focusRadius={12}
                       hasTVPreferredFocus={isTvUi && active}
                       onPress={() => {
                         onSelectChannel(item);
                         closeDrawer();
                       }}
+                      focusedStyle={{
+                        backgroundColor: "rgba(255,255,255,0.09)",
+                        borderColor: theme.accent
+                      }}
                       style={[
                         styles.drawerRow,
-                        { height: drawerRowHeight },
+                        { height: drawerRowHeight, borderRadius: 12 },
                         isTvUi && {
                           paddingHorizontal: tv.pad(10, 14),
-                          gap: tv.pad(10, 14)
+                          gap: tv.pad(10, 12)
                         },
                         active && {
                           backgroundColor: theme.active,
@@ -4317,18 +4331,30 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     >
                       {({ focused }) => (
                         <>
+                          <Text
+                            style={{
+                              width: isTvUi ? tv.dim(26, 34) : 22,
+                              textAlign: "right",
+                              color: active || focused ? theme.accent : COLORS.muted,
+                              fontSize: isTvUi ? tv.font(11, 14) : 11,
+                              fontWeight: "800",
+                              fontVariant: ["tabular-nums"]
+                            }}
+                          >
+                            {index + 1}
+                          </Text>
                           <ChannelLogo
                             uri={item.logo}
                             name={item.name}
                             selected={active || focused}
-                            size={isTvUi ? tv.dim(32, 46) : 32}
+                            size={isTvUi ? tv.dim(36, 48) : 34}
                           />
                           <View style={styles.drawerRowText}>
                             <Text
                               numberOfLines={1}
                               style={[
                                 styles.drawerChannelName,
-                                isTvUi && { fontSize: tv.font(13, 18) },
+                                isTvUi && { fontSize: tv.font(13.5, 18) },
                                 (active || focused) && { color: theme.accent }
                               ]}
                             >
@@ -4340,7 +4366,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                                   numberOfLines={1}
                                   style={[
                                     styles.drawerChannelEpg,
-                                    isTvUi && { fontSize: tv.font(10, 13.5) }
+                                    isTvUi && { fontSize: tv.font(10.5, 13.5) }
                                   ]}
                                 >
                                   {nowNext.current ? "● " : ""}
@@ -4362,7 +4388,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                                 numberOfLines={1}
                                 style={[
                                   styles.drawerChannelCat,
-                                  isTvUi && { fontSize: tv.font(10, 13.5) }
+                                  isTvUi && { fontSize: tv.font(10, 13) }
                                 ]}
                               >
                                 {item.category}
@@ -4370,7 +4396,24 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                             )}
                           </View>
                           {active && (
-                            <View style={[styles.drawerPlayingDot, { backgroundColor: theme.accent }]} />
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 4,
+                                backgroundColor: "rgba(239,68,68,0.18)",
+                                borderColor: "rgba(239,68,68,0.5)",
+                                borderWidth: 1,
+                                borderRadius: 6,
+                                paddingHorizontal: 6,
+                                paddingVertical: 2
+                              }}
+                            >
+                              <View style={[styles.drawerPlayingDot, { backgroundColor: "#EF4444", marginRight: 0, width: 6, height: 6 }]} />
+                              <Text style={{ color: "#FCA5A5", fontSize: isTvUi ? tv.font(8.5, 10) : 8.5, fontWeight: "900", letterSpacing: 0.4 }}>
+                                CANLI
+                              </Text>
+                            </View>
                           )}
                         </>
                       )}

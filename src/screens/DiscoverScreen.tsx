@@ -1598,6 +1598,71 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const vodShowcaseLoadedIdsRef = useRef<Set<string>>(new Set());
   const sourceCatCacheRef = useRef<Map<UnifiedCategoryKey, CategoryRowData[]>>(new Map());
   const sourceCatReqIdRef = useRef(0);
+
+  const searchSuggestions = useMemo(() => {
+    const rawQ = searchQuery.trim();
+    if (rawQ.length < 2) return [];
+    const normQ = normalizeSearchText(rawQ);
+    if (!normQ) return [];
+
+    type SugEntry = {
+      key: string;
+      title: string;
+      badge?: string;
+      score: number;
+    };
+    const seen = new Map<string, SugEntry>();
+    const consider = (titleRaw: string, badge?: string, boost = 0) => {
+      const title = String(titleRaw || "").trim();
+      if (!title) return;
+      const norm = normalizeSearchText(title);
+      if (!norm || norm === normQ) return;
+      let score = 0;
+      if (norm.startsWith(normQ)) score = 100 + boost;
+      else if (norm.split(/\s+/).some(w => w.startsWith(normQ))) score = 70 + boost;
+      else if (norm.includes(normQ)) score = 40 + boost;
+      else return;
+      const prev = seen.get(norm);
+      if (!prev || score > prev.score) {
+        seen.set(norm, { key: norm, title, badge, score });
+      }
+    };
+
+    for (const term of recentSearches) {
+      consider(term, "Son", 25);
+    }
+    const cacheSnap = catalogCacheRef.current;
+    if (cacheSnap) {
+      for (const item of cacheSnap.searchIndex || []) {
+        const badge = item.type === "TvSeries" ? "Dizi" : item.type === "Movie" ? "Film" : undefined;
+        consider(item.name, badge, 10);
+      }
+      for (const home of Object.values(cacheSnap.homes || {})) {
+        for (const cat of home.pages || []) {
+          for (const item of cat.list || []) {
+            const badge = item.type === "TvSeries" ? "Dizi" : item.type === "Movie" ? "Film" : undefined;
+            consider(item.name, badge, 5);
+          }
+        }
+      }
+    }
+    for (const sec of vodShowcaseSectionsRef.current || []) {
+      for (const item of sec.items || []) {
+        const badge = item.type === "TvSeries" ? "Dizi" : item.type === "Movie" ? "Film" : undefined;
+        consider(item.name, badge, 8);
+      }
+    }
+    for (const sec of selectedPlatformCatalog?.sections || []) {
+      for (const item of sec.items || []) {
+        const badge = item.type === "TvSeries" ? "Dizi" : item.type === "Movie" ? "Film" : undefined;
+        consider(item.name, badge, 12);
+      }
+    }
+
+    return Array.from(seen.values())
+      .sort((a, b) => b.score - a.score || a.title.length - b.title.length)
+      .slice(0, 6);
+  }, [catalogCacheReady, recentSearches, searchQuery, selectedPlatformCatalog]);
   const tempBundleSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tempBundleDirtyRef = useRef(false);
 
@@ -9663,7 +9728,107 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         )}
       </View>
 
-      {searchHistoryOpen && searchResults === null && recentSearches.length > 0 && (
+      {searchQuery.trim().length >= 2 &&
+        searchSuggestions.length > 0 &&
+        (searchHistoryOpen || searchResults === null) && (
+          <View
+            style={[
+              styles.recentListCard,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }
+            ]}
+          >
+            <View
+              style={[
+                styles.recentListHeader,
+                isTvLayout && { paddingHorizontal: tv.pad(12, 18), paddingVertical: tv.pad(7, 10) },
+                { borderBottomColor: theme.borderTint }
+              ]}
+            >
+              <Text
+                style={[
+                  styles.recentListTitle,
+                  { color: theme.accent },
+                  isTvLayout && { fontSize: tv.font(12, 16) }
+                ]}
+              >
+                Öneriler
+              </Text>
+              <FocusablePressable
+                accessibilityLabel="Önerileri kapat"
+                disableFocusScale
+                focusRadius={8}
+                onFocus={handleSearchAreaFocus}
+                onBlur={handleSearchAreaBlur}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  closeSearchHistory();
+                }}
+                style={[
+                  styles.recentRowDeleteBtn,
+                  isTvLayout && { width: tv.dim(28, 34), height: tv.dim(28, 34) }
+                ]}
+              >
+                <CloseIcon size={isTvLayout ? tv.dim(15, 19) : 15} color={COLORS.muted} />
+              </FocusablePressable>
+            </View>
+            {searchSuggestions.map((sug, idx) => (
+              <View
+                key={`sug-${sug.key}`}
+                style={[
+                  styles.recentListRow,
+                  isTvLayout && { paddingHorizontal: tv.pad(12, 18), minHeight: tv.dim(44, 52) },
+                  idx > 0 && { borderTopWidth: 1, borderTopColor: theme.borderTint }
+                ]}
+              >
+                <FocusablePressable
+                  containerStyle={styles.recentRowWrap}
+                  disableFocusScale
+                  focusRadius={8}
+                  onFocus={handleSearchAreaFocus}
+                  onBlur={handleSearchAreaBlur}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    closeSearchHistory();
+                    setSearchQuery(sug.title);
+                    void handleSearch(unifiedSearchEnabled, sug.title);
+                  }}
+                  style={[
+                    styles.recentRowTouch,
+                    isTvLayout && { paddingVertical: tv.pad(9, 12), gap: tv.pad(8, 12) }
+                  ]}
+                >
+                  <SearchIcon size={isTvLayout ? tv.dim(15, 19) : 15} color={theme.accent} />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.recentRowText,
+                      isTvLayout && { fontSize: tv.font(14, 18) }
+                    ]}
+                  >
+                    {sug.title}
+                  </Text>
+                  {!!sug.badge && (
+                    <Text
+                      style={{
+                        color: sug.badge === "Son" ? COLORS.muted : "#93C5FD",
+                        fontSize: isTvLayout ? tv.font(11, 13) : 11,
+                        fontWeight: "700",
+                        marginLeft: "auto"
+                      }}
+                    >
+                      {sug.badge}
+                    </Text>
+                  )}
+                </FocusablePressable>
+              </View>
+            ))}
+          </View>
+        )}
+
+      {searchHistoryOpen &&
+        searchQuery.trim().length < 2 &&
+        searchResults === null &&
+        recentSearches.length > 0 && (
         <View
           style={[
             styles.recentListCard,
