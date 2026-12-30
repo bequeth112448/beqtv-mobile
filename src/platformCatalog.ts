@@ -579,7 +579,7 @@ export function matchJustWatchProviderCodes(
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 6000
+  timeoutMs = 2800
 ): Promise<Response | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -597,7 +597,7 @@ async function fetchWithTimeout(
 async function fetchJsonWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 6000
+  timeoutMs = 2800
 ): Promise<any | null> {
   const res = await fetchWithTimeout(url, init, timeoutMs);
   if (!res) return null;
@@ -611,7 +611,7 @@ async function fetchJsonWithTimeout(
 async function fetchTextWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 6000
+  timeoutMs = 2800
 ): Promise<string | null> {
   const res = await fetchWithTimeout(url, init, timeoutMs);
   if (!res) return null;

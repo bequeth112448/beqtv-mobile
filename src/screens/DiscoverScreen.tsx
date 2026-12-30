@@ -2303,11 +2303,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       setSelectedPlatformCatalog(cached);
       setLoadingPlatformCatalog(false);
     } else {
-      setSelectedPlatformCatalog(null);
-      setLoadingPlatformCatalog(true);
+      const seedSections = buildPlatformSeedSections(unifiedPlatformFilter);
+      if (seedSections.length > 0) {
+        setSelectedPlatformCatalog({
+          platformKey: unifiedPlatformFilter,
+          source: "curated-hydrated",
+          featuredItems: seedSections[0]?.items.slice(0, 8) || [],
+          sections: seedSections
+        });
+        setLoadingPlatformCatalog(false);
+      } else {
+        setSelectedPlatformCatalog(null);
+        setLoadingPlatformCatalog(true);
+      }
       void fetchPlatformCatalog(unifiedPlatformFilter, false, findLocalSeedPoster)
         .then(payload => {
-          if (!cancelled && platformCatalogReqIdRef.current === reqId) {
+          if (
+            !cancelled &&
+            platformCatalogReqIdRef.current === reqId &&
+            payload.sections.length > 0
+          ) {
             setSelectedPlatformCatalog(payload);
           }
         })
