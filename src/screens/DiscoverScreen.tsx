@@ -2803,7 +2803,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       const isVodCandidatePlugin = (p: CloudStreamPluginEntry) => {
-        if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return false;
+        if ((pluginFailCountRef.current.get(p.id) || 0) >= 5) return false;
         if (!shouldIncludePluginForVideoLang(p, preferredVideoLangRef.current)) return false;
         const cats = classifyPluginCategories(p);
         if (cats.includes("live") && cats.length === 1) return false;
@@ -6027,7 +6027,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const seenPluginIds = new Set<string>(
           allBundledSources.map(a => a.pluginId)
         );
-        const deadline = Date.now() + 16000;
+        const deadline = Date.now() + (isTvLayout ? 22000 : 16000);
 
         const rawPool: InstalledPlugin[] = [];
         const seenPoolIds = new Set<string>();
@@ -6036,7 +6036,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           if (isInstallerOrMetaPlugin(p)) return;
           const cats = classifyPluginCategories(p);
           if (cats.includes("live") && cats.length === 1) return;
-          if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return;
+          if ((pluginFailCountRef.current.get(p.id) || 0) >= 5) return;
           if (isPluginCircuitOpen(p.id)) return;
           seenPoolIds.add(p.id);
           rawPool.push(p);

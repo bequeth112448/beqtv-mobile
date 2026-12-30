@@ -30,25 +30,25 @@ export type DeviceHardwareHints = {
 const TIER_PROFILES: Record<DevicePerfTier, AdaptivePerfProfile> = {
   low: {
     tier: "low",
-    fastSearchConcurrency: 6,
-    coldSearchConcurrency: 1,
-    coldSearchCap: 8,
-    activeColdSearches: 3,
-    altVerifyWorkers: 3,
-    movieBgStreamWorkers: 2,
-    platformPoolSize: 5,
-    platformTitleConcurrency: 1,
-    searchFlushFirstMs: 160,
-    searchFlushIntervalMs: 850,
-    platformFlushIntervalMs: 700,
-    playerBufferMaxMb: 16,
+    fastSearchConcurrency: 9,
+    coldSearchConcurrency: 2,
+    coldSearchCap: 22,
+    activeColdSearches: 6,
+    altVerifyWorkers: 4,
+    movieBgStreamWorkers: 3,
+    platformPoolSize: 8,
+    platformTitleConcurrency: 2,
+    searchFlushFirstMs: 140,
+    searchFlushIntervalMs: 650,
+    platformFlushIntervalMs: 500,
+    playerBufferMaxMb: 18,
     bgRefreshWorkers: 1
   },
   mid: {
     tier: "mid",
     fastSearchConcurrency: 12,
     coldSearchConcurrency: 2,
-    coldSearchCap: 16,
+    coldSearchCap: 20,
     activeColdSearches: 6,
     altVerifyWorkers: 5,
     movieBgStreamWorkers: 4,
@@ -158,9 +158,9 @@ export type PluginHealthRecord = {
   lastUpdatedAt: number;
 };
 
-const CIRCUIT_FAIL_THRESHOLD = 3;
-const CIRCUIT_BASE_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
-const CIRCUIT_MAX_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
+const CIRCUIT_FAIL_THRESHOLD = 6;
+const CIRCUIT_BASE_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes
+const CIRCUIT_MAX_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_HEALTH_RECORDS = 160;
 
 const pluginHealthMap = new Map<string, PluginHealthRecord>();

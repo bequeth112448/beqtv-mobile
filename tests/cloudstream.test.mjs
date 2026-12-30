@@ -2143,15 +2143,18 @@ test("adaptivePerf scales device tiers safely and plugin circuit breaker skips d
   const t0 = 1_700_000_000_000;
   recordPluginFailure("dead-plug", t0);
   recordPluginFailure("dead-plug", t0 + 100);
-  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 200), false);
+  recordPluginFailure("dead-plug", t0 + 200);
   recordPluginFailure("dead-plug", t0 + 300);
-  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 400), true);
+  recordPluginFailure("dead-plug", t0 + 400);
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 450), false);
+  recordPluginFailure("dead-plug", t0 + 500);
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 600), true);
   assert.ok(getPluginHealthScore("dead-plug") < 0);
-  // Half-open after cooldown expires
-  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 11 * 60 * 1000), false);
+  // Half-open after cooldown expires (2 min base)
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 3 * 60 * 1000), false);
   // Success resets breaker
-  recordPluginSuccess("dead-plug", 450, t0 + 11 * 60 * 1000 + 500);
-  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 11 * 60 * 1000 + 600), false);
+  recordPluginSuccess("dead-plug", 450, t0 + 3 * 60 * 1000 + 500);
+  assert.equal(isPluginCircuitOpen("dead-plug", t0 + 3 * 60 * 1000 + 600), false);
   assert.ok(getPluginHealthScore("dead-plug") > 0);
   resetPluginCircuitBreaker();
 });

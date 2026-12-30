@@ -2123,9 +2123,11 @@ export default function App() {
     loadedEpisodeDataForPlayerRef.current = null;
     isVideoPortraitRef.current = false;
     setVideoAspectMode("unknown");
+    const snapshotSrc = playbackSourceRef.current;
+    const snapshotTime = currentTimeRef.current;
+    const snapshotDur = durationRef.current;
     currentTimeRef.current = 0;
     durationRef.current = 0;
-    flushCurrentProgress();
     setDrawerOpen(false);
     setIsPip(false);
     setPlaybackSource(null);
@@ -2134,6 +2136,11 @@ export default function App() {
     setFailedSourceUrls([]);
     setManualFullscreen(false);
     setPlayerStatusHint("");
+    if (snapshotSrc && !snapshotSrc.isLive && snapshotSrc.url && snapshotDur > 0) {
+      setTimeout(() => {
+        persistProgressForSource(snapshotSrc, snapshotTime, snapshotDur, true);
+      }, 0);
+    }
   }
 
   function goHome() {
