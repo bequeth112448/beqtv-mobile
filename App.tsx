@@ -210,7 +210,7 @@ const DEFAULT_REPOS_MANIFEST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/default-repos.json";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
 const DEFAULT_GITHUB_PLAYLIST_URL =
-  "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u8";
+  "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/kanallar.m3u";
 const GITHUB_RELEASES_ATOM_URL =
   "https://github.com/bequeth112448/beqtv-mobile/releases.atom";
 const GITHUB_LATEST_RELEASE_URL =
@@ -3110,13 +3110,14 @@ export default function App() {
 
           setPlaylists(initialPlaylists);
 
-          // Optional silent refresh from GitHub if kanallar.m3u8 is uploaded there later
+          // Silent refresh from GitHub kanallar.m3u
           void (async () => {
             try {
-              const ghRes = await fetch(DEFAULT_GITHUB_PLAYLIST_URL, {
+              const ghRes = await fetch(`${DEFAULT_GITHUB_PLAYLIST_URL}?t=${Date.now()}`, {
                 headers: {
                   Accept:
-                    "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*"
+                    "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*",
+                  "Cache-Control": "no-cache"
                 }
               });
               if (!ghRes.ok) return;
@@ -3125,12 +3126,14 @@ export default function App() {
               const existingGh = initialPlaylists.find(
                 pl => pl.id === DEFAULT_GITHUB_PLAYLIST_ID
               );
+              const migratingFromLegacy =
+                !existingGh || existingGh.url !== DEFAULT_GITHUB_PLAYLIST_URL;
               const ghPlaylist: SavedPlaylist = {
                 id: DEFAULT_GITHUB_PLAYLIST_ID,
-                name: "BeqTV Kanallar",
+                name: "kanallar.m3u",
                 sourceType: "url",
                 url: DEFAULT_GITHUB_PLAYLIST_URL,
-                enabled: existingGh ? existingGh.enabled : true,
+                enabled: migratingFromLegacy ? true : existingGh.enabled,
                 channels: prefixPlaylistChannels(DEFAULT_GITHUB_PLAYLIST_ID, ghChannels),
                 updatedAt: new Date().toISOString()
               };
