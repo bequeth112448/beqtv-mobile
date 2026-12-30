@@ -46,7 +46,15 @@ import {
 } from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
+import {
+  fetchTurkishEpg,
+  formatNowNextBadge,
+  getChannelNowNext,
+  getEpgProgressPct,
+  type EpgProgramme
+} from "../epgService";
 import { ChannelLogo } from "./ChannelLogo";
+import { ChannelEpgModal } from "./ChannelEpgModal";
 import { FocusablePressable } from "./FocusablePressable";
 import { SmartPosterImage } from "./SmartPosterImage";
 import {
@@ -57,6 +65,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
+  EpgIcon,
   EpisodesIcon,
   ExpandIcon,
   FolderIcon,
@@ -1616,7 +1625,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const theme = useTheme();
   const isTvUi = Boolean(Platform.isTV || isTvLayout);
   const tv = useTvScale(isTvUi);
-  const drawerRowHeight = tv.dim(52, 74);
+  const drawerRowHeight = isTvUi ? tv.dim(64, 86) : 62;
   const drawerListRef = useRef<FlatList<Channel>>(null);
   const videoViewRef = useRef<VideoView>(null);
   const [hudVisible, setHudVisible] = useState(false);
@@ -1668,6 +1677,37 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const [qualityPickerVisible, setQualityPickerVisible] = useState(false);
   const [playerSettingsVisible, setPlayerSettingsVisible] = useState(false);
   const [playerSettingsPage, setPlayerSettingsPage] = useState<"main" | "subtitles">("main");
+  const [epgMap, setEpgMap] = useState<Record<string, EpgProgramme[]>>({});
+  const [epgVersion, setEpgVersion] = useState(0);
+  const [epgLoading, setEpgLoading] = useState(false);
+  const [channelEpgVisible, setChannelEpgVisible] = useState(false);
+
+  const loadEpg = useCallback(async (force = false) => {
+    setEpgLoading(true);
+    try {
+      const map = await fetchTurkishEpg(force);
+      setEpgMap(map);
+      setEpgVersion(v => v + 1);
+    } finally {
+      setEpgLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!source?.isLive) {
+      setChannelEpgVisible(false);
+      return;
+    }
+    void loadEpg(false);
+  }, [loadEpg, source?.isLive]);
+
+  useEffect(() => {
+    if (!source?.isLive || (!drawerOpen && !channelEpgVisible)) return;
+    const id = setInterval(() => {
+      setEpgVersion(v => v + 1);
+    }, 60_000);
+    return () => clearInterval(id);
+  }, [channelEpgVisible, drawerOpen, source?.isLive]);
   const [videoContentFit, setVideoContentFit] = useState<"contain" | "cover">("contain");
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [activeSubtitleTrack, setActiveSubtitleTrack] = useState<SubtitleTrack | null>(() => {
@@ -2678,6 +2718,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     hudVisible,
     playerSettingsVisible,
     playerSettingsPage,
+    channelEpgVisible,
     cancelScrubLock,
     closeDrawer,
     hideHud,
@@ -2689,6 +2730,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     hudVisible,
     playerSettingsVisible,
     playerSettingsPage,
+    channelEpgVisible,
     cancelScrubLock,
     closeDrawer,
     hideHud,
@@ -2699,6 +2741,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     if (!onRegisterBackHandler) return;
     onRegisterBackHandler(() => {
       const s = backStateRef.current;
+      if (s.channelEpgVisible) {
+        setChannelEpgVisible(false);
+        s.scheduleHudHide();
+        return true;
+      }
       if (s.playerSettingsVisible) {
         if (s.playerSettingsPage === "subtitles") {
           setPlayerSettingsPage("main");
@@ -2735,9 +2782,27 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const subtitleText = buildSourceSubtitle(source);
   const actualTrackLabel = formatTrackLabel(activeVideoTrack);
   const activeSourceLabel = source.serverName || source.subtitle || "";
+  const activeChannelObj = source.isLive
+    ? channels.find(c => c.id === source.id) || null
+    : null;
 
   const sharedModals = (
     <>
+      <ChannelEpgModal
+        visible={Boolean(source.isLive && channelEpgVisible)}
+        isTvLayout={isTvUi}
+        channelName={activeChannelObj?.name || source.title}
+        channelLogo={activeChannelObj?.logo || source.posterUrl}
+        epgMap={epgMap}
+        loading={epgLoading}
+        onRefresh={() => {
+          void loadEpg(true);
+        }}
+        onClose={() => {
+          setChannelEpgVisible(false);
+          scheduleHudHide();
+        }}
+      />
       <PlayerSettingsModal
         visible={playerSettingsVisible}
         page={playerSettingsPage}
@@ -3363,6 +3428,47 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     )}
                   </FocusablePressable>
                 ) : null}
+                {source.isLive && (
+                  <FocusablePressable
+                    focusable={!scrubLocked}
+                    disabled={scrubLocked}
+                    accessibilityLabel="Yayın akışı (EPG)"
+                    onFocus={showHudTemporarily}
+                    onPress={
+                      scrubLocked
+                        ? undefined
+                        : () => {
+                            clearHideTimer();
+                            setChannelEpgVisible(true);
+                            if (Object.keys(epgMap).length === 0) {
+                              void loadEpg(false);
+                            }
+                          }
+                    }
+                    style={[
+                      styles.hudActionBtn,
+                      isTvUi && { height: tv.dim(32, 36), paddingHorizontal: tv.pad(10, 12) }
+                    ]}
+                  >
+                    {({ focused }) => (
+                      <>
+                        <EpgIcon
+                          size={isTvUi ? tv.dim(13, 14) : 13}
+                          color={focused ? theme.accent : COLORS.text}
+                        />
+                        <Text
+                          style={[
+                            styles.hudActionText,
+                            isTvUi && { fontSize: tv.font(11, 13) },
+                            { color: focused ? theme.accent : COLORS.text }
+                          ]}
+                        >
+                          EPG
+                        </Text>
+                      </>
+                    )}
+                  </FocusablePressable>
+                )}
                 {channels.length > 0 && (
                   <FocusablePressable
                     focusable={!scrubLocked}
@@ -4144,6 +4250,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               <FlatList
                 ref={drawerListRef}
                 data={drawerChannels}
+                extraData={epgVersion}
                 keyExtractor={item => item.id}
                 showsVerticalScrollIndicator={false}
                 initialNumToRender={12}
@@ -4162,6 +4269,10 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 contentContainerStyle={[styles.drawerList, isTvUi && { paddingHorizontal: 4 }]}
                 renderItem={({ item }) => {
                   const active = item.id === source.id;
+                  const nowNext =
+                    epgVersion > 0 ? getChannelNowNext(item.name, epgMap) : { current: null, next: null };
+                  const epgLine = formatNowNextBadge(nowNext);
+                  const epgProgress = nowNext.current ? getEpgProgressPct(nowNext.current) : 0;
                   return (
                     <FocusablePressable
                       disableFocusScale
@@ -4173,8 +4284,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       }}
                       style={[
                         styles.drawerRow,
+                        { height: drawerRowHeight },
                         isTvUi && {
-                          height: drawerRowHeight,
                           paddingHorizontal: tv.pad(10, 14),
                           gap: tv.pad(10, 14)
                         },
@@ -4203,15 +4314,40 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                             >
                               {item.name}
                             </Text>
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.drawerChannelCat,
-                                isTvUi && { fontSize: tv.font(10, 13.5) }
-                              ]}
-                            >
-                              {item.category}
-                            </Text>
+                            {epgLine ? (
+                              <>
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.drawerChannelEpg,
+                                    isTvUi && { fontSize: tv.font(10, 13.5) }
+                                  ]}
+                                >
+                                  {nowNext.current ? "● " : ""}
+                                  {epgLine}
+                                </Text>
+                                {nowNext.current && (
+                                  <View style={styles.drawerEpgProgressTrack}>
+                                    <View
+                                      style={[
+                                        styles.drawerEpgProgressFill,
+                                        { width: `${epgProgress}%` }
+                                      ]}
+                                    />
+                                  </View>
+                                )}
+                              </>
+                            ) : (
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.drawerChannelCat,
+                                  isTvUi && { fontSize: tv.font(10, 13.5) }
+                                ]}
+                              >
+                                {item.category}
+                              </Text>
+                            )}
                           </View>
                           {active && (
                             <View style={[styles.drawerPlayingDot, { backgroundColor: theme.accent }]} />
@@ -5485,7 +5621,7 @@ const styles = StyleSheet.create({
     paddingBottom: 20
   },
   drawerRow: {
-    height: 52,
+    height: 62,
     marginBottom: 6,
     flexDirection: "row",
     alignItems: "center",
@@ -5509,6 +5645,24 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontSize: 10,
     marginTop: 2
+  },
+  drawerChannelEpg: {
+    color: "#93C5FD",
+    fontSize: 10.5,
+    fontWeight: "600",
+    marginTop: 2
+  },
+  drawerEpgProgressTrack: {
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: "rgba(147, 197, 253, 0.18)",
+    overflow: "hidden",
+    marginTop: 4
+  },
+  drawerEpgProgressFill: {
+    height: "100%",
+    borderRadius: 2,
+    backgroundColor: "#3B82F6"
   },
   drawerPlayingDot: {
     width: 7,

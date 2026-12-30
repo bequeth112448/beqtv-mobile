@@ -496,3 +496,29 @@ export const SubtitleIcon = React.memo(function SubtitleIcon({
     </Svg>
   );
 });
+
+export const EpgIcon = React.memo(function EpgIcon({
+  size = 18,
+  color = COLORS.text,
+  strokeWidth = 2
+}: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x="3"
+        y="4.5"
+        width="18"
+        height="16"
+        rx="2.6"
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      <Line x1="3" y1="9.5" x2="21" y2="9.5" stroke={color} strokeWidth={strokeWidth} />
+      <Line x1="8" y1="2.6" x2="8" y2="6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Line x1="16" y1="2.6" x2="16" y2="6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Line x1="7" y1="13.5" x2="17" y2="13.5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Line x1="7" y1="17" x2="13" y2="17" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    </Svg>
+  );
+});
+
