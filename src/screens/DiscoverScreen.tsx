@@ -386,12 +386,12 @@ const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 24;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
-const SEARCH_PLUGIN_TIMEOUT_MS = 3500;
-const UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS = 1800;
-const UNIFIED_PROVIDER_LOAD_TIMEOUT_MS = 2200;
-const INSTALL_TEMP_TIMEOUT_MS = 7000;
-const UNIFIED_SEARCH_MAX_MS = 14000;
-const CURATED_MATCH_MAX_MS = 20000;
+const SEARCH_PLUGIN_TIMEOUT_MS = 5500;
+const UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS = 4200;
+const UNIFIED_PROVIDER_LOAD_TIMEOUT_MS = 4500;
+const INSTALL_TEMP_TIMEOUT_MS = 9000;
+const UNIFIED_SEARCH_MAX_MS = 22000;
+const CURATED_MATCH_MAX_MS = 26000;
 const EMPTY_PREVIEW_LINKS: ExtractorLink[] = [];
 
 function isSuspiciousMoviePackEpisodes(
@@ -3727,7 +3727,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const priorLatency = pluginLatencyRef.current.get(plugin.id);
         const pluginTimeoutMs =
           isUnified && priorLatency !== undefined && priorLatency >= baseTimeoutMs
-            ? 1500
+            ? 3200
             : baseTimeoutMs;
         for (const variant of queryVariants) {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
@@ -7214,7 +7214,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const priorLatency = pluginLatencyRef.current.get(plugin.id);
           const pluginTimeoutMs =
             priorLatency !== undefined && priorLatency >= UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
-              ? 2000
+              ? 3200
               : UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS;
           const res = nativeReqId
             ? await searchNativeCancellable(plugin.id, variant, nativeReqId, {
@@ -11074,7 +11074,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               paddingTop: 8,
-              paddingBottom: 24,
+              paddingBottom: isTvLayout ? 24 : 96,
               paddingHorizontal: Math.max(0, gridHPad - unifiedSlotPadHalf)
             }}
           />

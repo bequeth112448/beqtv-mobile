@@ -71,7 +71,7 @@ import { RemoteControlBar } from "./src/components/RemoteControlBar";
 import { TvNavRail } from "./src/components/TvNavRail";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
-import { isWsaOrEmulatorDevice } from "./src/deviceEnv";
+import { isDesktopOrWsaWindow, isWsaOrEmulatorDevice } from "./src/deviceEnv";
 import {
   isNativeFrameMonitorSupported,
   resetNativeFrameMonitor,
@@ -237,14 +237,14 @@ type AppScreen = "home" | HubSection;
 const NAV_ITEMS: ReadonlyArray<{ key: AppScreen; label: string; icon: string }> = [
   { key: "home", label: "Ana Sayfa", icon: "🏠" },
   { key: "live", label: "Canlı TV", icon: "📺" },
-  { key: "discover", label: "Film ve Diziler", icon: "🎬" },
+  { key: "discover", label: "Dizi ve Filmler", icon: "🎬" },
   { key: "plugins", label: "Eklentiler", icon: "🧩" },
   { key: "settings", label: "Ayarlar", icon: "⚙️" }
 ];
 
 const SECTION_TITLES: Record<HubSection, string> = {
   live: "Canlı TV",
-  discover: "Film ve Diziler",
+  discover: "Dizi ve Filmler",
   search: "Arama",
   plugins: "Eklentiler ve Repolar",
   settings: "Ayarlar"
@@ -252,7 +252,7 @@ const SECTION_TITLES: Record<HubSection, string> = {
 
 const TV_NAV_LABELS: Record<HubSection, string> = {
   live: "Canlı TV",
-  discover: "Film & Dizi",
+  discover: "Dizi ve Filmler",
   search: "Arama",
   plugins: "Eklentiler",
   settings: "Ayarlar"
@@ -514,18 +514,19 @@ export default function App() {
   useEffect(() => {
     try {
       const isLiveStream = Boolean(playbackSource?.isLive);
-      player.timeUpdateEventInterval = isTvLayout ? 1.0 : 0.5;
+      const lowMemPlayer = isTvLayout || isWsaOrEmulatorDevice();
+      player.timeUpdateEventInterval = lowMemPlayer ? 1.0 : 0.5;
       player.bufferOptions = isLiveStream
         ? {
             preferredForwardBufferDuration: adaptiveLiveBufferSec,
-            minBufferForPlayback: isTvLayout ? 0.6 : 1.5,
-            maxBufferBytes: (isTvLayout ? 20 : 52) * 1024 * 1024,
+            minBufferForPlayback: lowMemPlayer ? 0.6 : 1.5,
+            maxBufferBytes: (lowMemPlayer ? 18 : 48) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           }
         : {
-            preferredForwardBufferDuration: isTvLayout ? 15 : 45,
-            minBufferForPlayback: isTvLayout ? 1.0 : 2,
-            maxBufferBytes: (isTvLayout ? 24 : 64) * 1024 * 1024,
+            preferredForwardBufferDuration: lowMemPlayer ? 15 : 40,
+            minBufferForPlayback: lowMemPlayer ? 1.0 : 2,
+            maxBufferBytes: (lowMemPlayer ? 22 : 56) * 1024 * 1024,
             prioritizeTimeOverSizeThreshold: false
           };
       player.maxResolution = null;
@@ -2789,6 +2790,15 @@ export default function App() {
       }
     };
 
+    // On Android TV, WSA, or desktop freeform windows, never force orientation locks
+    // (ScreenOrientation.lockAsync causes WSA window resize loops and broken PiP vanish).
+    if (Platform.isTV || isDesktopOrWsaWindow(currentDimsRef.current.width, currentDimsRef.current.height)) {
+      clearRestoreTimer();
+      lockedLandscapeForPlayerRef.current = false;
+      enteredPlayerFromPortraitRef.current = false;
+      return;
+    }
+
     if (hasPlaybackSource && !isPip && settings.autoLandscapePlayer) {
       if (!lockedLandscapeForPlayerRef.current && !isTvLayout) {
         enteredPlayerFromPortraitRef.current =
@@ -3710,7 +3720,10 @@ export default function App() {
       setPlayerError(`${reasonLabel} (${secLabel} sn). Başka bir kaynak seçebilirsin.`);
     };
 
-    const nativeSupported = !isWsaOrEmulatorDevice() && isNativeFrameMonitorSupported();
+    // Native PixelCopy frame monitor is only used on real Android TV hardware.
+    // On phones & Windows 11 WSA (including spoofed Magisk WSA), JS currentTime + firstFrame
+    // stall detection handles live failover cleanly without risking D3D11/ANGLE PixelCopy freezes.
+    const nativeSupported = Platform.isTV && !isWsaOrEmulatorDevice() && isNativeFrameMonitorSupported();
     let nativeRunning = false;
     const unsubNative = nativeSupported
       ? subscribeFrozenFrame(event => {
@@ -5609,12 +5622,7 @@ export default function App() {
           />
         )}
 
-        <View
-          style={[
-            styles.workspace,
-            !isTvLayout && !isFullscreen && activeScreen !== "home" && { paddingBottom: 82 }
-          ]}
-        >
+        <View style={styles.workspace}>
           {/* Mobile Section Header (slim title bar; navigation lives in Liquid Glass bottom bar) */}
           {!isFullscreen && !isTvLayout && activeScreen !== "home" && (
           <View

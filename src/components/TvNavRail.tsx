@@ -79,9 +79,9 @@ export const TvNavRail = React.memo(function TvNavRail({
     },
     {
       key: "discover",
-      label: "Keşfet",
+      label: "Dizi ve\nFilmler",
       active: activeScreen === "discover",
-      accessibilityLabel: "Diziler ve Filmler",
+      accessibilityLabel: "Dizi ve Filmler",
       icon: (color, size) => <EpisodesIcon size={size} color={color} />,
       onPress: () => onSelectSection("discover")
     },
@@ -201,12 +201,13 @@ export const TvNavRail = React.memo(function TvNavRail({
               >
                 {item.icon(iconColor, iconSize)}
                 <Text
-                  numberOfLines={1}
+                  numberOfLines={2}
                   style={[
                     styles.railLabel,
                     {
                       color: textColor,
-                      fontSize: labelSize,
+                      fontSize: item.label.includes("\n") ? Math.max(8, labelSize - 1.2) : labelSize,
+                      lineHeight: item.label.includes("\n") ? Math.max(9.5, labelSize) : undefined,
                       fontWeight: item.active || isHighlight ? "800" : "600"
                     }
                   ]}

@@ -1,6 +1,21 @@
-import React, { useEffect, useState } from "react";
-import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Animated,
+  Keyboard,
+  LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View
+} from "react-native";
+import Svg, {
+  Defs,
+  LinearGradient,
+  RadialGradient,
+  Rect,
+  Stop
+} from "react-native-svg";
 import { HomeIcon } from "./HomeIcon";
 import {
   EpisodesIcon,
@@ -9,7 +24,6 @@ import {
   SettingsGearIcon,
   TvIcon
 } from "./PlayerIcons";
-import { COLORS, useTheme } from "../theme";
 
 export type MobileGlassTab = "home" | "live" | "discover" | "search" | "plugins" | "settings";
 
@@ -18,51 +32,85 @@ type MobileGlassTabBarProps = {
   onSelectScreen: (screen: MobileGlassTab) => void;
 };
 
-type PillTabDef = {
-  key: Exclude<MobileGlassTab, "settings">;
+type TabDef = {
+  key: MobileGlassTab;
   label: string;
+  accessibilityLabel: string;
+  multiline?: boolean;
   icon: (color: string, size: number) => React.ReactNode;
 };
 
-const PILL_TABS: PillTabDef[] = [
+const TABS: TabDef[] = [
   {
     key: "home",
     label: "Ana",
+    accessibilityLabel: "Ana Sayfa",
     icon: (color, size) => <HomeIcon size={size} color={color} />
   },
   {
     key: "live",
     label: "Canlı",
+    accessibilityLabel: "Canlı TV",
     icon: (color, size) => <TvIcon size={size} color={color} />
   },
   {
     key: "discover",
-    label: "Keşfet",
+    label: "Dizi ve\nFilmler",
+    accessibilityLabel: "Dizi ve Filmler",
+    multiline: true,
     icon: (color, size) => <EpisodesIcon size={size} color={color} />
   },
   {
     key: "search",
     label: "Ara",
+    accessibilityLabel: "Arama",
     icon: (color, size) => <SearchIcon size={size} color={color} />
   },
   {
     key: "plugins",
     label: "Eklenti",
+    accessibilityLabel: "Eklentiler",
     icon: (color, size) => <FolderIcon size={size} color={color} />
+  },
+  {
+    key: "settings",
+    label: "Ayarlar",
+    accessibilityLabel: "Ayarlar",
+    icon: (color, size) => <SettingsGearIcon size={size} color={color} />
   }
 ];
 
+const BAR_HEIGHT = 66;
+const BAR_PADDING_H = 5;
+const BAR_PADDING_V = 5;
+const LENS_HEIGHT = BAR_HEIGHT - BAR_PADDING_V * 2;
+
 /**
- * iOS 26 / WhatsApp-inspired floating Liquid Glass bottom navigation bar for mobile.
- * Features a frosted translucent 5-tab pill with specular top rim + a detached
- * circular Liquid Glass Settings button, auto-hiding whenever the keyboard opens.
+ * Apple iOS 26 Liquid Glass floating bottom navigation dock for mobile.
+ * - Theme-independent ultra-translucent neutral crystal glass shell
+ * - Prismatic optical corner & edge light refraction (top specular rim,
+ *   corner caustic glints, subtle cyan/violet dispersion, lower bounce arc)
+ * - Physics-driven sliding Liquid Glass active lens with fluid elastic stretch
+ *   as it glides smoothly across all 6 unified tabs (ending with Ayarlar)
  */
 export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   activeScreen,
   onSelectScreen
 }: MobileGlassTabBarProps) {
-  const theme = useTheme();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [innerWidth, setInnerWidth] = useState(0);
+
+  const activeIndex = Math.max(
+    0,
+    TABS.findIndex(t => t.key === activeScreen)
+  );
+  const slotWidth = innerWidth > 0 ? innerWidth / TABS.length : 0;
+
+  const translateX = useRef(new Animated.Value(0)).current;
+  const stretchX = useRef(new Animated.Value(1)).current;
+  const stretchY = useRef(new Animated.Value(1)).current;
+  const initializedRef = useRef(false);
+  const prevIndexRef = useRef(activeIndex);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -75,132 +123,272 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
     };
   }, []);
 
-  if (keyboardOpen) return null;
+  useEffect(() => {
+    if (slotWidth <= 0) return;
+    const targetX = activeIndex * slotWidth;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      prevIndexRef.current = activeIndex;
+      translateX.setValue(targetX);
+      return;
+    }
 
-  const settingsActive = activeScreen === "settings";
+    const distance = Math.abs(activeIndex - prevIndexRef.current);
+    prevIndexRef.current = activeIndex;
+
+    // Fluid Apple Liquid Glass glide + subtle optical droplet stretch
+    const peakScaleX = distance >= 2 ? 1.18 : 1.1;
+    const dipScaleY = distance >= 2 ? 0.91 : 0.95;
+
+    Animated.parallel([
+      Animated.spring(translateX, {
+        toValue: targetX,
+        stiffness: 270,
+        damping: 25,
+        mass: 0.82,
+        useNativeDriver: true
+      }),
+      Animated.sequence([
+        Animated.parallel([
+          Animated.timing(stretchX, {
+            toValue: peakScaleX,
+            duration: 95,
+            useNativeDriver: true
+          }),
+          Animated.timing(stretchY, {
+            toValue: dipScaleY,
+            duration: 95,
+            useNativeDriver: true
+          })
+        ]),
+        Animated.parallel([
+          Animated.spring(stretchX, {
+            toValue: 1,
+            stiffness: 290,
+            damping: 20,
+            mass: 0.7,
+            useNativeDriver: true
+          }),
+          Animated.spring(stretchY, {
+            toValue: 1,
+            stiffness: 290,
+            damping: 20,
+            mass: 0.7,
+            useNativeDriver: true
+          })
+        ])
+      ])
+    ]).start();
+  }, [activeIndex, slotWidth, stretchX, stretchY, translateX]);
+
+  const handleRowLayout = (e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 0 && Math.abs(w - innerWidth) > 0.5) {
+      setInnerWidth(w);
+    }
+  };
+
+  if (keyboardOpen) return null;
 
   return (
     <View pointerEvents="box-none" style={styles.dockWrap}>
-      {/* Main Floating Liquid Glass Capsule Pill */}
-      <View
-        style={[
-          styles.glassPillOuter,
-          {
-            shadowColor: "#000000",
-            borderColor: "rgba(255, 255, 255, 0.22)"
-          }
-        ]}
-      >
+      <View style={styles.glassCapsuleOuter}>
+        {/* Theme-independent ultra-translucent Apple Liquid Glass optical backdrop */}
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Svg width="100%" height="100%" viewBox="0 0 320 62" preserveAspectRatio="none">
+          <Svg width="100%" height="100%" viewBox="0 0 360 66" preserveAspectRatio="none">
             <Defs>
-              <LinearGradient id="lg-pill-bg" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#1E293B" stopOpacity="0.88" />
-                <Stop offset="45%" stopColor="#0F172A" stopOpacity="0.90" />
-                <Stop offset="100%" stopColor="#090D16" stopOpacity="0.94" />
+              {/* Sheer smoky-clear glass substrate so scrolling content refracts behind */}
+              <LinearGradient id="alg-glass-body" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor="#E8F1FF" stopOpacity="0.13" />
+                <Stop offset="18%" stopColor="#121824" stopOpacity="0.34" />
+                <Stop offset="62%" stopColor="#0C111B" stopOpacity="0.44" />
+                <Stop offset="100%" stopColor="#1B2433" stopOpacity="0.40" />
               </LinearGradient>
-              <LinearGradient id="lg-pill-sheen" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.22" />
-                <Stop offset="38%" stopColor="#FFFFFF" stopOpacity="0.04" />
+
+              {/* Soft overhead specular frost sheen */}
+              <LinearGradient id="alg-top-sheen" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.30" />
+                <Stop offset="32%" stopColor="#FFFFFF" stopOpacity="0.06" />
                 <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
               </LinearGradient>
+
+              {/* Bottom caustic bounce reflection */}
+              <LinearGradient id="alg-bottom-caustic" x1="0" y1="1" x2="0" y2="0">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.22" />
+                <Stop offset="34%" stopColor="#D6ECFF" stopOpacity="0.04" />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </LinearGradient>
+
+              {/* Optical prismatic refractive border (cool cyan-white -> bright white -> lavender-white) */}
+              <LinearGradient id="alg-refract-rim" x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.78" />
+                <Stop offset="18%" stopColor="#C8EEFF" stopOpacity="0.44" />
+                <Stop offset="48%" stopColor="#FFFFFF" stopOpacity="0.16" />
+                <Stop offset="78%" stopColor="#E6D8FF" stopOpacity="0.42" />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.72" />
+              </LinearGradient>
+
+              {/* Corner light-bending caustic glints */}
+              <RadialGradient id="alg-corner-tl" cx="6%" cy="8%" r="28%" fx="6%" fy="8%">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.42" />
+                <Stop offset="42%" stopColor="#D4F1FF" stopOpacity="0.14" />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </RadialGradient>
+              <RadialGradient id="alg-corner-tr" cx="94%" cy="10%" r="26%" fx="94%" fy="10%">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.32" />
+                <Stop offset="48%" stopColor="#E9DDFF" stopOpacity="0.10" />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </RadialGradient>
+              <RadialGradient id="alg-corner-br" cx="92%" cy="94%" r="26%" fx="92%" fy="94%">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
+                <Stop offset="50%" stopColor="#D8F3FF" stopOpacity="0.10" />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </RadialGradient>
+              <RadialGradient id="alg-corner-bl" cx="8%" cy="94%" r="24%" fx="8%" fy="94%">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.26" />
+                <Stop offset="55%" stopColor="#EFE5FF" stopOpacity="0.08" />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </RadialGradient>
             </Defs>
-            <Rect x="0" y="0" width="320" height="62" rx="31" fill="url(#lg-pill-bg)" />
-            <Rect x="1" y="1" width="318" height="28" rx="28" fill="url(#lg-pill-sheen)" />
+
+            {/* Main sheer glass capsule */}
+            <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-glass-body)" />
+
+            {/* Optical corner refraction glints */}
+            <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-tl)" />
+            <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-tr)" />
+            <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-br)" />
+            <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-bl)" />
+
+            {/* Top specular sheen + lower caustic reflection */}
+            <Rect x="1.5" y="1" width="357" height="28" rx="28" fill="url(#alg-top-sheen)" />
+            <Rect x="1.5" y="38" width="357" height="27" rx="27" fill="url(#alg-bottom-caustic)" />
+
+            {/* Crisp outer refractive glass bevel */}
+            <Rect
+              x="0.75"
+              y="0.75"
+              width="358.5"
+              height="64.5"
+              rx="32.25"
+              fill="none"
+              stroke="url(#alg-refract-rim)"
+              strokeWidth="1.25"
+            />
           </Svg>
         </View>
 
-        <View style={styles.pillRow}>
-          {PILL_TABS.map(tab => {
-            const active = activeScreen === tab.key;
-            const iconColor = active ? theme.accent : "rgba(226, 232, 240, 0.72)";
-            const textColor = active ? theme.accent : "rgba(203, 213, 225, 0.78)";
-            return (
-              <Pressable
-                key={tab.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={tab.label}
-                onPress={() => onSelectScreen(tab.key)}
-                style={({ pressed }) => [
-                  styles.tabBtn,
-                  active && [
-                    styles.tabBtnActive,
-                    {
-                      backgroundColor: theme.active,
-                      borderColor: theme.accentBorder
-                    }
-                  ],
-                  pressed && styles.pressed
+        {/* Inner track hosting the sliding Liquid Glass lens + 6 tab triggers */}
+        <View style={styles.trackArea}>
+          <View style={styles.pillRow} onLayout={handleRowLayout}>
+            {/* Sliding Apple Liquid Glass Active Lens */}
+            {slotWidth > 0 && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.slidingLens,
+                  {
+                    width: slotWidth,
+                    height: LENS_HEIGHT,
+                    transform: [
+                      { translateX },
+                      { scaleX: stretchX },
+                      { scaleY: stretchY }
+                    ]
+                  }
                 ]}
               >
-                {tab.icon(iconColor, active ? 20 : 19)}
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.tabLabel,
-                    { color: textColor, fontWeight: active ? "800" : "600" }
+                <Svg width="100%" height="100%" viewBox="0 0 100 56" preserveAspectRatio="none">
+                  <Defs>
+                    {/* Convex crystal droplet body — sheer & luminous, theme-independent */}
+                    <LinearGradient id="alg-lens-fill" x1="0" y1="0" x2="0" y2="1">
+                      <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.30" />
+                      <Stop offset="36%" stopColor="#F5FAFF" stopOpacity="0.14" />
+                      <Stop offset="76%" stopColor="#E6F2FF" stopOpacity="0.11" />
+                      <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.22" />
+                    </LinearGradient>
+
+                    {/* Upper convex specular reflection */}
+                    <LinearGradient id="alg-lens-gloss" x1="0" y1="0" x2="0" y2="1">
+                      <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.46" />
+                      <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.06" />
+                      <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                    </LinearGradient>
+
+                    {/* Prismatic droplet rim refraction */}
+                    <LinearGradient id="alg-lens-rim" x1="0" y1="0" x2="1" y2="1">
+                      <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.90" />
+                      <Stop offset="25%" stopColor="#CBEFFF" stopOpacity="0.52" />
+                      <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.22" />
+                      <Stop offset="82%" stopColor="#E9DDFF" stopOpacity="0.48" />
+                      <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.82" />
+                    </LinearGradient>
+
+                    {/* Corner optical highlights inside the sliding lens */}
+                    <RadialGradient id="alg-lens-glint-tl" cx="14%" cy="14%" r="42%" fx="14%" fy="14%">
+                      <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.48" />
+                      <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                    </RadialGradient>
+                    <RadialGradient id="alg-lens-glint-br" cx="86%" cy="88%" r="40%" fx="86%" fy="88%">
+                      <Stop offset="0%" stopColor="#DDF5FF" stopOpacity="0.34" />
+                      <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                    </RadialGradient>
+                  </Defs>
+
+                  <Rect x="1" y="1" width="98" height="54" rx="27" fill="url(#alg-lens-fill)" />
+                  <Rect x="1" y="1" width="98" height="54" rx="27" fill="url(#alg-lens-glint-tl)" />
+                  <Rect x="1" y="1" width="98" height="54" rx="27" fill="url(#alg-lens-glint-br)" />
+                  <Rect x="4" y="2.5" width="92" height="22" rx="18" fill="url(#alg-lens-gloss)" />
+                  <Rect
+                    x="1.25"
+                    y="1.25"
+                    width="97.5"
+                    height="53.5"
+                    rx="26.75"
+                    fill="none"
+                    stroke="url(#alg-lens-rim)"
+                    strokeWidth="1.2"
+                  />
+                </Svg>
+              </Animated.View>
+            )}
+
+            {TABS.map(tab => {
+              const active = activeScreen === tab.key;
+              const iconColor = active ? "#FFFFFF" : "rgba(232, 240, 250, 0.72)";
+              const textColor = active ? "#FFFFFF" : "rgba(226, 234, 246, 0.76)";
+              return (
+                <Pressable
+                  key={tab.key}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={tab.accessibilityLabel}
+                  onPress={() => onSelectScreen(tab.key)}
+                  style={({ pressed }) => [
+                    styles.tabBtn,
+                    pressed && styles.pressed
                   ]}
                 >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+                  {tab.icon(iconColor, active ? 19 : 18)}
+                  <Text
+                    numberOfLines={tab.multiline ? 2 : 1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                    style={[
+                      styles.tabLabel,
+                      tab.multiline && styles.tabLabelCompact,
+                      active && styles.tabLabelActive,
+                      { color: textColor }
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       </View>
-
-      {/* Detached Circular Liquid Glass Settings Button (iOS 26 style) */}
-      <Pressable
-        accessibilityRole="tab"
-        accessibilityState={{ selected: settingsActive }}
-        accessibilityLabel="Ayarlar"
-        onPress={() => onSelectScreen("settings")}
-        style={({ pressed }) => [
-          styles.settingsOrb,
-          {
-            borderColor: settingsActive
-              ? theme.accentBorder
-              : "rgba(255, 255, 255, 0.22)"
-          },
-          pressed && styles.pressed
-        ]}
-      >
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Svg width="100%" height="100%" viewBox="0 0 60 60" preserveAspectRatio="none">
-            <Defs>
-              <LinearGradient id="lg-orb-bg" x1="0" y1="0" x2="0" y2="1">
-                <Stop
-                  offset="0%"
-                  stopColor={settingsActive ? theme.surfaceElevated : "#1E293B"}
-                  stopOpacity="0.90"
-                />
-                <Stop offset="100%" stopColor="#090D16" stopOpacity="0.94" />
-              </LinearGradient>
-              <LinearGradient id="lg-orb-sheen" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
-                <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.03" />
-                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="60" height="60" rx="30" fill="url(#lg-orb-bg)" />
-            <Rect x="1" y="1" width="58" height="28" rx="28" fill="url(#lg-orb-sheen)" />
-          </Svg>
-        </View>
-        {settingsActive && (
-          <View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: theme.active, borderRadius: 30 }
-            ]}
-          />
-        )}
-        <SettingsGearIcon
-          size={22}
-          color={settingsActive ? theme.accent : COLORS.text}
-        />
-      </Pressable>
     </View>
   );
 });
@@ -208,68 +396,68 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 const styles = StyleSheet.create({
   dockWrap: {
     position: "absolute",
-    left: 12,
-    right: 12,
+    left: 10,
+    right: 10,
     bottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
     zIndex: 40
   },
-  glassPillOuter: {
-    flex: 1,
-    height: 62,
-    borderRadius: 31,
-    borderWidth: 1,
+  glassCapsuleOuter: {
+    width: "100%",
+    height: BAR_HEIGHT,
+    borderRadius: BAR_HEIGHT / 2,
     overflow: "hidden",
-    elevation: 14,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.45,
-    shadowRadius: 16
+    backgroundColor: "rgba(14, 19, 28, 0.22)",
+    elevation: 16,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.42,
+    shadowRadius: 18
+  },
+  trackArea: {
+    flex: 1,
+    paddingHorizontal: BAR_PADDING_H,
+    paddingVertical: BAR_PADDING_V
   },
   pillRow: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 5,
-    paddingVertical: 5,
-    gap: 2
+    position: "relative"
+  },
+  slidingLens: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    borderRadius: LENS_HEIGHT / 2,
+    overflow: "hidden"
   },
   tabBtn: {
     flex: 1,
     height: "100%",
-    borderRadius: 26,
-    borderWidth: 1,
-    borderColor: "transparent",
+    borderRadius: LENS_HEIGHT / 2,
     alignItems: "center",
     justifyContent: "center",
     gap: 2,
     paddingHorizontal: 2
   },
-  tabBtnActive: {
-    borderWidth: 1
-  },
   tabLabel: {
-    fontSize: 10,
-    letterSpacing: 0.1
+    fontSize: 9.5,
+    fontWeight: "600",
+    letterSpacing: 0.05,
+    textAlign: "center"
   },
-  settingsOrb: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    borderWidth: 1,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 14,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.45,
-    shadowRadius: 16
+  tabLabelCompact: {
+    fontSize: 8.2,
+    lineHeight: 9.4
+  },
+  tabLabelActive: {
+    fontWeight: "800",
+    textShadowColor: "rgba(255, 255, 255, 0.35)",
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 6
   },
   pressed: {
-    opacity: 0.82,
-    transform: [{ scale: 0.96 }]
+    opacity: 0.85,
+    transform: [{ scale: 0.94 }]
   }
 });

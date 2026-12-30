@@ -249,6 +249,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         style={styles.container}
         contentContainerStyle={[
           styles.content,
+          !isTvLayout && { paddingBottom: 96 },
           isTvLayout && { maxWidth: 1280, paddingHorizontal: tv.pad(24, 48), paddingVertical: tv.pad(16, 26), gap: tv.pad(12, 16) }
         ]}
       >
@@ -529,7 +530,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         </View>
       </View>
 
-      {/* Keşfet & Arama Ayarları */}
+      {/* Dizi ve Filmler & Arama Ayarları */}
       <View
         style={[
           styles.card,
@@ -537,7 +538,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
-        <Text style={[styles.cardTitle, titleTvStyle]}>Keşfet & Arama</Text>
+        <Text style={[styles.cardTitle, titleTvStyle]}>Dizi ve Filmler & Arama</Text>
 
         <View style={styles.timeoutBlock}>
           <Text style={[styles.settingLabel, labelTvStyle]}>Tercih edilen video dili</Text>

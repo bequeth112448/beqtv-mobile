@@ -1,15 +1,15 @@
 import { Platform } from "react-native";
 
 const WSA_OR_EMULATOR_RE =
-  /windows|subsystem|wsa|microsoft|emulator|sdk_gphone|vbox|genymotion|bluestacks|nox|goldfish|ranchu|generic_x86/i;
+  /windows|subsystem|wsa|microsoft|hyperv|latte|emulator|sdk_gphone|vbox|genymotion|bluestacks|nox|goldfish|ranchu|generic_x86|x86_64/i;
 
 let cachedIsWsaOrEmulator: boolean | null = null;
 
 /**
  * Detects Windows 11 Subsystem for Android (WSA) and desktop Android emulators
  * using React Native Platform.constants (pure JS, OTA-safe).
- * Used to disable native PixelCopy SurfaceView probing and prefer TextureView
- * on virtualized D3D11/ANGLE GPU compositors where PixelCopy can deadlock/crash.
+ * Used to disable native PixelCopy SurfaceView probing, avoid broken desktop PiP
+ * and orientation-lock resize loops, and prefer TextureView on D3D11/ANGLE GPUs.
  */
 export function isWsaOrEmulatorDevice(): boolean {
   if (cachedIsWsaOrEmulator !== null) return cachedIsWsaOrEmulator;
@@ -36,3 +36,14 @@ export function isWsaOrEmulatorDevice(): boolean {
   }
   return cachedIsWsaOrEmulator;
 }
+
+/**
+ * Returns true on WSA, emulators, or non-TV desktop/tablet windows where
+ * freeform windowing makes orientation locks and Android auto-PiP unstable.
+ */
+export function isDesktopOrWsaWindow(width: number, height: number): boolean {
+  if (isWsaOrEmulatorDevice()) return true;
+  if (Platform.OS !== "android" || Platform.isTV) return false;
+  return Math.min(width, height) >= 540;
+}
+

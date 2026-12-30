@@ -9,6 +9,7 @@ import {
   inferInitialContentType,
   isUnsupportedProtocolUrl
 } from "../streamHelper";
+import { isWsaOrEmulatorDevice } from "../deviceEnv";
 
 const HIGHLIGHT_RATIOS = [0.14, 0.36, 0.58, 0.78] as const;
 const CLIP_PLAY_MS = 8500;
@@ -293,6 +294,8 @@ function HeroVideoSurface({
         contentFit="cover"
         nativeControls={false}
         surfaceType="textureView"
+        allowsPictureInPicture={false}
+        startsPictureInPictureAutomatically={false}
       />
     </Animated.View>
   );
@@ -388,7 +391,7 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
   }, [candidates, failedUrls, lockedCandidate]);
 
   const activeCandidate =
-    active && appForeground && tvDelayReady && lockedCandidate
+    active && appForeground && tvDelayReady && lockedCandidate && !isWsaOrEmulatorDevice()
       ? lockedCandidate
       : undefined;
 

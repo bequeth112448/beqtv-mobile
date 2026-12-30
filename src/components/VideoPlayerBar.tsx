@@ -29,7 +29,7 @@ import {
 } from "expo-video";
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { getCategoryIcon } from "../categoryIcons";
-import { isWsaOrEmulatorDevice } from "../deviceEnv";
+import { isDesktopOrWsaWindow, isWsaOrEmulatorDevice } from "../deviceEnv";
 import type { EpisodeItem } from "../cloudstream/types";
 import type { Channel } from "../playlist";
 import type { SavedPlaylist } from "../playlistStorage";
@@ -310,6 +310,8 @@ const SeekFramePreview = React.memo(function SeekFramePreview({
         contentFit="cover"
         nativeControls={false}
         surfaceType="textureView"
+        allowsPictureInPicture={false}
+        startsPictureInPictureAutomatically={false}
       />
       {status !== "ready" && (
         <View style={styles.seekPreviewSpinner}>
@@ -1624,6 +1626,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   onRegisterBackHandler
 }: VideoPlayerBarProps) {
   const theme = useTheme();
+  const { width: vpWidth, height: vpHeight } = useWindowDimensions();
+  const isDesktopOrWsa = isDesktopOrWsaWindow(vpWidth, vpHeight);
   const isTvUi = Boolean(Platform.isTV || isTvLayout);
   const tv = useTvScale(isTvUi);
   const drawerRowHeight = isTvUi ? tv.dim(64, 86) : 62;
@@ -1655,13 +1659,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const duration = durationProp !== undefined ? durationProp : localDuration;
 
   const handleTriggerPip = async () => {
-    try {
-      if (videoViewRef.current && source?.url) {
-        await videoViewRef.current.startPictureInPicture();
-        return;
+    if (!isTvUi && !isDesktopOrWsa) {
+      try {
+        if (videoViewRef.current && source?.url) {
+          await videoViewRef.current.startPictureInPicture();
+          return;
+        }
+      } catch {
+        // System PiP unavailable on this build/device
       }
-    } catch {
-      // System PiP unavailable on this build/device
     }
     setZapPillText("Sistem PiP bu cihazda desteklenmiyor");
     if (zapTimerRef.current) clearTimeout(zapTimerRef.current);
@@ -4677,9 +4683,9 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             style={isFullscreen ? styles.fullscreenVideo : styles.inlineVideo}
             contentFit={videoContentFit}
             nativeControls={false}
-            surfaceType={isWsaOrEmulatorDevice() ? "textureView" : "surfaceView"}
-            allowsPictureInPicture={!isTvUi}
-            startsPictureInPictureAutomatically={!isTvUi}
+            surfaceType={Platform.isTV && !isWsaOrEmulatorDevice() ? "surfaceView" : "textureView"}
+            allowsPictureInPicture={!isTvUi && !isDesktopOrWsa}
+            startsPictureInPictureAutomatically={false}
             fullscreenOptions={{ enable: false }}
             onFirstFrameRender={onFirstFrameRender}
           />

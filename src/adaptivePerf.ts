@@ -30,10 +30,10 @@ export type DeviceHardwareHints = {
 const TIER_PROFILES: Record<DevicePerfTier, AdaptivePerfProfile> = {
   low: {
     tier: "low",
-    fastSearchConcurrency: 2,
+    fastSearchConcurrency: 3,
     coldSearchConcurrency: 1,
-    coldSearchCap: 4,
-    activeColdSearches: 1,
+    coldSearchCap: 10,
+    activeColdSearches: 2,
     altVerifyWorkers: 2,
     movieBgStreamWorkers: 1,
     platformPoolSize: 6,
@@ -95,7 +95,11 @@ export function detectDevicePerfTier(
   if (hints.isLowRamDevice) {
     tier = "low";
   } else if (typeof hints.memoryClassMb === "number" && hints.memoryClassMb > 0) {
-    if (hints.memoryClassMb <= 192 || (hints.cpuCores !== undefined && hints.cpuCores <= 4 && hints.isTv)) {
+    const isMultiCoreNonTv = !hints.isTv && typeof hints.cpuCores === "number" && hints.cpuCores >= 6;
+    if (
+      (hints.memoryClassMb <= 192 && !isMultiCoreNonTv) ||
+      (hints.cpuCores !== undefined && hints.cpuCores <= 4 && hints.isTv)
+    ) {
       tier = "low";
     } else if (hints.memoryClassMb >= 512 && (!hints.cpuCores || hints.cpuCores >= 8)) {
       tier = "high";

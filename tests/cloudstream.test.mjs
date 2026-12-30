@@ -2138,6 +2138,16 @@ test("adaptivePerf scales device tiers safely and plugin circuit breaker skips d
     detectDevicePerfTier({ isTv: false, screenWidth: 412, screenHeight: 915, pixelRatio: 3 }, 4),
     "mid"
   );
+  assert.equal(
+    detectDevicePerfTier({
+      isTv: false,
+      screenWidth: 1280,
+      screenHeight: 720,
+      memoryClassMb: 192,
+      cpuCores: 8
+    }),
+    "mid"
+  );
   assert.ok(
     getAdaptivePerfProfile({ isTv: true, screenWidth: 1280, screenHeight: 720 }).fastSearchConcurrency <
       getAdaptivePerfProfile({ isTv: false, screenWidth: 412, screenHeight: 915, pixelRatio: 3 }).fastSearchConcurrency

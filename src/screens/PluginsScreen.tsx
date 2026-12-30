@@ -727,7 +727,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
           </View>
         }
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, !isTvLayout && { paddingBottom: 96 }]}
       />
 
       {/* Repo Plugins Popup / Modal (Simple for Mobile & Android TV) */}
