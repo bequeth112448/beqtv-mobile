@@ -2761,7 +2761,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const totalCount = 1 + (existing.altSources?.length || 0);
           return totalCount < 3;
         })
-        .slice(0, 32);
+        .slice(0, 20);
 
       if (initialUnmatched.length === 0) {
         setPlatformMatchProgress({
@@ -2780,7 +2780,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         active: true
       });
 
-      const maxPoolSize = Math.max(isTvLayout ? 6 : 10, adaptivePerfRef.current.platformPoolSize);
+      const maxPoolSize = isTvLayout ? 4 : 6;
       const pool: InstalledPlugin[] = [];
       const addedPoolIds = new Set<string>();
       const pushPool = (p: InstalledPlugin) => {
@@ -2893,11 +2893,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       }
 
       const searchPromiseCache = new Map<string, Promise<SearchResponseItem[]>>();
+      const failedInRun = new Map<string, number>();
       const cachedPluginSearch = (
         plugin: InstalledPlugin,
         prov: CloudStreamJsProvider,
         variant: string
       ): Promise<SearchResponseItem[]> => {
+        if ((failedInRun.get(plugin.id) || 0) >= 2) {
+          return Promise.resolve([]);
+        }
         const key = `${plugin.id}::${normalizeSearchText(variant)}`;
         const existing = searchPromiseCache.get(key);
         if (existing) return existing;
@@ -2909,10 +2913,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           nativeReqId
             ? searchNativeCancellable(plugin.id, variant, nativeReqId)
             : prov.search(variant, bridge),
-          1350
+          1100
         )
           .then(res => (Array.isArray(res) ? res : []))
           .catch(() => {
+            failedInRun.set(plugin.id, (failedInRun.get(plugin.id) || 0) + 1);
             if (nativeReqId) cancelNativeRequest(nativeReqId);
             return [];
           });
@@ -2923,7 +2928,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let cursor = 0;
       let doneCount = 0;
       let lastFlushAt = 0;
-      const flushIntervalMs = isTvLayout ? 360 : 220;
+      const flushIntervalMs = isTvLayout ? 320 : 180;
       const flushUi = (force = false) => {
         if (cancelled || platformMatchReqIdRef.current !== reqId) return;
         const now = Date.now();
@@ -2938,12 +2943,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
       };
 
-      const titleConcurrency = isTvLayout ? 3 : 5;
+      const titleConcurrency = isTvLayout ? 4 : 6;
       const workers = Array.from({ length: titleConcurrency }, async () => {
         while (cursor < toSearch.length && !cancelled && platformMatchReqIdRef.current === reqId) {
           const item = toSearch[cursor++];
           const ck = canonicalPlatformKey(item);
-          const queryVariants = buildSearchRootQueries(item.name, item.originalTitle);
+          const queryVariants = buildSearchRootQueries(item.name, item.originalTitle).slice(0, 2);
 
           const foundSources: UnifiedAltSourceEntry[] = [];
           const matchedPluginIds = new Set<string>();
@@ -2978,7 +2983,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 if (
                   cancelled ||
                   platformMatchReqIdRef.current !== reqId ||
-                  matchedPluginIds.has(plugin.id)
+                  matchedPluginIds.has(plugin.id) ||
+                  (failedInRun.get(plugin.id) || 0) >= 2
                 ) {
                   return;
                 }
@@ -3011,7 +3017,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   session!.matches.set(ck, buildVerifiedCard(item, foundSources.slice(0, 12)));
                   flushUi(session!.matches.size <= 4);
                   if (!graceTimer && !variantDone) {
-                    graceTimer = setTimeout(finishVariant, 450);
+                    graceTimer = setTimeout(finishVariant, 280);
                   }
                 }
               });
