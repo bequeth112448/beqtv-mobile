@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
+  Modal,
   StyleSheet,
   Switch,
   Text,
@@ -35,6 +36,41 @@ type AdminDevicePanelProps = {
   onAdminLogout: () => void;
 };
 
+const ONLINE_WINDOW_MS = 120_000;
+
+function formatLastSeen(iso?: string): { isOnline: boolean; label: string } {
+  if (!iso) {
+    return { isOnline: false, label: "Henüz giriş kaydı yok" };
+  }
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) {
+    return { isOnline: false, label: "Henüz giriş kaydı yok" };
+  }
+  const diffMs = Math.max(0, Date.now() - ms);
+  const dateObj = new Date(ms);
+  const timeStr = dateObj.toLocaleTimeString("tr-TR", {
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+  const dateStr = dateObj.toLocaleDateString("tr-TR", {
+    day: "2-digit",
+    month: "short"
+  });
+
+  if (diffMs <= ONLINE_WINDOW_MS) {
+    return { isOnline: true, label: `Şu an aktif • ${timeStr}` };
+  }
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 60) {
+    return { isOnline: false, label: `Son açılış: ${diffMin} dk önce (${timeStr})` };
+  }
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) {
+    return { isOnline: false, label: `Son açılış: ${diffHours} sa önce (${timeStr})` };
+  }
+  return { isOnline: false, label: `Son açılış: ${dateStr} ${timeStr}` };
+}
+
 export function AdminDevicePanel({
   isTvLayout,
   deviceCode,
@@ -58,6 +94,10 @@ export function AdminDevicePanel({
   const [statusMsg, setStatusMsg] = useState("");
   const [statusErr, setStatusErr] = useState("");
 
+  // Modal for entering/editing device name while approving or renaming
+  const [approveTarget, setApproveTarget] = useState<AdminDeviceItem | null>(null);
+  const [approveLabelInput, setApproveLabelInput] = useState("");
+
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mountedRef = useRef(true);
 
@@ -77,11 +117,13 @@ export function AdminDevicePanel({
   }, [stopPolling]);
 
   const loadDevicesList = useCallback(
-    async (tokenOverride?: string) => {
+    async (tokenOverride?: string, silent = false) => {
       const tok = (tokenOverride ?? adminToken).trim();
       if (!tok) return;
-      setBusy(true);
-      setStatusErr("");
+      if (!silent) {
+        setBusy(true);
+        setStatusErr("");
+      }
       try {
         const res = await fetchAdminDevices(tok);
         if (!mountedRef.current) return;
@@ -96,9 +138,11 @@ export function AdminDevicePanel({
           setAdminEmail("");
           setDevices([]);
         }
-        setStatusErr(err instanceof Error ? err.message : "Cihaz listesi alınamadı.");
+        if (!silent) {
+          setStatusErr(err instanceof Error ? err.message : "Cihaz listesi alınamadı.");
+        }
       } finally {
-        if (mountedRef.current) setBusy(false);
+        if (mountedRef.current && !silent) setBusy(false);
       }
     },
     [adminToken]
@@ -120,6 +164,15 @@ export function AdminDevicePanel({
       active = false;
     };
   }, []);
+
+  // Auto-refresh live presence and pending devices every 25 seconds while panel is open
+  useEffect(() => {
+    if (!adminToken) return;
+    const timer = setInterval(() => {
+      void loadDevicesList(adminToken, true);
+    }, 25_000);
+    return () => clearInterval(timer);
+  }, [adminToken, loadDevicesList]);
 
   const handleStartGoogleLogin = async () => {
     stopPolling();
@@ -225,7 +278,28 @@ export function AdminDevicePanel({
       await approveDeviceViaApi(adminToken, { code, label });
       setNewCode("");
       setNewLabel("");
-    }, `${code} onaylandı.`);
+    }, `${label || code} onaylandı.`);
+  };
+
+  const openApproveModal = (d: AdminDeviceItem) => {
+    setApproveTarget(d);
+    setApproveLabelInput(d.label || "");
+  };
+
+  const confirmApproveModal = () => {
+    if (!approveTarget) return;
+    const target = approveTarget;
+    const cleanLabel = approveLabelInput.trim();
+    setApproveTarget(null);
+    void runAdminAction(
+      () =>
+        approveDeviceViaApi(adminToken, {
+          code: target.code,
+          label: cleanLabel,
+          deviceType: target.deviceType || "mobile"
+        }),
+      `${cleanLabel || target.code} onaylandı.`
+    );
   };
 
   const handleToggleGate = (nextVal: boolean) => {
@@ -238,18 +312,24 @@ export function AdminDevicePanel({
   const pendingDevices = devices.filter(d => d.status === "pending");
   const approvedDevices = devices.filter(d => d.status === "approved");
   const blockedDevices = devices.filter(d => d.status === "blocked");
+  const onlineCount = devices.filter(d => formatLastSeen(d.lastSeenAt).isOnline).length;
 
   const renderDeviceRow = (
     d: AdminDeviceItem,
     mode: "pending" | "approved" | "blocked"
   ) => {
     const typeLabel = d.deviceType === "tv" ? "Android TV" : "Telefon / Tablet";
+    const presence = formatLastSeen(d.lastSeenAt || d.updatedAt || d.createdAt);
+    const displayName = (d.label || "").trim() || "İsimsiz Cihaz";
     const borderColor =
       mode === "blocked"
-        ? "rgba(239,68,68,0.35)"
+        ? "rgba(239,68,68,0.38)"
         : mode === "pending"
-          ? "rgba(245,158,11,0.4)"
-          : theme.borderTint;
+          ? "rgba(245,158,11,0.48)"
+          : presence.isOnline
+            ? "rgba(34,197,94,0.48)"
+            : theme.borderTint;
+
     return (
       <View
         key={`${mode}-${d.code}`}
@@ -258,70 +338,96 @@ export function AdminDevicePanel({
           { backgroundColor: theme.card, borderColor }
         ]}
       >
-        <View style={{ flex: 1, minWidth: 120 }}>
-          <Text
-            style={[
-              styles.deviceCode,
-              mode === "blocked" && { color: "#FCA5A5" },
-              mode === "pending" && { color: "#FCD34D" }
-            ]}
-          >
-            {d.code}
-          </Text>
-          <Text style={styles.deviceMeta}>
-            {d.label || "İsimsiz"} • {typeLabel}
-            {d.appVersion ? ` • v${d.appVersion}` : ""}
-          </Text>
+        <View style={styles.deviceTopRow}>
+          <View style={{ flex: 1 }}>
+            <Text
+              style={[
+                styles.deviceNameBig,
+                mode === "blocked" && { color: "#FCA5A5" },
+                mode === "pending" && { color: "#FCD34D" },
+                isTvLayout && { fontSize: tv.font(17, 21) }
+              ]}
+              numberOfLines={1}
+            >
+              {displayName}
+            </Text>
+            <View style={styles.presenceRow}>
+              <View
+                style={[
+                  styles.statusDot,
+                  { backgroundColor: presence.isOnline ? "#22C55E" : "#64748B" }
+                ]}
+              />
+              <Text
+                style={[
+                  styles.presenceText,
+                  { color: presence.isOnline ? "#86EFAC" : COLORS.textSecondary }
+                ]}
+              >
+                {presence.label}
+              </Text>
+            </View>
+            <Text style={styles.deviceMeta}>
+              {d.code} • {typeLabel}
+              {d.appVersion ? ` • v${d.appVersion}` : ""}
+            </Text>
+          </View>
         </View>
-        {mode !== "approved" && (
+
+        <View style={styles.rowActions}>
+          {mode !== "approved" && (
+            <FocusablePressable
+              disabled={busy}
+              onPress={() => openApproveModal(d)}
+              style={[styles.chipBtn, { borderColor: "rgba(34,197,94,0.6)", backgroundColor: "rgba(34,197,94,0.12)" }]}
+            >
+              <Text style={[styles.chipBtnText, { color: "#86EFAC" }]}>
+                Onayla
+              </Text>
+            </FocusablePressable>
+          )}
+          {mode === "approved" && (
+            <FocusablePressable
+              disabled={busy}
+              onPress={() => openApproveModal(d)}
+              style={[styles.chipBtn, { borderColor: theme.accentBorder }]}
+            >
+              <Text style={[styles.chipBtnText, { color: theme.accent }]}>
+                Adı Düzenle
+              </Text>
+            </FocusablePressable>
+          )}
+          {mode !== "blocked" && (
+            <FocusablePressable
+              disabled={busy}
+              onPress={() =>
+                void runAdminAction(
+                  () =>
+                    blockDeviceViaApi(adminToken, {
+                      code: d.code,
+                      label: d.label || ""
+                    }),
+                  `${displayName} engellendi.`
+                )
+              }
+              style={[styles.chipBtn, { borderColor: "rgba(245,158,11,0.55)" }]}
+            >
+              <Text style={[styles.chipBtnText, { color: "#FCD34D" }]}>Engelle</Text>
+            </FocusablePressable>
+          )}
           <FocusablePressable
             disabled={busy}
             onPress={() =>
               void runAdminAction(
-                () =>
-                  approveDeviceViaApi(adminToken, {
-                    code: d.code,
-                    label: d.label || "",
-                    deviceType: d.deviceType || "mobile"
-                  }),
-                `${d.code} onaylandı.`
+                () => deleteDeviceViaApi(adminToken, d.code),
+                `${displayName} silindi.`
               )
             }
-            style={[styles.chipBtn, { borderColor: "rgba(34,197,94,0.55)" }]}
+            style={[styles.chipBtn, { borderColor: "rgba(239,68,68,0.55)" }]}
           >
-            <Text style={[styles.chipBtnText, { color: "#86EFAC" }]}>Onayla</Text>
+            <Text style={[styles.chipBtnText, { color: "#FCA5A5" }]}>Sil</Text>
           </FocusablePressable>
-        )}
-        {mode !== "blocked" && (
-          <FocusablePressable
-            disabled={busy}
-            onPress={() =>
-              void runAdminAction(
-                () =>
-                  blockDeviceViaApi(adminToken, {
-                    code: d.code,
-                    label: d.label || ""
-                  }),
-                `${d.code} engellendi.`
-              )
-            }
-            style={[styles.chipBtn, { borderColor: "rgba(245,158,11,0.55)" }]}
-          >
-            <Text style={[styles.chipBtnText, { color: "#FCD34D" }]}>Engelle</Text>
-          </FocusablePressable>
-        )}
-        <FocusablePressable
-          disabled={busy}
-          onPress={() =>
-            void runAdminAction(
-              () => deleteDeviceViaApi(adminToken, d.code),
-              `${d.code} silindi.`
-            )
-          }
-          style={[styles.chipBtn, { borderColor: "rgba(239,68,68,0.55)" }]}
-        >
-          <Text style={[styles.chipBtnText, { color: "#FCA5A5" }]}>Sil</Text>
-        </FocusablePressable>
+        </View>
       </View>
     );
   };
@@ -376,9 +482,7 @@ export function AdminDevicePanel({
               onPress={() => void handleStartGoogleLogin()}
               style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
             >
-              <Text style={styles.primaryBtnText}>
-                Google ile Giriş Yap
-              </Text>
+              <Text style={styles.primaryBtnText}>Google ile Giriş Yap</Text>
             </FocusablePressable>
           ) : (
             <View style={styles.pairWaitBox}>
@@ -438,12 +542,16 @@ export function AdminDevicePanel({
           </View>
 
           <View style={styles.statsRow}>
+            <View style={[styles.statPill, { backgroundColor: theme.card, borderColor: "rgba(34,197,94,0.45)" }]}>
+              <Text style={[styles.statNum, { color: "#4ADE80" }]}>{onlineCount}</Text>
+              <Text style={styles.statLbl}>Aktif</Text>
+            </View>
             <View style={[styles.statPill, { backgroundColor: theme.card, borderColor: "rgba(245,158,11,0.4)" }]}>
               <Text style={[styles.statNum, { color: "#FCD34D" }]}>{pendingDevices.length}</Text>
               <Text style={styles.statLbl}>Bekleyen</Text>
             </View>
-            <View style={[styles.statPill, { backgroundColor: theme.card, borderColor: "rgba(34,197,94,0.4)" }]}>
-              <Text style={[styles.statNum, { color: "#86EFAC" }]}>{approvedDevices.length}</Text>
+            <View style={[styles.statPill, { backgroundColor: theme.card, borderColor: "rgba(56,189,248,0.4)" }]}>
+              <Text style={[styles.statNum, { color: "#7DD3FC" }]}>{approvedDevices.length}</Text>
               <Text style={styles.statLbl}>Onaylı</Text>
             </View>
             <View style={[styles.statPill, { backgroundColor: theme.card, borderColor: "rgba(239,68,68,0.4)" }]}>
@@ -514,7 +622,7 @@ export function AdminDevicePanel({
               <TextInput
                 value={newLabel}
                 onChangeText={setNewLabel}
-                placeholder="Ad (ör. Salon TV)"
+                placeholder="Cihaz adı (ör. Salon TV)"
                 placeholderTextColor={theme.textMuted}
                 style={[
                   styles.input,
@@ -575,6 +683,69 @@ export function AdminDevicePanel({
 
       {!!statusMsg && <Text style={styles.successText}>{statusMsg}</Text>}
       {!!statusErr && <Text style={styles.errorText}>{statusErr}</Text>}
+
+      {/* Modal: Enter device name while approving or renaming */}
+      <Modal
+        visible={Boolean(approveTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setApproveTarget(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.accentBorder
+              }
+            ]}
+          >
+            <Text style={styles.modalTitle}>
+              {approveTarget?.status === "approved" ? "Cihaz Adını Düzenle" : "Cihazı Onayla"}
+            </Text>
+            <Text style={styles.modalSub}>
+              {approveTarget?.code} •{" "}
+              {approveTarget?.deviceType === "tv" ? "Android TV" : "Telefon / Tablet"}
+            </Text>
+            <TextInput
+              value={approveLabelInput}
+              onChangeText={setApproveLabelInput}
+              placeholder="Cihaz adı (ör. Ahmet Telefon, Salon TV)"
+              placeholderTextColor={theme.textMuted}
+              onSubmitEditing={confirmApproveModal}
+              autoFocus
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: theme.card,
+                  borderColor: theme.borderTint,
+                  color: "#F8FAFC"
+                }
+              ]}
+            />
+            <View style={styles.modalActions}>
+              <FocusablePressable
+                onPress={() => setApproveTarget(null)}
+                style={[
+                  styles.modalBtnSecondary,
+                  { backgroundColor: theme.card, borderColor: theme.borderTint }
+                ]}
+              >
+                <Text style={styles.modalBtnSecondaryText}>Vazgeç</Text>
+              </FocusablePressable>
+              <FocusablePressable
+                onPress={confirmApproveModal}
+                style={[styles.modalBtnPrimary, { backgroundColor: "#22C55E" }]}
+              >
+                <Text style={styles.modalBtnPrimaryText}>
+                  {approveTarget?.status === "approved" ? "Kaydet" : "Onayla"}
+                </Text>
+              </FocusablePressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -647,7 +818,7 @@ const styles = StyleSheet.create({
   },
   statsRow: {
     flexDirection: "row",
-    gap: 8
+    gap: 6
   },
   statPill: {
     flex: 1,
@@ -662,7 +833,7 @@ const styles = StyleSheet.create({
   },
   statLbl: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "700"
   },
   actionBar: {
@@ -719,7 +890,7 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   },
   listSection: {
-    gap: 6,
+    gap: 8,
     paddingTop: 4
   },
   emptyText: {
@@ -728,33 +899,55 @@ const styles = StyleSheet.create({
     fontStyle: "italic"
   },
   deviceRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 6,
     borderWidth: 1,
     borderRadius: RADII.md,
-    paddingHorizontal: 10,
-    paddingVertical: 8
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8
   },
-  deviceCode: {
+  deviceTopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start"
+  },
+  deviceNameBig: {
     color: "#F8FAFC",
-    fontSize: 13,
-    fontWeight: "800",
-    letterSpacing: 0.8
+    fontSize: 16,
+    fontWeight: "900",
+    letterSpacing: 0.2
+  },
+  presenceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 4
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4
+  },
+  presenceText: {
+    fontSize: 12,
+    fontWeight: "700"
   },
   deviceMeta: {
     color: COLORS.textSecondary,
-    fontSize: 11
+    fontSize: 11,
+    marginTop: 3
+  },
+  rowActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6
   },
   chipBtn: {
     borderWidth: 1,
     borderRadius: 8,
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     paddingVertical: 6
   },
   chipBtnText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700"
   },
   successText: {
@@ -766,5 +959,68 @@ const styles = StyleSheet.create({
     color: "#FCA5A5",
     fontSize: 12,
     fontWeight: "700"
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.75)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 380,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12
+  },
+  modalTitle: {
+    color: "#F8FAFC",
+    fontSize: 17,
+    fontWeight: "800"
+  },
+  modalSub: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  modalInput: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    fontWeight: "600"
+  },
+  modalActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 4
+  },
+  modalBtnSecondary: {
+    flex: 1,
+    height: 42,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  modalBtnSecondaryText: {
+    color: "#F8FAFC",
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  modalBtnPrimary: {
+    flex: 1,
+    height: 42,
+    borderRadius: RADII.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  modalBtnPrimaryText: {
+    color: "#052E16",
+    fontSize: 13,
+    fontWeight: "800"
   }
 });

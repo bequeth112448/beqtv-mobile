@@ -3347,7 +3347,20 @@ export default function App() {
         setUpdateAvailable(false);
         return;
       }
-      const { appliedImmediately } = await downloadAndApplyGitHubOta(manifest);
+      let result: { appliedImmediately: boolean };
+      try {
+        result = await downloadAndApplyGitHubOta(manifest);
+      } catch (firstErr) {
+        // Retry once with a fresh manifest in case a newer OTA replaced the cached bundle URL
+        const refreshed = await checkGitHubOtaUpdate();
+        if (refreshed.isAvailable && refreshed.manifest) {
+          pendingOtaManifestRef.current = refreshed.manifest;
+          result = await downloadAndApplyGitHubOta(refreshed.manifest);
+        } else {
+          throw firstErr;
+        }
+      }
+      const { appliedImmediately } = result;
       pendingOtaManifestRef.current = null;
       setIsUpdating(false);
       setMandatoryOtaUpdate(false);
@@ -3359,11 +3372,15 @@ export default function App() {
           ? "Güncelleme uygulanıyor..."
           : "Güncelleme indirildi. Uygulamayı kapatıp yeniden açtığında aktif olacak."
       );
-    } catch {
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message ? err.message.trim().slice(0, 140) : "";
       setIsUpdating(false);
       setUpdateDismissed(false);
       setMandatoryUpdateError(
-        "Güncelleme indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
+        detail
+          ? `Güncelleme indirilemedi (${detail}). Lütfen tekrar dene.`
+          : "Güncelleme indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
       );
     }
   }
@@ -5115,8 +5132,29 @@ export default function App() {
       setDeviceRegistry(result.registry ?? cached ?? EMPTY_DEVICE_REGISTRY);
       setDeviceAuthReady(true);
     })();
+    const sendHeartbeat = () => {
+      const code = deviceCodeRef.current;
+      if (!code || AppState.currentState !== "active") return;
+      void checkDeviceWithFirebaseServer({
+        code,
+        deviceType: isTvLayoutRef.current ? "tv" : "mobile",
+        appVersion: CURRENT_APP_VERSION
+      }).then(res => {
+        if (active && res.registry) {
+          setDeviceRegistry(res.registry);
+        }
+      });
+    };
+    const heartbeatTimer = setInterval(sendHeartbeat, 60_000);
+    const appStateSub = AppState.addEventListener("change", nextState => {
+      if (nextState === "active") {
+        sendHeartbeat();
+      }
+    });
     return () => {
       active = false;
+      clearInterval(heartbeatTimer);
+      appStateSub.remove();
     };
   }, []);
 

@@ -91,7 +91,7 @@
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 12px;
+      padding: 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -99,8 +99,14 @@
       flex-wrap: wrap;
       margin-top: 8px;
     }
-    .code { font-size: 15px; font-weight: 800; letter-spacing: 1px; color: var(--accent); }
-    .meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .device-online { border-color: rgba(34, 197, 94, 0.48); }
+    .dev-name { font-size: 17px; font-weight: 900; color: var(--text); letter-spacing: 0.2px; }
+    .dev-presence { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; margin-top: 4px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .dot-on { background: #22c55e; box-shadow: 0 0 8px rgba(34,197,94,0.8); }
+    .dot-off { background: #64748b; }
+    .code { font-size: 12px; font-weight: 700; letter-spacing: 0.7px; color: var(--accent); }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
     .badge {
       display: inline-block;
       font-size: 11px;
@@ -108,6 +114,7 @@
       padding: 3px 8px;
       border-radius: 999px;
       margin-left: 6px;
+      vertical-align: middle;
     }
     .b-pending { background: rgba(245,158,11,0.18); color: #fcd34d; }
     .b-approved { background: rgba(34,197,94,0.18); color: #86efac; }
@@ -226,6 +233,33 @@
       }
     }
 
+    const ONLINE_WINDOW_MS = 120000;
+
+    function formatPresence(iso) {
+      if (!iso) return { isOnline: false, label: "Henüz giriş kaydı yok" };
+      const ms = Date.parse(iso);
+      if (!Number.isFinite(ms)) return { isOnline: false, label: "Henüz giriş kaydı yok" };
+      const diffMs = Math.max(0, Date.now() - ms);
+      const timeStr = new Date(ms).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+      const dateStr = new Date(ms).toLocaleDateString("tr-TR", { day: "2-digit", month: "short" });
+      if (diffMs <= ONLINE_WINDOW_MS) {
+        return { isOnline: true, label: "Şu an aktif • " + timeStr };
+      }
+      const min = Math.floor(diffMs / 60000);
+      if (min < 60) return { isOnline: false, label: "Son açılış: " + min + " dk önce (" + timeStr + ")" };
+      const hrs = Math.floor(min / 60);
+      if (hrs < 24) return { isOnline: false, label: "Son açılış: " + hrs + " sa önce (" + timeStr + ")" };
+      return { isOnline: false, label: "Son açılış: " + dateStr + " " + timeStr };
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
     function renderList(containerId, items, mode) {
       const box = $(containerId);
       box.innerHTML = "";
@@ -235,14 +269,20 @@
       }
       for (const d of items) {
         const el = document.createElement("div");
-        el.className = "device";
+        const presence = formatPresence(d.lastSeenAt || d.updatedAt || d.createdAt);
+        el.className = "device" + (presence.isOnline && mode === "approved" ? " device-online" : "");
         const info = document.createElement("div");
         const typeTxt = d.deviceType === "tv" ? "Android TV" : "Telefon / Tablet";
         const badgeCls = d.status === "approved" ? "b-approved" : d.status === "blocked" ? "b-blocked" : "b-pending";
         const badgeTxt = d.status === "approved" ? "Onaylı" : d.status === "blocked" ? "Engelli" : "Bekliyor";
+        const displayName = (d.label || "").trim() || "İsimsiz Cihaz";
         info.innerHTML = `
-          <div><span class="code">${d.code}</span><span class="badge ${badgeCls}">${badgeTxt}</span></div>
-          <div class="meta">${d.label || "İsimsiz"} • ${typeTxt}${d.appVersion ? " • v" + d.appVersion : ""}${d.lastSeenAt ? " • Son: " + fmtDate(d.lastSeenAt) : ""}</div>
+          <div><span class="dev-name">${escapeHtml(displayName)}</span><span class="badge ${badgeCls}">${badgeTxt}</span></div>
+          <div class="dev-presence" style="color:${presence.isOnline ? "#86efac" : "var(--muted)"}">
+            <span class="dot ${presence.isOnline ? "dot-on" : "dot-off"}"></span>
+            <span>${escapeHtml(presence.label)}</span>
+          </div>
+          <div class="meta"><span class="code">${escapeHtml(d.code)}</span> • ${typeTxt}${d.appVersion ? " • v" + escapeHtml(d.appVersion) : ""}</div>
         `;
         const actions = document.createElement("div");
         actions.className = "row";
@@ -252,17 +292,37 @@
           btnOk.className = "btn btn-green";
           btnOk.textContent = "Onayla";
           btnOk.onclick = async () => {
-            const label = prompt("Cihaz adı (isteğe bağlı):", d.label || "") ?? (d.label || "");
+            const label = prompt("Bu cihaz için ad girin (ör. Ahmet Telefon, Salon TV):", d.label || "");
+            if (label === null) return;
             try {
               await api("/api/admin/devices/approve", {
                 method: "POST",
-                body: JSON.stringify({ code: d.code, label, deviceType: d.deviceType })
+                body: JSON.stringify({ code: d.code, label: label.trim(), deviceType: d.deviceType })
               });
-              setMsg(d.code + " onaylandı.");
+              setMsg((label.trim() || d.code) + " onaylandı.");
               await loadDevices();
             } catch (e) { setMsg(e.message, true); }
           };
           actions.appendChild(btnOk);
+        }
+
+        if (mode === "approved") {
+          const btnRename = document.createElement("button");
+          btnRename.className = "btn";
+          btnRename.textContent = "Adı Düzenle";
+          btnRename.onclick = async () => {
+            const label = prompt("Yeni cihaz adı:", d.label || "");
+            if (label === null) return;
+            try {
+              await api("/api/admin/devices/approve", {
+                method: "POST",
+                body: JSON.stringify({ code: d.code, label: label.trim(), deviceType: d.deviceType })
+              });
+              setMsg((label.trim() || d.code) + " güncellendi.");
+              await loadDevices();
+            } catch (e) { setMsg(e.message, true); }
+          };
+          actions.appendChild(btnRename);
         }
 
         if (mode !== "blocked") {
@@ -275,7 +335,7 @@
                 method: "POST",
                 body: JSON.stringify({ code: d.code, label: d.label || "" })
               });
-              setMsg(d.code + " engellendi.");
+              setMsg(displayName + " engellendi.");
               await loadDevices();
             } catch (e) { setMsg(e.message, true); }
           };
@@ -286,10 +346,10 @@
         btnDel.className = "btn btn-red";
         btnDel.textContent = "Sil";
         btnDel.onclick = async () => {
-          if (!confirm(d.code + " kaydı silinsin mi?")) return;
+          if (!confirm(displayName + " (" + d.code + ") kaydı silinsin mi?")) return;
           try {
             await api("/api/admin/devices/" + encodeURIComponent(d.code), { method: "DELETE" });
-            setMsg(d.code + " silindi.");
+            setMsg(displayName + " silindi.");
             await loadDevices();
           } catch (e) { setMsg(e.message, true); }
         };
@@ -317,6 +377,12 @@
       renderList("approvedList", approved, "approved");
       renderList("blockedList", blocked, "blocked");
     }
+
+    setInterval(() => {
+      if (currentUser && !$("appView").classList.contains("hidden")) {
+        loadDevices().catch(() => {});
+      }
+    }, 25000);
 
     $("loginBtn").onclick = async () => {
       $("loginMsg").textContent = "";
