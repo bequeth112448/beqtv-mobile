@@ -154,6 +154,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   const lastVersionTapAtRef = React.useRef(0);
 
   const [timeoutPickerKind, setTimeoutPickerKind] = useState<"none" | "vod" | "live">("none");
+  const [cacheModalVisible, setCacheModalVisible] = useState(false);
 
   const handleVersionTap = () => {
     const now = Date.now();
@@ -346,26 +347,20 @@ export const SettingsScreen = React.memo(function SettingsScreen({
       >
         <Text style={[styles.cardTitle, titleTvStyle]}>Önbellek & Depolama</Text>
         <Text style={[styles.cardDesc, descTvStyle]}>
-          Logo önbelleği: {logoCount} öğe • Repo: {repoCount} • Eklenti: {pluginCount}
+          Logo: {logoCount} öğe • Repo: {repoCount} • Eklenti: {pluginCount}
           {catalogCacheStats
-            ? ` • Katalog: ${catalogCacheStats.pluginCount} eklenti / ${catalogCacheStats.itemCount} başlık`
+            ? ` • Katalog: ${catalogCacheStats.itemCount} başlık`
             : ""}
         </Text>
+        <Text style={[styles.cardHint, subTvStyle]}>
+          Akıllı katalog önbelleği her zaman açıktır. Temizleme işlemi yüklü eklentilere, repolara ve canlı TV kanal listesine dokunmaz.
+        </Text>
 
-        <SettingToggleRow
-          label="Akıllı Katalog Önbelleği"
-          sub="Vitrin, kategoriler ve aramalar disk önbelleğinden anında açılır; arka planda sistemi yormadan (6 saatte bir) yenilenir"
-          value={settings.catalogCacheEnabled}
-          onToggle={value => onUpdateSettings({ catalogCacheEnabled: value })}
-          labelStyle={labelTvStyle}
-          subStyle={subTvStyle}
-          accent={theme.accent}
-          accentSoft={theme.accentSoft}
-        />
-
-        <View style={styles.btnRow}>
-          {onRefreshCatalogCache && settings.catalogCacheEnabled && (
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+          {onRefreshCatalogCache && (
             <FocusablePressable
+              disableFocusScale
+              containerStyle={{ flex: 1 }}
               onPress={() => {
                 onRefreshCatalogCache();
                 setCacheNotice("Katalog önbelleği arka planda yenileniyor…");
@@ -373,76 +368,41 @@ export const SettingsScreen = React.memo(function SettingsScreen({
               style={[
                 styles.secondaryBtn,
                 btnTvStyle,
-                { backgroundColor: theme.card, borderColor: theme.accentBorder }
+                {
+                  width: "100%",
+                  backgroundColor: theme.card,
+                  borderColor: theme.accentBorder,
+                  alignItems: "center",
+                  justifyContent: "center"
+                }
               ]}
             >
               <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
-                Katalog Önbelleğini Yenile
-              </Text>
-            </FocusablePressable>
-          )}
-
-          {onClearCatalogCache && (
-            <FocusablePressable
-              onPress={() => {
-                onClearCatalogCache();
-                setCacheNotice("Katalog önbelleği temizlendi.");
-              }}
-              style={[
-                styles.secondaryBtn,
-                btnTvStyle,
-                { backgroundColor: theme.card, borderColor: theme.accentBorder }
-              ]}
-            >
-              <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
-                Katalog Önbelleğini Temizle
+                Önbelleği Yenile
               </Text>
             </FocusablePressable>
           )}
 
           <FocusablePressable
-            onPress={handleClearLogoCache}
+            disableFocusScale
+            containerStyle={{ flex: 1 }}
+            onPress={() => setCacheModalVisible(true)}
             style={[
               styles.secondaryBtn,
               btnTvStyle,
-              { backgroundColor: theme.card, borderColor: theme.accentBorder }
+              {
+                width: "100%",
+                backgroundColor: theme.card,
+                borderColor: theme.borderTint,
+                alignItems: "center",
+                justifyContent: "center"
+              }
             ]}
           >
-            <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
-              Logo Önbelleğini Temizle
+            <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: COLORS.text }]}>
+              Önbelleği Temizle
             </Text>
           </FocusablePressable>
-
-          {onClearWatchHistory && (
-            <FocusablePressable
-              onPress={() => {
-                Alert.alert(
-                  "İzleme Geçmişini Temizle",
-                  "Tüm \"Kaldığın Yerden Devam Et\" kayıtları ve bölüm ilerlemeleri silinsin mi?",
-                  [
-                    { text: "Vazgeç", style: "cancel" },
-                    {
-                      text: "Temizle",
-                      style: "destructive",
-                      onPress: () => {
-                        onClearWatchHistory();
-                        setCacheNotice("İzleme geçmişi ve kaldığım yer kayıtları temizlendi.");
-                      }
-                    }
-                  ]
-                );
-              }}
-              style={[styles.dangerBtn, btnTvStyle]}
-            >
-              <Text style={[styles.dangerBtnText, btnTextTvStyle]}>İzleme Geçmişini Temizle</Text>
-            </FocusablePressable>
-          )}
-
-          {(repoCount > 0 || pluginCount > 0) && (
-            <FocusablePressable onPress={handleClearPluginsCache} style={[styles.dangerBtn, btnTvStyle]}>
-              <Text style={[styles.dangerBtnText, btnTextTvStyle]}>Eklenti Önbelleğini Sıfırla</Text>
-            </FocusablePressable>
-          )}
         </View>
 
         {!!cacheNotice && <Text style={[styles.noticeText, subTvStyle]}>{cacheNotice}</Text>}
@@ -938,6 +898,117 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           </Text>
         </Pressable>
       </ScrollView>
+
+      <Modal
+        visible={cacheModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCacheModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }
+            ]}
+          >
+            <Text style={styles.modalTitle}>Önbelleği Temizle</Text>
+            <Text style={styles.modalSub}>
+              Yüklü eklentiler, repolar ve canlı TV kanal listesi kesinlikle silinmez.
+            </Text>
+
+            <View style={{ gap: 8 }}>
+              {onClearCatalogCache && (
+                <FocusablePressable
+                  disableFocusScale
+                  onPress={() => {
+                    onClearCatalogCache();
+                    setCacheNotice("Katalog önbelleği temizlendi.");
+                    setCacheModalVisible(false);
+                  }}
+                  style={[
+                    styles.secondaryBtn,
+                    {
+                      width: "100%",
+                      backgroundColor: theme.card,
+                      borderColor: theme.accentBorder,
+                      alignItems: "center"
+                    }
+                  ]}
+                >
+                  <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+                    Katalog Önbelleğini Temizle
+                  </Text>
+                </FocusablePressable>
+              )}
+
+              <FocusablePressable
+                disableFocusScale
+                onPress={() => {
+                  void handleClearLogoCache();
+                  setCacheModalVisible(false);
+                }}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    width: "100%",
+                    backgroundColor: theme.card,
+                    borderColor: theme.accentBorder,
+                    alignItems: "center"
+                  }
+                ]}
+              >
+                <Text style={[styles.secondaryBtnText, { color: theme.accent }]}>
+                  Logo Önbelleğini Temizle
+                </Text>
+              </FocusablePressable>
+
+              {onClearWatchHistory && (
+                <FocusablePressable
+                  disableFocusScale
+                  onPress={() => {
+                    setCacheModalVisible(false);
+                    Alert.alert(
+                      "İzleme Geçmişini Temizle",
+                      "Tüm \"Kaldığın Yerden Devam Et\" kayıtları ve bölüm ilerlemeleri silinsin mi?",
+                      [
+                        { text: "Vazgeç", style: "cancel" },
+                        {
+                          text: "Temizle",
+                          style: "destructive",
+                          onPress: () => {
+                            onClearWatchHistory();
+                            setCacheNotice("İzleme geçmişi ve kaldığım yer kayıtları temizlendi.");
+                          }
+                        }
+                      ]
+                    );
+                  }}
+                  style={[styles.dangerBtn, { width: "100%", alignItems: "center" }]}
+                >
+                  <Text style={styles.dangerBtnText}>İzleme Geçmişini Temizle</Text>
+                </FocusablePressable>
+              )}
+            </View>
+
+            <FocusablePressable
+              disableFocusScale
+              onPress={() => setCacheModalVisible(false)}
+              style={[
+                styles.secondaryBtn,
+                {
+                  width: "100%",
+                  backgroundColor: theme.card,
+                  borderColor: theme.borderTint,
+                  alignItems: "center"
+                }
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, { color: COLORS.text }]}>Kapat</Text>
+            </FocusablePressable>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={timeoutPickerKind !== "none"}

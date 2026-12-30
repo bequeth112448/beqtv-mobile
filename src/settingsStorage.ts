@@ -120,10 +120,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.unifiedSearchEnabled === "boolean"
           ? parsed.unifiedSearchEnabled
           : DEFAULT_APP_SETTINGS.unifiedSearchEnabled,
-      catalogCacheEnabled:
-        typeof parsed.catalogCacheEnabled === "boolean"
-          ? parsed.catalogCacheEnabled
-          : DEFAULT_APP_SETTINGS.catalogCacheEnabled,
+      catalogCacheEnabled: true,
       detailPreviewEnabled:
         typeof parsed.detailPreviewEnabled === "boolean"
           ? parsed.detailPreviewEnabled
