@@ -579,7 +579,7 @@ export function matchJustWatchProviderCodes(
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 2800
+  timeoutMs = 6000
 ): Promise<Response | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -597,7 +597,7 @@ async function fetchWithTimeout(
 async function fetchJsonWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 2800
+  timeoutMs = 6000
 ): Promise<any | null> {
   const res = await fetchWithTimeout(url, init, timeoutMs);
   if (!res) return null;
@@ -611,7 +611,7 @@ async function fetchJsonWithTimeout(
 async function fetchTextWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 2800
+  timeoutMs = 6000
 ): Promise<string | null> {
   const res = await fetchWithTimeout(url, init, timeoutMs);
   if (!res) return null;
@@ -985,7 +985,7 @@ async function hydrateSingleSeed(
     const json = await fetchJsonWithTimeout(
       `https://v3-cinemeta.strem.io/catalog/${stremioType}/top/search=${encodeURIComponent(q)}.json`,
       { headers: { Accept: "application/json" } },
-      2800
+      6000
     );
     const matched = pickBestCinemetaMatch(json?.metas, seed);
     if (matched) {
@@ -1042,7 +1042,7 @@ async function hydrateSingleSeed(
       const json = await fetchJsonWithTimeout(
         `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(q)}`,
         { headers: { Accept: "application/json" } },
-        2800
+        6000
       );
       const matchedTitle = normalizeTitleLoose(String(json?.name || ""));
       const targetTitles = [seed.name, seed.originalTitle]

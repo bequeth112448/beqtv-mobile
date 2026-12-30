@@ -2175,7 +2175,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             t => t.plugin,
             preferredVideoLangRef.current
           );
-          const maxRefresh = isTvLayout ? 8 : 14;
+          const maxRefresh = 14;
           const candidates: Array<
             | { kind: "installed"; plugin: InstalledPlugin }
             | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
@@ -2199,7 +2199,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
           let cursor = 0;
           let showcaseDirty = false;
-          const workers = Math.min(isTvLayout ? 1 : 2, candidates.length);
+          const workers = Math.min(2, candidates.length);
           await Promise.all(
             Array.from({ length: workers }, async () => {
               while (cursor < candidates.length && !cancelled) {
@@ -2829,7 +2829,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const totalCount = 1 + (existing.altSources?.length || 0);
           return totalCount < 3;
         })
-        .slice(0, 20);
+        .slice(0, 60);
 
       if (initialUnmatched.length === 0) {
         setPlatformMatchProgress({
@@ -3014,7 +3014,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
       };
 
-      const titleConcurrency = isTvLayout ? 4 : 6;
+      const titleConcurrency = 6;
       const workers = Array.from({ length: titleConcurrency }, async () => {
         while (cursor < toSearch.length && !cancelled && platformMatchReqIdRef.current === reqId) {
           const item = toSearch[cursor++];
@@ -3182,7 +3182,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return scoreVodTarget(b.plugin, bWarm) - scoreVodTarget(a.plugin, aWarm);
       });
 
-    const maxPlugins = isTvLayout ? 6 : 10;
+    const maxPlugins = 12;
     const targets: Array<
       | { kind: "installed"; plugin: InstalledPlugin }
       | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
@@ -3249,7 +3249,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     };
 
     let cursor = 0;
-    const concurrency = Math.min(isTvLayout ? 2 : 4, pendingTargets.length);
+    const concurrency = Math.min(3, pendingTargets.length);
     const workers = Array.from({ length: concurrency }, async () => {
       while (cursor < pendingTargets.length) {
         if (cancelled) return;
