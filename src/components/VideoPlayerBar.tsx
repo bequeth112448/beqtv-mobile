@@ -2130,6 +2130,12 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     );
   }, [channels, drawerCategory, drawerSearchQuery]);
 
+  const activeDrawerIndex = useMemo(
+    () => (source ? drawerChannels.findIndex(c => c.id === source.id) : -1),
+    [drawerChannels, source?.id]
+  );
+  const initialDrawerIndex = activeDrawerIndex > 0 ? Math.max(0, activeDrawerIndex - 2) : 0;
+
   const enabledPlaylistsCount = useMemo(
     () => playlists.reduce((acc, p) => (p.enabled ? acc + 1 : acc), 0),
     [playlists]
@@ -2150,29 +2156,26 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         setDrawerCategory("Tümü");
         return;
       }
-      pendingDrawerScrollRef.current = true;
+      // initialScrollIndex already mounts FlatList directly at the active channel on frame 0
+      pendingDrawerScrollRef.current = false;
+      return;
     }
 
     if (!pendingDrawerScrollRef.current) return;
     if (drawerCategory !== "Tümü" && !drawerChannels.some(c => c.id === source.id)) return;
     pendingDrawerScrollRef.current = false;
 
-    const activeIndex = drawerChannels.findIndex(c => c.id === source.id);
-    if (activeIndex >= 0) {
-      const timer = setTimeout(() => {
-        try {
-          drawerListRef.current?.scrollToIndex({
-            index: activeIndex,
-            animated: false,
-            viewPosition: 0.35
-          });
-        } catch {
-          // Ignore if list not yet measured
-        }
-      }, 60);
-      return () => clearTimeout(timer);
+    if (activeDrawerIndex >= 0) {
+      try {
+        drawerListRef.current?.scrollToIndex({
+          index: Math.max(0, activeDrawerIndex - 2),
+          animated: false
+        });
+      } catch {
+        // Ignore if list not yet measured
+      }
     }
-  }, [drawerOpen, source?.id, drawerCategory, drawerChannels, channels]);
+  }, [activeDrawerIndex, drawerOpen, source?.id, drawerCategory, drawerChannels, channels]);
 
   function clearHideTimer() {
     if (hideTimerRef.current) {
@@ -4279,6 +4282,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
               <FlatList
                 ref={drawerListRef}
+                key={`drawer-${drawerCategory}`}
                 data={drawerChannels}
                 extraData={epgVersion}
                 keyExtractor={item => item.id}
@@ -4287,6 +4291,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 maxToRenderPerBatch={8}
                 windowSize={5}
                 removeClippedSubviews={false}
+                initialScrollIndex={
+                  drawerChannels.length > 0 && initialDrawerIndex < drawerChannels.length
+                    ? initialDrawerIndex
+                    : 0
+                }
                 getItemLayout={(_, index) => {
                   const slot = drawerRowHeight + 6;
                   return {
@@ -4295,7 +4304,17 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     index
                   };
                 }}
-                onScrollToIndexFailed={() => {}}
+                onScrollToIndexFailed={info => {
+                  const slot = drawerRowHeight + 6;
+                  try {
+                    drawerListRef.current?.scrollToOffset({
+                      offset: Math.max(0, info.index * slot),
+                      animated: false
+                    });
+                  } catch {
+                    // ignore
+                  }
+                }}
                 contentContainerStyle={[styles.drawerList, isTvUi && { paddingHorizontal: 4 }]}
                 renderItem={({ item, index }) => {
                   const active = item.id === source.id;
