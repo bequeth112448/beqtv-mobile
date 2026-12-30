@@ -7,10 +7,12 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  View
+  View,
+  useWindowDimensions
 } from "react-native";
 import Svg, {
   Defs,
+  Ellipse,
   LinearGradient,
   RadialGradient,
   Rect,
@@ -80,22 +82,29 @@ const TABS: TabDef[] = [
   }
 ];
 
-const BAR_HEIGHT = 66;
-const BAR_PADDING_H = 5;
-const BAR_PADDING_V = 5;
-const LENS_HEIGHT = BAR_HEIGHT - BAR_PADDING_V * 2;
+const BAR_PADDING_H = 6;
 
 /**
- * Apple iOS 26 Frosted Liquid Glass floating bottom navigation dock.
- * - Soft-focus bottom atmosphere veil so scrolling edges melt gently behind the dock
- * - GPU-blurred internal frosted crystal diffusion layer (RN 0.88 RenderEffect filter)
- *   combined with theme-independent satin glass tint and prismatic optical refraction
- * - Physics-driven sliding Liquid Glass active lens with blurred specular halo and fluid stretch
+ * Apple iOS 26 Liquid Glass floating bottom dock (matching WhatsApp iOS 26 style):
+ * - Sleek, dark smoked-glass capsule with ultra-subtle hairline edge (no heavy white borders)
+ * - Centered with maxWidth cap so landscape mobile never stretches across the full screen
+ * - Clear convex sliding Liquid Glass droplet that gently bulges past the bar top/bottom
+ *   with delicate hairline water-surface rim and subtle lower-edge chromatic refraction
  */
 export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   activeScreen,
   onSelectScreen
 }: MobileGlassTabBarProps) {
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
+  const barHeight = isLandscape ? 54 : 62;
+  const barRadius = barHeight / 2;
+  const lensOverhangY = 3;
+  const lensOverhangX = 4;
+  const lensHeight = barHeight + lensOverhangY * 2;
+  const lensRadius = lensHeight / 2;
+  const maxBarWidth = isLandscape ? Math.min(430, width - 40) : Math.min(420, width - 24);
+
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [innerWidth, setInnerWidth] = useState(0);
 
@@ -135,42 +144,43 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
     const distance = Math.abs(activeIndex - prevIndexRef.current);
     prevIndexRef.current = activeIndex;
 
-    const peakScaleX = distance >= 2 ? 1.18 : 1.1;
-    const dipScaleY = distance >= 2 ? 0.91 : 0.95;
+    // Subtle organic liquid-droplet glide & swell
+    const peakScaleX = distance >= 2 ? 1.12 : 1.07;
+    const peakScaleY = distance >= 2 ? 1.06 : 1.04;
 
     Animated.parallel([
       Animated.spring(translateX, {
         toValue: targetX,
-        stiffness: 270,
-        damping: 25,
-        mass: 0.82,
+        stiffness: 280,
+        damping: 26,
+        mass: 0.8,
         useNativeDriver: true
       }),
       Animated.sequence([
         Animated.parallel([
           Animated.timing(stretchX, {
             toValue: peakScaleX,
-            duration: 95,
+            duration: 90,
             useNativeDriver: true
           }),
           Animated.timing(stretchY, {
-            toValue: dipScaleY,
-            duration: 95,
+            toValue: peakScaleY,
+            duration: 90,
             useNativeDriver: true
           })
         ]),
         Animated.parallel([
           Animated.spring(stretchX, {
             toValue: 1,
-            stiffness: 290,
-            damping: 20,
+            stiffness: 300,
+            damping: 22,
             mass: 0.7,
             useNativeDriver: true
           }),
           Animated.spring(stretchY, {
             toValue: 1,
-            stiffness: 290,
-            damping: 20,
+            stiffness: 300,
+            damping: 22,
             mass: 0.7,
             useNativeDriver: true
           })
@@ -190,136 +200,92 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
   return (
     <View pointerEvents="box-none" style={styles.rootAnchor}>
-      {/* Soft-focus bottom atmosphere veil to diffuse scrolling content behind the dock */}
-      <View pointerEvents="none" style={styles.bottomAtmosphere}>
+      {/* Subtle dark bottom soft-focus fade so content melts smoothly under the floating dock */}
+      <View pointerEvents="none" style={[styles.bottomAtmosphere, { height: isLandscape ? 78 : 96 }]}>
         <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
           <Defs>
-            <LinearGradient id="alg-bottom-veil" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor="#080C14" stopOpacity="0" />
-              <Stop offset="48%" stopColor="#080C14" stopOpacity="0.46" />
-              <Stop offset="100%" stopColor="#080C14" stopOpacity="0.82" />
+            <LinearGradient id="lg26-veil" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor="#07090E" stopOpacity="0" />
+              <Stop offset="55%" stopColor="#07090E" stopOpacity="0.42" />
+              <Stop offset="100%" stopColor="#07090E" stopOpacity="0.78" />
             </LinearGradient>
           </Defs>
-          <Rect x="0" y="0" width="100" height="100" fill="url(#alg-bottom-veil)" />
+          <Rect x="0" y="0" width="100" height="100" fill="url(#lg26-veil)" />
         </Svg>
       </View>
 
-      <View pointerEvents="box-none" style={styles.dockWrap}>
-        <View style={styles.glassCapsuleOuter}>
-          {/* Layer 1: GPU-blurred frosted diffusion substrate (theme-independent milky frost) */}
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.frostedBlurLayer]}>
-            <View style={[styles.frostCloud, styles.frostCloudLeft]} />
-            <View style={[styles.frostCloud, styles.frostCloudCenter]} />
-            <View style={[styles.frostCloud, styles.frostCloudRight]} />
-            <View style={[styles.frostCloud, styles.frostCloudBottom]} />
-          </View>
-
-          {/* Layer 2: Satin crystal tint + prismatic corner light-bending optics */}
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <Svg width="100%" height="100%" viewBox="0 0 360 66" preserveAspectRatio="none">
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.dockWrap,
+          { paddingBottom: isLandscape ? 8 : 12 }
+        ]}
+      >
+        <View
+          style={[
+            styles.capsuleHost,
+            {
+              width: maxBarWidth,
+              height: barHeight
+            }
+          ]}
+        >
+          {/* Clipped dark smoked-glass dock capsule (ultra-subtle hairline edge, zero bright white frame) */}
+          <View
+            pointerEvents="none"
+            style={[
+              styles.capsuleShell,
+              {
+                borderRadius: barRadius
+              }
+            ]}
+          >
+            <Svg width="100%" height="100%" viewBox="0 0 360 62" preserveAspectRatio="none">
               <Defs>
-                {/* Balanced frosted obsidian-crystal fill: translucent yet creamy-diffused */}
-                <LinearGradient id="alg-glass-body" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#DCE9FA" stopOpacity="0.16" />
-                  <Stop offset="20%" stopColor="#1A2232" stopOpacity="0.60" />
-                  <Stop offset="65%" stopColor="#111724" stopOpacity="0.68" />
-                  <Stop offset="100%" stopColor="#1C2536" stopOpacity="0.62" />
+                {/* Neutral dark smoked charcoal glass — matches iOS 26 dark Liquid Glass */}
+                <LinearGradient id="lg26-dock-fill" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#32353B" stopOpacity="0.74" />
+                  <Stop offset="45%" stopColor="#23262B" stopOpacity="0.80" />
+                  <Stop offset="100%" stopColor="#1B1D22" stopOpacity="0.84" />
                 </LinearGradient>
-
-                {/* Crisp overhead specular highlight */}
-                <LinearGradient id="alg-top-sheen" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.28" />
-                  <Stop offset="34%" stopColor="#FFFFFF" stopOpacity="0.06" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                {/* Ultra-subtle hairline edge — delicate top catchlight only */}
+                <LinearGradient id="lg26-dock-rim" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.18" />
+                  <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.06" />
+                  <Stop offset="75%" stopColor="#FFFFFF" stopOpacity="0.04" />
+                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.11" />
                 </LinearGradient>
-
-                {/* Lower internal caustic bounce */}
-                <LinearGradient id="alg-bottom-caustic" x1="0" y1="1" x2="0" y2="0">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.22" />
-                  <Stop offset="36%" stopColor="#D6ECFF" stopOpacity="0.04" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                </LinearGradient>
-
-                {/* Prismatic outer refractive rim */}
-                <LinearGradient id="alg-refract-rim" x1="0" y1="0" x2="1" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.82" />
-                  <Stop offset="20%" stopColor="#C8EEFF" stopOpacity="0.48" />
-                  <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.18" />
-                  <Stop offset="80%" stopColor="#E6D8FF" stopOpacity="0.44" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.76" />
-                </LinearGradient>
-
-                {/* Subtle inner frosted bevel */}
-                <LinearGradient id="alg-inner-bevel" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
-                  <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.04" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.16" />
-                </LinearGradient>
-
-                {/* Corner light-bending caustic glints */}
-                <RadialGradient id="alg-corner-tl" cx="6%" cy="10%" r="28%" fx="6%" fy="10%">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.40" />
-                  <Stop offset="45%" stopColor="#D4F1FF" stopOpacity="0.12" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                </RadialGradient>
-                <RadialGradient id="alg-corner-tr" cx="94%" cy="12%" r="26%" fx="94%" fy="12%">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.30" />
-                  <Stop offset="48%" stopColor="#E9DDFF" stopOpacity="0.10" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                </RadialGradient>
-                <RadialGradient id="alg-corner-br" cx="92%" cy="94%" r="26%" fx="92%" fy="94%">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.32" />
-                  <Stop offset="50%" stopColor="#D8F3FF" stopOpacity="0.10" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                </RadialGradient>
-                <RadialGradient id="alg-corner-bl" cx="8%" cy="94%" r="24%" fx="8%" fy="94%">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
-                  <Stop offset="55%" stopColor="#EFE5FF" stopOpacity="0.08" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                </RadialGradient>
               </Defs>
 
-              <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-glass-body)" />
-              <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-tl)" />
-              <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-tr)" />
-              <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-br)" />
-              <Rect x="0" y="0" width="360" height="66" rx="33" fill="url(#alg-corner-bl)" />
-              <Rect x="1.5" y="1" width="357" height="28" rx="28" fill="url(#alg-top-sheen)" />
-              <Rect x="1.5" y="38" width="357" height="27" rx="27" fill="url(#alg-bottom-caustic)" />
+              <Rect x="0" y="0" width="360" height="62" rx="31" fill="url(#lg26-dock-fill)" />
               <Rect
-                x="2"
-                y="2"
-                width="356"
-                height="62"
-                rx="31"
+                x="0.5"
+                y="0.5"
+                width="359"
+                height="61"
+                rx="30.5"
                 fill="none"
-                stroke="url(#alg-inner-bevel)"
-                strokeWidth="1"
-              />
-              <Rect
-                x="0.75"
-                y="0.75"
-                width="358.5"
-                height="64.5"
-                rx="32.25"
-                fill="none"
-                stroke="url(#alg-refract-rim)"
-                strokeWidth="1.3"
+                stroke="url(#lg26-dock-rim)"
+                strokeWidth="0.9"
               />
             </Svg>
           </View>
 
-          {/* Layer 3: Sliding Frosted Liquid Glass Active Lens + 6 Unified Tabs */}
+          {/* Interactive track (overflow visible so the crystal Liquid Glass droplet gently bulges out) */}
           <View style={styles.trackArea}>
             <View style={styles.pillRow} onLayout={handleRowLayout}>
+              {/* Sliding Clear Convex Apple Liquid Glass Droplet */}
               {slotWidth > 0 && (
                 <Animated.View
                   pointerEvents="none"
                   style={[
-                    styles.slidingLens,
+                    styles.slidingDroplet,
                     {
-                      width: slotWidth,
-                      height: LENS_HEIGHT,
+                      width: slotWidth + lensOverhangX * 2,
+                      height: lensHeight,
+                      left: -lensOverhangX,
+                      top: -lensOverhangY,
+                      borderRadius: lensRadius,
                       transform: [
                         { translateX },
                         { scaleX: stretchX },
@@ -328,52 +294,62 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                     }
                   ]}
                 >
-                  {/* GPU-blurred soft specular halo inside the sliding crystal droplet */}
-                  <View pointerEvents="none" style={styles.lensBlurCore} />
-
-                  <Svg width="100%" height="100%" viewBox="0 0 100 56" preserveAspectRatio="none">
+                  <Svg width="100%" height="100%" viewBox="0 0 120 68" preserveAspectRatio="none">
                     <Defs>
-                      <LinearGradient id="alg-lens-fill" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.32" />
-                        <Stop offset="38%" stopColor="#F0F7FF" stopOpacity="0.16" />
-                        <Stop offset="76%" stopColor="#DCEBFF" stopOpacity="0.13" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.24" />
+                      {/* Clear convex glass interior (dark transparent, NOT white!) */}
+                      <LinearGradient id="lg26-drop-body" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.14" />
+                        <Stop offset="26%" stopColor="#2A2D34" stopOpacity="0.12" />
+                        <Stop offset="74%" stopColor="#1A1D22" stopOpacity="0.18" />
+                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.12" />
                       </LinearGradient>
-                      <LinearGradient id="alg-lens-gloss" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.50" />
-                        <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.06" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+
+                      {/* Razor-thin water-surface specular rim */}
+                      <LinearGradient id="lg26-drop-rim" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.52" />
+                        <Stop offset="22%" stopColor="#FFFFFF" stopOpacity="0.22" />
+                        <Stop offset="52%" stopColor="#FFFFFF" stopOpacity="0.10" />
+                        <Stop offset="82%" stopColor="#D8F2FF" stopOpacity="0.28" />
+                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.48" />
                       </LinearGradient>
-                      <LinearGradient id="alg-lens-rim" x1="0" y1="0" x2="1" y2="1">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
-                        <Stop offset="25%" stopColor="#CBEFFF" stopOpacity="0.56" />
-                        <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.24" />
-                        <Stop offset="82%" stopColor="#E9DDFF" stopOpacity="0.52" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.86" />
-                      </LinearGradient>
-                      <RadialGradient id="alg-lens-glint-tl" cx="14%" cy="14%" r="44%" fx="14%" fy="14%">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.50" />
+
+                      {/* Delicate upper meniscus highlight */}
+                      <RadialGradient id="lg26-drop-top-arc" cx="50%" cy="6%" r="54%" fx="50%" fy="6%">
+                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
+                        <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.05" />
                         <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
                       </RadialGradient>
-                      <RadialGradient id="alg-lens-glint-br" cx="86%" cy="88%" r="42%" fx="86%" fy="88%">
-                        <Stop offset="0%" stopColor="#DDF5FF" stopOpacity="0.36" />
+
+                      {/* Subtle lower-edge chromatic optical caustic refraction (cool cyan + warm amber) */}
+                      <RadialGradient id="lg26-prism-left" cx="26%" cy="94%" r="32%" fx="26%" fy="94%">
+                        <Stop offset="0%" stopColor="#FFCCA8" stopOpacity="0.34" />
+                        <Stop offset="55%" stopColor="#9EEBFF" stopOpacity="0.14" />
+                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                      </RadialGradient>
+                      <RadialGradient id="lg26-prism-right" cx="76%" cy="94%" r="34%" fx="76%" fy="94%">
+                        <Stop offset="0%" stopColor="#A6F0FF" stopOpacity="0.32" />
+                        <Stop offset="55%" stopColor="#E4D6FF" stopOpacity="0.12" />
                         <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
                       </RadialGradient>
                     </Defs>
 
-                    <Rect x="1" y="1" width="98" height="54" rx="27" fill="url(#alg-lens-fill)" />
-                    <Rect x="1" y="1" width="98" height="54" rx="27" fill="url(#alg-lens-glint-tl)" />
-                    <Rect x="1" y="1" width="98" height="54" rx="27" fill="url(#alg-lens-glint-br)" />
-                    <Rect x="4" y="2.5" width="92" height="22" rx="18" fill="url(#alg-lens-gloss)" />
+                    {/* Clear convex glass lens fill */}
+                    <Rect x="1" y="1" width="118" height="66" rx="33" fill="url(#lg26-drop-body)" />
+                    {/* Upper meniscus catchlight */}
+                    <Rect x="1" y="1" width="118" height="66" rx="33" fill="url(#lg26-drop-top-arc)" />
+                    {/* Subtle chromatic prism dispersion at bottom curved edge */}
+                    <Ellipse cx="32" cy="63" rx="28" ry="8" fill="url(#lg26-prism-left)" />
+                    <Ellipse cx="88" cy="63" rx="28" ry="8" fill="url(#lg26-prism-right)" />
+                    {/* Crisp hairline glass rim */}
                     <Rect
-                      x="1.25"
-                      y="1.25"
-                      width="97.5"
-                      height="53.5"
-                      rx="26.75"
+                      x="0.75"
+                      y="0.75"
+                      width="118.5"
+                      height="66.5"
+                      rx="33.25"
                       fill="none"
-                      stroke="url(#alg-lens-rim)"
-                      strokeWidth="1.25"
+                      stroke="url(#lg26-drop-rim)"
+                      strokeWidth="1.0"
                     />
                   </Svg>
                 </Animated.View>
@@ -381,8 +357,8 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
               {TABS.map(tab => {
                 const active = activeScreen === tab.key;
-                const iconColor = active ? "#FFFFFF" : "rgba(232, 240, 250, 0.74)";
-                const textColor = active ? "#FFFFFF" : "rgba(226, 234, 246, 0.78)";
+                const iconColor = active ? "#FFFFFF" : "rgba(244, 246, 250, 0.80)";
+                const textColor = active ? "#FFFFFF" : "rgba(236, 240, 246, 0.80)";
                 return (
                   <Pressable
                     key={tab.key}
@@ -395,13 +371,14 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                       pressed && styles.pressed
                     ]}
                   >
-                    {tab.icon(iconColor, active ? 19 : 18)}
+                    {tab.icon(iconColor, isLandscape ? (active ? 17 : 16) : active ? 19 : 18)}
                     <Text
                       numberOfLines={tab.multiline ? 2 : 1}
                       adjustsFontSizeToFit
                       minimumFontScale={0.78}
                       style={[
                         styles.tabLabel,
+                        isLandscape && styles.tabLabelLandscape,
                         tab.multiline && styles.tabLabelCompact,
                         active && styles.tabLabelActive,
                         { color: textColor }
@@ -432,92 +409,54 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     right: 0,
-    bottom: 0,
-    height: 108
+    bottom: 0
   },
   dockWrap: {
-    paddingHorizontal: 10,
-    paddingBottom: 12
-  },
-  glassCapsuleOuter: {
     width: "100%",
-    height: BAR_HEIGHT,
-    borderRadius: BAR_HEIGHT / 2,
-    overflow: "hidden",
-    backgroundColor: "rgba(15, 20, 30, 0.42)",
-    elevation: 18,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.48,
-    shadowRadius: 20
+    alignItems: "center",
+    justifyContent: "center"
   },
-  frostedBlurLayer: {
-    filter: "blur(16px)"
+  capsuleHost: {
+    position: "relative",
+    overflow: "visible"
   },
-  frostCloud: {
+  capsuleShell: {
     position: "absolute",
-    borderRadius: 999
-  },
-  frostCloudLeft: {
-    width: 140,
-    height: 52,
-    left: -14,
-    top: -12,
-    backgroundColor: "rgba(210, 236, 255, 0.22)"
-  },
-  frostCloudCenter: {
-    width: 180,
-    height: 44,
-    left: "28%",
-    top: 8,
-    backgroundColor: "rgba(255, 255, 255, 0.14)"
-  },
-  frostCloudRight: {
-    width: 130,
-    height: 50,
-    right: -10,
-    bottom: -14,
-    backgroundColor: "rgba(225, 214, 255, 0.20)"
-  },
-  frostCloudBottom: {
-    width: 220,
-    height: 28,
-    left: "18%",
-    bottom: -10,
-    backgroundColor: "rgba(195, 228, 255, 0.14)"
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    overflow: "hidden",
+    backgroundColor: "rgba(22, 24, 28, 0.56)",
+    elevation: 14,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.44,
+    shadowRadius: 18
   },
   trackArea: {
     flex: 1,
-    paddingHorizontal: BAR_PADDING_H,
-    paddingVertical: BAR_PADDING_V
+    paddingHorizontal: BAR_PADDING_H
   },
   pillRow: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    position: "relative"
+    position: "relative",
+    overflow: "visible"
   },
-  slidingLens: {
+  slidingDroplet: {
     position: "absolute",
-    left: 0,
-    top: 0,
-    borderRadius: LENS_HEIGHT / 2,
-    overflow: "hidden"
-  },
-  lensBlurCore: {
-    position: "absolute",
-    left: 6,
-    right: 6,
-    top: 6,
-    bottom: 6,
-    borderRadius: 24,
-    backgroundColor: "rgba(235, 246, 255, 0.24)",
-    filter: "blur(7px)"
+    overflow: "hidden",
+    elevation: 6,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.34,
+    shadowRadius: 10
   },
   tabBtn: {
     flex: 1,
     height: "100%",
-    borderRadius: LENS_HEIGHT / 2,
     alignItems: "center",
     justifyContent: "center",
     gap: 2,
@@ -529,15 +468,15 @@ const styles = StyleSheet.create({
     letterSpacing: 0.05,
     textAlign: "center"
   },
+  tabLabelLandscape: {
+    fontSize: 8.6
+  },
   tabLabelCompact: {
-    fontSize: 8.2,
-    lineHeight: 9.4
+    fontSize: 8.0,
+    lineHeight: 9.2
   },
   tabLabelActive: {
-    fontWeight: "800",
-    textShadowColor: "rgba(255, 255, 255, 0.35)",
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 6
+    fontWeight: "800"
   },
   pressed: {
     opacity: 0.85,

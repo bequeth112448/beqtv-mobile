@@ -2965,8 +2965,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           </View>
         )}
 
-        {/* D-Pad edge triggers when controls, error overlay & drawer are closed */}
-        {!drawerOpen && !hudVisible && !steppingEdge && !error && (
+        {/* D-Pad edge triggers when controls & drawer are closed (still active during subtle retry warnings) */}
+        {!drawerOpen && !hudVisible && !steppingEdge && (
           <>
             {channels.length > 0 && (
               <>
@@ -3015,11 +3015,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           </>
         )}
 
-        {/* Center tap / TV OK layer (disabled for focus while HUD or error overlay is open/fading) */}
-        {!drawerOpen && !error && (
+        {/* Center tap / TV OK layer (remains interactive even while subtle retry warning is shown) */}
+        {!drawerOpen && (
           <Pressable
-            focusable={!hudMounted && !drawerOpen && !error}
-            hasTVPreferredFocus={isTvUi && !hudMounted && !drawerOpen && !error}
+            focusable={!hudMounted && !drawerOpen}
+            hasTVPreferredFocus={isTvUi && !hudMounted && !drawerOpen}
             accessibilityLabel="Oynatıcı kontrollerini göster veya gizle"
             onLayout={e => setCenterWidth(e.nativeEvent.layout.width)}
             onPress={e => handleCenterPress(e.nativeEvent?.locationX)}
@@ -4622,7 +4622,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           <View
             pointerEvents="none"
             importantForAccessibility="no-hide-descendants"
-            style={styles.subtleErrorWrap}
+            style={[styles.subtleErrorWrap, hudVisible && { bottom: 92 }]}
           >
             <View style={styles.subtleErrorPill}>
               <ActivityIndicator color="rgba(226, 232, 240, 0.72)" size="small" />
