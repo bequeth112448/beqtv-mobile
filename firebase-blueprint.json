@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "Device": {
+      "title": "Device",
+      "description": "A BeqTV device registration and approval status record.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Unique device code (BTV-XXXX-XX)." },
+        "status": { "type": "string", "enum": ["pending", "approved", "blocked"] },
+        "deviceType": { "type": "string", "enum": ["tv", "mobile"] },
+        "appVersion": { "type": "string" },
+        "label": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "status", "deviceType", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "GateConfig": {
+      "title": "GateConfig",
+      "description": "Global toggle controlling whether device approval is enforced.",
+      "type": "object",
+      "properties": {
+        "gateEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gateEnabled", "updatedAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/devices/{deviceCode}": {
+      "schema": { "$ref": "#/entities/Device" },
+      "description": "Registered devices awaiting or holding approval."
+    },
+    "/config/gate": {
+      "schema": { "$ref": "#/entities/GateConfig" },
+      "description": "Global gate on/off configuration."
+    }
+  }
+}

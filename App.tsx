@@ -188,14 +188,11 @@ import {
   type DeviceRegistry
 } from "./src/deviceAuthLogic";
 import {
-  fetchDeviceRegistry,
+  checkDeviceWithFirebaseServer,
   getOrCreateDeviceCode,
-  loadAdminGithubPat,
   loadAdminUnlocked,
   loadCachedDeviceRegistry,
-  saveAdminGithubPat,
-  saveAdminUnlocked,
-  saveDeviceRegistryToGithub
+  saveAdminUnlocked
 } from "./src/deviceAuthStorage";
 import appConfig from "./app.json";
 
@@ -387,7 +384,6 @@ export default function App() {
   const [deviceAuthReady, setDeviceAuthReady] = useState(false);
   const [deviceCode, setDeviceCode] = useState("");
   const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
-  const [adminPat, setAdminPat] = useState("");
   const [deviceRegistry, setDeviceRegistry] = useState<DeviceRegistry | null>(null);
   const [checkingDeviceAuth, setCheckingDeviceAuth] = useState(false);
   const [pendingDetailItem, setPendingDetailItem] = useState<WatchlistItem | null>(null);
@@ -5061,12 +5057,20 @@ export default function App() {
     []
   );
 
+  const deviceCodeRef = React.useRef(deviceCode);
+  deviceCodeRef.current = deviceCode;
+
   const refreshDeviceRegistry = React.useCallback(async () => {
     setCheckingDeviceAuth(true);
     try {
-      const remote = await fetchDeviceRegistry();
-      if (remote) {
-        setDeviceRegistry(remote);
+      const code = deviceCodeRef.current || (await getOrCreateDeviceCode());
+      const result = await checkDeviceWithFirebaseServer({
+        code,
+        deviceType: isTvLayoutRef.current ? "tv" : "mobile",
+        appVersion: CURRENT_APP_VERSION
+      });
+      if (result.registry) {
+        setDeviceRegistry(result.registry);
       } else {
         setDeviceRegistry(prev => prev ?? EMPTY_DEVICE_REGISTRY);
       }
@@ -5086,39 +5090,29 @@ export default function App() {
     void saveAdminUnlocked(false);
   }, []);
 
-  const handleSaveAdminPat = React.useCallback((pat: string) => {
-    setAdminPat(pat);
-    void saveAdminGithubPat(pat);
-  }, []);
-
-  const handleSaveDeviceRegistry = React.useCallback(
-    async (next: DeviceRegistry) => {
-      const saved = await saveDeviceRegistryToGithub(next, adminPat);
-      setDeviceRegistry(saved);
-    },
-    [adminPat]
-  );
-
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [code, adminFlag, pat, cached] = await Promise.all([
+      const [code, adminFlag, cached] = await Promise.all([
         getOrCreateDeviceCode(),
         loadAdminUnlocked(),
-        loadAdminGithubPat(),
         loadCachedDeviceRegistry()
       ]);
       if (!active) return;
       setDeviceCode(code);
+      deviceCodeRef.current = code;
       setIsAdminUnlocked(adminFlag);
-      setAdminPat(pat);
       if (cached) {
         setDeviceRegistry(cached);
         setDeviceAuthReady(true);
       }
-      const remote = await fetchDeviceRegistry();
+      const result = await checkDeviceWithFirebaseServer({
+        code,
+        deviceType: isTvLayoutRef.current ? "tv" : "mobile",
+        appVersion: CURRENT_APP_VERSION
+      });
       if (!active) return;
-      setDeviceRegistry(remote ?? cached ?? EMPTY_DEVICE_REGISTRY);
+      setDeviceRegistry(result.registry ?? cached ?? EMPTY_DEVICE_REGISTRY);
       setDeviceAuthReady(true);
     })();
     return () => {
@@ -5531,10 +5525,7 @@ export default function App() {
                 deviceCode={deviceCode}
                 isAdminUnlocked={isAdminUnlocked}
                 deviceRegistry={deviceRegistry}
-                adminPat={adminPat}
-                onSaveAdminPat={handleSaveAdminPat}
                 onRefreshDeviceRegistry={refreshDeviceRegistry}
-                onSaveDeviceRegistry={handleSaveDeviceRegistry}
                 onAdminLogout={handleAdminLogout}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onEditPlaylist={stableCbs.editPlaylist}

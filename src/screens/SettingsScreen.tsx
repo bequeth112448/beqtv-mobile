@@ -42,10 +42,7 @@ type SettingsScreenProps = {
   deviceCode?: string;
   isAdminUnlocked?: boolean;
   deviceRegistry?: DeviceRegistry | null;
-  adminPat?: string;
-  onSaveAdminPat?: (pat: string) => void;
   onRefreshDeviceRegistry?: () => Promise<void>;
-  onSaveDeviceRegistry?: (next: DeviceRegistry) => Promise<void>;
   onAdminLogout?: () => void;
 };
 
@@ -124,10 +121,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   deviceCode = "",
   isAdminUnlocked = false,
   deviceRegistry,
-  adminPat = "",
-  onSaveAdminPat,
   onRefreshDeviceRegistry,
-  onSaveDeviceRegistry,
   onAdminLogout
 }: SettingsScreenProps) {
   const theme = useTheme();
@@ -203,18 +197,13 @@ export const SettingsScreen = React.memo(function SettingsScreen({
       >
         {isAdminUnlocked &&
           deviceRegistry &&
-          onSaveAdminPat &&
           onRefreshDeviceRegistry &&
-          onSaveDeviceRegistry &&
           onAdminLogout && (
             <AdminDevicePanel
               isTvLayout={isTvLayout}
               deviceCode={deviceCode}
               registry={deviceRegistry}
-              adminPat={adminPat}
-              onSavePat={onSaveAdminPat}
               onRefreshRegistry={onRefreshDeviceRegistry}
-              onSaveRegistry={onSaveDeviceRegistry}
               onAdminLogout={onAdminLogout}
             />
           )}

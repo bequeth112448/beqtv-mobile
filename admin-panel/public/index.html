@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeqTV Cihaz Yönetim Paneli</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --card: #243248;
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #1b2a44 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 { margin: 0; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #082f49; border-color: transparent; }
+    .btn-green { background: rgba(34,197,94,0.18); color: #86efac; border-color: rgba(34,197,94,0.45); }
+    .btn-amber { background: rgba(245,158,11,0.18); color: #fcd34d; border-color: rgba(245,158,11,0.45); }
+    .btn-red { background: rgba(239,68,68,0.18); color: #fca5a5; border-color: rgba(239,68,68,0.45); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      flex: 1;
+      min-width: 150px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      text-align: center;
+    }
+    .stat-num { font-size: 24px; font-weight: 800; }
+    .stat-lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .device {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .code { font-size: 15px; font-weight: 800; letter-spacing: 1px; color: var(--accent); }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 999px;
+      margin-left: 6px;
+    }
+    .b-pending { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    .b-approved { background: rgba(34,197,94,0.18); color: #86efac; }
+    .b-blocked { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .msg { font-size: 13px; margin-top: 8px; }
+    .err { color: #fca5a5; }
+    .ok { color: #86efac; }
+    .hidden { display: none; }
+    .login-box { max-width: 420px; margin: 12vh auto 0; text-align: center; }
+    @media (max-width: 560px) { .stats { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="loginView" class="card login-box">
+      <h1>BeqTV Cihaz Yönetimi</h1>
+      <p class="sub">Token gerekmez. Sadece yetkili yönetici Google hesabınızla giriş yapın.</p>
+      <button id="loginBtn" class="btn btn-primary" style="width:100%;margin-top:12px;">Google ile Giriş Yap</button>
+      <div id="loginMsg" class="msg err"></div>
+    </div>
+
+    <div id="appView" class="hidden">
+      <div class="card header">
+        <div>
+          <h1>BeqTV Cihaz Yönetimi</h1>
+          <div id="adminEmailText" class="sub"></div>
+        </div>
+        <div class="row">
+          <button id="gateToggleBtn" class="btn btn-green">Onay Sistemi: Açık</button>
+          <button id="refreshBtn" class="btn">Yenile</button>
+          <button id="logoutBtn" class="btn">Çıkış</button>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div id="cntPending" class="stat-num" style="color:#fcd34d;">0</div><div class="stat-lbl">Onay Bekleyen</div></div>
+        <div class="stat"><div id="cntApproved" class="stat-num" style="color:#86efac;">0</div><div class="stat-lbl">Onaylı</div></div>
+        <div class="stat"><div id="cntBlocked" class="stat-num" style="color:#fca5a5;">0</div><div class="stat-lbl">Engelli</div></div>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:800;font-size:14px;margin-bottom:8px;">Manuel Cihaz Ekle / Onayla</div>
+        <div class="row">
+          <input id="newCode" placeholder="BTV-XXXX-XX" />
+          <input id="newLabel" placeholder="Cihaz adı (ör. Salon TV)" />
+          <button id="addApproveBtn" class="btn btn-primary">Onayla</button>
+        </div>
+        <div id="statusMsg" class="msg"></div>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:800;font-size:14px;">Onay Bekleyen Cihazlar</div>
+        <div id="pendingList" class="sub" style="margin-top:8px;">Yükleniyor…</div>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:800;font-size:14px;">Onaylı Cihazlar</div>
+        <div id="approvedList" class="sub" style="margin-top:8px;">—</div>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:800;font-size:14px;">Engellenen Cihazlar</div>
+        <div id="blockedList" class="sub" style="margin-top:8px;">—</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+
+    const cfg = await fetch("/api/config").then(r => r.json());
+    const app = initializeApp(cfg);
+    const auth = getAuth(app);
+    const provider = new GoogleAuthProvider();
+
+    let currentUser = null;
+    let currentGateEnabled = true;
+
+    const $ = id => document.getElementById(id);
+
+    function setMsg(text, isErr = false) {
+      $("statusMsg").textContent = text;
+      $("statusMsg").className = "msg " + (isErr ? "err" : "ok");
+    }
+
+    async function api(url, opts = {}) {
+      if (!currentUser) throw new Error("Giriş yapılmadı");
+      const token = await currentUser.getIdToken();
+      const res = await fetch(url, {
+        ...opts,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+          ...(opts.headers || {})
+        }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "İşlem başarısız (" + res.status + ")");
+      return data;
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return "";
+      try {
+        return new Date(iso).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" });
+      } catch {
+        return iso;
+      }
+    }
+
+    function renderList(containerId, items, mode) {
+      const box = $(containerId);
+      box.innerHTML = "";
+      if (!items.length) {
+        box.textContent = mode === "pending" ? "Onay bekleyen cihaz yok." : mode === "approved" ? "Henüz onaylı cihaz yok." : "Engellenen cihaz yok.";
+        return;
+      }
+      for (const d of items) {
+        const el = document.createElement("div");
+        el.className = "device";
+        const info = document.createElement("div");
+        const typeTxt = d.deviceType === "tv" ? "Android TV" : "Telefon / Tablet";
+        const badgeCls = d.status === "approved" ? "b-approved" : d.status === "blocked" ? "b-blocked" : "b-pending";
+        const badgeTxt = d.status === "approved" ? "Onaylı" : d.status === "blocked" ? "Engelli" : "Bekliyor";
+        info.innerHTML = `
+          <div><span class="code">${d.code}</span><span class="badge ${badgeCls}">${badgeTxt}</span></div>
+          <div class="meta">${d.label || "İsimsiz"} • ${typeTxt}${d.appVersion ? " • v" + d.appVersion : ""}${d.lastSeenAt ? " • Son: " + fmtDate(d.lastSeenAt) : ""}</div>
+        `;
+        const actions = document.createElement("div");
+        actions.className = "row";
+
+        if (mode !== "approved") {
+          const btnOk = document.createElement("button");
+          btnOk.className = "btn btn-green";
+          btnOk.textContent = "Onayla";
+          btnOk.onclick = async () => {
+            const label = prompt("Cihaz adı (isteğe bağlı):", d.label || "") ?? (d.label || "");
+            try {
+              await api("/api/admin/devices/approve", {
+                method: "POST",
+                body: JSON.stringify({ code: d.code, label, deviceType: d.deviceType })
+              });
+              setMsg(d.code + " onaylandı.");
+              await loadDevices();
+            } catch (e) { setMsg(e.message, true); }
+          };
+          actions.appendChild(btnOk);
+        }
+
+        if (mode !== "blocked") {
+          const btnBlk = document.createElement("button");
+          btnBlk.className = "btn btn-amber";
+          btnBlk.textContent = "Engelle";
+          btnBlk.onclick = async () => {
+            try {
+              await api("/api/admin/devices/block", {
+                method: "POST",
+                body: JSON.stringify({ code: d.code, label: d.label || "" })
+              });
+              setMsg(d.code + " engellendi.");
+              await loadDevices();
+            } catch (e) { setMsg(e.message, true); }
+          };
+          actions.appendChild(btnBlk);
+        }
+
+        const btnDel = document.createElement("button");
+        btnDel.className = "btn btn-red";
+        btnDel.textContent = "Sil";
+        btnDel.onclick = async () => {
+          if (!confirm(d.code + " kaydı silinsin mi?")) return;
+          try {
+            await api("/api/admin/devices/" + encodeURIComponent(d.code), { method: "DELETE" });
+            setMsg(d.code + " silindi.");
+            await loadDevices();
+          } catch (e) { setMsg(e.message, true); }
+        };
+        actions.appendChild(btnDel);
+
+        el.appendChild(info);
+        el.appendChild(actions);
+        box.appendChild(el);
+      }
+    }
+
+    async function loadDevices() {
+      const data = await api("/api/admin/devices");
+      currentGateEnabled = data.gateEnabled !== false;
+      $("gateToggleBtn").textContent = currentGateEnabled ? "Onay Sistemi: Açık" : "Onay Sistemi: Kapalı";
+      $("gateToggleBtn").className = "btn " + (currentGateEnabled ? "btn-green" : "btn-amber");
+
+      const pending = data.devices.filter(d => d.status === "pending");
+      const approved = data.devices.filter(d => d.status === "approved");
+      const blocked = data.devices.filter(d => d.status === "blocked");
+      $("cntPending").textContent = pending.length;
+      $("cntApproved").textContent = approved.length;
+      $("cntBlocked").textContent = blocked.length;
+      renderList("pendingList", pending, "pending");
+      renderList("approvedList", approved, "approved");
+      renderList("blockedList", blocked, "blocked");
+    }
+
+    $("loginBtn").onclick = async () => {
+      $("loginMsg").textContent = "";
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (e) {
+        $("loginMsg").textContent = e.message || "Giriş yapılamadı.";
+      }
+    };
+
+    $("logoutBtn").onclick = () => signOut(auth);
+    $("refreshBtn").onclick = () => loadDevices().catch(e => setMsg(e.message, true));
+
+    $("gateToggleBtn").onclick = async () => {
+      try {
+        await api("/api/admin/gate", {
+          method: "POST",
+          body: JSON.stringify({ gateEnabled: !currentGateEnabled })
+        });
+        await loadDevices();
+        setMsg(!currentGateEnabled ? "Onay sistemi açıldı." : "Onay sistemi kapatıldı.");
+      } catch (e) {
+        setMsg(e.message, true);
+      }
+    };
+
+    $("addApproveBtn").onclick = async () => {
+      const code = $("newCode").value.trim();
+      const label = $("newLabel").value.trim();
+      if (!code) { setMsg("Cihaz kodu girin.", true); return; }
+      try {
+        await api("/api/admin/devices/approve", {
+          method: "POST",
+          body: JSON.stringify({ code, label })
+        });
+        $("newCode").value = "";
+        $("newLabel").value = "";
+        setMsg(code.toUpperCase() + " onaylandı.");
+        await loadDevices();
+      } catch (e) {
+        setMsg(e.message, true);
+      }
+    };
+
+    onAuthStateChanged(auth, async user => {
+      currentUser = user;
+      if (!user) {
+        $("loginView").classList.remove("hidden");
+        $("appView").classList.add("hidden");
+        return;
+      }
+      $("adminEmailText").textContent = user.email || "";
+      $("loginView").classList.add("hidden");
+      $("appView").classList.remove("hidden");
+      try {
+        await loadDevices();
+      } catch (e) {
+        $("loginView").classList.remove("hidden");
+        $("appView").classList.add("hidden");
+        $("loginMsg").textContent = e.message;
+        await signOut(auth);
+      }
+    });
+  </script>
+</body>
+</html>
