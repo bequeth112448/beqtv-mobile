@@ -635,7 +635,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                       { color: isLive ? theme.onAccent : COLORS.text }
                     ]}
                   >
-                    {isLive ? "Şimdi İzle" : "Dizi ve Filmler"}
+                    {isLive ? "Şimdi İzle" : "İçerikler"}
                   </Text>
                   <ChevronRightIcon
                     size={13}

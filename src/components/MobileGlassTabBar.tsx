@@ -68,8 +68,8 @@ const TABS: TabDef[] = [
   },
   {
     key: "discover",
-    label: "Dizi ve Filmler",
-    accessibilityLabel: "Dizi ve Filmler",
+    label: "İçerikler",
+    accessibilityLabel: "İçerikler",
     icon: (color, size) => <EpisodesIcon size={size} color={color} />
   },
   {

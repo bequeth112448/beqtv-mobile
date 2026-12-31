@@ -589,7 +589,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         </View>
       </View>
 
-      {/* Dizi ve Filmler & Arama Ayarları */}
+      {/* İçerikler & Arama Ayarları */}
       <View
         style={[
           styles.card,
@@ -597,7 +597,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
-        <Text style={[styles.cardTitle, titleTvStyle]}>Dizi ve Filmler & Arama</Text>
+        <Text style={[styles.cardTitle, titleTvStyle]}>İçerikler & Arama</Text>
 
         <View style={styles.timeoutBlock}>
           <Text style={[styles.settingLabel, labelTvStyle]}>Tercih edilen video dili</Text>
@@ -647,6 +647,135 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           accent={theme.accent}
           accentSoft={theme.accentSoft}
         />
+      </View>
+
+      {/* Android TV Odak & Kaydırma Ayarları */}
+      <View
+        style={[
+          styles.card,
+          cardTvStyle,
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
+        ]}
+      >
+        <Text style={[styles.cardTitle, titleTvStyle]}>Android TV Odak & Kaydırma</Text>
+        <Text style={[styles.cardDesc, descTvStyle]}>
+          Kumandayla gezerken seçili nesnenin büyüme oranını, geçiş hızını ve ekran kaydırma hızını kademeli olarak ayarlayın
+        </Text>
+
+        <View style={styles.timeoutBlock}>
+          <Text style={[styles.settingLabel, labelTvStyle]}>Seçili nesne büyüme oranı</Text>
+          <Text style={[styles.settingSub, subTvStyle]}>
+            Otomatik mod her öğe için taşmayan güvenli oranı kullanır. Sabit yüzde tüm TV öğelerine uygulanır.
+          </Text>
+          <View style={styles.pillRow}>
+            {([
+              { key: "auto", label: "Otomatik" },
+              { key: 0, label: "%0" },
+              { key: 5, label: "%5" },
+              { key: 8, label: "%8" },
+              { key: 10, label: "%10" },
+              { key: 12, label: "%12" },
+              { key: 15, label: "%15" }
+            ] as const).map(opt => {
+              const active = settings.tvFocusScale === opt.key;
+              return (
+                <FocusablePressable
+                  key={String(opt.key)}
+                  onPress={() => onUpdateSettings({ tvFocusScale: opt.key })}
+                  style={[
+                    styles.choicePill,
+                    pillTvStyle,
+                    { backgroundColor: theme.card },
+                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.choicePillText,
+                      pillTextTvStyle,
+                      active && { color: theme.accent, fontWeight: "700" }
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </FocusablePressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.timeoutBlock}>
+          <Text style={[styles.settingLabel, labelTvStyle]}>Seçim geçiş hızı</Text>
+          <View style={styles.pillRow}>
+            {([
+              { key: "auto", label: "Otomatik" },
+              { key: "very-slow", label: "Çok Yavaş" },
+              { key: "slow", label: "Yavaş" },
+              { key: "normal", label: "Normal" },
+              { key: "fast", label: "Hızlı" }
+            ] as const).map(opt => {
+              const active = settings.tvFocusSpeed === opt.key;
+              return (
+                <FocusablePressable
+                  key={opt.key}
+                  onPress={() => onUpdateSettings({ tvFocusSpeed: opt.key })}
+                  style={[
+                    styles.choicePill,
+                    pillTvStyle,
+                    { backgroundColor: theme.card },
+                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.choicePillText,
+                      pillTextTvStyle,
+                      active && { color: theme.accent, fontWeight: "700" }
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </FocusablePressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.timeoutBlock}>
+          <Text style={[styles.settingLabel, labelTvStyle]}>Ekran kaydırma hızı</Text>
+          <View style={styles.pillRow}>
+            {([
+              { key: "very-slow", label: "Çok Yavaş" },
+              { key: "slow", label: "Yavaş" },
+              { key: "normal", label: "Normal" },
+              { key: "fast", label: "Hızlı" }
+            ] as const).map(opt => {
+              const active = settings.tvScrollSpeed === opt.key;
+              return (
+                <FocusablePressable
+                  key={opt.key}
+                  onPress={() => onUpdateSettings({ tvScrollSpeed: opt.key })}
+                  style={[
+                    styles.choicePill,
+                    pillTvStyle,
+                    { backgroundColor: theme.card },
+                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.choicePillText,
+                      pillTextTvStyle,
+                      active && { color: theme.accent, fontWeight: "700" }
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </FocusablePressable>
+              );
+            })}
+          </View>
+        </View>
       </View>
 
       {/* M3U Kanal Listeleri */}

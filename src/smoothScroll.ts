@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import { getGlobalTvScrollDurationMs } from "./tvScale";
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
@@ -27,7 +28,7 @@ export class SmoothScroller {
     this.animating = false;
   }
 
-  animateTo(target: number, apply: (offset: number) => void, duration = 700) {
+  animateTo(target: number, apply: (offset: number) => void, duration?: number) {
     const to = Math.max(0, target);
     if (this.animating && Math.abs(to - this.lastTarget) < 1) return;
     const from = this.current;
@@ -36,7 +37,9 @@ export class SmoothScroller {
     this.lastTarget = to;
     this.animating = true;
     const start = Date.now();
-    const dur = Math.min(1100, Math.max(duration, 380 + Math.abs(to - from) * 0.35));
+    const base = duration ?? getGlobalTvScrollDurationMs();
+    const maxCap = Math.max(1200, base * 1.45);
+    const dur = Math.min(maxCap, Math.max(base, base * 0.6 + Math.abs(to - from) * 0.35));
     const step = () => {
       const t = Math.min(1, (Date.now() - start) / dur);
       const value = from + (to - from) * easeInOutCubic(t);

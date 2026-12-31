@@ -1,10 +1,50 @@
 import { createContext, useContext, useMemo } from "react";
 import { Platform, useWindowDimensions } from "react-native";
+import type {
+  TvFocusScaleSetting,
+  TvFocusSpeedSetting,
+  TvScrollSpeedSetting
+} from "./settingsStorage";
 
 export const TvModeContext = createContext<boolean>(Platform.isTV);
 
 export function useIsTvMode(): boolean {
   return useContext(TvModeContext);
+}
+
+export type TvMotionPrefs = {
+  focusScale: TvFocusScaleSetting;
+  focusSpeed: TvFocusSpeedSetting;
+  scrollSpeed: TvScrollSpeedSetting;
+};
+
+export const DEFAULT_TV_MOTION_PREFS: TvMotionPrefs = {
+  focusScale: "auto",
+  focusSpeed: "auto",
+  scrollSpeed: "very-slow"
+};
+
+export const TvMotionContext = createContext<TvMotionPrefs>(DEFAULT_TV_MOTION_PREFS);
+
+export function useTvMotionPrefs(): TvMotionPrefs {
+  return useContext(TvMotionContext);
+}
+
+export const TV_SCROLL_BASE_MS: Record<TvScrollSpeedSetting, number> = {
+  "very-slow": 950,
+  slow: 680,
+  normal: 420,
+  fast: 220
+};
+
+let currentScrollSpeed: TvScrollSpeedSetting = DEFAULT_TV_MOTION_PREFS.scrollSpeed;
+
+export function setGlobalTvScrollSpeed(speed: TvScrollSpeedSetting): void {
+  currentScrollSpeed = speed;
+}
+
+export function getGlobalTvScrollDurationMs(): number {
+  return TV_SCROLL_BASE_MS[currentScrollSpeed] ?? TV_SCROLL_BASE_MS["very-slow"];
 }
 
 export type TvScale = {

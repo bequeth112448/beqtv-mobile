@@ -11,7 +11,7 @@ import {
   type ViewStyle
 } from "react-native";
 import { useTheme } from "../theme";
-import { useIsTvMode } from "../tvScale";
+import { useIsTvMode, useTvMotionPrefs } from "../tvScale";
 
 type FocusableState = PressableStateCallbackType & { focused: boolean };
 
@@ -60,6 +60,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const [focused, setFocused] = useState(false);
   const theme = useTheme();
   const isTv = useIsTvMode();
+  const tvMotion = useTvMotionPrefs();
   const scaleAnimRef = useRef<Animated.Value | null>(null);
   const ringOpacityRef = useRef<Animated.Value | null>(null);
   if (scaleAnimRef.current === null) {
@@ -71,14 +72,37 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const lastFocusedRef = useRef(false);
   const canFocus = Boolean(focusable) && !disabled;
   const showFocused = focused && canFocus;
-  const targetScale =
-    typeof focusScale === "number"
+  const tvConfiguredScale =
+    disableFocusScale
+      ? 1
+      : tvMotion.focusScale === "auto"
+        ? typeof focusScale === "number"
+          ? Math.min(focusScale, 1.15)
+          : 1.08
+        : 1 + tvMotion.focusScale / 100;
+  const targetScale = isTv
+    ? tvConfiguredScale
+    : typeof focusScale === "number"
       ? focusScale
       : disableFocusScale
         ? 1
-        : isTv
-          ? 1.15
-          : 1.02;
+        : 1.02;
+
+  const tvTiming = useMemo(() => {
+    switch (tvMotion.focusSpeed) {
+      case "very-slow":
+        return { ringIn: 560, ringOut: 440, stiffIn: 55, stiffOut: 65, damp: 16, mass: 1.0 };
+      case "slow":
+        return { ringIn: 440, ringOut: 340, stiffIn: 80, stiffOut: 95, damp: 17, mass: 0.92 };
+      case "normal":
+        return { ringIn: 240, ringOut: 190, stiffIn: 170, stiffOut: 200, damp: 21, mass: 0.8 };
+      case "fast":
+        return { ringIn: 130, ringOut: 100, stiffIn: 300, stiffOut: 340, damp: 24, mass: 0.68 };
+      case "auto":
+      default:
+        return { ringIn: 380, ringOut: 300, stiffIn: 95, stiffOut: 110, damp: 17, mass: 0.9 };
+    }
+  }, [tvMotion.focusSpeed]);
 
   // Resolved even while unfocused so the first focused frame already has its rounded corners.
   const needsFlatStyle = canFocus && (typeof focusRadius !== "number" || !focusBorderColor);
@@ -119,7 +143,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     const animations: Animated.CompositeAnimation[] = [
       Animated.timing(ringAnim, {
         toValue: showFocused ? 1 : 0,
-        duration: isTv ? (showFocused ? 380 : 300) : showFocused ? 160 : 120,
+        duration: isTv ? (showFocused ? tvTiming.ringIn : tvTiming.ringOut) : showFocused ? 160 : 120,
         easing: showFocused ? Easing.out(Easing.cubic) : Easing.in(Easing.quad),
         useNativeDriver: true
       })
@@ -129,9 +153,9 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       animations.push(
         Animated.spring(scaleAnim, {
           toValue: showFocused ? targetScale : 1,
-          stiffness: isTv ? (showFocused ? 95 : 110) : showFocused ? 270 : 300,
-          damping: isTv ? 17 : showFocused ? 22 : 26,
-          mass: isTv ? 0.9 : 0.72,
+          stiffness: isTv ? (showFocused ? tvTiming.stiffIn : tvTiming.stiffOut) : showFocused ? 270 : 300,
+          damping: isTv ? tvTiming.damp : showFocused ? 22 : 26,
+          mass: isTv ? tvTiming.mass : 0.72,
           useNativeDriver: true
         })
       );
@@ -140,7 +164,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     const combo = Animated.parallel(animations);
     combo.start();
     return () => combo.stop();
-  }, [isTv, showFocused, targetScale]);
+  }, [isTv, showFocused, targetScale, tvTiming]);
 
   const handleFocus = useCallback(
     (event: Parameters<NonNullable<PressableProps["onFocus"]>>[0]) => {

@@ -10,6 +10,9 @@ export type LiquidGlassStyleMode = "regular" | "clear" | "prominent";
 export type LiquidGlassDropletStyle = "theme-white" | "pure-white" | "clear";
 export type LiquidGlassActiveIconMode = "white" | "theme";
 export type LiquidGlassTintMode = "none" | "dark" | "theme" | "light";
+export type TvFocusScaleSetting = "auto" | 0 | 5 | 8 | 10 | 12 | 15;
+export type TvFocusSpeedSetting = "auto" | "very-slow" | "slow" | "normal" | "fast";
+export type TvScrollSpeedSetting = "very-slow" | "slow" | "normal" | "fast";
 
 export type LiquidGlassConfig = {
   style: LiquidGlassStyleMode;
@@ -237,6 +240,9 @@ export type AppSettings = {
   themeColor: ThemePresetKey;
   liquidGlassEnabled: boolean;
   liquidGlassConfig: LiquidGlassConfig;
+  tvFocusScale: TvFocusScaleSetting;
+  tvFocusSpeed: TvFocusSpeedSetting;
+  tvScrollSpeed: TvScrollSpeedSetting;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -257,7 +263,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   bufferDurationSeconds: 20,
   themeColor: "obsidian-crimson",
   liquidGlassEnabled: true,
-  liquidGlassConfig: { ...DEFAULT_LIQUID_GLASS_CONFIG }
+  liquidGlassConfig: { ...DEFAULT_LIQUID_GLASS_CONFIG },
+  tvFocusScale: "auto",
+  tvFocusSpeed: "auto",
+  tvScrollSpeed: "very-slow"
 };
 
 function migrateThemeKey(raw: unknown): ThemePresetKey {
@@ -373,7 +382,32 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.liquidGlassEnabled === "boolean"
           ? parsed.liquidGlassEnabled
           : DEFAULT_APP_SETTINGS.liquidGlassEnabled,
-      liquidGlassConfig: sanitizeLiquidGlassConfig(parsed.liquidGlassConfig)
+      liquidGlassConfig: sanitizeLiquidGlassConfig(parsed.liquidGlassConfig),
+      tvFocusScale:
+        parsed.tvFocusScale === "auto" ||
+        parsed.tvFocusScale === 0 ||
+        parsed.tvFocusScale === 5 ||
+        parsed.tvFocusScale === 8 ||
+        parsed.tvFocusScale === 10 ||
+        parsed.tvFocusScale === 12 ||
+        parsed.tvFocusScale === 15
+          ? parsed.tvFocusScale
+          : DEFAULT_APP_SETTINGS.tvFocusScale,
+      tvFocusSpeed:
+        parsed.tvFocusSpeed === "auto" ||
+        parsed.tvFocusSpeed === "very-slow" ||
+        parsed.tvFocusSpeed === "slow" ||
+        parsed.tvFocusSpeed === "normal" ||
+        parsed.tvFocusSpeed === "fast"
+          ? parsed.tvFocusSpeed
+          : DEFAULT_APP_SETTINGS.tvFocusSpeed,
+      tvScrollSpeed:
+        parsed.tvScrollSpeed === "very-slow" ||
+        parsed.tvScrollSpeed === "slow" ||
+        parsed.tvScrollSpeed === "normal" ||
+        parsed.tvScrollSpeed === "fast"
+          ? parsed.tvScrollSpeed
+          : DEFAULT_APP_SETTINGS.tvScrollSpeed
     };
   } catch {
     return DEFAULT_APP_SETTINGS;

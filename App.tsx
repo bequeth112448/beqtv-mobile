@@ -180,7 +180,12 @@ import {
   THEME_PRESETS,
   ThemeContext
 } from "./src/theme";
-import { TvModeContext, useTvScale } from "./src/tvScale";
+import {
+  TvModeContext,
+  TvMotionContext,
+  setGlobalTvScrollSpeed,
+  useTvScale
+} from "./src/tvScale";
 import {
   extractReleaseTagFromAtom,
   extractReleaseTagFromUrl,
@@ -239,14 +244,14 @@ type AppScreen = "home" | HubSection;
 const NAV_ITEMS: ReadonlyArray<{ key: AppScreen; label: string; icon: string }> = [
   { key: "home", label: "Ana Sayfa", icon: "🏠" },
   { key: "live", label: "Canlı TV", icon: "📺" },
-  { key: "discover", label: "Dizi ve Filmler", icon: "🎬" },
+  { key: "discover", label: "İçerikler", icon: "🎬" },
   { key: "plugins", label: "Eklentiler", icon: "🧩" },
   { key: "settings", label: "Ayarlar", icon: "⚙️" }
 ];
 
 const SECTION_TITLES: Record<HubSection, string> = {
   live: "Canlı TV",
-  discover: "Dizi ve Filmler",
+  discover: "İçerikler",
   search: "Arama",
   plugins: "Eklentiler ve Repolar",
   settings: "Ayarlar"
@@ -374,6 +379,17 @@ export default function App() {
   activeScreenRef.current = activeScreen;
   const isPlayerPausedRef = React.useRef(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const tvMotionPrefs = useMemo(
+    () => ({
+      focusScale: settings.tvFocusScale,
+      focusSpeed: settings.tvFocusSpeed,
+      scrollSpeed: settings.tvScrollSpeed
+    }),
+    [settings.tvFocusScale, settings.tvFocusSpeed, settings.tvScrollSpeed]
+  );
+  useEffect(() => {
+    setGlobalTvScrollSpeed(settings.tvScrollSpeed);
+  }, [settings.tvScrollSpeed]);
   const settingsRef = React.useRef<AppSettings>(DEFAULT_APP_SETTINGS);
   settingsRef.current = settings;
   const [settingsReady, setSettingsReady] = useState(false);
@@ -5976,6 +5992,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <TvModeContext.Provider value={isTvLayout}>
+      <TvMotionContext.Provider value={tvMotionPrefs}>
       <ThemeContext.Provider value={activeTheme}>
       <SafeAreaView
         style={[
@@ -6046,7 +6063,7 @@ export default function App() {
             <View style={styles.headerSpacer} />
 
             <Text style={styles.headerSectionTitle}>
-              {isTvLayout && activeScreen === "discover" ? "İçerikler" : SECTION_TITLES[activeScreen]}
+              {SECTION_TITLES[activeScreen]}
             </Text>
 
             {activeScreen === "live" ? (
@@ -6348,6 +6365,7 @@ export default function App() {
       )}
       </SafeAreaView>
     </ThemeContext.Provider>
+    </TvMotionContext.Provider>
     </TvModeContext.Provider>
     </ErrorBoundary>
   );
