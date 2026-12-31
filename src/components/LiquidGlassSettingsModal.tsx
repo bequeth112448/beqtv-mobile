@@ -456,6 +456,42 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
               cardBg={theme.card}
             />
 
+            <StepperRow
+              label="Logo / Simge Boyutu"
+              sub="Alt bardaki sekme simgelerinin boyutu"
+              valueLabel={`${Math.round(config.iconSize)} px`}
+              progress={(config.iconSize - 16) / 10}
+              onDecrement={() =>
+                patch({ iconSize: Math.max(16, Math.round(config.iconSize) - 1) })
+              }
+              onIncrement={() =>
+                patch({ iconSize: Math.min(26, Math.round(config.iconSize) + 1) })
+              }
+              accent={theme.accent}
+              borderColor={theme.borderTint}
+              cardBg={theme.card}
+            />
+
+            <StepperRow
+              label="Yazı Boyutu"
+              sub="Sekme isimlerinin font büyüklüğü"
+              valueLabel={`${config.labelFontSize.toFixed(1)} pt`}
+              progress={(config.labelFontSize - 8.5) / 4.5}
+              onDecrement={() =>
+                patch({
+                  labelFontSize: Math.max(8.5, Number((config.labelFontSize - 0.5).toFixed(1)))
+                })
+              }
+              onIncrement={() =>
+                patch({
+                  labelFontSize: Math.min(13, Number((config.labelFontSize + 0.5).toFixed(1)))
+                })
+              }
+              accent={theme.accent}
+              borderColor={theme.borderTint}
+              cardBg={theme.card}
+            />
+
             <ChoiceRow<16 | 24 | 999>
               label="Köşe Yuvarlaklığı"
               value={config.cornerRadius}

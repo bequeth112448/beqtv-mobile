@@ -30,6 +30,7 @@ import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CloseIcon, RefreshIcon, SearchIcon } from "../components/PlayerIcons";
 import { matchesSearchQuery, tokenizeSearchQuery } from "../searchUtils";
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
+import { useAppSafeInsets } from "../safeArea";
 import { type TvScale, useTvScale } from "../tvScale";
 
 type PluginsScreenProps = {
@@ -304,6 +305,7 @@ export const PluginsScreen = React.memo(function PluginsScreen({
 }: PluginsScreenProps) {
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
+  const safeInsets = useAppSafeInsets(isTvLayout, false);
   const nativeCs3Available = useMemo(() => isNativeCs3Supported(), []);
   const [inputUrl, setInputUrl] = useState("");
   const [showAddForm, setShowAddForm] = useState(() => repos.length === 0);
@@ -727,7 +729,10 @@ export const PluginsScreen = React.memo(function PluginsScreen({
           </View>
         }
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, !isTvLayout && { paddingBottom: 96 }]}
+        contentContainerStyle={[
+          styles.content,
+          !isTvLayout && { paddingBottom: 92 + safeInsets.bottom }
+        ]}
       />
 
       {/* Repo Plugins Popup / Modal (Simple for Mobile & Android TV) */}

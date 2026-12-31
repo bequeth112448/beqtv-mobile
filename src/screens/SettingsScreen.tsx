@@ -12,6 +12,7 @@ import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
 import type { AppSettings } from "../settingsStorage";
 import { COLORS, RADII, THEME_PRESETS, type ThemePresetKey, useTheme } from "../theme";
+import { useAppSafeInsets } from "../safeArea";
 import { useTvScale } from "../tvScale";
 
 type SettingsScreenProps = {
@@ -242,6 +243,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
     ? { paddingHorizontal: tv.pad(14, 22), paddingVertical: tv.pad(10, 14) }
     : undefined;
   const btnTextTvStyle = isTvLayout ? { fontSize: tv.font(12, 16) } : undefined;
+  const safeInsets = useAppSafeInsets(isTvLayout, false);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
@@ -251,7 +253,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         style={styles.container}
         contentContainerStyle={[
           styles.content,
-          !isTvLayout && { paddingBottom: 96 },
+          !isTvLayout && { paddingBottom: 92 + safeInsets.bottom },
           isTvLayout && { maxWidth: 1280, paddingHorizontal: tv.pad(24, 48), paddingVertical: tv.pad(16, 26), gap: tv.pad(12, 16) }
         ]}
       >

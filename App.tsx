@@ -73,6 +73,7 @@ import { TvNavRail } from "./src/components/TvNavRail";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
 import { isDesktopOrWsaWindow, isWsaOrEmulatorDevice } from "./src/deviceEnv";
+import { useAppSafeInsets } from "./src/safeArea";
 import {
   isNativeFrameMonitorSupported,
   resetNativeFrameMonitor,
@@ -503,6 +504,7 @@ export default function App() {
   const isLandscapeMobile = !isTvLayout && width > height;
   const isFullscreen =
     Boolean(playbackSource) && !isPip && (manualFullscreen || isLandscapeMobile);
+  const safeInsets = useAppSafeInsets(isTvLayout, isFullscreen);
   const prevLandscapeRef = React.useRef(width > height);
   const playerBackHandlerRef = React.useRef<(() => boolean) | null>(null);
   const discoverBackHandlerRef = React.useRef<(() => boolean) | null>(null);
@@ -5850,7 +5852,18 @@ export default function App() {
 
   if (!settingsReady || !deviceAuthReady) {
     return (
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: "#101722", alignItems: "center", justifyContent: "center" }]}>
+      <SafeAreaView
+        style={[
+          styles.safeArea,
+          {
+            backgroundColor: "#101722",
+            alignItems: "center",
+            justifyContent: "center",
+            paddingTop: safeInsets.top,
+            paddingBottom: safeInsets.bottom
+          }
+        ]}
+      >
         <StatusBar barStyle="light-content" hidden={isTvLayout} />
         <Text style={{ color: "#94A3B8", fontSize: isTvLayout ? 18 : 14, fontWeight: "700" }}>
           BeqTV yükleniyor…
@@ -5912,7 +5925,16 @@ export default function App() {
       <ErrorBoundary>
         <TvModeContext.Provider value={isTvLayout}>
           <ThemeContext.Provider value={activeTheme}>
-            <SafeAreaView style={[styles.safeArea, { backgroundColor: activeTheme.background }]}>
+            <SafeAreaView
+              style={[
+                styles.safeArea,
+                {
+                  backgroundColor: activeTheme.background,
+                  paddingTop: safeInsets.top,
+                  paddingBottom: safeInsets.bottom
+                }
+              ]}
+            >
               <StatusBar barStyle="light-content" hidden={isTvLayout} />
               <DeviceGateScreen
                 isTvLayout={isTvLayout}
@@ -5944,7 +5966,12 @@ export default function App() {
           styles.safeArea,
           isFullscreen || isTvLayout
             ? styles.fullscreenSafeArea
-            : { backgroundColor: activeTheme.background },
+            : {
+                backgroundColor: activeTheme.background,
+                paddingTop: safeInsets.top,
+                paddingLeft: safeInsets.left,
+                paddingRight: safeInsets.right
+              },
           !isFullscreen && { backgroundColor: activeTheme.background }
         ]}
       >
@@ -6234,7 +6261,10 @@ export default function App() {
           )}
         </View>
         {!isFullscreen && !isTvLayout && settings.liquidGlassEnabled && settings.liquidGlassConfig.ambientGlow && (
-          <BottomGlassAmbientGlow visible={true} height={settings.liquidGlassConfig.barHeight + 34} />
+          <BottomGlassAmbientGlow
+            visible={true}
+            height={settings.liquidGlassConfig.barHeight + 34 + safeInsets.bottom}
+          />
         )}
       </SafeLiquidGlassBackdrop>
 
@@ -6245,6 +6275,7 @@ export default function App() {
           blurTargetRef={mobileBlurTargetRef}
           liquidGlassEnabled={settings.liquidGlassEnabled}
           liquidGlassConfig={settings.liquidGlassConfig}
+          bottomInset={safeInsets.bottom}
         />
       )}
 

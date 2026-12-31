@@ -19,13 +19,13 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CloseIcon,
-  PauseIcon,
   PlayIcon,
   SearchIcon,
   StarFilledIcon,
   StarIcon,
   TvIcon
 } from "../components/PlayerIcons";
+import { useAppSafeInsets } from "../safeArea";
 import {
   fetchTurkishEpg,
   formatNowNextBadge,
@@ -206,7 +206,14 @@ const ChannelRow = React.memo(function ChannelRow({
           ]}
         >
           {selected ? (
-            <PauseIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={theme.onAccent} />
+            <View
+              style={{
+                width: isTvLayout ? tv.dim(10, 14) : 10,
+                height: isTvLayout ? tv.dim(10, 14) : 10,
+                borderRadius: isTvLayout ? tv.dim(5, 7) : 5,
+                backgroundColor: theme.onAccent
+              }}
+            />
           ) : (
             <View style={{ marginLeft: 1.5 }}>
               <PlayIcon size={isTvLayout ? tv.dim(12, 18) : 12} color={COLORS.textSecondary} />
@@ -268,6 +275,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
 }: LiveTvScreenProps) {
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
+  const safeInsets = useAppSafeInsets(isTvLayout, false);
   const [searchFocused, setSearchFocused] = useState(false);
   const didGrantInitialFocusRef = React.useRef(false);
 
@@ -913,7 +921,10 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
         drawDistance={450}
         maxItemsInRecyclePool={24}
         style={styles.channelListContainer}
-        contentContainerStyle={[styles.channelList, !isTvLayout && { paddingBottom: 96 }]}
+        contentContainerStyle={[
+          styles.channelList,
+          !isTvLayout && { paddingBottom: 92 + safeInsets.bottom }
+        ]}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           <View style={styles.noResults}>

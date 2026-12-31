@@ -29,6 +29,8 @@ export type LiquidGlassConfig = {
   tintMode: LiquidGlassTintMode;
   tintOpacity: number;
   barHeight: 56 | 62 | 68;
+  iconSize: number;
+  labelFontSize: number;
   cornerRadius: 16 | 24 | 999;
   ambientGlow: boolean;
   activeIconMode: LiquidGlassActiveIconMode;
@@ -52,6 +54,8 @@ export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
   tintMode: "none",
   tintOpacity: 0.08,
   barHeight: 62,
+  iconSize: 21,
+  labelFontSize: 10.5,
   cornerRadius: 999,
   ambientGlow: true,
   activeIconMode: "white"
@@ -183,6 +187,13 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
       src.barHeight === 56 || src.barHeight === 62 || src.barHeight === 68
         ? src.barHeight
         : DEFAULT_LIQUID_GLASS_CONFIG.barHeight,
+    iconSize: clampNum(src.iconSize, 16, 26, DEFAULT_LIQUID_GLASS_CONFIG.iconSize),
+    labelFontSize: clampNum(
+      src.labelFontSize,
+      8.5,
+      13,
+      DEFAULT_LIQUID_GLASS_CONFIG.labelFontSize
+    ),
     cornerRadius:
       src.cornerRadius === 16 || src.cornerRadius === 24 || src.cornerRadius === 999
         ? src.cornerRadius

@@ -46,6 +46,7 @@ import {
   type StreamContentType
 } from "../streamHelper";
 import { COLORS, RADII, useTheme } from "../theme";
+import { useAppSafeInsets } from "../safeArea";
 import { useTvScale } from "../tvScale";
 import {
   fetchTurkishEpg,
@@ -1644,6 +1645,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const isDesktopOrWsa = isDesktopOrWsaWindow(vpWidth, vpHeight);
   const isTvUi = Boolean(Platform.isTV || isTvLayout);
   const tv = useTvScale(isTvUi);
+  const playerSafeInsets = useAppSafeInsets(isTvUi, true);
   const drawerRowHeight = isTvUi ? tv.dim(64, 86) : 62;
   const drawerListRef = useRef<FlatList<Channel>>(null);
   const videoViewRef = useRef<VideoView>(null);
@@ -2821,6 +2823,14 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
       ? getChannelNowNext(activeChannelObj?.name || source.title, epgMap)
       : { current: null, next: null };
   const activeChannelEpgLine = source.isLive ? formatNowNextBadge(activeChannelNowNext) : "";
+  const activeChannelEpgProgress =
+    source.isLive && activeChannelNowNext.current
+      ? getEpgProgressPct(activeChannelNowNext.current)
+      : 0;
+  const activeChannelRemainingMin =
+    source.isLive && activeChannelNowNext.current
+      ? Math.max(0, Math.ceil((activeChannelNowNext.current.e - Date.now()) / 60000))
+      : 0;
 
   const sharedModals = (
     <>
@@ -3203,10 +3213,17 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             pointerEvents="box-none"
             style={[
               styles.fullscreenOverlay,
-              isTvUi && {
-                paddingHorizontal: tv.pad(28, 42),
-                paddingVertical: tv.pad(22, 30)
-              },
+              isTvUi
+                ? {
+                    paddingHorizontal: tv.pad(28, 42),
+                    paddingVertical: tv.pad(22, 30)
+                  }
+                : {
+                    paddingTop: Math.max(14, playerSafeInsets.top),
+                    paddingBottom: Math.max(14, playerSafeInsets.bottom),
+                    paddingLeft: Math.max(16, playerSafeInsets.left),
+                    paddingRight: Math.max(16, playerSafeInsets.right)
+                  },
               { opacity: hudOpacity }
             ]}
           >
@@ -3977,7 +3994,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                           styles.progressFill,
                           {
                             backgroundColor: source.isLive && !hasDuration ? "#ff3b5c" : theme.accent,
-                            width: `${progressPct}%`
+                            width: `${
+                              source.isLive && !hasDuration && activeChannelEpgProgress > 0
+                                ? activeChannelEpgProgress
+                                : progressPct
+                            }%`
                           }
                         ]}
                       />
@@ -4040,7 +4061,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     isTvUi && { fontSize: tv.font(12, 17), minWidth: tv.dim(48, 70) }
                   ]}
                 >
-                  {hasDuration ? formatTime(duration) : formatTime(currentTime)}
+                  {hasDuration
+                    ? formatTime(duration)
+                    : source.isLive && activeChannelNowNext.current
+                      ? `${activeChannelRemainingMin} dk kaldı`
+                      : formatTime(currentTime)}
                 </Text>
               </View>
 
