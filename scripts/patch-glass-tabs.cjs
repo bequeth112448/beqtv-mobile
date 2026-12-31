@@ -419,6 +419,31 @@ internal class GlassThumb(
     console.log("[patch-glass-tabs] Patched AndroidGlassTabs.kt (V4 remove lensNode seam)");
   }
 
+  // 2e. V5: Disable applyPlatformBackdrop (Android 15+/API 37+ RenderNode.setBackdropRenderEffect)
+  //     AND drawLens (Android 13-14 capture path) inside GlassThumb.kt. On both paths the inner
+  //     droplet's liquid shader draws a narrower rounded rect with sharp vertical seams cutting
+  //     straight through the active tab text/icon (e.g. Anasayfa / Ara) in landscape mode.
+  //     The outer bar keeps 100% real-time GPU AGSL refraction & blur, while the droplet renders
+  //     cleanly with drawDropletSurface + drawAccentCopy and exact tab alignment.
+  const MARKER_V5 = "// BEQTV_LIQUID_GLASS_PATCH_V5";
+  thumbKt = fs.readFileSync(thumbKtPath, "utf8");
+  if (!thumbKt.includes(MARKER_V5)) {
+    thumbKt = replaceExact(
+      thumbKt,
+      `    if (under != null && !BackdropApi.hasRenderNodeSetter) drawLens(canvas, cx, cy, w, h, iw, ih, progress, sx, sy, under)`,
+      `    ${MARKER_V5}\n    // Disabled capture-path drawLens to prevent misaligned vertical seam inside the active droplet`,
+      "GlassThumb.kt V5 disable drawLens"
+    );
+    thumbKt = replaceExact(
+      thumbKt,
+      `    if (BackdropApi.hasRenderNodeSetter) applyPlatformBackdrop(node, w, h, progress)`,
+      `    // Disabled platform droplet backdrop shader to prevent vertical seam & corner distortion\n    if (BackdropApi.hasRenderNodeSetter) BackdropApi.set(node, null)`,
+      "GlassThumb.kt V5 disable applyPlatformBackdrop"
+    );
+    fs.writeFileSync(thumbKtPath, thumbKt, "utf8");
+    console.log("[patch-glass-tabs] Patched GlassThumb.kt (V5 disable droplet shader seam)");
+  }
+
   // 3. Patch ExpoAndroidGlassViewModule.kt to expose dropletThemeColor & dropletCenterGlow
   const moduleKtPath = path.join(
     pkgDir,
