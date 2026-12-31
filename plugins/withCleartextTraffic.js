@@ -289,9 +289,9 @@ module.exports = function withCleartextTraffic(config) {
   private var lastInsetLeftDp = -1f
   private var lastInsetRightDp = -1f
 
-  private fun emitWindowInsets(insetsView: View?, force: Boolean = false) {
+  private fun emitWindowInsets(insetsView: View?, liveInsets: WindowInsetsCompat? = null, force: Boolean = false) {
     val view = insetsView ?: window?.decorView ?: return
-    val compat = ViewCompat.getRootWindowInsets(view) ?: return
+    val compat = liveInsets ?: ViewCompat.getRootWindowInsets(view) ?: return
     val bars = compat.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
     val d = resources.displayMetrics.density.coerceAtLeast(1f)
     val topDp = bars.top / d
@@ -328,7 +328,7 @@ module.exports = function withCleartextTraffic(config) {
   private fun installWindowInsetsListener() {
     val decor = window?.decorView ?: return
     ViewCompat.setOnApplyWindowInsetsListener(decor) { v, insets ->
-      emitWindowInsets(v, force = false)
+      emitWindowInsets(v, liveInsets = insets, force = false)
       insets
     }
     decor.post {
