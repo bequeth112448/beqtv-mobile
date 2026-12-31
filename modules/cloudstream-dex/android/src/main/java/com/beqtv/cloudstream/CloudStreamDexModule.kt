@@ -890,13 +890,19 @@ class CloudStreamDexModule : Module() {
     val parts = mutableListOf<String>()
     var cur: Throwable? = err
     var depth = 0
-    while (cur != null && depth < 4) {
+    while (cur != null && depth < 5) {
       val name = cur.javaClass.simpleName
       val msg = cur.message?.trim()
       if (!msg.isNullOrEmpty()) {
         parts.add("$name: $msg")
       } else {
         parts.add(name)
+      }
+      val suppressed = cur.suppressed.firstOrNull()
+      if (suppressed != null && suppressed !== cur.cause) {
+        val sName = suppressed.javaClass.simpleName
+        val sMsg = suppressed.message?.trim()
+        parts.add(if (!sMsg.isNullOrEmpty()) "[suppressed $sName: $sMsg]" else "[suppressed $sName]")
       }
       cur = cur.cause
       depth++

@@ -38,19 +38,23 @@ const val USER_AGENT =
 class ErrorLoadingException(message: String? = null) : Exception(message)
 
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-val json: Json = Json {
-  encodeDefaults = true
-  explicitNulls = false
-  ignoreUnknownKeys = true
-  isLenient = true
+val json: Json by lazy {
+  Json {
+    encodeDefaults = true
+    explicitNulls = false
+    ignoreUnknownKeys = true
+    isLenient = true
+  }
 }
 
-val mapper: JsonMapper = JsonMapper.builder()
-  .addModule(kotlinModule())
-  .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-  .configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true)
-  .configure(JsonParser.Feature.ALLOW_SINGLE_QUOTES, true)
-  .build()
+val mapper: JsonMapper by lazy {
+  JsonMapper.builder()
+    .addModule(kotlinModule())
+    .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+    .configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true)
+    .configure(JsonParser.Feature.ALLOW_SINGLE_QUOTES, true)
+    .build()
+}
 
 object APIHolder {
   val unixTimeMS: Long

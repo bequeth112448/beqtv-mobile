@@ -23,8 +23,13 @@ dependencies {
   implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0"
   implementation "com.squareup.okhttp3:okhttp:4.12.0"
   implementation "org.jsoup:jsoup:1.18.3"
-  implementation "com.fasterxml.jackson.core:jackson-databind:2.15.2"
-  implementation "com.fasterxml.jackson.module:jackson-module-kotlin:2.15.2"
+  // Jackson 2.13.5 is the last branch compatible with Android 7.0/7.1 (API 24-25, e.g. NoxPlayer & FireTV).
+  // Jackson 2.14+ references java.lang.BootstrapMethodError (API 26+) in ExceptionUtil.isFatal(),
+  // which crashes MainAPIKt.<clinit> and breaks all .cs3 plugins on API 24-25 devices.
+  implementation "com.fasterxml.jackson.core:jackson-core:2.13.5"
+  implementation "com.fasterxml.jackson.core:jackson-annotations:2.13.5"
+  implementation "com.fasterxml.jackson.core:jackson-databind:2.13.5"
+  implementation "com.fasterxml.jackson.module:jackson-module-kotlin:2.13.5"
   implementation "org.mozilla:rhino:1.7.15"
   implementation "me.xdrop:fuzzywuzzy:1.4.0"
   implementation "com.google.android.material:material:1.12.0"
@@ -32,4 +37,13 @@ dependencies {
   implementation "androidx.preference:preference-ktx:1.2.1"
   implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7"
   implementation "com.google.code.gson:gson:2.11.0"
+}
+
+configurations.all {
+  resolutionStrategy {
+    force "com.fasterxml.jackson.core:jackson-core:2.13.5"
+    force "com.fasterxml.jackson.core:jackson-annotations:2.13.5"
+    force "com.fasterxml.jackson.core:jackson-databind:2.13.5"
+    force "com.fasterxml.jackson.module:jackson-module-kotlin:2.13.5"
+  }
 }

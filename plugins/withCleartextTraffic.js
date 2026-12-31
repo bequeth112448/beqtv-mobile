@@ -164,6 +164,13 @@ module.exports = function withCleartextTraffic(config) {
         "isShrinkResources = false"
       );
     }
+    if (!contents.includes("jackson-databind:2.13.5")) {
+      const jacksonForceBlock =
+        modConfig.modResults.language === "groovy"
+          ? `\nconfigurations.all {\n    resolutionStrategy {\n        force "com.fasterxml.jackson.core:jackson-core:2.13.5"\n        force "com.fasterxml.jackson.core:jackson-annotations:2.13.5"\n        force "com.fasterxml.jackson.core:jackson-databind:2.13.5"\n        force "com.fasterxml.jackson.module:jackson-module-kotlin:2.13.5"\n    }\n}\n`
+          : `\nconfigurations.all {\n    resolutionStrategy {\n        force(\n            "com.fasterxml.jackson.core:jackson-core:2.13.5",\n            "com.fasterxml.jackson.core:jackson-annotations:2.13.5",\n            "com.fasterxml.jackson.core:jackson-databind:2.13.5",\n            "com.fasterxml.jackson.module:jackson-module-kotlin:2.13.5"\n        )\n    }\n}\n`;
+      contents = `${contents}\n${jacksonForceBlock}`;
+    }
     modConfig.modResults.contents = contents;
     return modConfig;
   });
