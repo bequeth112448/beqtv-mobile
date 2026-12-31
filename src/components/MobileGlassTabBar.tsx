@@ -381,6 +381,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
             dropletThemeColor={dropletThemeColor}
             dropletCenterGlow={dropletCenterGlow}
             dropletRoundness={selectionRoundness}
+            dropletSlideDurationMs={glassCfg.transitionDurationMs}
             tintColor={barTintColor}
             uniforms={shaderUniforms}
             fallbackColor="rgba(22, 24, 28, 0.88)"

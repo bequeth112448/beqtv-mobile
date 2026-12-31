@@ -232,6 +232,11 @@ internal class GlassThumb(
       field = clamped
       invalidate()
     }
+  /** Target tap-to-slide duration in ms (150 = fast .. 1200 = very slow). */
+  var dropletSlideDurationMs: Float = 550f
+    set(value) {
+      field = value.coerceIn(150f, 1200f)
+    }
   /** 0..1 intensity of the transparent white + theme radial glow inside the droplet. */
   var dropletCenterGlow: Float = 0.6f
     set(value) {
@@ -333,7 +338,7 @@ internal class GlassThumb(
     tabsKt = replaceExact(
       tabsKt,
       "    value.target = v.coerceIn(0f, lastIndex)\n    trackVelocity = false",
-      "    value.stiffness = 70f // slow, gentle slide when the selection changes by tap\n    value.target = v.coerceIn(0f, lastIndex)\n    trackVelocity = false",
+      "    val slideSec = (dropletSlideDurationMs / 1000f).coerceIn(0.15f, 1.2f)\n    val slideOmega = 5.8f / slideSec\n    value.stiffness = (slideOmega * slideOmega).coerceIn(18f, 600f)\n    value.target = v.coerceIn(0f, lastIndex)\n    trackVelocity = false",
       "AndroidGlassTabs.kt moveToValue stiffness"
     );
     fs.writeFileSync(tabsKtPath, tabsKt, "utf8");
@@ -356,6 +361,7 @@ internal class GlassThumb(
       Prop("dropletThemeColor") { view: AndroidGlassTabs, value: Int? -> view.dropletThemeColor = value }
       Prop("dropletCenterGlow") { view: AndroidGlassTabs, value: Float? -> view.dropletCenterGlow = value ?: 0.6f }
       Prop("dropletRoundness") { view: AndroidGlassTabs, value: Float? -> view.dropletRoundness = value ?: 1f }
+      Prop("dropletSlideDurationMs") { view: AndroidGlassTabs, value: Float? -> view.dropletSlideDurationMs = value ?: 550f }
       OnViewDidUpdateProps { view: AndroidGlassTabs -> view.commit() }`,
       "ExpoAndroidGlassViewModule.kt V2 droplet props"
     );
@@ -415,14 +421,14 @@ internal class GlassThumb(
       tabsJs,
       `export default function AndroidGlassTabs({ selectedIndex, onTabSelected, accentColor, tintColor, fallbackColor,`,
       `${MARKER_V2}
-export default function AndroidGlassTabs({ selectedIndex, onTabSelected, accentColor, dropletThemeColor, dropletCenterGlow, dropletRoundness, tintColor, fallbackColor,`,
+export default function AndroidGlassTabs({ selectedIndex, onTabSelected, accentColor, dropletThemeColor, dropletCenterGlow, dropletRoundness, dropletSlideDurationMs, tintColor, fallbackColor,`,
       "AndroidGlassTabs.android.js V2 params"
     );
 
     tabsJs = replaceExact(
       tabsJs,
       `accentColor={toNative(accentColor)} tintColor={toNative(tintColor)}`,
-      `accentColor={toNative(accentColor)} dropletThemeColor={toNative(dropletThemeColor)} dropletCenterGlow={dropletCenterGlow} dropletRoundness={dropletRoundness} tintColor={toNative(tintColor)}`,
+      `accentColor={toNative(accentColor)} dropletThemeColor={toNative(dropletThemeColor)} dropletCenterGlow={dropletCenterGlow} dropletRoundness={dropletRoundness} dropletSlideDurationMs={dropletSlideDurationMs} tintColor={toNative(tintColor)}`,
       "AndroidGlassTabs.android.js V2 forward props"
     );
 

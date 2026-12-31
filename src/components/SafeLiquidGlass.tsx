@@ -96,6 +96,7 @@ export type ExtendedAndroidGlassTabsProps = AndroidGlassTabsProps & {
   dropletThemeColor?: string;
   dropletCenterGlow?: number;
   dropletRoundness?: number;
+  dropletSlideDurationMs?: number;
   uniforms?: Record<string, number>;
 };
 
