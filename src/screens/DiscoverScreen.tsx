@@ -716,7 +716,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         hListRef.current?.scrollToIndex({
           index,
           viewPosition: 0.2,
-          animated: false
+          animated: true
         });
       } catch {
         // Ignore out-of-range focus scroll
@@ -802,7 +802,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
     (info: { index: number; averageItemLength: number }) => {
       hListRef.current?.scrollToOffset({
         offset: Math.max(0, info.index * slotSize - 40),
-        animated: false
+        animated: true
       });
     },
     [slotSize]
@@ -896,7 +896,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
           onCardFocus?.();
           if (isTvLayout) {
             try {
-              hListRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+              hListRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: true });
             } catch {
               // ignore
             }
@@ -967,7 +967,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         onScrollToIndexFailed={info => {
           hListRef.current?.scrollToOffset({
             offset: Math.max(0, info.index * slotSize - 40),
-            animated: false
+            animated: true
           });
         }}
         removeClippedSubviews={false}
@@ -9686,7 +9686,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         curatedHomeListRef.current?.scrollToIndex({
           index: rowIdx,
           viewPosition: 0.22,
-          animated: false
+          animated: true
         });
       } catch {
         // Ignore if index not measured yet
@@ -9903,15 +9903,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={{ flexGrow: 0 }}
-                contentContainerStyle={{ gap: 8, paddingRight: 16, alignItems: "center" }}
+                contentContainerStyle={{ gap: 10, paddingLeft: 6, paddingRight: 18, paddingVertical: 6, alignItems: "center" }}
               >
                 <FocusablePressable
                   key="platform-hub-all"
-                  disableFocusScale
+                  focusScale={1.15}
+                  noFocusWash
                   focusRadius={10}
                   accessibilityLabel="Tüm Platformlar"
                   onFocus={() => {
-                    tvPlatformScrollRef.current?.scrollTo({ x: 0, animated: false });
+                    tvPlatformScrollRef.current?.scrollTo({ x: 0, animated: true });
                   }}
                   onPress={() => setUnifiedPlatformFilter("all")}
                   style={[
@@ -9945,14 +9946,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   return (
                     <FocusablePressable
                       key={`platform-hub-${def.key}`}
-                      disableFocusScale
+                      focusScale={1.15}
+                      noFocusWash
                       focusRadius={10}
                       accessibilityLabel={def.label}
                       onFocus={() => {
-                        const tileStep = tv.dim(54, 64) + 8;
+                        const tileStep = tv.dim(54, 64) + 10;
                         tvPlatformScrollRef.current?.scrollTo({
                           x: Math.max(0, (pIdx + 1) * tileStep - 120),
-                          animated: false
+                          animated: true
                         });
                       }}
                       onPress={() =>
@@ -10631,11 +10633,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               horizontal
               showsHorizontalScrollIndicator={false}
               style={{ flexGrow: 0 }}
-              contentContainerStyle={{ gap: isTvLayout ? 10 : 8, paddingRight: 14, alignItems: "center" }}
+              contentContainerStyle={{ gap: isTvLayout ? 10 : 8, paddingLeft: isTvLayout ? 6 : 2, paddingRight: 16, paddingVertical: isTvLayout ? 6 : 2, alignItems: "center" }}
             >
               <FocusablePressable
                 key="platform-hub-all"
-                disableFocusScale
+                focusScale={isTvLayout ? 1.15 : 1.04}
+                noFocusWash
                 focusRadius={12}
                 accessibilityLabel="Tüm Platformlar"
                 onPress={() => setUnifiedPlatformFilter("all")}
@@ -10670,7 +10673,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 return (
                   <FocusablePressable
                     key={`platform-hub-${def.key}`}
-                    disableFocusScale
+                    focusScale={isTvLayout ? 1.15 : 1.04}
+                    noFocusWash
                     focusRadius={12}
                     accessibilityLabel={def.label}
                     onPress={() =>
@@ -11578,7 +11582,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           onScrollToIndexFailed={info => {
             curatedHomeListRef.current?.scrollToOffset({
               offset: Math.max(0, info.averageItemLength * info.index - 40),
-              animated: false
+              animated: true
             });
           }}
           ListHeaderComponent={catalogHeroHeader ?? undefined}

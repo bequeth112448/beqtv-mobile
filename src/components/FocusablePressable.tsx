@@ -25,6 +25,8 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
   focusScale?: number;
   focusRadius?: number;
   focusBorderColor?: string;
+  /** Disable inner translucent tint/elevation overlay (ideal for logo/artwork tiles). */
+  noFocusWash?: boolean;
   children?: React.ReactNode | ((state: FocusableState) => React.ReactNode);
 };
 
@@ -43,6 +45,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   focusScale,
   focusRadius,
   focusBorderColor,
+  noFocusWash = false,
   disabled,
   focusable = true,
   accessible,
@@ -165,11 +168,13 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   );
 
   const ringBorderColor = focusBorderColor ?? (isSolidColorBg ? "#FFFFFF" : theme.accent);
-  const ringWashColor = isSolidColorBg
-    ? "rgba(255, 255, 255, 0.14)"
-    : isTv
-      ? "rgba(255, 255, 255, 0.06)"
-      : theme.focusWash;
+  const ringWashColor = noFocusWash
+    ? "transparent"
+    : isSolidColorBg
+      ? "rgba(255, 255, 255, 0.14)"
+      : isTv
+        ? "rgba(255, 255, 255, 0.06)"
+        : theme.focusWash;
 
   const pressableNode = (
     <Pressable
@@ -191,7 +196,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
             style={[
               styles.focusRing,
               isSolidColorBg && styles.focusRingSolid,
-              showFocused && {
+              showFocused && !noFocusWash && {
                 shadowColor: ringBorderColor,
                 shadowOpacity: isTv ? 0.55 : 0.35,
                 shadowRadius: isTv ? 10 : 6,
