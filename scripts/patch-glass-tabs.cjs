@@ -345,6 +345,61 @@ internal class GlassThumb(
     console.log("[patch-glass-tabs] Patched slow tap slide");
   }
 
+  // 2c. V3: Preserve requestedIndex if selectedIndex arrives before tabsCount on mount/rotation,
+  //     and stop/reset droplet springs cleanly on onSizeChanged so portrait <-> landscape never
+  //     leaves the droplet stretched or misplaced.
+  const MARKER_V3 = "// BEQTV_LIQUID_GLASS_PATCH_V3";
+  tabsKt = fs.readFileSync(tabsKtPath, "utf8");
+  if (!tabsKt.includes(MARKER_V3)) {
+    tabsKt = replaceExact(
+      tabsKt,
+      `  var tabsCount: Int = 0
+    set(value) {
+      field = value.coerceAtLeast(0)
+      snapToSelection()
+    }`,
+      `  ${MARKER_V3}
+  var tabsCount: Int = 0
+    set(value) {
+      field = value.coerceAtLeast(0)
+      if (field > 0) {
+        currentIndex = requestedIndex.coerceIn(0, field - 1)
+      }
+      snapToSelection()
+    }`,
+      "AndroidGlassTabs.kt V3 tabsCount preserves requestedIndex"
+    );
+
+    tabsKt = replaceExact(
+      tabsKt,
+      `  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    snapToSelection()
+    applyCollapse()
+  }`,
+      `  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    loop.stop()
+    releasePending = false
+    trackVelocity = false
+    gesture = Gesture.None
+    velocity.snapTo(0f)
+    pressProgress.snapTo(0f)
+    scaleXSpring.snapTo(1f)
+    scaleYSpring.snapTo(1f)
+    if (tabsCount > 0) {
+      currentIndex = requestedIndex.coerceIn(0, tabsCount - 1)
+    }
+    snapToSelection()
+    applyCollapse()
+  }`,
+      "AndroidGlassTabs.kt V3 onSizeChanged reset"
+    );
+
+    fs.writeFileSync(tabsKtPath, tabsKt, "utf8");
+    console.log("[patch-glass-tabs] Patched AndroidGlassTabs.kt (V3 rotation & mount sync)");
+  }
+
   // 3. Patch ExpoAndroidGlassViewModule.kt to expose dropletThemeColor & dropletCenterGlow
   const moduleKtPath = path.join(
     pkgDir,
