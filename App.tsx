@@ -6181,7 +6181,7 @@ export default function App() {
                   tvFilterTrigger={discoverFilterTrigger}
                   onTvFilterMetaChange={setDiscoverFilterMeta}
                   onCatalogCacheStats={stableCbs.reportCatalogCacheStats}
-                  detailPreviewEnabled={settings.detailPreviewEnabled}
+                  detailPreviewEnabled={!isTvLayout && settings.detailPreviewEnabled}
                   preferredVideoLang={settings.preferredVideoLang}
                   installedPlugins={installedPlugins}
                   activePluginId={activePluginId}

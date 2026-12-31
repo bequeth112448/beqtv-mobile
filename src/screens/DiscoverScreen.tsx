@@ -11018,6 +11018,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     heroSlideWidth,
     heroTimerKey,
     isHidden,
+    isTvLayout,
     searchResults
   ]);
 
@@ -12096,9 +12097,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           backdropUri={heroBackdropUri}
                           backdropHeaders={detailData.posterHeaders}
                           hasWideBackdrop={hasWideBackdrop}
-                          links={detailPreviewEnabled ? previewCandidates : EMPTY_PREVIEW_LINKS}
+                          links={
+                            detailPreviewEnabled && !isTvLayout
+                              ? previewCandidates
+                              : EMPTY_PREVIEW_LINKS
+                          }
                           isLive={detailData.type === "Live"}
-                          active={detailVisible && detailPreviewEnabled}
+                          active={detailVisible && detailPreviewEnabled && !isTvLayout}
                           muted={heroPreviewMuted}
                           isTvLayout={isTvLayout}
                           sessionKey={detailData.url}
