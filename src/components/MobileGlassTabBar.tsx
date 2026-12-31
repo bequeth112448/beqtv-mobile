@@ -189,10 +189,19 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
       ? Math.max(8.5, Math.min(13, glassCfg.labelFontSize))
       : 10.5;
   const baseIconSize = isLandscape ? Math.max(16, configuredIconSize - 1) : configuredIconSize;
+  const activeIconSize = Math.min(28, baseIconSize + 3);
   const baseLabelSize = isLandscape ? Math.max(8, configuredLabelSize - 0.5) : configuredLabelSize;
-  // Identical fixed slots for all 6 tabs so the 2-line "Dizi ve\nFilmler" label never shifts its icon upward
-  const iconSlotHeight = Math.round(Math.max(20, baseIconSize + 2));
-  const labelSlotHeight = Math.round(Math.max(19, Math.min(25, baseLabelSize * 2.05)));
+  const estimatedSlotWidth = Math.max(44, (barWidth - INSET * 2) / TABS.length - 6);
+  const computeTabLabelSize = (label: string, active: boolean): number => {
+    const desired = active ? Math.min(13.5, baseLabelSize + 0.5) : baseLabelSize;
+    // Conservative average character width multiplier for bold sans-serif on Android
+    const charFactor = active ? 0.62 : 0.57;
+    const maxByWidth = estimatedSlotWidth / Math.max(3, label.length * charFactor);
+    return Number(Math.max(7.0, Math.min(desired, maxByWidth)).toFixed(1));
+  };
+  // Uniform single-line slots sized for active icon pop so icons never shift vertically
+  const iconSlotHeight = Math.round(Math.max(20, activeIconSize + 1));
+  const labelSlotHeight = Math.round(Math.max(12, baseLabelSize + 3.5));
   const dockPadBottom = embeddedPreview ? 0 : Math.max(isLandscape ? 6 : 8, bottomInset);
 
   const activeTabColor = glassCfg.activeIconMode === "theme" ? theme.accent : "#FFFFFF";
@@ -373,11 +382,9 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
               const active = activeScreen === tab.key;
               const iconColor = active ? activeTabColor : "rgba(235, 240, 248, 0.84)";
               const textColor = active ? activeTabColor : "rgba(232, 237, 245, 0.84)";
-              const iconSize = active ? baseIconSize + 1 : baseIconSize;
-              const labelSize = tab.multiline ? Math.max(8, baseLabelSize - 1) : baseLabelSize;
-              const labelLineHeight = tab.multiline
-                ? Math.max(9.2, Number((labelSize * 1.08).toFixed(1)))
-                : Math.max(10.5, Number((labelSize * 1.18).toFixed(1)));
+              const iconSize = active ? activeIconSize : baseIconSize;
+              const labelSize = computeTabLabelSize(tab.label, active);
+              const labelLineHeight = Math.max(9.5, Number((labelSize * 1.18).toFixed(1)));
               return (
                 <View key={tab.key} style={styles.nativeTabContent}>
                   <View style={[styles.iconSlot, { height: iconSlotHeight }]}>
@@ -387,7 +394,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                     <Text
                       numberOfLines={1}
                       adjustsFontSizeToFit
-                      minimumFontScale={0.68}
+                      minimumFontScale={0.62}
                       style={[
                         styles.tabLabel,
                         active && styles.tabLabelActive,
@@ -579,11 +586,9 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                 const active = activeScreen === tab.key;
                 const iconColor = active ? activeTabColor : "rgba(238, 242, 248, 0.80)";
                 const textColor = active ? activeTabColor : "rgba(234, 238, 246, 0.80)";
-                const iconSize = active ? baseIconSize + 1 : baseIconSize;
-                const labelSize = tab.multiline ? Math.max(8, baseLabelSize - 1) : baseLabelSize;
-                const labelLineHeight = tab.multiline
-                  ? Math.max(9.2, Number((labelSize * 1.08).toFixed(1)))
-                  : Math.max(10.5, Number((labelSize * 1.18).toFixed(1)));
+                const iconSize = active ? activeIconSize : baseIconSize;
+                const labelSize = computeTabLabelSize(tab.label, active);
+                const labelLineHeight = Math.max(9.5, Number((labelSize * 1.18).toFixed(1)));
                 return (
                   <Pressable
                     key={tab.key}
@@ -603,7 +608,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                       <Text
                         numberOfLines={1}
                         adjustsFontSizeToFit
-                        minimumFontScale={0.68}
+                        minimumFontScale={0.62}
                         style={[
                           styles.tabLabel,
                           active && styles.tabLabelActive,
@@ -674,6 +679,8 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   labelSlot: {
+    width: "100%",
+    paddingHorizontal: 2,
     alignItems: "center",
     justifyContent: "center"
   },
