@@ -1,5 +1,6 @@
 import React, { type ComponentRef, type RefObject } from "react";
 import { Platform, View, type ViewProps } from "react-native";
+import { isWsaOrEmulatorDevice } from "../deviceEnv";
 
 type ExpoBlurExports = {
   BlurView: React.ComponentType<
@@ -21,10 +22,11 @@ let cachedNativeBlur: ExpoBlurExports | null | undefined;
 /**
  * Runtime check so the JS bundle remains 100% OTA-safe on older APKs without ExpoBlur,
  * while enabling true real-time native Dimezis BlurView backdrop blur on new APKs!
+ * Disabled on WSA/emulators where RenderScript/RenderNode readback can crash ANGLE/D3D11.
  */
 export function getNativeBlurModule(): ExpoBlurExports | null {
   if (cachedNativeBlur !== undefined) return cachedNativeBlur;
-  if (Platform.OS === "web") {
+  if (Platform.OS === "web" || isWsaOrEmulatorDevice()) {
     cachedNativeBlur = null;
     return null;
   }

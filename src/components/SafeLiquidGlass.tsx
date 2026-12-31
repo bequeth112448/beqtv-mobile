@@ -5,6 +5,7 @@ import type {
   GlassBackdropSourceProps
 } from "expo-android-glass-view";
 import { SafeBlurTargetView } from "./SafeBlurView";
+import { isWsaOrEmulatorDevice } from "../deviceEnv";
 
 type AndroidGlassModuleExports = {
   AndroidGlassTabs: React.ComponentType<AndroidGlassTabsProps>;
@@ -15,12 +16,13 @@ let cachedGlassMod: AndroidGlassModuleExports | null | undefined;
 
 /**
  * Runtime-safe loader for native AGSL GPU Liquid Glass (expo-android-glass-view).
- * - Active on Android 13+ (API 33+) when compiled into the APK (v1.8.0+)
- * - Safely returns null on Android TV, Android <= 12, or older APKs receiving OTA
+ * - Active on Android 13+ (API 33+) real phones when compiled into the APK (v1.8.0+)
+ * - Safely returns null on Android TV, WSA/emulators (ANGLE/D3D11 RenderNode crashes),
+ *   Android <= 12, or older APKs receiving OTA
  */
 export function getAndroidLiquidGlassModule(): AndroidGlassModuleExports | null {
   if (cachedGlassMod !== undefined) return cachedGlassMod;
-  if (Platform.OS !== "android" || Platform.isTV) {
+  if (Platform.OS !== "android" || Platform.isTV || isWsaOrEmulatorDevice()) {
     cachedGlassMod = null;
     return null;
   }

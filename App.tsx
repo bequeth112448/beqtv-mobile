@@ -576,9 +576,9 @@ export default function App() {
       player.bufferOptions = isLiveStream
         ? {
             preferredForwardBufferDuration: adaptiveLiveBufferSec,
-            minBufferForPlayback: lowMemPlayer ? 0.6 : 1.5,
+            minBufferForPlayback: 0.25,
             maxBufferBytes: (lowMemPlayer ? 18 : 48) * 1024 * 1024,
-            prioritizeTimeOverSizeThreshold: false
+            prioritizeTimeOverSizeThreshold: true
           }
         : {
             preferredForwardBufferDuration: lowMemPlayer ? 15 : 40,
