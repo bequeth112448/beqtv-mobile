@@ -5109,7 +5109,13 @@ export default function App() {
 
   const stableCbs = useMemo(
     () => ({
-      closePlayer: () => appHandlersRef.current.closePlayerCompletely(),
+      closePlayer: () => {
+        if (playbackSourceRef.current?.isLive && activeScreenRef.current === "live") {
+          appHandlersRef.current.goHome();
+          return;
+        }
+        appHandlersRef.current.closePlayerCompletely();
+      },
       goHome: () => appHandlersRef.current.goHome(),
       enterPip: () => appHandlersRef.current.enterPip(),
       togglePlaylist: (playlistId: string) => appHandlersRef.current.handleTogglePlaylist(playlistId),
