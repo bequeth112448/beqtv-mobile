@@ -1015,9 +1015,10 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
           onScrollToIndexFailed={handleScrollToIndexFailed}
           removeClippedSubviews={false}
           showsHorizontalScrollIndicator={false}
-          initialNumToRender={isWide ? 4 : isTvLayout ? 6 : 5}
-          maxToRenderPerBatch={isWide ? 3 : isTvLayout ? 4 : 5}
-          windowSize={isTvLayout ? 5 : 3}
+          initialNumToRender={isTvLayout ? (isWide ? 3 : 4) : isWide ? 4 : 5}
+          maxToRenderPerBatch={isTvLayout ? 2 : isWide ? 3 : 5}
+          windowSize={3}
+          updateCellsBatchingPeriod={isTvLayout ? 80 : 50}
           contentContainerStyle={[
             styles.carousel,
             isWide && { gap: CARD_GAP },
@@ -1178,9 +1179,10 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         }}
         removeClippedSubviews={false}
         showsHorizontalScrollIndicator={false}
-        initialNumToRender={isTvLayout ? 6 : 5}
-        maxToRenderPerBatch={isTvLayout ? 4 : 5}
-        windowSize={isTvLayout ? 5 : 3}
+        initialNumToRender={isTvLayout ? 4 : 5}
+        maxToRenderPerBatch={isTvLayout ? 2 : 5}
+        windowSize={3}
+        updateCellsBatchingPeriod={isTvLayout ? 80 : 50}
         style={sideBySide ? styles.searchPluginListFlex : undefined}
         contentContainerStyle={[
           sideBySide ? styles.searchPluginCarouselSide : styles.carousel,
@@ -3225,7 +3227,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return scoreVodTarget(b.plugin, bWarm) - scoreVodTarget(a.plugin, aWarm);
       });
 
-    const maxPlugins = 12;
+    const maxPlugins = isTvLayout ? 3 : 12;
     const targets: Array<
       | { kind: "installed"; plugin: InstalledPlugin }
       | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
@@ -3317,6 +3319,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               cacheHomePages(p.id, pages);
             }
             appendPluginPages(p, pages);
+          }
+          if (isTvLayout && !cancelled) {
+            await new Promise<void>(resolve => setTimeout(resolve, 350));
           }
         } catch {
           vodShowcaseLoadedIdsRef.current.add(baseKey);
@@ -11993,9 +11998,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </View>
             )
           }
-          initialNumToRender={isTvLayout ? 4 : 3}
-          maxToRenderPerBatch={isTvLayout ? 3 : 3}
-          windowSize={5}
+          initialNumToRender={isTvLayout ? 2 : 3}
+          maxToRenderPerBatch={isTvLayout ? 1 : 3}
+          windowSize={isTvLayout ? 3 : 5}
+          updateCellsBatchingPeriod={isTvLayout ? 120 : 50}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
@@ -12034,9 +12040,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </Text>
             ) : undefined
           }
-          initialNumToRender={isTvLayout ? 4 : 3}
-          maxToRenderPerBatch={isTvLayout ? 3 : 3}
-          windowSize={5}
+          initialNumToRender={isTvLayout ? 2 : 3}
+          maxToRenderPerBatch={isTvLayout ? 1 : 3}
+          windowSize={isTvLayout ? 3 : 5}
+          updateCellsBatchingPeriod={isTvLayout ? 120 : 50}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
