@@ -183,9 +183,13 @@ export function recordResolvedSourceForTitle(
     const key = buildResolvedSourceKey(rawTitle, record.type);
     if (!key) continue;
     const existing = memoryEntries[key] || [];
-    const filtered = existing.filter(
-      r => !(r.pluginId === record.pluginId && r.url === record.url)
-    );
+    const normNewName = (record.pluginName || record.pluginId || "").trim().toLowerCase();
+    const filtered = existing.filter(r => {
+      if (r.pluginId === record.pluginId && r.url === record.url) return false;
+      const rName = (r.pluginName || r.pluginId || "").trim().toLowerCase();
+      if (normNewName && rName === normNewName) return false;
+      return true;
+    });
     const nextList: ResolvedSourceRecord[] = [
       { ...record, updatedAt: now },
       ...filtered

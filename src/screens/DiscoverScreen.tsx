@@ -12143,13 +12143,27 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             e => !failedDetailSourceKeys.includes(`${e.pluginId}@@${e.url}`)
           );
           const providerBarSources = (() => {
-            const seen = new Set<string>();
+            const seenUrls = new Set<string>();
+            const seenNames = new Set<string>();
             const merged: UnifiedAltSourceEntry[] = [];
-            for (const e of [...visibleAltSources, ...bundledCompatAltSourcesRef.current]) {
+            const rawList = [...visibleAltSources, ...bundledCompatAltSourcesRef.current];
+            // Prioritize active source so its pill always stays visible when deduplicating by provider name
+            rawList.sort((a, b) => {
+              const aAct = `${a.pluginId}@@${a.url}` === detailActiveSourceKey ? 0 : 1;
+              const bAct = `${b.pluginId}@@${b.url}` === detailActiveSourceKey ? 0 : 1;
+              return aAct - bAct;
+            });
+            for (const e of rawList) {
               const k = `${e.pluginId}@@${e.url}`;
-              if (!e.pluginId || !e.url || seen.has(k)) continue;
+              if (!e.pluginId || !e.url || seenUrls.has(k)) continue;
               if (failedDetailSourceKeys.includes(k)) continue;
-              seen.add(k);
+              const normName = (e.pluginName || e.pluginId || "")
+                .replace(/^0+\s+/, "")
+                .trim()
+                .toLowerCase();
+              if (normName && seenNames.has(normName)) continue;
+              seenUrls.add(k);
+              if (normName) seenNames.add(normName);
               merged.push(e);
             }
             return merged;
@@ -12265,7 +12279,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       <View
                         style={[
                           styles.detailHeroSection,
-                          { minHeight: heroHeight, paddingTop: topPad + (isTvLayout ? 48 : 42) }
+                          {
+                            backgroundColor: theme.background,
+                            minHeight: heroHeight,
+                            paddingTop: topPad + (isTvLayout ? 48 : 42)
+                          }
                         ]}
                       >
                         <HeroPreviewPlayer
@@ -12285,79 +12303,30 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           onVideoActiveChange={setHeroPreviewPlaying}
                         />
 
-                        {/* Smooth Top + Left + Bottom Fade into theme.background (zero-SVG on TV over video) */}
+                        {/* Smooth Top + Left + Bottom Fade into theme.background (single static SVG across TV/WSA/mobile) */}
                         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                          {isTvLayout || Platform.isTV ? (
-                            <>
-                              <View
-                                style={{
-                                  position: "absolute",
-                                  top: 0,
-                                  left: 0,
-                                  right: 0,
-                                  height: "24%",
-                                  backgroundColor: theme.background,
-                                  opacity: 0.45
-                                }}
-                              />
-                              <View
-                                style={{
-                                  position: "absolute",
-                                  top: 0,
-                                  bottom: 0,
-                                  left: 0,
-                                  width: "52%",
-                                  backgroundColor: theme.background,
-                                  opacity: 0.62
-                                }}
-                              />
-                              <View
-                                style={{
-                                  position: "absolute",
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  height: "44%",
-                                  backgroundColor: theme.background,
-                                  opacity: 0.52
-                                }}
-                              />
-                              <View
-                                style={{
-                                  position: "absolute",
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  height: "20%",
-                                  backgroundColor: theme.background,
-                                  opacity: 0.92
-                                }}
-                              />
-                            </>
-                          ) : (
-                            <Svg width="100%" height="100%" viewBox="0 0 400 320" preserveAspectRatio="none">
-                              <Defs>
-                                <LinearGradient id="nfDetailTop" x1="0" y1="0" x2="0" y2="1">
-                                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.62" />
-                                  <Stop offset="28%" stopColor={theme.background} stopOpacity="0" />
-                                </LinearGradient>
-                                <LinearGradient id="nfDetailSide" x1="0" y1="0" x2="1" y2="0">
-                                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0.88" />
-                                  <Stop offset="58%" stopColor={theme.background} stopOpacity="0.34" />
-                                  <Stop offset="100%" stopColor={theme.background} stopOpacity="0.06" />
-                                </LinearGradient>
-                                <LinearGradient id="nfDetailBottom" x1="0" y1="0" x2="0" y2="1">
-                                  <Stop offset="0%" stopColor={theme.background} stopOpacity="0" />
-                                  <Stop offset="52%" stopColor={theme.background} stopOpacity="0.46" />
-                                  <Stop offset="86%" stopColor={theme.background} stopOpacity="0.90" />
-                                  <Stop offset="100%" stopColor={theme.background} stopOpacity="1" />
-                                </LinearGradient>
-                              </Defs>
-                              <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailTop)" />
-                              <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailSide)" />
-                              <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailBottom)" />
-                            </Svg>
-                          )}
+                          <Svg width="100%" height="100%" viewBox="0 0 400 320" preserveAspectRatio="none">
+                            <Defs>
+                              <LinearGradient id="nfDetailTop" x1="0" y1="0" x2="0" y2="1">
+                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0.62" />
+                                <Stop offset="28%" stopColor={theme.background} stopOpacity="0" />
+                              </LinearGradient>
+                              <LinearGradient id="nfDetailSide" x1="0" y1="0" x2="1" y2="0">
+                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0.88" />
+                                <Stop offset="58%" stopColor={theme.background} stopOpacity="0.34" />
+                                <Stop offset="100%" stopColor={theme.background} stopOpacity="0.06" />
+                              </LinearGradient>
+                              <LinearGradient id="nfDetailBottom" x1="0" y1="0" x2="0" y2="1">
+                                <Stop offset="0%" stopColor={theme.background} stopOpacity="0" />
+                                <Stop offset="52%" stopColor={theme.background} stopOpacity="0.46" />
+                                <Stop offset="86%" stopColor={theme.background} stopOpacity="0.90" />
+                                <Stop offset="100%" stopColor={theme.background} stopOpacity="1" />
+                              </LinearGradient>
+                            </Defs>
+                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailTop)" />
+                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailSide)" />
+                            <Rect x="0" y="0" width="400" height="320" fill="url(#nfDetailBottom)" />
+                          </Svg>
                         </View>
 
                         <View

@@ -11,11 +11,11 @@ import {
 } from "../streamHelper";
 
 const HIGHLIGHT_RATIOS = [0.14, 0.36, 0.58, 0.78] as const;
-const CLIP_PLAY_MS = 8500;
-const CLIP_FADE_OUT_MS = 320;
-const CLIP_FADE_IN_MS = 520;
-const CLIP_SETTLE_MS = 480;
-const LOAD_TIMEOUT_MS = 9500;
+const CLIP_PLAY_MS = 18000;
+const CLIP_FADE_OUT_MS = 220;
+const CLIP_FADE_IN_MS = 380;
+const CLIP_SETTLE_MS = 260;
+const LOAD_TIMEOUT_MS = 14000;
 const MAX_CANDIDATES = 3;
 
 export const VolumeOffIcon = React.memo(function VolumeOffIcon({
@@ -121,9 +121,9 @@ function HeroVideoSurface({
       p.loop = !isLive;
       p.maxResolution = tvMode ? { width: 640, height: 360 } : { width: 854, height: 480 };
       p.bufferOptions = {
-        preferredForwardBufferDuration: tvMode ? 4 : 6,
+        preferredForwardBufferDuration: tvMode ? 12 : 18,
         minBufferForPlayback: 0.5,
-        maxBufferBytes: (tvMode ? 4 : 8) * 1024 * 1024
+        maxBufferBytes: (tvMode ? 10 : 16) * 1024 * 1024
       };
       p.play();
     } catch {
@@ -483,7 +483,7 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
           style={[
             StyleSheet.absoluteFill,
             {
-              opacity: hasWideBackdrop ? 0.85 : 0.48,
+              opacity: hasWideBackdrop ? 1 : 0.72,
               transform: tvMode ? undefined : [{ scale: kbScale }, { translateX: kbShift }]
             }
           ]}
@@ -498,7 +498,7 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
           isLive={isLive}
           muted={muted}
           tvMode={tvMode}
-          targetOpacity={hasWideBackdrop ? 0.9 : 0.78}
+          targetOpacity={1}
           onReadyChange={handleReadyChange}
           onFail={handleCandidateFail}
         />
@@ -509,6 +509,7 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
 
 const styles = StyleSheet.create({
   clip: {
-    overflow: "hidden"
+    overflow: "hidden",
+    backgroundColor: "#000000"
   }
 });
