@@ -148,13 +148,7 @@ export const TvNavRail = React.memo(function TvNavRail({
       setIndicatorReady(true);
       return;
     }
-    Animated.spring(indicatorY, {
-      toValue: targetY,
-      stiffness: 280,
-      damping: 26,
-      mass: 0.78,
-      useNativeDriver: true
-    }).start();
+    indicatorY.setValue(targetY);
   }, [activeKey, indicatorY, layoutTick]);
 
   return (

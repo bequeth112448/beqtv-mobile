@@ -745,7 +745,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
 
   // Scoped GPU-synced sliding indicator for horizontal TV rows (never desyncs on vertical or horizontal scroll).
   const tvMotion = useTvMotionPrefs();
-  const useRowGlide = isTvLayout && !isTop10;
+  const useRowGlide = false;
   const baseW = isWide ? wideW : cardW;
   const baseH = isWide ? wideH : cardH;
   const focusFactor =
@@ -1002,7 +1002,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         </Text>
       )}
       <View style={{ position: "relative" }}>
-        <Animated.FlatList
+        <FlatList
           ref={hListRef}
           horizontal
           data={category.items}

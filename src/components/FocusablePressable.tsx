@@ -46,8 +46,8 @@ function accentWithAlpha(color: string, alpha: number, fallback: string): string
 }
 
 /**
- * Subtle theme-tinted filter + gentle breathing border overlay for Android TV artwork cards.
- * Pure native-driver GPU animations (60fps, zero layout shift).
+ * Lightweight static focus overlay for Android TV artwork cards.
+ * Zero Animated.Value / loop / GPU pressure so low-RAM TVs stay rock-solid.
  */
 export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
   active,
@@ -59,92 +59,33 @@ export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
   borderColor?: string;
 }) {
   const theme = useTheme();
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const breathAnim = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    const fade = Animated.timing(fadeAnim, {
-      toValue: active ? 1 : 0,
-      duration: active ? 140 : 100,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true
-    });
-    fade.start();
-
-    let loop: Animated.CompositeAnimation | null = null;
-    if (active) {
-      breathAnim.setValue(1);
-      loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(breathAnim, {
-            toValue: 0.4,
-            duration: 1100,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true
-          }),
-          Animated.timing(breathAnim, {
-            toValue: 1,
-            duration: 1100,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true
-          })
-        ])
-      );
-      loop.start();
-    } else {
-      breathAnim.stopAnimation();
-      breathAnim.setValue(1);
-    }
-
-    return () => {
-      fade.stop();
-      loop?.stop();
-    };
-  }, [active, breathAnim, fadeAnim]);
-
   const tintColor = useMemo(
-    () => accentWithAlpha(theme.accent, 0.11, theme.accentSoft),
+    () => accentWithAlpha(theme.accent, 0.1, theme.accentSoft),
     [theme.accent, theme.accentSoft]
   );
-  const ringOpacity = useMemo(
-    () => Animated.multiply(fadeAnim, breathAnim),
-    [breathAnim, fadeAnim]
-  );
+
+  if (!active) return null;
 
   return (
-    <>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.focusTintLayer,
-          {
-            borderRadius: radius,
-            backgroundColor: tintColor,
-            opacity: fadeAnim
-          }
-        ]}
-      />
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.focusRing,
-          {
-            borderRadius: radius,
-            borderColor: borderColor ?? theme.accent,
-            borderWidth: 2,
-            opacity: ringOpacity
-          }
-        ]}
-      />
-    </>
+    <View
+      pointerEvents="none"
+      style={[
+        styles.focusRing,
+        {
+          borderRadius: radius,
+          borderColor: borderColor ?? theme.accent,
+          borderWidth: 2,
+          backgroundColor: tintColor
+        }
+      ]}
+    />
   );
 });
 
 /**
- * Refined, 60fps native-driver focus wrapper:
- * - Pure GPU-accelerated scale & soft translucent rim locked 1:1 to the item during scrolling
- * - Very subtle theme-colored tint filter on Android TV
- * - Gentle breathing opacity pulse on the focused border on Android TV
+ * Dual-mode focus wrapper:
+ * - Android TV: zero animations, zero springs, zero loops — instant crisp focus ring + subtle tint.
+ * - Mobile: smooth native-driver scale & soft fade.
  */
 export const FocusablePressable = React.memo(function FocusablePressable({
   style,
@@ -172,25 +113,20 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const tvMotion = useTvMotionPrefs();
   const scaleAnimRef = useRef<Animated.Value | null>(null);
   const ringOpacityRef = useRef<Animated.Value | null>(null);
-  const breathAnimRef = useRef<Animated.Value | null>(null);
-  if (scaleAnimRef.current === null) {
+  if (!isTv && scaleAnimRef.current === null) {
     scaleAnimRef.current = new Animated.Value(1);
   }
-  if (ringOpacityRef.current === null) {
+  if (!isTv && ringOpacityRef.current === null) {
     ringOpacityRef.current = new Animated.Value(0);
-  }
-  if (breathAnimRef.current === null) {
-    breathAnimRef.current = new Animated.Value(1);
   }
   const lastFocusedRef = useRef(false);
   const canFocus = Boolean(focusable) && !disabled;
   const showFocused = focused && canFocus;
+
   const tvConfiguredScale = disableFocusScale
     ? 1
     : tvMotion.focusScale === "auto"
-      ? typeof focusScale === "number"
-        ? Math.min(focusScale, 1.15)
-        : 1.08
+      ? 1
       : 1 + tvMotion.focusScale / 100;
   const targetScale = isTv
     ? tvConfiguredScale
@@ -200,7 +136,6 @@ export const FocusablePressable = React.memo(function FocusablePressable({
         ? 1
         : 1.02;
 
-  // Resolved even while unfocused so the very first focused frame already has exact rounded corners.
   const needsFlatStyle = canFocus && (typeof focusRadius !== "number" || !focusBorderColor);
   const flatStyle = useMemo(
     () => (needsFlatStyle ? StyleSheet.flatten(style) : undefined),
@@ -229,23 +164,19 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     );
   }, [flatStyle?.backgroundColor, focusBorderColor, canFocus, theme.accent]);
 
-  const tvRingOpacity = useMemo(
-    () => Animated.multiply(ringOpacityRef.current!, breathAnimRef.current!),
-    []
-  );
-
+  // Mobile-only smooth focus animation; Android TV stays 100% static/instant for maximum stability.
   useEffect(() => {
+    if (isTv) return;
     const scaleAnim = scaleAnimRef.current;
     const ringAnim = ringOpacityRef.current;
-    const breathAnim = breathAnimRef.current;
-    if (!scaleAnim || !ringAnim || !breathAnim) return;
+    if (!scaleAnim || !ringAnim) return;
     if (lastFocusedRef.current === showFocused) return;
     lastFocusedRef.current = showFocused;
 
     const animations: Animated.CompositeAnimation[] = [
       Animated.timing(ringAnim, {
         toValue: showFocused ? 1 : 0,
-        duration: isTv ? (showFocused ? 140 : 100) : showFocused ? 150 : 110,
+        duration: showFocused ? 150 : 110,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true
       })
@@ -255,8 +186,8 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       animations.push(
         Animated.spring(scaleAnim, {
           toValue: showFocused ? targetScale : 1,
-          stiffness: isTv ? (showFocused ? 340 : 380) : 280,
-          damping: isTv ? 28 : 24,
+          stiffness: 280,
+          damping: 24,
           mass: 0.7,
           useNativeDriver: true
         })
@@ -265,37 +196,8 @@ export const FocusablePressable = React.memo(function FocusablePressable({
 
     const combo = Animated.parallel(animations);
     combo.start();
-
-    let breathLoop: Animated.CompositeAnimation | null = null;
-    if (isTv && !hideFocusRing && showFocused) {
-      breathAnim.setValue(1);
-      breathLoop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(breathAnim, {
-            toValue: 0.4,
-            duration: 1100,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true
-          }),
-          Animated.timing(breathAnim, {
-            toValue: 1,
-            duration: 1100,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true
-          })
-        ])
-      );
-      breathLoop.start();
-    } else {
-      breathAnim.stopAnimation();
-      breathAnim.setValue(1);
-    }
-
-    return () => {
-      combo.stop();
-      breathLoop?.stop();
-    };
-  }, [hideFocusRing, isTv, showFocused, targetScale]);
+    return () => combo.stop();
+  }, [isTv, showFocused, targetScale]);
 
   const handleFocus = useCallback(
     (event: Parameters<NonNullable<PressableProps["onFocus"]>>[0]) => {
@@ -331,16 +233,14 @@ export const FocusablePressable = React.memo(function FocusablePressable({
         ? "rgba(255, 255, 255, 0.85)"
         : theme.accent);
   const tvThemeTint = useMemo(
-    () => accentWithAlpha(theme.accent, 0.11, theme.accentSoft),
-    [theme.accent, theme.accentSoft]
+    () => (noFocusWash ? "transparent" : accentWithAlpha(theme.accent, 0.1, theme.accentSoft)),
+    [noFocusWash, theme.accent, theme.accentSoft]
   );
   const ringWashColor = noFocusWash
     ? "transparent"
     : isSolidColorBg
       ? "rgba(255, 255, 255, 0.12)"
-      : isTv
-        ? "transparent"
-        : theme.focusWash;
+      : theme.focusWash;
 
   const pressableNode = (
     <Pressable
@@ -358,33 +258,34 @@ export const FocusablePressable = React.memo(function FocusablePressable({
           {typeof children === "function"
             ? children({ ...state, focused: showFocused })
             : children}
-          {!hideFocusRing && isTv && !noFocusWash && (
-            <Animated.View
+          {!hideFocusRing && isTv && showFocused && (
+            <View
               pointerEvents="none"
               style={[
-                styles.focusTintLayer,
+                styles.focusRing,
+                styles.focusRingTv,
                 {
-                  opacity: ringOpacityRef.current!,
                   borderRadius: resolvedRadius,
+                  borderColor: ringBorderColor,
                   backgroundColor: tvThemeTint
                 }
               ]}
             />
           )}
-          {!hideFocusRing && (
+          {!hideFocusRing && !isTv && (
             <Animated.View
               pointerEvents="none"
               style={[
                 styles.focusRing,
                 isSolidColorBg && styles.focusRingSolid,
-                showFocused && !noFocusWash && !isTv && {
+                showFocused && !noFocusWash && {
                   shadowColor: ringBorderColor,
                   shadowOpacity: 0.35,
                   shadowRadius: 6,
                   shadowOffset: { width: 0, height: 0 }
                 },
                 {
-                  opacity: isTv ? tvRingOpacity : ringOpacityRef.current!,
+                  opacity: ringOpacityRef.current!,
                   borderRadius: resolvedRadius,
                   borderColor: ringBorderColor,
                   backgroundColor: ringWashColor
@@ -396,6 +297,20 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       )}
     </Pressable>
   );
+
+  if (isTv) {
+    return (
+      <View
+        style={[
+          containerStyle,
+          showFocused && styles.scaledFocusZ,
+          showFocused && targetScale !== 1 ? { transform: [{ scale: targetScale }] } : undefined
+        ]}
+      >
+        {pressableNode}
+      </View>
+    );
+  }
 
   return (
     <Animated.View
@@ -417,14 +332,6 @@ const styles = StyleSheet.create({
   scaledFocusZ: {
     zIndex: 25
   },
-  focusTintLayer: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 97
-  },
   focusRing: {
     position: "absolute",
     top: 0,
@@ -433,6 +340,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     borderWidth: 1.5,
     zIndex: 99
+  },
+  focusRingTv: {
+    borderWidth: 2
   },
   focusRingSolid: {
     borderWidth: 1.75
