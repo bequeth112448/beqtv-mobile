@@ -1,5 +1,8 @@
 import { SmoothScroller, useTvHorizontalScroll } from "../smoothScroll";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState,
+  useSyncExternalStore
+} from "react";
+import { createValueStore, type ValueStore } from "../valueStore";
 import {
   ActivityIndicator,
   Animated,
@@ -1478,6 +1481,60 @@ const EpisodeRowItem = React.memo(function EpisodeRowItem({
     </View>
   );
 });
+
+function HeroDots({
+  store,
+  items,
+  isTvLayout,
+  tv,
+  accent,
+  onSelect
+}: {
+  store: ValueStore<number>;
+  items: DiscoverCardItem[];
+  isTvLayout: boolean;
+  tv: TvScale;
+  accent: string;
+  onSelect: (idx: number) => void;
+}) {
+  const activeIdx = useSyncExternalStore(store.subscribe, store.get) % items.length;
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.heroDotsRow,
+        isTvLayout && { right: tv.pad(16, 26), bottom: 14, gap: 6 }
+      ]}
+    >
+      {items.map((slide, idx) => (
+        <FocusablePressable
+          key={`hero-dot-${slide.url}-${idx}`}
+          disableFocusScale
+          focusRadius={99}
+          hitSlop={{ top: 10, bottom: 10, left: 5, right: 5 }}
+          accessibilityLabel={`${idx + 1}. trend içeriğe geç`}
+          onPress={() => onSelect(idx)}
+          style={[
+            styles.heroDotTouch,
+            isTvLayout && { paddingVertical: 6, paddingHorizontal: 3 }
+          ]}
+        >
+          <View
+            style={[
+              styles.heroDot,
+              isTvLayout && { width: 9, height: 9 },
+              idx === activeIdx && [
+                styles.heroDotActive,
+                isTvLayout && { width: 26 },
+                { backgroundColor: accent }
+              ]
+            ]}
+          />
+        </FocusablePressable>
+      ))}
+    </View>
+  );
+}
 
 export const DiscoverScreen = React.memo(function DiscoverScreen({
   mode = "browse",
@@ -9546,16 +9603,23 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     return sections;
   }, [submittedSearchQuery, searchResults, unifiedSearchEnabled]);
 
+  // Satırlar, açma işlevi her yenilendiğinde baştan çizilmesin diye sabit işleyici.
+  const openItemDetailRef = useRef(openItemDetail);
+  openItemDetailRef.current = openItemDetail;
+  const openRowItem = useCallback((item: DiscoverCardItem) => {
+    void openItemDetailRef.current(item);
+  }, []);
+
   const renderCategoryRow = useCallback(
     ({ item }: { item: CategoryRowData }) => (
       <CategoryCarouselRow
         category={item}
         isTvLayout={isTvLayout}
         tv={tv}
-        onPressItem={openItemDetail}
+        onPressItem={openRowItem}
       />
     ),
-    [isTvLayout, tv, openItemDetail]
+    [isTvLayout, tv, openRowItem]
   );
 
   const unifiedSearchItems = useMemo<DiscoverCardItem[]>(() => {
@@ -10151,6 +10215,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     [isTvLayout]
   );
 
+  const pressCuratedRef = useRef(handlePressCuratedItem);
+  pressCuratedRef.current = handlePressCuratedItem;
+  const pressCuratedRowItem = useCallback((item: DiscoverCardItem) => {
+    pressCuratedRef.current(item);
+  }, []);
+
   const renderCuratedRow = useCallback(
     ({ item, index }: { item: CategoryRowData; index: number }) => (
       <CategoryCarouselRow
@@ -10158,14 +10228,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         rowIndex={index}
         isTvLayout={isTvLayout}
         tv={tv}
-        onPressItem={handlePressCuratedItem}
+        onPressItem={pressCuratedRowItem}
         onRowFocus={handleCuratedRowFocus}
         nextFocusUpNode={
           isTvLayout && index === 0 ? (tvHeroFirstNode ?? tvPlatformFirstNode) : undefined
         }
       />
     ),
-    [handleCuratedRowFocus, handlePressCuratedItem, isTvLayout, tv, tvHeroFirstNode, tvPlatformFirstNode]
+    [handleCuratedRowFocus, pressCuratedRowItem, isTvLayout, tv, tvHeroFirstNode, tvPlatformFirstNode]
   );
 
   const deferAllSearchImages = posterRevealCount === 0;
@@ -11162,7 +11232,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     </View>
   );
 
-  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
+  // Mobilde slayt sırası yalnızca noktaları günceller; TV tek slayt çizdiği için ekranı yeniler.
+  const [heroSlideStore] = useState(() => createValueStore(0));
+  const heroSlideIdx = useSyncExternalStore(heroSlideStore.subscribe, () =>
+    isTvLayout ? heroSlideStore.get() : 0
+  );
+  const setHeroSlideIdx = heroSlideStore.set;
   const [heroTimerKey, setHeroTimerKey] = useState(0);
   const [heroCardWidth, setHeroCardWidth] = useState(0);
   const heroScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
@@ -11320,7 +11395,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     if (featuredHeroItems.length <= 1) return;
     heroScrollRef.current?.scrollTo({
-      x: safeHeroSlideIdx * heroSlideWidth,
+      x: (heroSlideStore.get() % featuredHeroItems.length) * heroSlideWidth,
       animated: false
     });
   }, [featuredHeroItems.length, heroSlideWidth]);
@@ -11732,43 +11807,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           </ScrollView>
 
           {featuredHeroItems.length > 1 && (
-            <View
-              pointerEvents="box-none"
-              style={[
-                styles.heroDotsRow,
-                isTvLayout && { right: tv.pad(16, 26), bottom: 14, gap: 6 }
-              ]}
-            >
-              {featuredHeroItems.map((slide, idx) => {
-                const activeDot = idx === safeHeroSlideIdx;
-                return (
-                  <FocusablePressable
-                    key={`hero-dot-${slide.url}-${idx}`}
-                    disableFocusScale
-                    focusRadius={99}
-                    hitSlop={{ top: 10, bottom: 10, left: 5, right: 5 }}
-                    accessibilityLabel={`${idx + 1}. trend içeriğe geç`}
-                    onPress={() => goToHeroSlide(idx)}
-                    style={[
-                      styles.heroDotTouch,
-                      isTvLayout && { paddingVertical: 6, paddingHorizontal: 3 }
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.heroDot,
-                        isTvLayout && { width: 9, height: 9 },
-                        activeDot && [
-                          styles.heroDotActive,
-                          isTvLayout && { width: 26 },
-                          { backgroundColor: theme.accent }
-                        ]
-                      ]}
-                    />
-                  </FocusablePressable>
-                );
-              })}
-            </View>
+            <HeroDots
+              store={heroSlideStore}
+              items={featuredHeroItems}
+              isTvLayout={isTvLayout}
+              tv={tv}
+              accent={theme.accent}
+              onSelect={goToHeroSlide}
+            />
           )}
         </View>
       </View>
