@@ -254,7 +254,7 @@ const SECTION_TITLES: Record<HubSection, string> = {
 
 const TV_NAV_LABELS: Record<HubSection, string> = {
   live: "Canlı TV",
-  discover: "Dizi ve Filmler",
+  discover: "İçerikler",
   search: "Arama",
   plugins: "Eklentiler",
   settings: "Ayarlar"
@@ -6046,7 +6046,7 @@ export default function App() {
             <View style={styles.headerSpacer} />
 
             <Text style={styles.headerSectionTitle}>
-              {SECTION_TITLES[activeScreen]}
+              {isTvLayout && activeScreen === "discover" ? "İçerikler" : SECTION_TITLES[activeScreen]}
             </Text>
 
             {activeScreen === "live" ? (

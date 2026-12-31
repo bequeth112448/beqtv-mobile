@@ -84,9 +84,9 @@ export const TvNavRail = React.memo(function TvNavRail({
     },
     {
       key: "discover",
-      label: "Dizi ve\nFilmler",
+      label: "İçerikler",
       active: activeScreen === "discover",
-      accessibilityLabel: "Dizi ve Filmler",
+      accessibilityLabel: "İçerikler",
       icon: (color, size) => <EpisodesIcon size={size} color={color} />,
       onPress: () => onSelectSection("discover")
     },

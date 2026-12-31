@@ -1,0 +1,78 @@
+import React, { useCallback, useEffect, useRef } from "react";
+import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/**
+ * Slow, eased scrolling for Android TV lists. Native animated scrolls have a fixed short duration,
+ * so the offset is animated by hand and applied with `animated: false` on every frame.
+ */
+export class SmoothScroller {
+  private current = 0;
+  private animating = false;
+  private raf: number | null = null;
+  private lastTarget = Number.NaN;
+
+  constructor(private readonly axis: "x" | "y") {}
+
+  /** Pass to the list's onScroll (with scrollEventThrottle={16}). */
+  onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (this.animating) return;
+    this.current = this.axis === "x" ? e.nativeEvent.contentOffset.x : e.nativeEvent.contentOffset.y;
+  };
+
+  cancel() {
+    if (this.raf != null) cancelAnimationFrame(this.raf);
+    this.raf = null;
+    this.animating = false;
+  }
+
+  animateTo(target: number, apply: (offset: number) => void, duration = 700) {
+    const to = Math.max(0, target);
+    if (this.animating && Math.abs(to - this.lastTarget) < 1) return;
+    const from = this.current;
+    if (Math.abs(to - from) < 2) return;
+    this.cancel();
+    this.lastTarget = to;
+    this.animating = true;
+    const start = Date.now();
+    const dur = Math.min(1100, Math.max(duration, 380 + Math.abs(to - from) * 0.35));
+    const step = () => {
+      const t = Math.min(1, (Date.now() - start) / dur);
+      const value = from + (to - from) * easeInOutCubic(t);
+      this.current = value;
+      apply(value);
+      if (t < 1) {
+        this.raf = requestAnimationFrame(step);
+      } else {
+        this.raf = null;
+        this.animating = false;
+      }
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+}
+
+/** Hook: slow eased horizontal focus-scroll for a TV carousel (viewPosition ≈ 0.2). */
+export function useTvHorizontalScroll(
+  listRef: React.RefObject<{ scrollToOffset: (p: { offset: number; animated: boolean }) => void } | null>,
+  slotSize: number,
+  count: number
+) {
+  const scroller = useRef(new SmoothScroller("x")).current;
+  const viewW = useRef(0);
+  useEffect(() => () => scroller.cancel(), [scroller]);
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    viewW.current = e.nativeEvent.layout.width;
+  }, []);
+  const scrollToIndex = useCallback(
+    (index: number) => {
+      const vw = viewW.current || 1200;
+      const maxOff = Math.max(0, count * slotSize + 28 - vw);
+      const target = Math.min(maxOff, Math.max(0, 14 + index * slotSize - 0.2 * (vw - slotSize)));
+      scroller.animateTo(target, o => listRef.current?.scrollToOffset({ offset: o, animated: false }));
+    },
+    [count, listRef, scroller, slotSize]
+  );
+  return { onScroll: scroller.onScroll, onLayout, scrollToIndex };
+}

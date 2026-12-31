@@ -119,7 +119,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     const animations: Animated.CompositeAnimation[] = [
       Animated.timing(ringAnim, {
         toValue: showFocused ? 1 : 0,
-        duration: showFocused ? 160 : 120,
+        duration: isTv ? (showFocused ? 380 : 300) : showFocused ? 160 : 120,
         easing: showFocused ? Easing.out(Easing.cubic) : Easing.in(Easing.quad),
         useNativeDriver: true
       })
@@ -129,9 +129,9 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       animations.push(
         Animated.spring(scaleAnim, {
           toValue: showFocused ? targetScale : 1,
-          stiffness: showFocused ? 270 : 300,
-          damping: showFocused ? 22 : 26,
-          mass: 0.72,
+          stiffness: isTv ? (showFocused ? 95 : 110) : showFocused ? 270 : 300,
+          damping: isTv ? 17 : showFocused ? 22 : 26,
+          mass: isTv ? 0.9 : 0.72,
           useNativeDriver: true
         })
       );
@@ -140,7 +140,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     const combo = Animated.parallel(animations);
     combo.start();
     return () => combo.stop();
-  }, [showFocused, targetScale]);
+  }, [isTv, showFocused, targetScale]);
 
   const handleFocus = useCallback(
     (event: Parameters<NonNullable<PressableProps["onFocus"]>>[0]) => {

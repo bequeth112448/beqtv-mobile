@@ -1,3 +1,4 @@
+import { SmoothScroller, useTvHorizontalScroll } from "../smoothScroll";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,7 +16,10 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions
+  useWindowDimensions,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import {
@@ -539,7 +543,7 @@ const PosterCard = React.memo(function PosterCard({
 
   return (
     <FocusablePressable
-      disableFocusScale
+      disableFocusScale={!isTvLayout}
       focusRadius={RADII.md}
       nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
@@ -642,7 +646,7 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
 
   return (
     <FocusablePressable
-      disableFocusScale
+      disableFocusScale={!isTvLayout}
       focusRadius={RADII.md}
       nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
@@ -717,16 +721,13 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
       : isTvLayout
         ? cardW + 6 + CARD_GAP
         : CARD_SLOT;
+  const tvHScroll = useTvHorizontalScroll(hListRef, slotSize, category.items.length);
 
   const handleCardFocusAt = useCallback(
     (index: number) => {
       if (!isTvLayout) return;
       try {
-        hListRef.current?.scrollToIndex({
-          index,
-          viewPosition: 0.2,
-          animated: true
-        });
+        tvHScroll.scrollToIndex(index);
       } catch {
         // Ignore out-of-range focus scroll
       }
@@ -853,6 +854,9 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         ref={hListRef}
         horizontal
         data={category.items}
+        onScroll={isTvLayout ? tvHScroll.onScroll : undefined}
+        onLayout={isTvLayout ? tvHScroll.onLayout : undefined}
+        scrollEventThrottle={16}
         keyExtractor={keyExtractor}
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
@@ -896,6 +900,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
   const hListRef = useRef<FlatList<DiscoverCardItem>>(null);
   const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
   const slotSize = isTvLayout ? cardW + 6 + CARD_GAP : CARD_SLOT;
+  const tvHScroll = useTvHorizontalScroll(hListRef, slotSize, group.items.length);
 
   const renderPoster = useCallback(
     ({ item, index }: { item: DiscoverCardItem; index: number }) => (
@@ -908,7 +913,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
           onCardFocus?.();
           if (isTvLayout) {
             try {
-              hListRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: true });
+              tvHScroll.scrollToIndex(index);
             } catch {
               // ignore
             }
@@ -973,6 +978,9 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         ref={hListRef}
         horizontal
         data={group.items}
+        onScroll={isTvLayout ? tvHScroll.onScroll : undefined}
+        onLayout={isTvLayout ? tvHScroll.onLayout : undefined}
+        scrollEventThrottle={16}
         keyExtractor={keyExtractor}
         renderItem={renderPoster}
         getItemLayout={getItemLayout}
@@ -9688,6 +9696,48 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   );
 
   const curatedHomeListRef = useRef<FlatList<CategoryRowData>>(null);
+  const tvVScroller = useRef(new SmoothScroller("y")).current;
+  const tvPlatformScroller = useRef(new SmoothScroller("x")).current;
+  const curatedRowLayoutsRef = useRef<Record<number, { y: number; h: number }>>({});
+  const curatedViewHRef = useRef(0);
+  const onCuratedListLayout = useCallback((e: LayoutChangeEvent) => {
+    curatedViewHRef.current = e.nativeEvent.layout.height;
+  }, []);
+  const CuratedCellRenderer = useMemo(
+    () =>
+      function CuratedCell({
+        index,
+        onLayout,
+        children,
+        ...rest
+      }: {
+        index: number;
+        onLayout?: (e: LayoutChangeEvent) => void;
+        children?: React.ReactNode;
+        style?: StyleProp<ViewStyle>;
+      }) {
+        return (
+          <View
+            {...rest}
+            onLayout={e => {
+              const { y, height } = e.nativeEvent.layout;
+              curatedRowLayoutsRef.current[index] = { y, h: height };
+              onLayout?.(e);
+            }}
+          >
+            {children}
+          </View>
+        );
+      },
+    []
+  );
+  useEffect(
+    () => () => {
+      tvVScroller.cancel();
+      tvPlatformScroller.cancel();
+    },
+    [tvPlatformScroller, tvVScroller]
+  );
   const tvPlatformScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const tvPlatformFirstRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
   const tvHeroFirstRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
@@ -9708,6 +9758,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     (rowIdx: number) => {
       if (!isTvLayout || rowIdx < 0 || rowIdx === lastFocusedHomeRowRef.current) return;
       lastFocusedHomeRowRef.current = rowIdx;
+      const rowLayout = curatedRowLayoutsRef.current[rowIdx];
+      if (rowLayout && curatedViewHRef.current > 0) {
+        const target = rowLayout.y - 0.22 * (curatedViewHRef.current - rowLayout.h);
+        tvVScroller.animateTo(target, o =>
+          curatedHomeListRef.current?.scrollToOffset({ offset: o, animated: false })
+        );
+        return;
+      }
       try {
         curatedHomeListRef.current?.scrollToIndex({
           index: rowIdx,
@@ -9929,6 +9987,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             {showTvInlinePlatforms ? (
               <ScrollView
                 ref={tvPlatformScrollRef}
+                onScroll={tvPlatformScroller.onScroll}
+                scrollEventThrottle={16}
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={{ flexGrow: 0 }}
@@ -9942,10 +10002,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   focusRadius={10}
                   accessibilityLabel="Tüm Platformlar"
                   onFocus={() => {
-                    tvPlatformScrollRef.current?.scrollTo({ x: 0, animated: true });
+                    tvPlatformScroller.animateTo(0, o =>
+                      tvPlatformScrollRef.current?.scrollTo({ x: o, animated: false })
+                    );
                     lastFocusedHomeRowRef.current = -1;
                     try {
-                      curatedHomeListRef.current?.scrollToOffset({ offset: 0, animated: true });
+                      tvVScroller.animateTo(0, o =>
+                        curatedHomeListRef.current?.scrollToOffset({ offset: o, animated: false })
+                      );
                     } catch {
                       // ignore
                     }
@@ -9988,10 +10052,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       accessibilityLabel={def.label}
                       onFocus={() => {
                         const tileStep = tv.dim(54, 64) + 10;
-                        tvPlatformScrollRef.current?.scrollTo({
-                          x: Math.max(0, (pIdx + 1) * tileStep - 120),
-                          animated: true
-                        });
+                        tvPlatformScroller.animateTo(Math.max(0, (pIdx + 1) * tileStep - 120), o =>
+                          tvPlatformScrollRef.current?.scrollTo({ x: o, animated: false })
+                        );
                       }}
                       onPress={() =>
                         setUnifiedPlatformFilter(prev => (prev === def.key ? "all" : def.key))
@@ -11605,6 +11668,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ) : unifiedSearchEnabled ? (
         <FlatList
           ref={curatedHomeListRef}
+          onLayout={isTvLayout ? onCuratedListLayout : undefined}
+          CellRendererComponent={isTvLayout ? CuratedCellRenderer : undefined}
           key="curated-home-list"
           data={
             (unifiedCategoryFilter === "all" ||
@@ -11650,11 +11715,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             closeSearchHistory();
           }}
           onScroll={e => {
+            if (isTvLayout) tvVScroller.onScroll(e);
             if (searchHistoryOpenRef.current && e.nativeEvent.contentOffset.y > 10) {
               closeSearchHistory();
             }
           }}
-          scrollEventThrottle={120}
+          scrollEventThrottle={isTvLayout ? 16 : 120}
           ListEmptyComponent={
             loadingCurated ||
             loadingSourceCategory ||
