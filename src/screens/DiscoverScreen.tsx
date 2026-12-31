@@ -51,7 +51,7 @@ import type {
 } from "../cloudstream/types";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AnimatedModalCard } from "../components/AnimatedModalCard";
-import { FocusablePressable } from "../components/FocusablePressable";
+import { FocusablePressable, TvFocusArtworkOverlay } from "../components/FocusablePressable";
 import { TvTextInput } from "../components/TvTextInput";
 import {
   HeroPreviewPlayer,
@@ -557,16 +557,7 @@ const PosterCard = React.memo(function PosterCard({
     >
       {({ focused }) => (
         <>
-          <View
-            style={[
-              styles.posterImageWrap,
-              { width: imgW, height: imgH },
-              isTvLayout && focused && {
-                borderWidth: 1.5,
-                borderColor: "rgba(255, 255, 255, 0.65)"
-              }
-            ]}
-          >
+          <View style={[styles.posterImageWrap, { width: imgW, height: imgH }]}>
               <SmartPosterImage
                 uri={item.posterUrl}
                 pageUrl={item.url}
@@ -602,6 +593,7 @@ const PosterCard = React.memo(function PosterCard({
                   </Text>
                 </View>
               )}
+              {isTvLayout && <TvFocusArtworkOverlay active={focused} radius={RADII.md} />}
           </View>
           <Text
             numberOfLines={1}
