@@ -49,8 +49,6 @@ type SettingsScreenProps = {
   onAdminUnlock?: () => void;
   onAdminLogout?: () => void;
   appVersion?: string;
-  onUploadCloudSync?: (syncKey: string) => Promise<string>;
-  onDownloadCloudSync?: (syncKey: string) => Promise<string>;
 };
 
 const SettingToggleRow = React.memo(function SettingToggleRow({
@@ -131,9 +129,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   onRefreshDeviceRegistry,
   onAdminUnlock,
   onAdminLogout,
-  appVersion = "1.6.0",
-  onUploadCloudSync,
-  onDownloadCloudSync
+  appVersion = "1.6.0"
 }: SettingsScreenProps) {
   const theme = useTheme();
   const tv = useTvScale(isTvLayout);
@@ -141,9 +137,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   const [updateNotice, setUpdateNotice] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
-  const [syncKeyInput, setSyncKeyInput] = useState(deviceCode || "");
-  const [syncNotice, setSyncNotice] = useState("");
-  const [syncBusy, setSyncBusy] = useState(false);
   const [showErrorLogs, setShowErrorLogs] = useState(false);
   const [errorLogTick, setErrorLogTick] = useState(0);
   const [adminPinVisible, setAdminPinVisible] = useState(false);
@@ -854,93 +847,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           {!!updateNotice && <Text style={[styles.noticeText, subTvStyle]}>{updateNotice}</Text>}
         </View>
       )}
-
-        {/* Bulut Yedekleme & Senkronizasyon (Telefon ↔ TV) */}
-        {(onUploadCloudSync || onDownloadCloudSync) && (
-          <View
-            style={[
-              styles.card,
-              cardTvStyle,
-              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
-            ]}
-          >
-            <Text style={[styles.cardTitle, titleTvStyle]}>
-              Bulut Yedekleme & Senkronizasyon
-            </Text>
-            <Text style={[styles.cardDesc, subTvStyle]}>
-              Favori kanallarını ve izleme listeni aynı kodla telefon ve TV arasında aktar.
-            </Text>
-            <TextInput
-              value={syncKeyInput}
-              onChangeText={setSyncKeyInput}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              placeholder={deviceCode || "Ör. BTV-XXXX-XX veya ortak kod"}
-              placeholderTextColor={COLORS.muted}
-              style={[
-                styles.pinInput,
-                {
-                  marginTop: 10,
-                  fontSize: 14,
-                  letterSpacing: 1.5,
-                  textAlign: "left",
-                  backgroundColor: theme.card,
-                  borderColor: theme.borderTint,
-                  color: "#F8FAFC"
-                }
-              ]}
-            />
-            <View style={styles.btnRow}>
-              {onUploadCloudSync && (
-                <FocusablePressable
-                  disabled={syncBusy}
-                  onPress={() => {
-                    const key = (syncKeyInput || deviceCode || "").trim();
-                    if (key.length < 6) {
-                      setSyncNotice("En az 6 karakterli bir senkron kodu gir.");
-                      return;
-                    }
-                    setSyncBusy(true);
-                    setSyncNotice("Buluta yedekleniyor…");
-                    void onUploadCloudSync(key)
-                      .then(msg => setSyncNotice(msg))
-                      .catch(err => setSyncNotice(err instanceof Error ? err.message : "Yedekleme başarısız."))
-                      .finally(() => setSyncBusy(false));
-                  }}
-                  style={[styles.primaryBtn, btnTvStyle, { backgroundColor: theme.accent }]}
-                >
-                  <Text style={[styles.primaryBtnText, btnTextTvStyle, { color: theme.onAccent }]}>
-                    Buluta Yedekle
-                  </Text>
-                </FocusablePressable>
-              )}
-              {onDownloadCloudSync && (
-                <FocusablePressable
-                  disabled={syncBusy}
-                  onPress={() => {
-                    const key = (syncKeyInput || deviceCode || "").trim();
-                    if (key.length < 6) {
-                      setSyncNotice("En az 6 karakterli bir senkron kodu gir.");
-                      return;
-                    }
-                    setSyncBusy(true);
-                    setSyncNotice("Buluttan alınıyor…");
-                    void onDownloadCloudSync(key)
-                      .then(msg => setSyncNotice(msg))
-                      .catch(err => setSyncNotice(err instanceof Error ? err.message : "Geri yükleme başarısız."))
-                      .finally(() => setSyncBusy(false));
-                  }}
-                  style={[styles.secondaryBtn, btnTvStyle, { backgroundColor: theme.card, borderColor: theme.accentBorder }]}
-                >
-                  <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: theme.accent }]}>
-                    Buluttan Geri Yükle
-                  </Text>
-                </FocusablePressable>
-              )}
-            </View>
-            {!!syncNotice && <Text style={styles.noticeText}>{syncNotice}</Text>}
-          </View>
-        )}
 
         {/* Hata Günlüğü */}
         <View

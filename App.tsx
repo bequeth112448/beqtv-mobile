@@ -6331,8 +6331,6 @@ export default function App() {
                 onAdminUnlock={handleAdminUnlock}
                 onAdminLogout={handleAdminLogout}
                 appVersion={CURRENT_APP_VERSION}
-                onUploadCloudSync={handleUploadCloudSync}
-                onDownloadCloudSync={handleDownloadCloudSync}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onEditPlaylist={stableCbs.editPlaylist}
                 onRemoveSinglePlaylist={stableCbs.removeSinglePlaylist}
