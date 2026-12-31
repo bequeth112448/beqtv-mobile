@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
+  DeviceEventEmitter,
   Easing,
   FlatList,
   findNodeHandle,
@@ -1728,6 +1729,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const numericTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastZapAtRef = useRef(0);
   const centerTapRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
+  const [centerFocusEpoch, setCenterFocusEpoch] = useState(0);
+  const zapResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const favoriteSet = useMemo(() => new Set(favoriteChannelUrls), [favoriteChannelUrls]);
 
   const commitNumericJump = useCallback(
@@ -1783,8 +1786,30 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   useEffect(() => {
     return () => {
       if (numericTimerRef.current) clearTimeout(numericTimerRef.current);
+      if (zapResetTimerRef.current) clearTimeout(zapResetTimerRef.current);
     };
   }, []);
+
+  const stepChannelRef = useRef<(direction: -1 | 1, viaZap?: boolean) => void>(() => {});
+  useEffect(() => {
+    if (!isTvUi || !source?.isLive) return;
+    const numSub = DeviceEventEmitter.addListener("onTvNumericKey", (digit: string) => {
+      if (drawerOpenRef.current) return;
+      if (typeof digit === "string" && /^[0-9]$/.test(digit)) {
+        pushNumericDigit(digit);
+      }
+    });
+    const chSub = DeviceEventEmitter.addListener("onTvChannelStep", (dir: number) => {
+      if (drawerOpenRef.current) return;
+      if (dir === -1 || dir === 1) {
+        stepChannelRef.current(dir, true);
+      }
+    });
+    return () => {
+      numSub.remove();
+      chSub.remove();
+    };
+  }, [isTvUi, pushNumericDigit, source?.isLive]);
   const [sourcePickerVisible, setSourcePickerVisible] = useState(false);
   const [qualityPickerVisible, setQualityPickerVisible] = useState(false);
   const [playerSettingsVisible, setPlayerSettingsVisible] = useState(false);
@@ -2462,6 +2487,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     }
   }
 
+  stepChannelRef.current = handleStepChannel;
   function handleStepChannel(direction: -1 | 1, viaZap = false) {
     if (channels.length === 0 || !source) return;
     const currentIndex = channels.findIndex(c => c.id === source.id);
@@ -2475,16 +2501,13 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     if (viaZap) {
       lastZapAtRef.current = Date.now();
       setSteppingEdge(true);
-      if (edgeRafRef.current !== null) cancelAnimationFrame(edgeRafRef.current);
-      edgeRafRef.current = requestAnimationFrame(() => {
-        edgeRafRef.current = null;
-        try {
-          centerTapRef.current?.focus();
-        } catch {
-          // ignore
-        }
+      if (zapResetTimerRef.current) clearTimeout(zapResetTimerRef.current);
+      // Give Android TV focus manager a clean frame to release the edge trigger and re-seat focus on center.
+      setCenterFocusEpoch(e => e + 1);
+      zapResetTimerRef.current = setTimeout(() => {
+        zapResetTimerRef.current = null;
         setSteppingEdge(false);
-      });
+      }, 80);
       showZapPillBriefly(nextChannel.name);
     } else if (isFullscreen) {
       showHudTemporarily();
@@ -3106,7 +3129,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   focusable
                   accessibilityLabel="Oynatıcı kontrollerini göster"
                   onFocus={() => {
-                    if (Date.now() - lastZapAtRef.current < 450) return;
+                    if (Date.now() - lastZapAtRef.current < 1200) return;
                     showHudTemporarily();
                   }}
                   style={styles.leftEdgeTrigger}
@@ -3115,7 +3138,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   focusable
                   accessibilityLabel="Oynatıcı kontrollerini göster"
                   onFocus={() => {
-                    if (Date.now() - lastZapAtRef.current < 450) return;
+                    if (Date.now() - lastZapAtRef.current < 1200) return;
                     showHudTemporarily();
                   }}
                   style={styles.rightEdgeTrigger}
@@ -3144,6 +3167,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         {/* Center tap / TV OK layer (remains interactive even while subtle retry warning is shown) */}
         {!drawerOpen && (
           <Pressable
+            key={`center-${centerFocusEpoch}`}
             ref={centerTapRef}
             focusable={!hudMounted && !drawerOpen}
             hasTVPreferredFocus={isTvUi && !hudMounted && !drawerOpen}

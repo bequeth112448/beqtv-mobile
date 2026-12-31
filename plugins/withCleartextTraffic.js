@@ -5,6 +5,7 @@ const {
   withAppBuildGradle,
   withDangerousMod,
   withGradleProperties,
+  withMainActivity,
   withMainApplication
 } = require("expo/config-plugins");
 
@@ -195,6 +196,66 @@ module.exports = function withCleartextTraffic(config) {
           /getDefaultReactHost\(\s*context\s*=\s*applicationContext\s*,/,
           `getDefaultReactHost(\n        context = applicationContext,\n        jsBundleFilePath = com.beqtv.ota.BeqTvOtaModule.resolveBundleFile(applicationContext),`
         );
+      }
+    }
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+
+  // Forward hardware Android TV remote numeric (0-9) and CH+/CH- keys to JS via DeviceEventEmitter
+  config = withMainActivity(config, modConfig => {
+    let contents = modConfig.modResults.contents;
+    if (contents.includes("onTvNumericKey")) {
+      return modConfig;
+    }
+    if (modConfig.modResults.language === "kt") {
+      if (!contents.includes("import android.view.KeyEvent")) {
+        contents = contents.replace(
+          /import android\.os\.Bundle/,
+          `import android.os.Bundle\nimport android.view.KeyEvent\nimport android.widget.EditText\nimport com.facebook.react.ReactApplication\nimport com.facebook.react.modules.core.DeviceEventManagerModule`
+        );
+      }
+      const dispatchSnippet = `
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_DOWN && currentFocus !is EditText) {
+      val digit = when (event.keyCode) {
+        KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> "0"
+        KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> "1"
+        KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> "2"
+        KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> "3"
+        KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> "4"
+        KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> "5"
+        KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> "6"
+        KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> "7"
+        KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> "8"
+        KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> "9"
+        else -> null
+      }
+      val channelStep = when (event.keyCode) {
+        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> -1
+        KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> 1
+        else -> null
+      }
+      if (digit != null || channelStep != null) {
+        try {
+          val reactCtx = (application as? ReactApplication)?.reactHost?.currentReactContext
+          val emitter = reactCtx?.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+          if (digit != null) {
+            emitter?.emit("onTvNumericKey", digit)
+          } else if (channelStep != null) {
+            emitter?.emit("onTvChannelStep", channelStep)
+          }
+        } catch (_: Throwable) {
+          // Safe fallback if React context isn't ready yet
+        }
+      }
+    }
+    return super.dispatchKeyEvent(event)
+  }
+`;
+      const lastBrace = contents.lastIndexOf("}");
+      if (lastBrace > 0) {
+        contents = contents.slice(0, lastBrace) + dispatchSnippet + contents.slice(lastBrace);
       }
     }
     modConfig.modResults.contents = contents;
