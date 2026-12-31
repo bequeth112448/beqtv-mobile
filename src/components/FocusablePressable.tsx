@@ -77,11 +77,11 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       : disableFocusScale
         ? 1
         : isTv
-          ? 1.05
+          ? 1.15
           : 1.02;
 
-  const needsFlatStyle =
-    showFocused && (typeof focusRadius !== "number" || !focusBorderColor);
+  // Resolved even while unfocused so the first focused frame already has its rounded corners.
+  const needsFlatStyle = canFocus && (typeof focusRadius !== "number" || !focusBorderColor);
   const flatStyle = useMemo(
     () => (needsFlatStyle ? StyleSheet.flatten(style) : undefined),
     [needsFlatStyle, style]
@@ -95,7 +95,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
         : 0;
 
   const isSolidColorBg = useMemo(() => {
-    if (!showFocused || focusBorderColor) return false;
+    if (!canFocus || focusBorderColor) return false;
     const bg = flatStyle?.backgroundColor;
     if (typeof bg !== "string") return false;
     const lower = bg.trim().toLowerCase();
@@ -107,7 +107,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       lower === "#ef4444" ||
       lower === "#eb4a55"
     );
-  }, [flatStyle?.backgroundColor, focusBorderColor, showFocused, theme.accent]);
+  }, [flatStyle?.backgroundColor, focusBorderColor, canFocus, theme.accent]);
 
   useEffect(() => {
     const scaleAnim = scaleAnimRef.current;
@@ -198,12 +198,12 @@ export const FocusablePressable = React.memo(function FocusablePressable({
             style={[
               styles.focusRing,
               isSolidColorBg && styles.focusRingSolid,
-              showFocused && !noFocusWash && {
+              // No elevation on TV: Android renders it as a dark shadow inside the translucent ring.
+              showFocused && !noFocusWash && !isTv && {
                 shadowColor: ringBorderColor,
-                shadowOpacity: isTv ? 0.55 : 0.35,
-                shadowRadius: isTv ? 10 : 6,
-                shadowOffset: { width: 0, height: 0 },
-                elevation: isTv ? 8 : 0
+                shadowOpacity: 0.35,
+                shadowRadius: 6,
+                shadowOffset: { width: 0, height: 0 }
               },
               {
                 opacity: ringOpacityRef.current!,

@@ -117,7 +117,7 @@ const ChannelRow = React.memo(function ChannelRow({
         hasTVPreferredFocus={preferredFocus}
         onFocus={onItemFocus}
         containerStyle={{ flex: 1, minWidth: 0 }}
-        focusScale={1}
+        focusScale={isTvLayout ? 1.15 : 1}
         focusRadius={RADII.md}
         accessibilityRole="button"
         accessibilityState={{ selected }}
@@ -500,7 +500,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               return (
                 <FocusablePressable
                   key={`tv-cat-${category}`}
-                  focusScale={1.04}
+                  focusScale={isTvLayout ? 1.15 : 1.04}
                   focusRadius={12}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
@@ -611,7 +611,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               const badge = formatNowNextBadge(nn);
               return (
                 <FocusablePressable
-                  focusScale={1.02}
+                  focusScale={isTvLayout ? 1.15 : 1.02}
                   focusRadius={14}
                   onPress={() => onSelectChannel(activeCh)}
                   style={{
