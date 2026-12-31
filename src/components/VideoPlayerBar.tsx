@@ -1710,6 +1710,72 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
   const [drawerEditMode, setDrawerEditMode] = useState(false);
   const [movingChannelUrl, setMovingChannelUrl] = useState<string | null>(null);
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+  const [draggingTargetIndex, setDraggingTargetIndex] = useState<number | null>(null);
+  const draggingIndexRef = useRef<number | null>(null);
+  const draggingTargetRef = useRef<number | null>(null);
+  const dragOffsetY = useRef(new Animated.Value(0)).current;
+  const drawerChannelsRef = useRef<Channel[]>([]);
+  const drawerSlotRef = useRef(drawerRowHeight + 6);
+  drawerSlotRef.current = drawerRowHeight + 6;
+  const onMoveChannelToRef = useRef(onMoveChannelTo);
+  onMoveChannelToRef.current = onMoveChannelTo;
+
+  const finishDragReorder = useCallback(() => {
+    const fromIdx = draggingIndexRef.current;
+    const toIdx = draggingTargetRef.current;
+    const list = drawerChannelsRef.current;
+    draggingIndexRef.current = null;
+    draggingTargetRef.current = null;
+    setDraggingIndex(null);
+    setDraggingTargetIndex(null);
+    dragOffsetY.setValue(0);
+    if (
+      fromIdx !== null &&
+      toIdx !== null &&
+      fromIdx !== toIdx &&
+      fromIdx >= 0 &&
+      toIdx >= 0 &&
+      fromIdx < list.length &&
+      toIdx < list.length
+    ) {
+      const fromCh = list[fromIdx];
+      const toCh = list[toIdx];
+      if (fromCh && toCh && onMoveChannelToRef.current) {
+        onMoveChannelToRef.current(fromCh.url, toCh.url);
+      }
+    }
+  }, [dragOffsetY]);
+
+  const drawerDragPan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponderCapture: () => draggingIndexRef.current !== null,
+        onMoveShouldSetPanResponder: () => draggingIndexRef.current !== null,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderMove: (_, gesture) => {
+          const startIdx = draggingIndexRef.current;
+          if (startIdx === null) return;
+          const listLen = drawerChannelsRef.current.length;
+          if (listLen <= 1) return;
+          const slot = drawerSlotRef.current || 58;
+          dragOffsetY.setValue(gesture.dy);
+          const raw = Math.round(startIdx + gesture.dy / slot);
+          const clamped = Math.max(0, Math.min(listLen - 1, raw));
+          if (clamped !== draggingTargetRef.current) {
+            draggingTargetRef.current = clamped;
+            setDraggingTargetIndex(clamped);
+          }
+        },
+        onPanResponderRelease: () => {
+          finishDragReorder();
+        },
+        onPanResponderTerminate: () => {
+          finishDragReorder();
+        }
+      }),
+    [dragOffsetY, finishDragReorder]
+  );
   const [drawerHeaderNode, setDrawerHeaderNode] = useState<number | null>(null);
   const registerDrawerHeaderRef = useCallback(
     (node: React.ComponentRef<typeof Pressable> | null) => {
@@ -2245,19 +2311,29 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const seekStartXRef = useRef(0);
   const seekPreviewRef = useRef(0);
 
-  const drawerCategories = useMemo(
-    () => ["Tümü", ...Array.from(new Set(channels.map(c => c.category)))],
-    [channels]
-  );
+  const drawerCategories = useMemo(() => {
+    const base = Array.from(new Set(channels.map(c => c.category)));
+    return favoriteSet.size > 0 ? ["Tümü", "Favoriler", ...base] : ["Tümü", ...base];
+  }, [channels, favoriteSet.size]);
 
   const drawerChannels = useMemo(() => {
     const tokens = tokenizeSearchQuery(drawerSearchQuery);
     return channels.filter(
       c =>
-        (drawerCategory === "Tümü" || c.category === drawerCategory) &&
+        (drawerCategory === "Tümü" ||
+          (drawerCategory === "Favoriler"
+            ? favoriteSet.has(c.url)
+            : c.category === drawerCategory)) &&
         (tokens.length === 0 || matchesSearchQuery(c.name, drawerSearchQuery, tokens))
     );
-  }, [channels, drawerCategory, drawerSearchQuery]);
+  }, [channels, drawerCategory, drawerSearchQuery, favoriteSet]);
+  drawerChannelsRef.current = drawerChannels;
+
+  useEffect(() => {
+    if (drawerCategory === "Favoriler" && favoriteSet.size === 0) {
+      setDrawerCategory("Tümü");
+    }
+  }, [drawerCategory, favoriteSet.size]);
 
   const activeDrawerIndex = useMemo(
     () => (source ? drawerChannels.findIndex(c => c.id === source.id) : -1),
@@ -4842,38 +4918,87 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 </View>
               )}
 
-              {drawerCategories.length > 1 && (
-                <FocusablePressable
-                  disableFocusScale
-                  focusRadius={9}
-                  onPress={() => setPickerMode("category")}
-                  style={{
-                    height: isTvUi ? tv.dim(28, 32) : 30,
-                    paddingHorizontal: 10,
-                    marginBottom: 6,
-                    borderRadius: 9,
-                    borderWidth: 1,
-                    borderColor: theme.borderTint,
-                    backgroundColor: "rgba(255,255,255,0.05)",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 6
-                  }}
-                >
-                  <Text
-                    numberOfLines={1}
+              {(drawerCategories.length > 1 || favoriteSet.size > 0) && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 }}>
+                  {drawerCategories.length > 1 && (
+                    <FocusablePressable
+                      disableFocusScale
+                      focusRadius={9}
+                      containerStyle={{ flex: 1 }}
+                      onPress={() => setPickerMode("category")}
+                      style={{
+                        height: isTvUi ? tv.dim(28, 32) : 30,
+                        paddingHorizontal: 10,
+                        borderRadius: 9,
+                        borderWidth: 1,
+                        borderColor:
+                          drawerCategory !== "Tümü" && drawerCategory !== "Favoriler"
+                            ? theme.accentBorder
+                            : theme.borderTint,
+                        backgroundColor: "rgba(255,255,255,0.05)",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: COLORS.textSecondary,
+                          fontSize: isTvUi ? tv.font(10.5, 12.5) : 11,
+                          fontWeight: "700",
+                          flex: 1
+                        }}
+                      >
+                        {getCategoryIcon(drawerCategory)} {drawerCategory}
+                      </Text>
+                      <ChevronDownIcon size={13} color={theme.accent} />
+                    </FocusablePressable>
+                  )}
+                  <FocusablePressable
+                    disableFocusScale
+                    focusRadius={9}
+                    accessibilityLabel="Favori kanallar"
+                    onPress={() =>
+                      setDrawerCategory(prev => (prev === "Favoriler" ? "Tümü" : "Favoriler"))
+                    }
                     style={{
-                      color: COLORS.textSecondary,
-                      fontSize: isTvUi ? tv.font(10.5, 12.5) : 11,
-                      fontWeight: "700",
-                      flex: 1
+                      height: isTvUi ? tv.dim(28, 32) : 30,
+                      paddingHorizontal: 10,
+                      borderRadius: 9,
+                      borderWidth: 1,
+                      borderColor:
+                        drawerCategory === "Favoriler"
+                          ? COLORS.amber
+                          : favoriteSet.size > 0
+                            ? "rgba(251, 191, 36, 0.35)"
+                            : theme.borderTint,
+                      backgroundColor:
+                        drawerCategory === "Favoriler"
+                          ? "rgba(251, 191, 36, 0.18)"
+                          : "rgba(255,255,255,0.05)",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4
                     }}
                   >
-                    {getCategoryIcon(drawerCategory)} {drawerCategory}
-                  </Text>
-                  <ChevronDownIcon size={13} color={theme.accent} />
-                </FocusablePressable>
+                    <StarFilledIcon
+                      size={12}
+                      color={drawerCategory === "Favoriler" || favoriteSet.size > 0 ? COLORS.amber : COLORS.muted}
+                    />
+                    <Text
+                      style={{
+                        color: drawerCategory === "Favoriler" ? COLORS.amber : COLORS.textSecondary,
+                        fontSize: isTvUi ? tv.font(10.5, 12) : 11,
+                        fontWeight: "800",
+                        fontVariant: ["tabular-nums"]
+                      }}
+                    >
+                      {favoriteSet.size}
+                    </Text>
+                  </FocusablePressable>
+                </View>
               )}
 
               <Text
@@ -4894,14 +5019,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       : "Taşımak için kanala dokun • Hedefte bırak"
                   : isTvUi
                     ? "OK: Kanalı Aç  •  ◀: Üst Menü  •  Geri: Kapat"
-                    : "Basılı tut: Sırala • Sola sürükle: Kapat"}
+                    : "Basılı tutup sürükle: Sırala • Sola: Kapat"}
               </Text>
 
+              <View style={{ flex: 1 }} {...(!isTvUi ? drawerDragPan.panHandlers : {})}>
               <FlatList
                 ref={drawerListRef}
                 key={`drawer-${drawerCategory}`}
                 data={drawerChannels}
-                extraData={epgVersion}
+                scrollEnabled={draggingIndex === null}
+                extraData={`${epgVersion}-${draggingIndex ?? -1}-${draggingTargetIndex ?? -1}-${drawerEditMode ? 1 : 0}-${movingChannelUrl || ""}-${favoriteSet.size}`}
                 keyExtractor={item => item.id}
                 showsVerticalScrollIndicator={false}
                 initialNumToRender={isTvUi ? 8 : 12}
@@ -4939,7 +5066,26 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     epgVersion > 0 ? getChannelNowNext(item.name, epgMap) : { current: null, next: null };
                   const epgLine = formatNowNextBadge(nowNext);
                   const epgProgress = nowNext.current ? getEpgProgressPct(nowNext.current) : 0;
+                  const isDraggingThis = draggingIndex === index;
+                  const isDropTarget =
+                    draggingIndex !== null &&
+                    draggingTargetIndex === index &&
+                    draggingIndex !== index;
                   return (
+                    <Animated.View
+                      style={[
+                        isDraggingThis && {
+                          zIndex: 40,
+                          elevation: 8,
+                          transform: [{ translateY: dragOffsetY }]
+                        },
+                        isDropTarget && {
+                          borderTopWidth: draggingTargetIndex! < draggingIndex! ? 2.5 : 0,
+                          borderBottomWidth: draggingTargetIndex! > draggingIndex! ? 2.5 : 0,
+                          borderColor: theme.accent
+                        }
+                      ]}
+                    >
                     <FocusablePressable
                       disableFocusScale
                       focusRadius={12}
@@ -4948,12 +5094,20 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       onLongPress={
                         onMoveChannelTo
                           ? () => {
-                              setDrawerEditMode(true);
-                              setMovingChannelUrl(item.url);
+                              if (!isTvUi) {
+                                draggingIndexRef.current = index;
+                                draggingTargetRef.current = index;
+                                dragOffsetY.setValue(0);
+                                setDraggingIndex(index);
+                                setDraggingTargetIndex(index);
+                              } else {
+                                setDrawerEditMode(true);
+                                setMovingChannelUrl(item.url);
+                              }
                             }
                           : undefined
                       }
-                      delayLongPress={380}
+                      delayLongPress={260}
                       onPress={() => {
                         if (drawerEditMode && onMoveChannelTo) {
                           if (!movingChannelUrl) {
@@ -4980,7 +5134,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                           paddingHorizontal: tv.pad(10, 14),
                           gap: tv.pad(10, 12)
                         },
-                        movingChannelUrl === item.url && {
+                        (movingChannelUrl === item.url || isDraggingThis) && {
                           backgroundColor: theme.active,
                           borderColor: theme.accent,
                           borderWidth: 2
@@ -5104,9 +5258,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                         </>
                       )}
                     </FocusablePressable>
+                    </Animated.View>
                   );
                 }}
               />
+              </View>
             </View>
 
             <Pressable
