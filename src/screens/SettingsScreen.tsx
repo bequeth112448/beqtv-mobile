@@ -6,7 +6,6 @@ import { LiquidGlassSettingsModal } from "../components/LiquidGlassSettingsModal
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CheckIcon, SettingsGearIcon } from "../components/PlayerIcons";
 import { verifyAdminPin, type DeviceRegistry } from "../deviceAuthLogic";
-import { clearAppErrorLogs, formatAppErrorLogText, getAppErrorLogs } from "../errorLog";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
 import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
@@ -137,8 +136,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
   const [updateNotice, setUpdateNotice] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [logoCount, setLogoCount] = useState(() => getLogoCacheSize());
-  const [showErrorLogs, setShowErrorLogs] = useState(false);
-  const [errorLogTick, setErrorLogTick] = useState(0);
   const [adminPinVisible, setAdminPinVisible] = useState(false);
   const [adminPinInput, setAdminPinInput] = useState("");
   const [adminPinError, setAdminPinError] = useState("");
@@ -847,60 +844,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           {!!updateNotice && <Text style={[styles.noticeText, subTvStyle]}>{updateNotice}</Text>}
         </View>
       )}
-
-        {/* Hata Günlüğü */}
-        <View
-          style={[
-            styles.card,
-            cardTvStyle,
-            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
-          ]}
-        >
-          <Text style={[styles.cardTitle, titleTvStyle]}>
-            Hata Günlüğü ({errorLogTick >= 0 ? getAppErrorLogs().length : 0})
-          </Text>
-          <Text style={[styles.cardDesc, subTvStyle]}>
-            Oynatıcı veya güncelleme sorunlarını kopyalayıp incelemek için son teknik kayıtlar.
-          </Text>
-          <View style={styles.btnRow}>
-            <FocusablePressable
-              onPress={() => {
-                setErrorLogTick(t => t + 1);
-                setShowErrorLogs(v => !v);
-              }}
-              style={[styles.secondaryBtn, btnTvStyle, { backgroundColor: theme.card, borderColor: theme.borderTint }]}
-            >
-              <Text style={[styles.secondaryBtnText, btnTextTvStyle, { color: "#F8FAFC" }]}>
-                {showErrorLogs ? "Gizle" : "Kayıtları Göster"}
-              </Text>
-            </FocusablePressable>
-            <FocusablePressable
-              onPress={() => {
-                clearAppErrorLogs();
-                setErrorLogTick(t => t + 1);
-              }}
-              style={[styles.dangerBtn, btnTvStyle]}
-            >
-              <Text style={[styles.dangerBtnText, btnTextTvStyle]}>Temizle</Text>
-            </FocusablePressable>
-          </View>
-          {showErrorLogs && (
-            <Text
-              selectable
-              style={{
-                marginTop: 10,
-                padding: 10,
-                borderRadius: 10,
-                backgroundColor: "rgba(15,23,42,0.75)",
-                color: "#CBD5E1",
-                fontSize: 11,
-                lineHeight: 16
-              }}
-            >
-              {formatAppErrorLogText()}
-            </Text>
-          )}
-        </View>
 
         {/* Uygulama Sürüm Bilgileri (5 kez bas → Yönetici Girişi) */}
         <Pressable
