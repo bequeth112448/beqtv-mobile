@@ -64,8 +64,6 @@ export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
     [theme.accent, theme.accentSoft]
   );
 
-  if (!active) return null;
-
   return (
     <View
       pointerEvents="none"
@@ -75,7 +73,8 @@ export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
           borderRadius: radius,
           borderColor: borderColor ?? theme.accent,
           borderWidth: 2,
-          backgroundColor: tintColor
+          backgroundColor: tintColor,
+          opacity: active ? 1 : 0
         }
       ]}
     />
@@ -258,7 +257,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
           {typeof children === "function"
             ? children({ ...state, focused: showFocused })
             : children}
-          {!hideFocusRing && isTv && showFocused && (
+          {!hideFocusRing && isTv && (
             <View
               pointerEvents="none"
               style={[
@@ -267,7 +266,8 @@ export const FocusablePressable = React.memo(function FocusablePressable({
                 {
                   borderRadius: resolvedRadius,
                   borderColor: ringBorderColor,
-                  backgroundColor: tvThemeTint
+                  backgroundColor: tvThemeTint,
+                  opacity: showFocused ? 1 : 0
                 }
               ]}
             />
@@ -303,7 +303,6 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       <View
         style={[
           containerStyle,
-          showFocused && styles.scaledFocusZ,
           showFocused && targetScale !== 1 ? { transform: [{ scale: targetScale }] } : undefined
         ]}
       >

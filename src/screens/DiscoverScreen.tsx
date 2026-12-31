@@ -10191,17 +10191,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   focusRadius={10}
                   accessibilityLabel="Tüm Platformlar"
                   onFocus={() => {
-                    tvPlatformScroller.animateTo(0, o =>
-                      tvPlatformScrollRef.current?.scrollTo({ x: o, animated: false })
-                    );
                     lastFocusedHomeRowRef.current = -1;
-                    try {
-                      tvVScroller.animateTo(0, o =>
-                        curatedHomeListRef.current?.scrollToOffset({ offset: o, animated: false })
-                      );
-                    } catch {
-                      // ignore
-                    }
                   }}
                   onPress={() => setUnifiedPlatformFilter("all")}
                   style={[
