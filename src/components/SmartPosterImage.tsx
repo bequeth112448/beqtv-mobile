@@ -89,6 +89,20 @@ type SmartPosterImageProps = {
  * 4. Rejects 1x1 / tiny dummy hotlink-block images via onLoad dimensions
  * 5. Strictly title-verified metadata fallback (TVMaze / iTunes) only if all image URLs fail
  */
+function optimizePosterThumbnailUrl(rawUrl: string): string {
+  if (!rawUrl) return rawUrl;
+  let out = rawUrl;
+  // TMDB: serve compact w342 thumbnails instead of multi-MB original/w780/w1280 posters
+  if (/^https?:\/\/image\.tmdb\.org\/t\/p\/(?:original|w1280|w780|w500)\//i.test(out)) {
+    out = out.replace(/\/t\/p\/(?:original|w1280|w780|w500)\//i, "/t/p/w342/");
+  }
+  // iTunes / Apple Music artwork: request 340x340 instead of 600x600/1000x1000
+  if (/mzstatic\.com\//i.test(out)) {
+    out = out.replace(/\/(?:600|800|1000|1200)x(?:600|800|1000|1200)(bb|sr)?\.(jpg|jpeg|png|webp)/i, "/340x340$1.$2");
+  }
+  return out;
+}
+
 export const SmartPosterImage = React.memo(function SmartPosterImage({
   uri,
   pageUrl,
@@ -106,11 +120,11 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
 }: SmartPosterImageProps) {
   const isTv = useIsTvMode();
   const normalized = useMemo(
-    () => (deferLoad ? "" : normalizePosterUrl(uri, pageUrl)),
+    () => (deferLoad ? "" : optimizePosterThumbnailUrl(normalizePosterUrl(uri, pageUrl))),
     [deferLoad, pageUrl, uri]
   );
   const altNormalized = useMemo(
-    () => (deferLoad ? "" : normalizePosterUrl(altPosterUrl, undefined)),
+    () => (deferLoad ? "" : optimizePosterThumbnailUrl(normalizePosterUrl(altPosterUrl, undefined))),
     [altPosterUrl, deferLoad]
   );
   const cleanHeaders = useMemo(
