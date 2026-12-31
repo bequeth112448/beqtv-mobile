@@ -555,22 +555,30 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
         key={card.key}
         hasTVPreferredFocus={isTvMode && index === 0}
         accessibilityRole="button"
-        containerStyle={{ flex: 1 }}
+        containerStyle={inRow ? { flex: 1 } : { width: "100%" }}
         onPress={() => onSelectSection(card.key)}
         style={[
           styles.heroCard,
           !inRow && styles.heroCardPortrait,
-          {
-            flex: 1,
-            minHeight: inRow ? 108 : 102,
-            backgroundColor: theme.surfaceElevated,
-            borderColor: theme.borderTint
-          }
+          inRow
+            ? {
+                flex: 1,
+                minHeight: 108,
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.borderTint
+              }
+            : {
+                width: "100%",
+                height: 148,
+                minHeight: 138,
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.borderTint
+              }
         ]}
       >
         <CinemaCardBackdrop section={card.key} surfaceColor={theme.surfaceElevated} isTvMode={isTvMode} />
 
-        <View style={[styles.heroCardInner, inRow && { padding: 15 }]}>
+        <View style={[styles.heroCardInner, inRow ? { padding: 15 } : { padding: 16 }]}>
           <View style={styles.heroTopRow}>
             <View
               style={[
@@ -1560,7 +1568,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
               <View
                 style={[
                   useSideBySideHero ? styles.heroRowTablet : styles.heroStackPhone,
-                  { flex: 1, minHeight: useSideBySideHero ? 108 : 210 }
+                  useSideBySideHero ? { flex: 1, minHeight: 108 } : { width: "100%" }
                 ]}
               >
                 {primaryCards.map((card, index) =>
