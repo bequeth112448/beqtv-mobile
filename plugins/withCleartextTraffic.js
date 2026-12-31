@@ -262,5 +262,103 @@ module.exports = function withCleartextTraffic(config) {
     return modConfig;
   });
 
+  // Emit exact hardware systemBars/navigationBars/displayCutout insets (in dp) to JS so
+  // edge-to-edge phones with 3-button navigation bars never cover the bottom Liquid Glass bar.
+  config = withMainActivity(config, modConfig => {
+    let contents = modConfig.modResults.contents;
+    if (contents.includes("onAndroidWindowInsets")) {
+      return modConfig;
+    }
+    if (modConfig.modResults.language === "kt") {
+      if (!contents.includes("import androidx.core.view.ViewCompat")) {
+        contents = contents.replace(
+          /import android\.os\.Bundle/,
+          `import android.os.Bundle\nimport android.view.View\nimport androidx.core.view.ViewCompat\nimport androidx.core.view.WindowInsetsCompat\nimport com.facebook.react.bridge.Arguments`
+        );
+      }
+      // Avoid duplicate ReactApplication / DeviceEventManagerModule imports if already added above
+      if (!contents.includes("import com.facebook.react.ReactApplication")) {
+        contents = contents.replace(
+          /import android\.os\.Bundle/,
+          `import android.os.Bundle\nimport com.facebook.react.ReactApplication\nimport com.facebook.react.modules.core.DeviceEventManagerModule`
+        );
+      }
+      const insetsSnippet = `
+  private var lastInsetTopDp = -1f
+  private var lastInsetBottomDp = -1f
+  private var lastInsetLeftDp = -1f
+  private var lastInsetRightDp = -1f
+
+  private fun emitWindowInsets(insetsView: View?, force: Boolean = false) {
+    val view = insetsView ?: window?.decorView ?: return
+    val compat = ViewCompat.getRootWindowInsets(view) ?: return
+    val bars = compat.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    val d = resources.displayMetrics.density.coerceAtLeast(1f)
+    val topDp = bars.top / d
+    val bottomDp = bars.bottom / d
+    val leftDp = bars.left / d
+    val rightDp = bars.right / d
+    if (!force &&
+      kotlin.math.abs(topDp - lastInsetTopDp) < 0.5f &&
+      kotlin.math.abs(bottomDp - lastInsetBottomDp) < 0.5f &&
+      kotlin.math.abs(leftDp - lastInsetLeftDp) < 0.5f &&
+      kotlin.math.abs(rightDp - lastInsetRightDp) < 0.5f
+    ) {
+      return
+    }
+    lastInsetTopDp = topDp
+    lastInsetBottomDp = bottomDp
+    lastInsetLeftDp = leftDp
+    lastInsetRightDp = rightDp
+    try {
+      val reactCtx = (application as? ReactApplication)?.reactHost?.currentReactContext ?: return
+      val map = Arguments.createMap().apply {
+        putDouble("top", topDp.toDouble())
+        putDouble("bottom", bottomDp.toDouble())
+        putDouble("left", leftDp.toDouble())
+        putDouble("right", rightDp.toDouble())
+      }
+      reactCtx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        ?.emit("onAndroidWindowInsets", map)
+    } catch (_: Throwable) {
+      // Safe fallback if React context isn't ready yet
+    }
+  }
+
+  private fun installWindowInsetsListener() {
+    val decor = window?.decorView ?: return
+    ViewCompat.setOnApplyWindowInsetsListener(decor) { v, insets ->
+      emitWindowInsets(v, force = false)
+      insets
+    }
+    decor.post {
+      ViewCompat.requestApplyInsets(decor)
+      emitWindowInsets(decor, force = true)
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    installWindowInsetsListener()
+    window?.decorView?.postDelayed({ emitWindowInsets(window?.decorView, force = true) }, 450L)
+    window?.decorView?.postDelayed({ emitWindowInsets(window?.decorView, force = true) }, 1400L)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      emitWindowInsets(window?.decorView, force = true)
+    }
+  }
+`;
+      const lastBrace = contents.lastIndexOf("}");
+      if (lastBrace > 0) {
+        contents = contents.slice(0, lastBrace) + insetsSnippet + contents.slice(lastBrace);
+      }
+    }
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+
   return config;
 };
