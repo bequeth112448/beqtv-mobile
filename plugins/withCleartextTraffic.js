@@ -276,13 +276,6 @@ module.exports = function withCleartextTraffic(config) {
           `import android.os.Bundle\nimport android.view.View\nimport androidx.core.view.ViewCompat\nimport androidx.core.view.WindowInsetsCompat\nimport com.facebook.react.bridge.Arguments`
         );
       }
-      // Avoid duplicate ReactApplication / DeviceEventManagerModule imports if already added above
-      if (!contents.includes("import com.facebook.react.ReactApplication")) {
-        contents = contents.replace(
-          /import android\.os\.Bundle/,
-          `import android.os.Bundle\nimport com.facebook.react.ReactApplication\nimport com.facebook.react.modules.core.DeviceEventManagerModule`
-        );
-      }
       const insetsSnippet = `
   private var lastInsetTopDp = -1f
   private var lastInsetBottomDp = -1f
