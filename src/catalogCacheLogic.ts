@@ -3,10 +3,20 @@ import type { VideoLangPref } from "./streamHelper";
 
 export const CATALOG_CACHE_VERSION = 1;
 export const CATALOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-export const MAX_CACHED_PLUGINS = 250;
+let MAX_CACHED_PLUGINS = 250;
 export const MAX_HOME_SECTIONS_PER_PLUGIN = 20;
 export const MAX_ITEMS_PER_HOME_SECTION = 60;
-export const MAX_SEARCH_INDEX_ITEMS = 5000;
+let MAX_SEARCH_INDEX_ITEMS = 5000;
+
+/** Lets low-RAM Android TVs keep the on-disk/in-memory catalog small (big JSON freezes the JS thread). */
+export function setCatalogCacheLimits(limits: { maxPlugins: number; maxIndexItems: number }): void {
+  if (Number.isFinite(limits.maxPlugins) && limits.maxPlugins > 0) {
+    MAX_CACHED_PLUGINS = Math.floor(limits.maxPlugins);
+  }
+  if (Number.isFinite(limits.maxIndexItems) && limits.maxIndexItems > 0) {
+    MAX_SEARCH_INDEX_ITEMS = Math.floor(limits.maxIndexItems);
+  }
+}
 
 export type CatalogPluginMeta = {
   id: string;

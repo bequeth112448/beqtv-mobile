@@ -16,7 +16,9 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function setCatalogCacheMaxMb(totalMb: number): void {
   const safeTotal = Number.isFinite(totalMb) && totalMb > 0 ? totalMb : 100;
-  maxCatalogCacheBytes = Math.max(10, Math.round(safeTotal * 0.6)) * 1024 * 1024;
+  const budgetMb = Math.max(10, Math.round(safeTotal * 0.6));
+  // Big JSON stringify/parse blocks the JS thread for seconds on TV SoCs; keep it small there.
+  maxCatalogCacheBytes = (isTvOrWsaDevice() ? Math.min(budgetMb, 6) : budgetMb) * 1024 * 1024;
 }
 
 export function getCatalogCacheSizeBytes(): number {

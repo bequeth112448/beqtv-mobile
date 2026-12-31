@@ -206,6 +206,7 @@ import {
   queryCatalogCacheSearch,
   upsertCachedPluginHome,
   upsertCachedSearchItems,
+  setCatalogCacheLimits,
   type CatalogCacheSnapshot
 } from "../catalogCacheLogic";
 import {
@@ -1571,8 +1572,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const adaptivePerfRef = useRef(adaptivePerf);
   adaptivePerfRef.current = adaptivePerf;
   useEffect(() => {
-    configureSearchSchedulerForTier(adaptivePerf.tier);
-  }, [adaptivePerf.tier]);
+    // TV search is network/DEX bound; JS stall pressure (often caused by our own freezes) must not
+    // push it into the 'low' tier (2 DEX lanes) which makes provider discovery slow and flaky.
+    const effectiveTier =
+      isTvOrWsaDevice() && adaptivePerf.tier === "low" && !nativeHardware?.isLowRamDevice
+        ? "mid"
+        : adaptivePerf.tier;
+    configureSearchSchedulerForTier(effectiveTier);
+    setCatalogCacheLimits(
+      isTvOrWsaDevice()
+        ? { maxPlugins: 60, maxIndexItems: 1500 }
+        : { maxPlugins: 250, maxIndexItems: 5000 }
+    );
+  }, [adaptivePerf.tier, nativeHardware?.isLowRamDevice]);
 
   useEffect(() => {
     void warmResolvedSourceCache();
@@ -6187,8 +6199,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           Math.max(isTvLayout ? 2 : 5, perf.altVerifyWorkers),
           10
         );
-        const searchTimeoutMs = isTvLayout ? 3600 : 2800;
-        const loadTimeoutMs = isTvLayout ? 4800 : 3800;
+        const searchTimeoutMs = isTvLayout ? 5500 : 2800;
+        const loadTimeoutMs = isTvLayout ? 6500 : 3800;
         const probeTimeoutMs = isTvLayout ? 9500 : 8500;
 
         beginBgVerify();
@@ -6398,7 +6410,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const rawNativePool = useNativeBatch
               ? pool.filter(p => p.runtimeType === "cs3-dex")
               : [];
-            const MAX_ENRICHER_NATIVE_PLUGINS = isTvOrWsaDevice() ? 12 : 20;
+            const MAX_ENRICHER_NATIVE_PLUGINS = 20;
             const nativePool = [
               ...rawNativePool.filter(p => isDexPluginWarm(p.id)),
               ...rawNativePool.filter(p => !isDexPluginWarm(p.id))
@@ -7103,7 +7115,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let resolverAttempts = 0;
       const MAX_RESOLVERS = isTvLayout ? 3 : 4;
       const TARGET_RESOLVED_ALTS = isTvOrWsaDevice() ? 4 : 6;
-      const MAX_RESOLVER_ATTEMPTS = isTvOrWsaDevice() ? 7 : 10;
+      const MAX_RESOLVER_ATTEMPTS = 10;
       const activeResolverPromises = new Set<Promise<void>>();
       const activeCuratedBatchReqIds = new Set<string>();
       const hasEnoughResolvedSources = () =>
@@ -7632,7 +7644,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const variant1 = queryVariants[0];
       const useDetailNativeBatch = hasNativeSearchBatch();
-      const MAX_DETAIL_NATIVE_BATCH = isTvOrWsaDevice() ? 14 : 24;
+      const MAX_DETAIL_NATIVE_BATCH = 24;
       const nativeBatchTargets: InstalledPlugin[] = [];
       if (useDetailNativeBatch) {
         for (let i = readyQueue.length - 1; i >= 0; i -= 1) {
@@ -7678,7 +7690,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             variant1,
             batchReqId,
             batchConcurrency,
-            3600,
+            isTvOrWsaDevice() ? 6000 : 3600,
             event => {
               if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
               if (hasEnoughResolvedSources()) {
