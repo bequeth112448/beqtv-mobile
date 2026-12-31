@@ -6,10 +6,12 @@ import { LiquidGlassSettingsModal } from "../components/LiquidGlassSettingsModal
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
 import { CheckIcon, SettingsGearIcon } from "../components/PlayerIcons";
 import { verifyAdminPin, type DeviceRegistry } from "../deviceAuthLogic";
+import { getCatalogCacheSizeBytes } from "../catalogCacheStorage";
+import { getResolvedSourceCacheSizeBytes } from "../resolvedSourceCache";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
 import { clearLogoCache, getLogoCacheSize } from "../logoResolver";
 import type { SavedPlaylist } from "../playlistStorage";
-import type { AppSettings } from "../settingsStorage";
+import type { AppSettings, CacheMaxSizeMb } from "../settingsStorage";
 import { COLORS, RADII, THEME_PRESETS, type ThemePresetKey, useTheme } from "../theme";
 import { useAppSafeInsets } from "../safeArea";
 import { useTvScale } from "../tvScale";
@@ -401,10 +403,54 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           {catalogCacheStats
             ? ` • Katalog: ${catalogCacheStats.itemCount} başlık`
             : ""}
+          {(() => {
+            const totalBytes =
+              getCatalogCacheSizeBytes() + getResolvedSourceCacheSizeBytes();
+            if (totalBytes <= 0) return "";
+            const mb = totalBytes / (1024 * 1024);
+            return mb >= 1
+              ? ` • Kullanım: ${mb.toFixed(1)} MB`
+              : ` • Kullanım: ${Math.max(1, Math.round(totalBytes / 1024))} KB`;
+          })()}
         </Text>
         <Text style={[styles.cardHint, subTvStyle]}>
-          Akıllı katalog önbelleği her zaman açıktır. Temizleme işlemi yüklü eklentilere, repolara ve canlı TV kanal listesine dokunmaz.
+          Kataloglar ve bulunan kaynaklar dosya boyut limitine göre otomatik yönetilir (limit dolunca en eskiler temizlenir).
         </Text>
+
+        <Text style={[styles.settingLabel, subTvStyle, { marginTop: 8, marginBottom: 6 }]}>
+          Önbellek Boyut Limiti
+        </Text>
+        <View style={[styles.btnRow, { marginTop: 0, marginBottom: 8, flexWrap: "wrap" }]}>
+          {([25, 50, 100, 200, 500] as CacheMaxSizeMb[]).map(mb => {
+            const active = (settings.cacheMaxSizeMb || 100) === mb;
+            return (
+              <FocusablePressable
+                key={`cache-mb-${mb}`}
+                disableFocusScale
+                onPress={() => onUpdateSettings({ cacheMaxSizeMb: mb })}
+                style={[
+                  styles.choicePill,
+                  pillTvStyle,
+                  {
+                    backgroundColor: active ? theme.active : theme.card,
+                    borderColor: active ? theme.accentBorder : theme.borderTint
+                  }
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.choicePillText,
+                    pillTextTvStyle,
+                    { color: active ? theme.accent : COLORS.textSecondary },
+                    active && { fontWeight: "800" }
+                  ]}
+                >
+                  {mb} MB
+                </Text>
+              </FocusablePressable>
+            );
+          })}
+        </View>
 
         <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
           {onRefreshCatalogCache && (

@@ -173,7 +173,12 @@ import {
 } from "./src/libraryLogic";
 import { loadLibraryState, saveLibraryState } from "./src/libraryStorage";
 import { getCatalogCacheStats } from "./src/catalogCacheLogic";
-import { deleteCatalogCache, loadCatalogCache } from "./src/catalogCacheStorage";
+import {
+  deleteCatalogCache,
+  loadCatalogCache,
+  setCatalogCacheMaxMb
+} from "./src/catalogCacheStorage";
+import { setResolvedSourceCacheMaxMb } from "./src/resolvedSourceCache";
 import {
   COLORS,
   RADII,
@@ -591,6 +596,12 @@ export default function App() {
       // Ignore on unsupported platforms
     }
   }, [adaptiveLiveBufferSec, isTvLayout, player, playbackSource?.isLive]);
+
+  useEffect(() => {
+    const mb = settings.cacheMaxSizeMb || 100;
+    setCatalogCacheMaxMb(mb);
+    setResolvedSourceCacheMaxMb(mb);
+  }, [settings.cacheMaxSizeMb]);
 
   const persistProgressForSource = React.useCallback(
     (src: PlaybackSource | null, pos: number, dur: number, commitState = true) => {

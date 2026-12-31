@@ -13,6 +13,7 @@ export type LiquidGlassTintMode = "none" | "dark" | "theme" | "light" | "custom"
 export type TvFocusScaleSetting = "auto" | 0 | 5 | 8 | 10 | 12 | 15;
 export type TvFocusSpeedSetting = "auto" | "very-slow" | "slow" | "normal" | "fast";
 export type TvScrollSpeedSetting = "very-slow" | "slow" | "normal" | "fast";
+export type CacheMaxSizeMb = 25 | 50 | 100 | 200 | 500;
 
 export type LiquidGlassConfig = {
   style: LiquidGlassStyleMode;
@@ -360,6 +361,7 @@ export type AppSettings = {
   autoCheckUpdates: boolean;
   unifiedSearchEnabled: boolean;
   catalogCacheEnabled: boolean;
+  cacheMaxSizeMb: CacheMaxSizeMb;
   detailPreviewEnabled: boolean;
   preferredVideoLang: PreferredVideoLang;
   preferredSubtitleLang: string;
@@ -384,6 +386,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   unifiedSearchEnabled: true,
   catalogCacheEnabled: true,
+  cacheMaxSizeMb: 100,
   detailPreviewEnabled: false,
   preferredVideoLang: "tr",
   preferredSubtitleLang: "",
@@ -535,7 +538,15 @@ export async function loadAppSettings(): Promise<AppSettings> {
         parsed.tvScrollSpeed === "normal" ||
         parsed.tvScrollSpeed === "fast"
           ? parsed.tvScrollSpeed
-          : DEFAULT_APP_SETTINGS.tvScrollSpeed
+          : DEFAULT_APP_SETTINGS.tvScrollSpeed,
+      cacheMaxSizeMb:
+        parsed.cacheMaxSizeMb === 25 ||
+        parsed.cacheMaxSizeMb === 50 ||
+        parsed.cacheMaxSizeMb === 100 ||
+        parsed.cacheMaxSizeMb === 200 ||
+        parsed.cacheMaxSizeMb === 500
+          ? parsed.cacheMaxSizeMb
+          : DEFAULT_APP_SETTINGS.cacheMaxSizeMb
     };
   } catch {
     return DEFAULT_APP_SETTINGS;

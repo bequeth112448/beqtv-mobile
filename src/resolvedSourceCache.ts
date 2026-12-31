@@ -16,15 +16,59 @@ type ResolvedSourceStore = {
 };
 
 const CACHE_FILE = new ExpoFile(Paths.document, "beqtv-resolved-sources-v1.json");
-const MAX_KEYS = 600;
-const MAX_SOURCES_PER_KEY = 6;
+const MAX_SOURCES_PER_KEY = 12;
 const TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const SAVE_DEBOUNCE_MS = 1800;
 
+let maxCacheBytes = 40 * 1024 * 1024; // 40% of default 100 MB budget
 let memoryEntries: Record<string, ResolvedSourceRecord[]> = {};
 let loadedFromDisk = false;
 let loadPromise: Promise<void> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function setResolvedSourceCacheMaxMb(totalMb: number): void {
+  const safeTotal = Number.isFinite(totalMb) && totalMb > 0 ? totalMb : 100;
+  maxCacheBytes = Math.max(5, Math.round(safeTotal * 0.4)) * 1024 * 1024;
+  trimResolvedSourceEntriesToBudget();
+}
+
+export function getResolvedSourceCacheSizeBytes(): number {
+  try {
+    if (CACHE_FILE.exists && typeof CACHE_FILE.size === "number") {
+      return Math.max(0, CACHE_FILE.size);
+    }
+  } catch {
+    // Fallback to in-memory estimate
+  }
+  try {
+    return JSON.stringify(memoryEntries).length;
+  } catch {
+    return 0;
+  }
+}
+
+function trimResolvedSourceEntriesToBudget(): void {
+  let json = "";
+  try {
+    json = JSON.stringify(memoryEntries);
+  } catch {
+    return;
+  }
+  if (json.length <= maxCacheBytes) return;
+  const keys = Object.keys(memoryEntries).sort((a, b) => {
+    const at = memoryEntries[a]?.[0]?.updatedAt || 0;
+    const bt = memoryEntries[b]?.[0]?.updatedAt || 0;
+    return at - bt;
+  });
+  let estBytes = json.length;
+  for (const key of keys) {
+    if (estBytes <= maxCacheBytes) break;
+    const removed = memoryEntries[key];
+    if (!removed) continue;
+    estBytes -= key.length + JSON.stringify(removed).length + 4;
+    delete memoryEntries[key];
+  }
+}
 
 function normalizeResolvedTitle(raw: string): string {
   return String(raw || "")
@@ -150,19 +194,6 @@ export function recordResolvedSourceForTitle(
     changed = true;
   }
   if (!changed) return;
-
-  const keys = Object.keys(memoryEntries);
-  if (keys.length > MAX_KEYS) {
-    keys
-      .sort((a, b) => {
-        const at = memoryEntries[a]?.[0]?.updatedAt || 0;
-        const bt = memoryEntries[b]?.[0]?.updatedAt || 0;
-        return at - bt;
-      })
-      .slice(0, keys.length - MAX_KEYS)
-      .forEach(k => {
-        delete memoryEntries[k];
-      });
-  }
+  trimResolvedSourceEntriesToBudget();
   scheduleDiskFlush();
 }
