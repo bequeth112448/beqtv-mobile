@@ -649,16 +649,16 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
             <ChoiceRow<number>
               label="Kenar Işıltısı"
               value={
-                config.rimStrength <= 0.55
-                  ? 0.35
-                  : config.rimStrength >= 1.15
-                    ? 1.35
-                    : 0.85
+                config.rimStrength <= 0.25
+                  ? 0.18
+                  : config.rimStrength >= 0.46
+                    ? 0.56
+                    : 0.34
               }
               options={[
-                { label: "İnce", value: 0.35 },
-                { label: "Orta", value: 0.85 },
-                { label: "Parlak", value: 1.35 }
+                { label: "İnce", value: 0.18 },
+                { label: "Orta", value: 0.34 },
+                { label: "Parlak", value: 0.56 }
               ]}
               onSelect={rimStrength => patch({ rimStrength })}
               accent={theme.accent}
@@ -671,15 +671,15 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
             <ChoiceRow<number>
               label="Kenar Çizgi Kalınlığı"
               value={
-                config.ringPixels <= 1.0
-                  ? 0.8
+                config.ringPixels <= 1.15
+                  ? 1.0
                   : config.ringPixels >= 1.8
                     ? 2.1
-                    : 1.3
+                    : 1.4
               }
               options={[
-                { label: "İnce", value: 0.8 },
-                { label: "Normal", value: 1.3 },
+                { label: "İnce", value: 1.0 },
+                { label: "Normal", value: 1.4 },
                 { label: "Kalın", value: 2.1 }
               ]}
               onSelect={ringPixels => patch({ ringPixels })}

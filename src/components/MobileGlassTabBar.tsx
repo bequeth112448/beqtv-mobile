@@ -3,6 +3,7 @@ import {
   Animated,
   Keyboard,
   LayoutChangeEvent,
+  PixelRatio,
   Platform,
   Pressable,
   StyleSheet,
@@ -196,32 +197,36 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
     return `rgba(12, 14, 18, ${glassCfg.tintOpacity.toFixed(2)})`;
   }, [glassCfg.tintMode, glassCfg.tintOpacity, theme.accent]);
 
-  const shaderUniforms = React.useMemo(
-    () => ({
+  const shaderUniforms = React.useMemo(() => {
+    const dpr = Math.max(1, PixelRatio.get() || 2);
+    const physicalRingPx = Math.max(2.5, Number((glassCfg.ringPixels * dpr).toFixed(2)));
+    const safeRimStrength =
+      glassCfg.rimStrength > 0.75 ? Number((glassCfg.rimStrength * 0.4).toFixed(2)) : glassCfg.rimStrength;
+    return {
       lensRefraction: glassCfg.refractionStrength,
       lensMirror: glassCfg.lensMirror,
       dispersion: glassCfg.dispersion,
       bendSplit: glassCfg.dispersion > 0.001 ? 1.25 : 0.15,
-      ringStrength: glassCfg.rimStrength,
-      ringPixels: glassCfg.ringPixels,
+      ringStrength: safeRimStrength,
+      ringPixels: physicalRingPx,
+      maskSharpness: 48,
       saturation: glassCfg.saturation,
       lift: glassCfg.lift,
       gain: glassCfg.gain,
       fresnelAmount: glassCfg.fresnelAmount,
-      edgeHighlight: Number((1.4 + glassCfg.rimStrength * 0.8).toFixed(2))
-    }),
-    [
-      glassCfg.dispersion,
-      glassCfg.fresnelAmount,
-      glassCfg.gain,
-      glassCfg.lensMirror,
-      glassCfg.lift,
-      glassCfg.refractionStrength,
-      glassCfg.rimStrength,
-      glassCfg.ringPixels,
-      glassCfg.saturation
-    ]
-  );
+      edgeHighlight: Number((1.1 + safeRimStrength * 1.4).toFixed(2))
+    };
+  }, [
+    glassCfg.dispersion,
+    glassCfg.fresnelAmount,
+    glassCfg.gain,
+    glassCfg.lensMirror,
+    glassCfg.lift,
+    glassCfg.refractionStrength,
+    glassCfg.rimStrength,
+    glassCfg.ringPixels,
+    glassCfg.saturation
+  ]);
 
   const hasNativeAgslGlass = liquidGlassEnabled && isAndroidLiquidGlassSupported();
   const hasRealBlur =
@@ -449,7 +454,12 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
           {liquidGlassEnabled && (
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Svg width="100%" height="100%" viewBox="0 0 360 62" preserveAspectRatio="none">
+              <Svg
+                width="100%"
+                height="100%"
+                viewBox={`0 0 ${Math.round(barWidth)} ${Math.round(barHeight)}`}
+                preserveAspectRatio="none"
+              >
                 <Defs>
                   <LinearGradient id={`lg-glaze-${gradSuffix}`} x1="0" y1="0" x2="0" y2="1">
                     <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={glassCfg.style === "clear" ? "0.08" : "0.14"} />
@@ -458,21 +468,28 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                   </LinearGradient>
                   <LinearGradient id={`lg-rim-${gradSuffix}`} x1="0" y1="0" x2="0" y2="1">
                     <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={fallbackRimOpacity.toFixed(2)} />
-                    <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.06" />
+                    <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.08" />
                     <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={(fallbackRimOpacity * 0.65).toFixed(2)} />
                   </LinearGradient>
                 </Defs>
 
-                <Rect x="0" y="0" width="360" height="62" rx="31" fill={`url(#lg-glaze-${gradSuffix})`} />
                 <Rect
-                  x="0.5"
-                  y="0.5"
-                  width="359"
-                  height="61"
-                  rx="30.5"
+                  x="0"
+                  y="0"
+                  width={Math.round(barWidth)}
+                  height={Math.round(barHeight)}
+                  rx={barRadius}
+                  fill={`url(#lg-glaze-${gradSuffix})`}
+                />
+                <Rect
+                  x="0.75"
+                  y="0.75"
+                  width={Math.max(1, Math.round(barWidth) - 1.5)}
+                  height={Math.max(1, Math.round(barHeight) - 1.5)}
+                  rx={Math.max(1, barRadius - 0.75)}
                   fill="none"
                   stroke={`url(#lg-rim-${gradSuffix})`}
-                  strokeWidth="0.95"
+                  strokeWidth={Math.min(2.2, Math.max(0.9, glassCfg.ringPixels * 0.75))}
                 />
               </Svg>
             </View>

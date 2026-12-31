@@ -43,8 +43,8 @@ export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
   refractionStrength: 0.32,
   lensMirror: 1.0,
   dispersion: 0.012,
-  rimStrength: 0.85,
-  ringPixels: 1.3,
+  rimStrength: 0.34,
+  ringPixels: 1.4,
   saturation: 1.45,
   lift: 0.08,
   gain: 1.12,
@@ -81,7 +81,8 @@ export const LIQUID_GLASS_PRESETS: Array<{
       saturation: 1.6,
       lift: 0.1,
       gain: 1.18,
-      rimStrength: 1.1,
+      rimStrength: 0.42,
+      ringPixels: 1.5,
       ambientGlow: true
     }
   },
@@ -102,7 +103,8 @@ export const LIQUID_GLASS_PRESETS: Array<{
       saturation: 1.35,
       lift: 0.06,
       gain: 1.05,
-      rimStrength: 0.65,
+      rimStrength: 0.24,
+      ringPixels: 1.2,
       ambientGlow: true
     }
   },
@@ -118,8 +120,8 @@ export const LIQUID_GLASS_PRESETS: Array<{
       refractionStrength: 0.48,
       lensMirror: 1.0,
       dispersion: 0.024,
-      rimStrength: 1.35,
-      ringPixels: 1.8,
+      rimStrength: 0.56,
+      ringPixels: 2.0,
       saturation: 1.8,
       lift: 0.12,
       gain: 1.25,
@@ -138,6 +140,9 @@ function clampNum(v: unknown, min: number, max: number, fallback: number): numbe
 
 export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
   const src = raw && typeof raw === "object" ? (raw as Partial<LiquidGlassConfig>) : {};
+  const rawRim = clampNum(src.rimStrength, 0.1, 1.8, DEFAULT_LIQUID_GLASS_CONFIG.rimStrength);
+  // Migrate older uncalibrated rimStrength (> 0.75) down into smooth continuous range
+  const normalizedRim = rawRim > 0.75 ? Number((rawRim * 0.4).toFixed(2)) : rawRim;
   return {
     style:
       src.style === "regular" || src.style === "clear" || src.style === "prominent"
@@ -160,8 +165,8 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
     ),
     lensMirror: clampNum(src.lensMirror, 0, 1, DEFAULT_LIQUID_GLASS_CONFIG.lensMirror),
     dispersion: clampNum(src.dispersion, 0, 0.03, DEFAULT_LIQUID_GLASS_CONFIG.dispersion),
-    rimStrength: clampNum(src.rimStrength, 0.2, 1.8, DEFAULT_LIQUID_GLASS_CONFIG.rimStrength),
-    ringPixels: clampNum(src.ringPixels, 0.6, 2.6, DEFAULT_LIQUID_GLASS_CONFIG.ringPixels),
+    rimStrength: normalizedRim,
+    ringPixels: clampNum(src.ringPixels, 0.9, 2.8, DEFAULT_LIQUID_GLASS_CONFIG.ringPixels),
     saturation: clampNum(src.saturation, 0.6, 2.2, DEFAULT_LIQUID_GLASS_CONFIG.saturation),
     lift: clampNum(src.lift, 0, 0.24, DEFAULT_LIQUID_GLASS_CONFIG.lift),
     gain: clampNum(src.gain, 0.85, 1.5, DEFAULT_LIQUID_GLASS_CONFIG.gain),
