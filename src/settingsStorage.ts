@@ -390,7 +390,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   detailPreviewEnabled: false,
   preferredVideoLang: "tr",
   preferredSubtitleLang: "",
-  hudTimeoutSeconds: 4,
+  hudTimeoutSeconds: 3,
   bufferDurationSeconds: 20,
   themeColor: "obsidian-crimson",
   liquidGlassEnabled: true,
@@ -495,12 +495,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
         typeof parsed.preferredSubtitleLang === "string"
           ? parsed.preferredSubtitleLang
           : DEFAULT_APP_SETTINGS.preferredSubtitleLang,
-      hudTimeoutSeconds:
-        parsed.hudTimeoutSeconds === 3 ||
-        parsed.hudTimeoutSeconds === 4 ||
-        parsed.hudTimeoutSeconds === 6
-          ? parsed.hudTimeoutSeconds
-          : DEFAULT_APP_SETTINGS.hudTimeoutSeconds,
+      hudTimeoutSeconds: 3,
       bufferDurationSeconds:
         parsed.bufferDurationSeconds === 10 ||
         parsed.bufferDurationSeconds === 20 ||
@@ -514,16 +509,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
           ? parsed.liquidGlassEnabled
           : DEFAULT_APP_SETTINGS.liquidGlassEnabled,
       liquidGlassConfig: sanitizeLiquidGlassConfig(parsed.liquidGlassConfig),
-      tvFocusScale:
-        parsed.tvFocusScale === "auto" ||
-        parsed.tvFocusScale === 0 ||
-        parsed.tvFocusScale === 5 ||
-        parsed.tvFocusScale === 8 ||
-        parsed.tvFocusScale === 10 ||
-        parsed.tvFocusScale === 12 ||
-        parsed.tvFocusScale === 15
-          ? parsed.tvFocusScale
-          : DEFAULT_APP_SETTINGS.tvFocusScale,
+      tvFocusScale: "auto",
       tvFocusSpeed:
         parsed.tvFocusSpeed === "auto" ||
         parsed.tvFocusSpeed === "very-slow" ||

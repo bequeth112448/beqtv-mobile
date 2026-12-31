@@ -593,36 +593,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           </View>
         </View>
 
-        <View style={styles.timeoutBlock}>
-          <Text style={[styles.settingLabel, labelTvStyle]}>Tam Ekran Kontrol Gizlenme Süresi</Text>
-          <View style={styles.pillRow}>
-            {([3, 4, 6] as const).map(sec => {
-              const active = settings.hudTimeoutSeconds === sec;
-              return (
-                <FocusablePressable
-                  key={sec}
-                  onPress={() => onUpdateSettings({ hudTimeoutSeconds: sec })}
-                  style={[
-                    styles.choicePill,
-                    pillTvStyle,
-                    { backgroundColor: theme.card },
-                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      pillTextTvStyle,
-                      active && { color: theme.accent, fontWeight: "700" }
-                    ]}
-                  >
-                    {sec} saniye
-                  </Text>
-                </FocusablePressable>
-              );
-            })}
-          </View>
-        </View>
       </View>
 
       {/* İçerikler & Arama Ayarları */}
@@ -683,62 +653,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           accent={theme.accent}
           accentSoft={theme.accentSoft}
         />
-      </View>
-
-      {/* Android TV Odak Ayarı */}
-      <View
-        style={[
-          styles.card,
-          cardTvStyle,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
-        ]}
-      >
-        <Text style={[styles.cardTitle, titleTvStyle]}>Android TV Odak Ayarı</Text>
-        <Text style={[styles.cardDesc, descTvStyle]}>
-          Kumandayla gezerken seçili nesnenin büyüme oranını ayarlayın
-        </Text>
-
-        <View style={styles.timeoutBlock}>
-          <Text style={[styles.settingLabel, labelTvStyle]}>Seçili nesne büyüme oranı</Text>
-          <Text style={[styles.settingSub, subTvStyle]}>
-            Otomatik mod her öğe için taşmayan güvenli oranı kullanır. Sabit yüzde tüm TV öğelerine uygulanır.
-          </Text>
-          <View style={styles.pillRow}>
-            {([
-              { key: "auto", label: "Otomatik" },
-              { key: 0, label: "%0" },
-              { key: 5, label: "%5" },
-              { key: 8, label: "%8" },
-              { key: 10, label: "%10" },
-              { key: 12, label: "%12" },
-              { key: 15, label: "%15" }
-            ] as const).map(opt => {
-              const active = settings.tvFocusScale === opt.key;
-              return (
-                <FocusablePressable
-                  key={String(opt.key)}
-                  onPress={() => onUpdateSettings({ tvFocusScale: opt.key })}
-                  style={[
-                    styles.choicePill,
-                    pillTvStyle,
-                    { backgroundColor: theme.card },
-                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      pillTextTvStyle,
-                      active && { color: theme.accent, fontWeight: "700" }
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </FocusablePressable>
-              );
-            })}
-          </View>
-        </View>
       </View>
 
       {/* M3U Kanal Listeleri */}
@@ -1210,7 +1124,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 12,
     paddingBottom: 10,
-    paddingHorizontal: 10,
+    paddingHorizontal: 0,
     borderRadius: 10,
     borderTopWidth: 1,
     borderTopColor: COLORS.border

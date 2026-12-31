@@ -401,11 +401,11 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const tvMotionPrefs = useMemo(
     () => ({
-      focusScale: settings.tvFocusScale,
+      focusScale: "auto" as const,
       focusSpeed: settings.tvFocusSpeed,
       scrollSpeed: settings.tvScrollSpeed
     }),
-    [settings.tvFocusScale, settings.tvFocusSpeed, settings.tvScrollSpeed]
+    [settings.tvFocusSpeed, settings.tvScrollSpeed]
   );
   useEffect(() => {
     setGlobalTvScrollSpeed(settings.tvScrollSpeed);
@@ -6169,7 +6169,7 @@ export default function App() {
               drawerOpen={isFullscreen && isM3uLivePlayback ? drawerOpen : false}
               isBuffering={isBuffering}
               statusHint={playerStatusHint}
-              hudTimeoutSeconds={settings.hudTimeoutSeconds}
+              hudTimeoutSeconds={3}
               preferredVideoLang={settings.preferredVideoLang}
               preferredSubtitleLang={settings.preferredSubtitleLang}
               onChangePreferredSubtitleLang={stableCbs.changePreferredSubtitleLang}
