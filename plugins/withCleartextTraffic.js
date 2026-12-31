@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const {
   withAndroidManifest,
+  withAndroidStyles,
   withAppBuildGradle,
   withDangerousMod,
   withGradleProperties,
@@ -350,6 +351,31 @@ module.exports = function withCleartextTraffic(config) {
       }
     }
     modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+
+  // Disable Android's default gray rectangular focus highlight (seen on WSA/desktop/TV when
+  // navigating with arrow keys or Tab) so only BeqTV's custom rounded theme ring is shown.
+  config = withAndroidStyles(config, modConfig => {
+    const resources = modConfig.modResults.resources;
+    const stylesList = resources?.style || [];
+    const appTheme = stylesList.find(s => s?.$?.name === "AppTheme");
+    if (appTheme) {
+      if (!Array.isArray(appTheme.item)) {
+        appTheme.item = [];
+      }
+      const existing = appTheme.item.find(
+        item => item?.$?.name === "android:defaultFocusHighlightEnabled"
+      );
+      if (existing) {
+        existing._ = "false";
+      } else {
+        appTheme.item.push({
+          $: { name: "android:defaultFocusHighlightEnabled" },
+          _: "false"
+        });
+      }
+    }
     return modConfig;
   });
 
