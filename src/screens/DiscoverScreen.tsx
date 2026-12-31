@@ -2,6 +2,8 @@ import { SmoothScroller, useTvHorizontalScroll } from "../smoothScroll";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
   findNodeHandle,
   Image,
@@ -508,6 +510,8 @@ const PosterCard = React.memo(function PosterCard({
   cardHeight,
   onPress,
   onCardFocus,
+  onCardBlur,
+  suppressFocusOverlay = false,
   nextFocusUpNode,
   deferImage = false
 }: {
@@ -520,6 +524,8 @@ const PosterCard = React.memo(function PosterCard({
   cardHeight?: number;
   onPress: (item: DiscoverCardItem) => void;
   onCardFocus?: () => void;
+  onCardBlur?: () => void;
+  suppressFocusOverlay?: boolean;
   nextFocusUpNode?: number | null;
   deferImage?: boolean;
 }) {
@@ -633,6 +639,8 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
   tv,
   onPress,
   onCardFocus,
+  onCardBlur,
+  suppressFocusOverlay = false,
   nextFocusUpNode
 }: {
   item: DiscoverCardItem;
@@ -640,6 +648,8 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
   tv?: TvScale;
   onPress: (item: DiscoverCardItem) => void;
   onCardFocus?: () => void;
+  onCardBlur?: () => void;
+  suppressFocusOverlay?: boolean;
   nextFocusUpNode?: number | null;
 }) {
   const cardW = isTvLayout ? Math.round(206 * (tv ? tv.k : 1)) : 228;
@@ -651,10 +661,12 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
   return (
     <FocusablePressable
       disableFocusScale={!isTvLayout}
+      hideFocusRing={isTvLayout && suppressFocusOverlay}
       noFocusWash={isTvLayout}
       focusRadius={RADII.md}
       nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
+      onBlur={onCardBlur}
       onPress={handlePress}
       style={[styles.wideCard, { width: cardW, height: cardH }]}
     >
@@ -713,11 +725,14 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   nextFocusUpNode?: number | null;
 }) {
   const hListRef = useRef<FlatList<DiscoverCardItem>>(null);
+  const theme = useTheme();
   const layout = category.layout || "standard";
   const isTop10 = layout === "top10";
   const isWide = layout === "wide";
   const cardW = isTvLayout ? (tv ? Math.round(TV_CARD_WIDTH * tv.k) : TV_CARD_WIDTH) : CARD_WIDTH;
+  const cardH = isTvLayout ? (tv ? Math.round(TV_CARD_HEIGHT * tv.k) : TV_CARD_HEIGHT) : 172;
   const wideW = isTvLayout ? Math.round(206 * (tv ? tv.k : 1)) : 228;
+  const wideH = Math.round(wideW * 0.5625);
   const rankW = isTvLayout ? Math.round(38 * (tv ? tv.k : 1)) : 40;
   const slotSize = isWide
     ? wideW + CARD_GAP
@@ -728,9 +743,112 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         : CARD_SLOT;
   const tvHScroll = useTvHorizontalScroll(hListRef, slotSize, category.items.length);
 
+  // Scoped GPU-synced sliding indicator for horizontal TV rows (never desyncs on vertical or horizontal scroll).
+  const useRowGlide = isTvLayout && !isTop10;
+  const ringW = isWide ? wideW : cardW;
+  const ringH = isWide ? wideH : cardH;
+  const ringLeft = isWide ? 14 : 17; // paddingHorizontal: 14 (+ posterCard.padding: 3)
+  const ringTop = isWide ? 10 : 13;  // paddingVertical: 10 (+ posterCard.padding: 3)
+
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const glideX = useRef(new Animated.Value(0)).current;
+  const rowActiveOpacity = useRef(new Animated.Value(0)).current;
+  const rowBreath = useRef(new Animated.Value(1)).current;
+  const rowVisibleRef = useRef(false);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const breathLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  const indicatorTranslateX = useMemo(
+    () => Animated.subtract(glideX, scrollX),
+    [glideX, scrollX]
+  );
+  const indicatorBorderOpacity = useMemo(
+    () => Animated.multiply(rowActiveOpacity, rowBreath),
+    [rowActiveOpacity, rowBreath]
+  );
+  const nativeOnScroll = useMemo(
+    () =>
+      useRowGlide
+        ? Animated.event(
+            [{ nativeEvent: { contentOffset: { x: scrollX } } }],
+            { useNativeDriver: true, listener: tvHScroll.onScroll }
+          )
+        : undefined,
+    [scrollX, tvHScroll.onScroll, useRowGlide]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+      breathLoopRef.current?.stop();
+    };
+  }, []);
+
+  const handleCardBlur = useCallback(() => {
+    if (!useRowGlide) return;
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = setTimeout(() => {
+      rowVisibleRef.current = false;
+      breathLoopRef.current?.stop();
+      breathLoopRef.current = null;
+      rowBreath.setValue(1);
+      Animated.timing(rowActiveOpacity, {
+        toValue: 0,
+        duration: 110,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true
+      }).start();
+    }, 80);
+  }, [rowActiveOpacity, rowBreath, useRowGlide]);
+
   const handleCardFocusAt = useCallback(
     (index: number) => {
       if (!isTvLayout) return;
+      if (useRowGlide) {
+        if (blurTimerRef.current) {
+          clearTimeout(blurTimerRef.current);
+          blurTimerRef.current = null;
+        }
+        const targetX = index * slotSize;
+        if (!rowVisibleRef.current) {
+          rowVisibleRef.current = true;
+          glideX.setValue(targetX);
+          Animated.timing(rowActiveOpacity, {
+            toValue: 1,
+            duration: 110,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true
+          }).start();
+          breathLoopRef.current?.stop();
+          rowBreath.setValue(1);
+          breathLoopRef.current = Animated.loop(
+            Animated.sequence([
+              Animated.timing(rowBreath, {
+                toValue: 0.4,
+                duration: 1100,
+                easing: Easing.inOut(Easing.sin),
+                useNativeDriver: true
+              }),
+              Animated.timing(rowBreath, {
+                toValue: 1,
+                duration: 1100,
+                easing: Easing.inOut(Easing.sin),
+                useNativeDriver: true
+              })
+            ])
+          );
+          breathLoopRef.current.start();
+        } else {
+          // Physically glide to the newly focused card on the GPU thread.
+          Animated.spring(glideX, {
+            toValue: targetX,
+            stiffness: 310,
+            damping: 27,
+            mass: 0.72,
+            useNativeDriver: true
+          }).start();
+        }
+      }
       try {
         tvHScroll.scrollToIndex(index);
       } catch {
@@ -740,7 +858,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         onRowFocus?.(rowIndex);
       }
     },
-    [isTvLayout, onRowFocus, rowIndex]
+    [glideX, isTvLayout, onRowFocus, rowActiveOpacity, rowBreath, rowIndex, slotSize, tvHScroll, useRowGlide]
   );
 
   const renderPoster = useCallback(
@@ -754,6 +872,8 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
             tv={tv}
             onPress={onPressItem}
             onCardFocus={onFocusThis}
+            onCardBlur={useRowGlide ? handleCardBlur : undefined}
+            suppressFocusOverlay={useRowGlide}
             nextFocusUpNode={nextFocusUpNode}
           />
         );
@@ -795,11 +915,26 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
           tv={tv}
           onPress={onPressItem}
           onCardFocus={onFocusThis}
+          onCardBlur={useRowGlide ? handleCardBlur : undefined}
+          suppressFocusOverlay={useRowGlide}
           nextFocusUpNode={nextFocusUpNode}
         />
       );
     },
-    [handleCardFocusAt, isTop10, isTvLayout, isWide, nextFocusUpNode, onPressItem, rankW, showPluginBadge, slotSize, tv]
+    [
+      handleCardBlur,
+      handleCardFocusAt,
+      isTop10,
+      isTvLayout,
+      isWide,
+      nextFocusUpNode,
+      onPressItem,
+      rankW,
+      showPluginBadge,
+      slotSize,
+      tv,
+      useRowGlide
+    ]
   );
 
   const keyExtractor = useCallback(
@@ -855,28 +990,63 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
           {category.subtitle}
         </Text>
       )}
-      <FlatList
-        ref={hListRef}
-        horizontal
-        data={category.items}
-        onScroll={isTvLayout ? tvHScroll.onScroll : undefined}
-        onLayout={isTvLayout ? tvHScroll.onLayout : undefined}
-        scrollEventThrottle={16}
-        keyExtractor={keyExtractor}
-        renderItem={renderPoster}
-        getItemLayout={getItemLayout}
-        onScrollToIndexFailed={handleScrollToIndexFailed}
-        removeClippedSubviews={false}
-        showsHorizontalScrollIndicator={false}
-        initialNumToRender={isWide ? 4 : isTvLayout ? 6 : 5}
-        maxToRenderPerBatch={isWide ? 3 : isTvLayout ? 4 : 5}
-        windowSize={isTvLayout ? 5 : 3}
-        contentContainerStyle={[
-          styles.carousel,
-          isWide && { gap: CARD_GAP },
-          isTvLayout && { paddingVertical: 10, paddingHorizontal: 14 }
-        ]}
-      />
+      <View style={{ position: "relative" }}>
+        <Animated.FlatList
+          ref={hListRef}
+          horizontal
+          data={category.items}
+          onScroll={useRowGlide ? nativeOnScroll : isTvLayout ? tvHScroll.onScroll : undefined}
+          onLayout={isTvLayout ? tvHScroll.onLayout : undefined}
+          scrollEventThrottle={16}
+          keyExtractor={keyExtractor}
+          renderItem={renderPoster}
+          getItemLayout={getItemLayout}
+          onScrollToIndexFailed={handleScrollToIndexFailed}
+          removeClippedSubviews={false}
+          showsHorizontalScrollIndicator={false}
+          initialNumToRender={isWide ? 4 : isTvLayout ? 6 : 5}
+          maxToRenderPerBatch={isWide ? 3 : isTvLayout ? 4 : 5}
+          windowSize={isTvLayout ? 5 : 3}
+          contentContainerStyle={[
+            styles.carousel,
+            isWide && { gap: CARD_GAP },
+            isTvLayout && { paddingVertical: 10, paddingHorizontal: 14 }
+          ]}
+        />
+        {useRowGlide && (
+          <>
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                left: ringLeft,
+                top: ringTop,
+                width: ringW,
+                height: ringH,
+                borderRadius: RADII.md,
+                backgroundColor: theme.accentSoft,
+                opacity: rowActiveOpacity,
+                transform: [{ translateX: indicatorTranslateX }]
+              }}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                left: ringLeft,
+                top: ringTop,
+                width: ringW,
+                height: ringH,
+                borderRadius: RADII.md,
+                borderWidth: 1.5,
+                borderColor: "rgba(255, 255, 255, 0.72)",
+                opacity: indicatorBorderOpacity,
+                transform: [{ translateX: indicatorTranslateX }]
+              }}
+            />
+          </>
+        )}
+      </View>
     </View>
   );
 });
