@@ -2007,7 +2007,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
       dur - event.currentTime <= 18;
     const uiNeedsTick = !isFullscreen || (hudMountedRef.current && !drawerOpenRef.current) || inNextEpWindow;
     if (!uiNeedsTick) return;
-    setLocalCurrentTime(event.currentTime);
+    // Saat saniye gösterir: aynı saniye içindeki güncellemelerde çubuğu yeniden çizme.
+    setLocalCurrentTime(Math.floor(event.currentTime));
     setLocalDuration(prev => (prev === dur ? prev : dur));
   });
 
