@@ -80,6 +80,33 @@ internal class GlassThumb(
       "GlassThumb.kt customFill recording"
     );
 
+    thumbKt = replaceExact(
+      thumbKt,
+      `  private val elevation = 2f * density`,
+      `  private val elevation = 2f * density
+  /** 0..1 corner roundness (1 = full capsule). */
+  var roundness: Float = 1f`,
+      "GlassThumb.kt roundness field"
+    );
+    thumbKt = replaceExact(
+      thumbKt,
+      `outline.setRoundRect(0, 0, iw, ih, h / 2f)`,
+      `outline.setRoundRect(0, 0, iw, ih, h / 2f * roundness)`,
+      "GlassThumb.kt outline"
+    );
+    thumbKt = replaceExact(
+      thumbKt,
+      `lensOutline.setRoundRect(0, 0, iw, ih, h / 2f)`,
+      `lensOutline.setRoundRect(0, 0, iw, ih, h / 2f * roundness)`,
+      "GlassThumb.kt lensOutline"
+    );
+    thumbKt = replaceExact(
+      thumbKt,
+      `cornerRadius = h / 2f,`,
+      `cornerRadius = h / 2f * roundness,`,
+      "GlassThumb.kt shader cornerRadius"
+    );
+
     fs.writeFileSync(thumbKtPath, thumbKt, "utf8");
     console.log("[patch-glass-tabs] Patched GlassThumb.kt (V2)");
   }
@@ -162,6 +189,7 @@ internal class GlassThumb(
         tabsKt,
         `    droplet.draw(canvas, cx, cy, w, h, progress, sx, sy, under)`,
         `    // Always draw the refractive liquid-glass lens (1f) so resting and pressed frames match
+    droplet.roundness = dropletRoundness
     droplet.draw(canvas, cx, cy, w, h, 1f, sx, sy, under)`,
         "AndroidGlassTabs.kt V1 droplet.draw always glass"
       );
