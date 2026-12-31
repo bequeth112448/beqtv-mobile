@@ -1,6 +1,7 @@
 import React, { type ComponentRef, type RefObject, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  Easing,
   Keyboard,
   LayoutChangeEvent,
   PixelRatio,
@@ -307,18 +308,23 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
     prevIndexRef.current = activeIndex;
     const peakScaleX = distance >= 2 ? 1.08 : 1.04;
 
+    const slideMs =
+      typeof glassCfg.transitionDurationMs === "number" &&
+      Number.isFinite(glassCfg.transitionDurationMs)
+        ? Math.max(150, Math.min(1200, glassCfg.transitionDurationMs))
+        : 550;
+
     Animated.parallel([
-      Animated.spring(translateX, {
+      Animated.timing(translateX, {
         toValue: targetX,
-        stiffness: 95,
-        damping: 19,
-        mass: 0.78,
+        duration: slideMs,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       }),
       Animated.sequence([
         Animated.timing(stretchX, {
           toValue: peakScaleX,
-          duration: 85,
+          duration: Math.max(60, Math.round(slideMs * 0.25)),
           useNativeDriver: true
         }),
         Animated.spring(stretchX, {
@@ -330,7 +336,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
         })
       ])
     ]).start();
-  }, [activeIndex, hasNativeAgslGlass, slotWidth, stretchX, translateX]);
+  }, [activeIndex, glassCfg.transitionDurationMs, hasNativeAgslGlass, slotWidth, stretchX, translateX]);
 
   const handleRowLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;

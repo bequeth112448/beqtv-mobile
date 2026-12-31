@@ -508,6 +508,32 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
               cardBg={theme.card}
             />
 
+            <StepperRow
+              label="Geçiş Hızı"
+              sub="Alt barda seçili sekmenin kayma süresi (düşük = hızlı, yüksek = yavaş)"
+              valueLabel={`${Math.round(config.transitionDurationMs)} ms`}
+              progress={(config.transitionDurationMs - 150) / (1200 - 150)}
+              onDecrement={() =>
+                patch({
+                  transitionDurationMs: Math.max(
+                    150,
+                    Math.round(config.transitionDurationMs / 50) * 50 - 50
+                  )
+                })
+              }
+              onIncrement={() =>
+                patch({
+                  transitionDurationMs: Math.min(
+                    1200,
+                    Math.round(config.transitionDurationMs / 50) * 50 + 50
+                  )
+                })
+              }
+              accent={theme.accent}
+              borderColor={theme.borderTint}
+              cardBg={theme.card}
+            />
+
             <ChoiceRow<16 | 24 | 999>
               label="Köşe Yuvarlaklığı"
               value={config.cornerRadius}

@@ -37,6 +37,8 @@ export type LiquidGlassConfig = {
   cornerRadius: 16 | 24 | 999;
   /** Selected tab pill roundness, 0 (square) .. 100 (full capsule). */
   selectionRadius: number;
+  /** Tab selection slide transition duration in ms (150 = fast .. 1200 = very slow). */
+  transitionDurationMs: number;
   ambientGlow: boolean;
   activeIconMode: LiquidGlassActiveIconMode;
 };
@@ -63,6 +65,7 @@ export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
   labelFontSize: 10.5,
   cornerRadius: 999,
   selectionRadius: 100,
+  transitionDurationMs: 550,
   ambientGlow: true,
   activeIconMode: "white"
 };
@@ -209,6 +212,12 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
       0,
       100,
       DEFAULT_LIQUID_GLASS_CONFIG.selectionRadius
+    ),
+    transitionDurationMs: clampNum(
+      src.transitionDurationMs,
+      150,
+      1200,
+      DEFAULT_LIQUID_GLASS_CONFIG.transitionDurationMs
     ),
     ambientGlow:
       typeof src.ambientGlow === "boolean"

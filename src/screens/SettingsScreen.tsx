@@ -649,7 +649,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
         />
       </View>
 
-      {/* Android TV Odak & Kaydırma Ayarları */}
+      {/* Android TV Odak Ayarı */}
       <View
         style={[
           styles.card,
@@ -657,9 +657,9 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           { backgroundColor: theme.surfaceElevated, borderColor: theme.borderTint }
         ]}
       >
-        <Text style={[styles.cardTitle, titleTvStyle]}>Android TV Odak & Kaydırma</Text>
+        <Text style={[styles.cardTitle, titleTvStyle]}>Android TV Odak Ayarı</Text>
         <Text style={[styles.cardDesc, descTvStyle]}>
-          Kumandayla gezerken seçili nesnenin büyüme oranını, geçiş hızını ve ekran kaydırma hızını kademeli olarak ayarlayın
+          Kumandayla gezerken seçili nesnenin büyüme oranını ayarlayın
         </Text>
 
         <View style={styles.timeoutBlock}>
@@ -682,79 +682,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
                 <FocusablePressable
                   key={String(opt.key)}
                   onPress={() => onUpdateSettings({ tvFocusScale: opt.key })}
-                  style={[
-                    styles.choicePill,
-                    pillTvStyle,
-                    { backgroundColor: theme.card },
-                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      pillTextTvStyle,
-                      active && { color: theme.accent, fontWeight: "700" }
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </FocusablePressable>
-              );
-            })}
-          </View>
-        </View>
-
-        <View style={styles.timeoutBlock}>
-          <Text style={[styles.settingLabel, labelTvStyle]}>Seçim geçiş hızı</Text>
-          <View style={styles.pillRow}>
-            {([
-              { key: "auto", label: "Otomatik" },
-              { key: "very-slow", label: "Çok Yavaş" },
-              { key: "slow", label: "Yavaş" },
-              { key: "normal", label: "Normal" },
-              { key: "fast", label: "Hızlı" }
-            ] as const).map(opt => {
-              const active = settings.tvFocusSpeed === opt.key;
-              return (
-                <FocusablePressable
-                  key={opt.key}
-                  onPress={() => onUpdateSettings({ tvFocusSpeed: opt.key })}
-                  style={[
-                    styles.choicePill,
-                    pillTvStyle,
-                    { backgroundColor: theme.card },
-                    active && { backgroundColor: theme.active, borderColor: theme.accentBorder }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      pillTextTvStyle,
-                      active && { color: theme.accent, fontWeight: "700" }
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </FocusablePressable>
-              );
-            })}
-          </View>
-        </View>
-
-        <View style={styles.timeoutBlock}>
-          <Text style={[styles.settingLabel, labelTvStyle]}>Ekran kaydırma hızı</Text>
-          <View style={styles.pillRow}>
-            {([
-              { key: "very-slow", label: "Çok Yavaş" },
-              { key: "slow", label: "Yavaş" },
-              { key: "normal", label: "Normal" },
-              { key: "fast", label: "Hızlı" }
-            ] as const).map(opt => {
-              const active = settings.tvScrollSpeed === opt.key;
-              return (
-                <FocusablePressable
-                  key={opt.key}
-                  onPress={() => onUpdateSettings({ tvScrollSpeed: opt.key })}
                   style={[
                     styles.choicePill,
                     pillTvStyle,
