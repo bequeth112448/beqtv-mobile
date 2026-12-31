@@ -95,6 +95,7 @@ export const SafeLiquidGlassBackdrop = React.memo(function SafeLiquidGlassBackdr
 export type ExtendedAndroidGlassTabsProps = AndroidGlassTabsProps & {
   dropletThemeColor?: string;
   dropletCenterGlow?: number;
+  dropletRoundness?: number;
   uniforms?: Record<string, number>;
 };
 

@@ -26,6 +26,7 @@ module.exports = function withCleartextTraffic(config) {
     const application = manifest.application?.[0];
     if (application && application.$) {
       application.$["android:usesCleartextTraffic"] = "true";
+      application.$["android:largeHeap"] = "true";
       application.$["android:banner"] = "@drawable/tv_banner";
     }
     if (!Array.isArray(manifest["uses-permission"])) {
