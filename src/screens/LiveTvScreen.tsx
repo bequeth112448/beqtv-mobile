@@ -61,6 +61,7 @@ type LiveTvScreenProps = {
 
 type ChannelRowProps = {
   item: Channel;
+  channelNumber?: number;
   selected: boolean;
   isFav: boolean;
   epgLabel?: string;
@@ -78,6 +79,7 @@ type ChannelRowProps = {
 
 const ChannelRow = React.memo(function ChannelRow({
   item,
+  channelNumber,
   selected,
   isFav,
   epgLabel,
@@ -117,7 +119,7 @@ const ChannelRow = React.memo(function ChannelRow({
         hasTVPreferredFocus={preferredFocus}
         onFocus={onItemFocus}
         containerStyle={{ flex: 1, minWidth: 0 }}
-        focusScale={isTvLayout ? 1.15 : 1}
+        disableFocusScale
         focusRadius={RADII.md}
         accessibilityRole="button"
         accessibilityState={{ selected }}
@@ -125,23 +127,38 @@ const ChannelRow = React.memo(function ChannelRow({
         style={[
           styles.channelMainTouch,
           isTvLayout && {
-            paddingHorizontal: tv.pad(11, 18),
+            paddingHorizontal: tv.pad(11, 16),
             paddingVertical: tv.pad(8, 12)
           }
         ]}
       >
+        {isTvLayout && typeof channelNumber === "number" && (
+          <Text
+            style={{
+              width: tv.dim(30, 42),
+              textAlign: "right",
+              marginRight: 2,
+              color: selected ? theme.accent : COLORS.muted,
+              fontSize: tv.font(12, 16),
+              fontWeight: "800",
+              fontVariant: ["tabular-nums"]
+            }}
+          >
+            {String(channelNumber).padStart(2, "0")}
+          </Text>
+        )}
         <ChannelLogo
           uri={item.logo}
           name={item.name}
           selected={selected}
-          size={isTvLayout ? tv.dim(44, 66) : 44}
+          size={isTvLayout ? tv.dim(44, 62) : 44}
         />
         <View style={styles.channelText}>
           <Text
             numberOfLines={1}
             style={[
               styles.channelName,
-              isTvLayout && { fontSize: tv.font(13, 21) }
+              isTvLayout && { fontSize: tv.font(13, 20) }
             ]}
           >
             {item.name}
@@ -151,23 +168,32 @@ const ChannelRow = React.memo(function ChannelRow({
               numberOfLines={1}
               style={[
                 styles.channelCategory,
-                isTvLayout && { fontSize: tv.font(11, 16) },
+                isTvLayout && { fontSize: tv.font(11, 15) },
                 epgLabel ? { color: "#93C5FD", fontWeight: "700" } : undefined
               ]}
             >
               {epgLabel ? `● ${epgLabel}` : item.category}
             </Text>
             {selected && (
-              <View style={[styles.playingPill, { backgroundColor: theme.accentSoft }]}>
-                <View style={[styles.playingDot, { backgroundColor: theme.accent }]} />
+              <View
+                style={[
+                  styles.playingPill,
+                  {
+                    backgroundColor: "rgba(239, 68, 68, 0.2)",
+                    borderColor: "rgba(239, 68, 68, 0.55)",
+                    borderWidth: 1
+                  }
+                ]}
+              >
+                <View style={[styles.playingDot, { backgroundColor: "#EF4444" }]} />
                 <Text
                   style={[
                     styles.playingTag,
-                    isTvLayout && { fontSize: tv.font(9, 13) },
-                    { color: theme.accent }
+                    isTvLayout && { fontSize: tv.font(9, 11) },
+                    { color: "#FCA5A5", letterSpacing: 0.4 }
                   ]}
                 >
-                  Oynatılıyor
+                  CANLI
                 </Text>
               </View>
             )}
@@ -343,6 +369,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
       return (
         <ChannelRow
           item={item}
+          channelNumber={index + 1}
           selected={selectedChannelId === item.id}
           isFav={favoriteSet.has(item.url)}
           epgLabel={epgLabel}
@@ -500,7 +527,8 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               return (
                 <FocusablePressable
                   key={`tv-cat-${category}`}
-                  focusScale={isTvLayout ? 1.15 : 1.04}
+                  disableFocusScale={isTvLayout}
+                  focusScale={1.04}
                   focusRadius={12}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
@@ -576,6 +604,17 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                     {filteredChannels.length}
                   </Text>
                 </View>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: COLORS.muted,
+                    fontSize: tv.font(10, 12),
+                    fontWeight: "600",
+                    marginLeft: 6
+                  }}
+                >
+                  OK: İzle  •  ▲▼◀▶: Gez  •  Geri: Menü
+                </Text>
               </View>
 
               <FocusablePressable
@@ -611,7 +650,8 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               const badge = formatNowNextBadge(nn);
               return (
                 <FocusablePressable
-                  focusScale={isTvLayout ? 1.15 : 1.02}
+                  disableFocusScale={isTvLayout}
+                  focusScale={1.02}
                   focusRadius={14}
                   onPress={() => onSelectChannel(activeCh)}
                   style={{

@@ -3052,19 +3052,114 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           />
         )}
 
-        {/* Unified subtle buttonless notice pill (channel zap, PiP notice, status updates) */}
+        {/* Unified subtle notice pill / TV broadcast zap banner */}
         {!!zapPillText && !drawerOpen && !error && (
-          <View
-            pointerEvents="none"
-            importantForAccessibility="no-hide-descendants"
-            style={[styles.subtleErrorWrap, hudVisible && { bottom: 92 }]}
-          >
-            <View style={styles.subtleErrorPill}>
-              <Text numberOfLines={2} style={styles.subtleErrorText}>
-                {zapPillText}
-              </Text>
+          isTvUi && source?.isLive ? (
+            <View
+              pointerEvents="none"
+              importantForAccessibility="no-hide-descendants"
+              style={{
+                position: "absolute",
+                left: 28,
+                right: 28,
+                bottom: hudVisible ? 116 : 28,
+                alignItems: "center"
+              }}
+            >
+              <View
+                style={{
+                  width: "100%",
+                  maxWidth: 880,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 14,
+                  paddingHorizontal: 18,
+                  paddingVertical: 12,
+                  borderRadius: 16,
+                  backgroundColor: "rgba(9, 12, 18, 0.92)",
+                  borderWidth: 1,
+                  borderColor: "rgba(255, 255, 255, 0.14)"
+                }}
+              >
+                <ChannelLogo
+                  uri={activeChannelObj?.logo || source.posterUrl}
+                  name={source.title}
+                  selected
+                  size={44}
+                />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                        paddingHorizontal: 7,
+                        paddingVertical: 2,
+                        borderRadius: 999,
+                        backgroundColor: "rgba(239, 68, 68, 0.22)",
+                        borderWidth: 1,
+                        borderColor: "rgba(239, 68, 68, 0.55)"
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: 3,
+                          backgroundColor: "#EF4444"
+                        }}
+                      />
+                      <Text
+                        style={{
+                          color: "#FCA5A5",
+                          fontSize: 10,
+                          fontWeight: "900",
+                          letterSpacing: 0.4
+                        }}
+                      >
+                        CANLI
+                      </Text>
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: "#FFFFFF",
+                        fontSize: 19,
+                        fontWeight: "800",
+                        flex: 1
+                      }}
+                    >
+                      {source.title}
+                    </Text>
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: "rgba(255, 255, 255, 0.72)",
+                      fontSize: 12.5,
+                      fontWeight: "600",
+                      marginTop: 2
+                    }}
+                  >
+                    OK: Kanal Listesi  •  ▲▼: Kanal Değiştir  •  ◀▶: Kontroller  •  Geri: Çık
+                  </Text>
+                </View>
+              </View>
             </View>
-          </View>
+          ) : (
+            <View
+              pointerEvents="none"
+              importantForAccessibility="no-hide-descendants"
+              style={[styles.subtleErrorWrap, hudVisible && { bottom: 92 }]}
+            >
+              <View style={styles.subtleErrorPill}>
+                <Text numberOfLines={2} style={styles.subtleErrorText}>
+                  {zapPillText}
+                </Text>
+              </View>
+            </View>
+          )
         )}
 
         {/* Double-tap / D-Pad Seek Feedback Badge */}
@@ -3748,11 +3843,110 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </View>
 
             {isTvUi && source.isLive && (
-              <View pointerEvents="none" style={{ alignItems: "center", marginTop: 10 }}>
+              <View style={{ alignItems: "center", gap: 8, marginTop: 14 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+                  {channels.length > 0 && (
+                    <FocusablePressable
+                      disableFocusScale
+                      focusRadius={12}
+                      accessibilityLabel="Kanal listesini aç"
+                      onFocus={showHudTemporarily}
+                      onPress={openDrawer}
+                      style={{
+                        height: 44,
+                        paddingHorizontal: 18,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: theme.accentBorder,
+                        backgroundColor: theme.active,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8
+                      }}
+                    >
+                      <ChannelsIcon size={17} color={theme.accent} />
+                      <Text style={{ color: "#FFFFFF", fontSize: 15, fontWeight: "800" }}>
+                        Kanallar
+                      </Text>
+                    </FocusablePressable>
+                  )}
+                  {channels.length > 1 && (
+                    <>
+                      <FocusablePressable
+                        disableFocusScale
+                        focusRadius={12}
+                        accessibilityLabel="Önceki kanal"
+                        onFocus={showHudTemporarily}
+                        onPress={() => handleStepChannel(-1)}
+                        style={{
+                          height: 44,
+                          paddingHorizontal: 16,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: "rgba(255,255,255,0.16)",
+                          backgroundColor: "rgba(15, 20, 30, 0.85)",
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6
+                        }}
+                      >
+                        <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "700" }}>
+                          ▲ Önceki
+                        </Text>
+                      </FocusablePressable>
+                      <FocusablePressable
+                        disableFocusScale
+                        focusRadius={12}
+                        accessibilityLabel="Sonraki kanal"
+                        onFocus={showHudTemporarily}
+                        onPress={() => handleStepChannel(1)}
+                        style={{
+                          height: 44,
+                          paddingHorizontal: 16,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: "rgba(255,255,255,0.16)",
+                          backgroundColor: "rgba(15, 20, 30, 0.85)",
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6
+                        }}
+                      >
+                        <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "700" }}>
+                          ▼ Sonraki
+                        </Text>
+                      </FocusablePressable>
+                    </>
+                  )}
+                  <FocusablePressable
+                    disableFocusScale
+                    focusRadius={12}
+                    accessibilityLabel="Oynatıcıdan çık"
+                    onFocus={showHudTemporarily}
+                    onPress={onClose}
+                    style={{
+                      height: 44,
+                      paddingHorizontal: 16,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: "rgba(239, 68, 68, 0.45)",
+                      backgroundColor: "rgba(239, 68, 68, 0.16)",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6
+                    }}
+                  >
+                    <CloseIcon size={15} color="#FCA5A5" />
+                    <Text style={{ color: "#FCA5A5", fontSize: 14, fontWeight: "800" }}>
+                      Çık
+                    </Text>
+                  </FocusablePressable>
+                </View>
                 <Text
+                  pointerEvents="none"
                   style={{
-                    color: "rgba(255, 255, 255, 0.72)",
-                    fontSize: tv.font(11, 13),
+                    color: "rgba(255, 255, 255, 0.68)",
+                    fontSize: tv.font(10.5, 12.5),
                     fontWeight: "700",
                     letterSpacing: 0.3
                   }}
@@ -4409,9 +4603,9 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 extraData={epgVersion}
                 keyExtractor={item => item.id}
                 showsVerticalScrollIndicator={false}
-                initialNumToRender={12}
-                maxToRenderPerBatch={8}
-                windowSize={5}
+                initialNumToRender={isTvUi ? 8 : 12}
+                maxToRenderPerBatch={isTvUi ? 5 : 8}
+                windowSize={isTvUi ? 3 : 5}
                 removeClippedSubviews={false}
                 initialScrollIndex={
                   drawerChannels.length > 0 && initialDrawerIndex < drawerChannels.length
