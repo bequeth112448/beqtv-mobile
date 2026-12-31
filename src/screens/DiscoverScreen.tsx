@@ -6194,13 +6194,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         beginBgVerify();
         void (async () => {
           try {
+            const MAX_ENRICHER_ALTS = isTvOrWsaDevice() ? 5 : 8;
             // Stage 2: decoupled verification queue so slow load/probe calls never block plugin discovery
             const verifyQueue: Array<{ candPlugin: InstalledPlugin; match: SearchResponseItem }> = [];
             const verifyTasks: Promise<void>[] = [];
             let activeVerify = 0;
 
             const verifyOne = async (candPlugin: InstalledPlugin, match: SearchResponseItem) => {
-              if (detailReqIdRef.current !== reqId || Date.now() >= deadline || verifiedAltMap.size >= 16) {
+              if (
+                detailReqIdRef.current !== reqId ||
+                Date.now() >= deadline ||
+                verifiedAltMap.size >= MAX_ENRICHER_ALTS
+              ) {
                 return;
               }
               const altKey = `${candPlugin.id}@@${match.url}`;
@@ -6393,10 +6398,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const rawNativePool = useNativeBatch
               ? pool.filter(p => p.runtimeType === "cs3-dex")
               : [];
+            const MAX_ENRICHER_NATIVE_PLUGINS = isTvOrWsaDevice() ? 12 : 20;
             const nativePool = [
               ...rawNativePool.filter(p => isDexPluginWarm(p.id)),
               ...rawNativePool.filter(p => !isDexPluginWarm(p.id))
-            ];
+            ].slice(0, MAX_ENRICHER_NATIVE_PLUGINS);
             const jsPool = useNativeBatch
               ? pool.filter(p => p.runtimeType !== "cs3-dex")
               : pool;
@@ -6405,6 +6411,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               if (nativePool.length === 0) return;
               const byId = new Map(nativePool.map(p => [p.id, p]));
               const batchReqId = `cs-enr-${reqId}-batch`;
+              let batchCancelled = false;
               try {
                 await searchNativeBatch(
                   nativePool.map(p => p.id),
@@ -6414,6 +6421,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   searchTimeoutMs,
                   event => {
                     if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
+                    if (verifiedAltMap.size >= MAX_ENRICHER_ALTS) {
+                      if (!batchCancelled) {
+                        batchCancelled = true;
+                        cancelNativeRequest(batchReqId);
+                      }
+                      return;
+                    }
                     const candPlugin = byId.get(event.pluginId);
                     if (!candPlugin) return;
                     if (event.ok) {
@@ -6433,7 +6447,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 let fbIdx = 0;
                 await Promise.all(
                   Array.from({ length: Math.min(searchConcurrency, nativePool.length) }, async () => {
-                    while (fbIdx < nativePool.length && Date.now() < deadline) {
+                    while (fbIdx < nativePool.length && Date.now() < deadline && verifiedAltMap.size < MAX_ENRICHER_ALTS) {
                       if (detailReqIdRef.current !== reqId) return;
                       const candPlugin = nativePool[fbIdx++];
                       const started = Date.now();
@@ -6465,7 +6479,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               const workers = Math.min(searchConcurrency, jsPool.length);
               await Promise.all(
                 Array.from({ length: workers }, async () => {
-                  while (idx < jsPool.length && Date.now() < deadline && verifiedAltMap.size < 16) {
+                  while (idx < jsPool.length && Date.now() < deadline && verifiedAltMap.size < MAX_ENRICHER_ALTS) {
                     if (detailReqIdRef.current !== reqId) return;
                     const candPlugin = jsPool[idx++];
                     const started = Date.now();
@@ -7088,8 +7102,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let activeResolvers = 0;
       let resolverAttempts = 0;
       const MAX_RESOLVERS = isTvLayout ? 3 : 4;
-      const MAX_RESOLVER_ATTEMPTS = 16;
+      const TARGET_RESOLVED_ALTS = isTvOrWsaDevice() ? 4 : 6;
+      const MAX_RESOLVER_ATTEMPTS = isTvOrWsaDevice() ? 7 : 10;
       const activeResolverPromises = new Set<Promise<void>>();
+      const activeCuratedBatchReqIds = new Set<string>();
+      const hasEnoughResolvedSources = () =>
+        resolvedSuccess && collectedAltSources.length >= TARGET_RESOLVED_ALTS;
+      const cancelCuratedBatches = () => {
+        for (const id of activeCuratedBatchReqIds) {
+          cancelNativeRequest(id);
+        }
+        activeCuratedBatchReqIds.clear();
+      };
       const emptyVariant1Plugins: InstalledPlugin[] = [];
       const timedOutSeriesFallbacks: Array<{
         candId: string;
@@ -7137,6 +7161,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
         if (detailReqIdRef.current === reqId) {
           setDetailAltSources([...collectedAltSources]);
+          if (hasEnoughResolvedSources()) {
+            cancelCuratedBatches();
+          }
         }
       };
 
@@ -7221,7 +7248,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const myCandId = `cand-${altKey}`;
         let didWin = false;
         try {
-          if (detailReqIdRef.current !== reqId || collectedAltSources.length > MAX_RESOLVER_ATTEMPTS) {
+          if (
+            detailReqIdRef.current !== reqId ||
+            hasEnoughResolvedSources() ||
+            collectedAltSources.length > MAX_RESOLVER_ATTEMPTS
+          ) {
             return;
           }
           const loadKey = altKey;
@@ -7413,6 +7444,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           activeResolvers < MAX_RESOLVERS &&
           resolverAttempts < MAX_RESOLVER_ATTEMPTS &&
           candidateQueue.length > 0 &&
+          !hasEnoughResolvedSources() &&
           detailReqIdRef.current === reqId
         ) {
           candidateQueue.sort((a, b) => b.score - a.score);
@@ -7510,7 +7542,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         variant: string,
         recordForVariant2: boolean
       ) => {
-        const isCurCancelled = () => detailReqIdRef.current !== reqId || isPastMatchDeadline();
+        const isCurCancelled = () =>
+          detailReqIdRef.current !== reqId ||
+          isPastMatchDeadline() ||
+          hasEnoughResolvedSources();
         if (isCurCancelled()) return;
         const started = Date.now();
         try {
@@ -7597,6 +7632,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const variant1 = queryVariants[0];
       const useDetailNativeBatch = hasNativeSearchBatch();
+      const MAX_DETAIL_NATIVE_BATCH = isTvOrWsaDevice() ? 14 : 24;
       const nativeBatchTargets: InstalledPlugin[] = [];
       if (useDetailNativeBatch) {
         for (let i = readyQueue.length - 1; i >= 0; i -= 1) {
@@ -7604,9 +7640,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             nativeBatchTargets.unshift(readyQueue.splice(i, 1)[0]);
           }
         }
+        if (nativeBatchTargets.length > MAX_DETAIL_NATIVE_BATCH) {
+          nativeBatchTargets.splice(MAX_DETAIL_NATIVE_BATCH);
+        }
       }
 
-      const maxReadyWorkers = isTvOrWsaDevice() ? 4 : 12;
+      const maxReadyWorkers = isTvOrWsaDevice() ? 4 : 8;
       let activeReadyWorkers = 0;
       const readyTasks: Promise<void>[] = [];
       const pumpReadyQueue = () => {
@@ -7614,6 +7653,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           activeReadyWorkers < maxReadyWorkers &&
           readyQueue.length > 0 &&
           !isPastMatchDeadline() &&
+          !hasEnoughResolvedSources() &&
           detailReqIdRef.current === reqId
         ) {
           const p = readyQueue.shift()!;
@@ -7627,10 +7667,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       const runDetailNativeBatch = async () => {
-        if (nativeBatchTargets.length === 0) return;
+        if (nativeBatchTargets.length === 0 || hasEnoughResolvedSources()) return;
         const byId = new Map(nativeBatchTargets.map(p => [p.id, p]));
         const batchReqId = `cs-cur-${reqId}-batch`;
         const batchConcurrency = isTvOrWsaDevice() ? 4 : 8;
+        activeCuratedBatchReqIds.add(batchReqId);
         try {
           await searchNativeBatch(
             nativeBatchTargets.map(p => p.id),
@@ -7640,6 +7681,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             3600,
             event => {
               if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
+              if (hasEnoughResolvedSources()) {
+                cancelCuratedBatches();
+                return;
+              }
               const plugin = byId.get(event.pluginId);
               if (!plugin) return;
               if (event.ok) {
@@ -7667,11 +7712,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             readyQueue.push(p);
           }
           pumpReadyQueue();
+        } finally {
+          activeCuratedBatchReqIds.delete(batchReqId);
         }
       };
 
-      pumpReadyQueue();
       const warmPassPromise = (async () => {
+        // Give Stage 0A (remembered sources) and Stage 0B (disk catalog cache) a short head start
+        // so repeat opens play/preview immediately without competing against dozens of searches.
+        if (activeResolverPromises.size > 0) {
+          await Promise.race([
+            Promise.allSettled(Array.from(activeResolverPromises)),
+            new Promise<void>(resolve => setTimeout(resolve, isTvOrWsaDevice() ? 950 : 750))
+          ]);
+        }
+        if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || hasEnoughResolvedSources()) {
+          return;
+        }
+        pumpReadyQueue();
         await Promise.all([
           runDetailNativeBatch(),
           (async () => {
