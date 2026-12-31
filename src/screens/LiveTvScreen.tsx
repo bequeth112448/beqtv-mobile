@@ -117,7 +117,7 @@ const ChannelRow = React.memo(function ChannelRow({
         hasTVPreferredFocus={preferredFocus}
         onFocus={onItemFocus}
         containerStyle={{ flex: 1, minWidth: 0 }}
-        focusScale={isTvLayout ? 1.035 : 1}
+        focusScale={1}
         focusRadius={RADII.md}
         accessibilityRole="button"
         accessibilityState={{ selected }}
@@ -693,7 +693,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={styles.horizontalRowScroll}
-                contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+                contentContainerStyle={{ gap: 8, paddingVertical: 6, paddingHorizontal: 6 }}
               >
                 {playlists.map(pl => (
                   <FocusablePressable

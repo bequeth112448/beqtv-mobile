@@ -72,11 +72,9 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     typeof focusScale === "number"
       ? focusScale
       : disableFocusScale
-        ? isTv
-          ? 1.03
-          : 1
+        ? 1
         : isTv
-          ? 1.08
+          ? 1.05
           : 1.02;
 
   const needsFlatStyle =

@@ -1,5 +1,6 @@
 import React from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
+import { recordAppError } from "../errorLog";
 import { COLORS, RADII } from "../theme";
 import { FocusablePressable } from "./FocusablePressable";
 
@@ -22,6 +23,10 @@ export class ErrorBoundary extends React.Component<
       hasError: true,
       message: error?.message || "Beklenmeyen bir hata oluştu."
     };
+  }
+
+  componentDidCatch(error: Error) {
+    recordAppError("app", error);
   }
 
   render() {

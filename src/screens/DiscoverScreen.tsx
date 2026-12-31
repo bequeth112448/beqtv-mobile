@@ -853,7 +853,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
         contentContainerStyle={[
           styles.carousel,
           isWide && { gap: CARD_GAP },
-          isTvLayout && { paddingVertical: 6, paddingHorizontal: 4 }
+          isTvLayout && { paddingVertical: 10, paddingHorizontal: 14 }
         ]}
       />
     </View>
@@ -978,7 +978,7 @@ const SearchPluginRow = React.memo(function SearchPluginRow({
         style={sideBySide ? styles.searchPluginListFlex : undefined}
         contentContainerStyle={[
           sideBySide ? styles.searchPluginCarouselSide : styles.carousel,
-          isTvLayout && { paddingVertical: 6, paddingHorizontal: 4 }
+          isTvLayout && { paddingVertical: 10, paddingHorizontal: 14 }
         ]}
       />
     </View>
@@ -9886,9 +9886,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         styles.topControlsPinned,
         useCompactBar && styles.topControlsPinnedCompact,
         isTvLayout && {
-          paddingHorizontal: tv.pad(14, 28),
-          paddingTop: tv.pad(4, 5),
-          paddingBottom: tv.pad(5, 6),
+          paddingHorizontal: tv.pad(18, 32),
+          paddingTop: tv.pad(6, 8),
+          paddingBottom: tv.pad(6, 8),
           gap: 4
         },
         { borderBottomColor: theme.borderTint }
@@ -9903,7 +9903,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={{ flexGrow: 0 }}
-                contentContainerStyle={{ gap: 10, paddingLeft: 6, paddingRight: 18, paddingVertical: 6, alignItems: "center" }}
+                contentContainerStyle={{ gap: 10, paddingLeft: 10, paddingRight: 20, paddingVertical: 8, alignItems: "center" }}
               >
                 <FocusablePressable
                   key="platform-hub-all"
@@ -10633,7 +10633,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               horizontal
               showsHorizontalScrollIndicator={false}
               style={{ flexGrow: 0 }}
-              contentContainerStyle={{ gap: isTvLayout ? 10 : 8, paddingLeft: isTvLayout ? 6 : 2, paddingRight: 16, paddingVertical: isTvLayout ? 6 : 2, alignItems: "center" }}
+              contentContainerStyle={{ gap: isTvLayout ? 10 : 8, paddingLeft: isTvLayout ? 10 : 2, paddingRight: isTvLayout ? 20 : 16, paddingVertical: isTvLayout ? 8 : 2, alignItems: "center" }}
             >
               <FocusablePressable
                 key="platform-hub-all"
