@@ -12273,12 +12273,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           backdropHeaders={detailData.posterHeaders}
                           hasWideBackdrop={hasWideBackdrop}
                           links={
-                            detailPreviewEnabled && !isTvLayout
+                            detailPreviewEnabled
                               ? lockedPreview?.links ?? previewCandidates
                               : EMPTY_PREVIEW_LINKS
                           }
                           isLive={detailData.type === "Live"}
-                          active={detailVisible && detailPreviewEnabled && !isTvLayout}
+                          active={detailVisible && detailPreviewEnabled}
                           muted={heroPreviewMuted}
                           isTvLayout={isTvLayout}
                           sessionKey={lockedPreview?.sessionKey ?? detailData.url}
