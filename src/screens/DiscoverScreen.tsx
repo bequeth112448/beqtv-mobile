@@ -9963,23 +9963,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     (rowIdx: number) => {
       if (!isTvLayout || rowIdx < 0 || rowIdx === lastFocusedHomeRowRef.current) return;
       lastFocusedHomeRowRef.current = rowIdx;
-      const rowLayout = curatedRowLayoutsRef.current[rowIdx];
-      if (rowLayout && curatedViewHRef.current > 0) {
-        const target = rowLayout.y - 0.22 * (curatedViewHRef.current - rowLayout.h);
-        tvVScroller.animateTo(target, o =>
-          curatedHomeListRef.current?.scrollToOffset({ offset: o, animated: false })
-        );
-        return;
-      }
-      try {
-        curatedHomeListRef.current?.scrollToIndex({
-          index: rowIdx,
-          viewPosition: 0.22,
-          animated: true
-        });
-      } catch {
-        // Ignore if index not measured yet
-      }
+      // Rely on Android TV's native focus scrolling so vertical D-pad moves never ping-pong or jump.
     },
     [isTvLayout]
   );
@@ -10256,10 +10240,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       focusRadius={10}
                       accessibilityLabel={def.label}
                       onFocus={() => {
-                        const tileStep = tv.dim(54, 64) + 10;
-                        tvPlatformScroller.animateTo(Math.max(0, (pIdx + 1) * tileStep - 120), o =>
-                          tvPlatformScrollRef.current?.scrollTo({ x: o, animated: false })
-                        );
+                        // Let Android TV ScrollView natively scroll the focused platform into view.
                       }}
                       onPress={() =>
                         setUnifiedPlatformFilter(prev => (prev === def.key ? "all" : def.key))
