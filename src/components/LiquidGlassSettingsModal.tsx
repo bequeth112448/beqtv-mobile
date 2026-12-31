@@ -172,6 +172,108 @@ function ChoiceRow<T extends string | number>({
   );
 }
 
+const GLASS_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
+  { hex: "#0EA5E9", label: "Gökyüzü" },
+  { hex: "#22D3EE", label: "Camgöbeği" },
+  { hex: "#6366F1", label: "İndigo" },
+  { hex: "#A855F7", label: "Mor" },
+  { hex: "#EC4899", label: "Pembe" },
+  { hex: "#EF4444", label: "Kırmızı" },
+  { hex: "#F97316", label: "Turuncu" },
+  { hex: "#F59E0B", label: "Amber" },
+  { hex: "#10B981", label: "Zümrüt" },
+  { hex: "#14B8A6", label: "Turkuaz" },
+  { hex: "#FFFFFF", label: "Beyaz" },
+  { hex: "#0F172A", label: "Gece" }
+];
+
+const INACTIVE_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
+  { hex: "#EBF0F8", label: "Buz Beyaz" },
+  { hex: "#FFFFFF", label: "Saf Beyaz" },
+  { hex: "#CBD5E1", label: "Gümüş" },
+  { hex: "#94A3B8", label: "Mat Gri" },
+  { hex: "#FED7AA", label: "Sıcak" },
+  { hex: "#BAE6FD", label: "Açık Mavi" },
+  { hex: "#DDD6FE", label: "Lavanta" },
+  { hex: "#BBF7D0", label: "Nane" }
+];
+
+function ColorSwatchRow({
+  label,
+  sub,
+  value,
+  swatches,
+  onSelect,
+  accent,
+  borderColor
+}: {
+  label: string;
+  sub?: string;
+  value: string;
+  swatches: Array<{ hex: string; label: string }>;
+  onSelect: (hex: string) => void;
+  accent: string;
+  borderColor: string;
+}) {
+  const activeHex = (value || "").toUpperCase();
+  return (
+    <View style={[styles.controlBlock, { borderBottomColor: borderColor }]}>
+      <View style={styles.controlHeader}>
+        <View style={{ flex: 1, paddingRight: 8 }}>
+          <Text style={styles.controlLabel}>{label}</Text>
+          {sub ? <Text style={styles.controlSub}>{sub}</Text> : null}
+        </View>
+        <Text style={[styles.valueBadge, { color: accent }]}>{activeHex}</Text>
+      </View>
+      <View style={styles.chipsWrap}>
+        {swatches.map(s => {
+          const selected = s.hex.toUpperCase() === activeHex;
+          return (
+            <Pressable
+              key={s.hex}
+              accessibilityLabel={s.label}
+              onPress={() => onSelect(s.hex)}
+              style={({ pressed }) => [
+                {
+                  width: 30,
+                  height: 30,
+                  borderRadius: 15,
+                  backgroundColor: s.hex,
+                  borderWidth: selected ? 2.5 : 1,
+                  borderColor: selected ? accent : "rgba(255,255,255,0.28)",
+                  alignItems: "center",
+                  justifyContent: "center"
+                },
+                selected && { transform: [{ scale: 1.08 }] },
+                pressed && { opacity: 0.78 }
+              ]}
+            >
+              {selected && (
+                <View
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor:
+                      s.hex.toUpperCase() === "#FFFFFF" ||
+                      s.hex.toUpperCase() === "#EBF0F8" ||
+                      s.hex.toUpperCase() === "#FED7AA" ||
+                      s.hex.toUpperCase() === "#BAE6FD" ||
+                      s.hex.toUpperCase() === "#DDD6FE" ||
+                      s.hex.toUpperCase() === "#BBF7D0"
+                        ? "#0F172A"
+                        : "#FFFFFF"
+                  }}
+                />
+              )}
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsModal({
   visible,
   config,
@@ -408,12 +510,13 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
                 { label: "Şeffaf", value: "none" },
                 { label: "Koyu", value: "dark" },
                 { label: "Tema", value: "theme" },
-                { label: "Buz", value: "light" }
+                { label: "Buz", value: "light" },
+                { label: "Özel", value: "custom" }
               ]}
               onSelect={tintMode =>
                 patch({
                   tintMode,
-                  tintOpacity: tintMode === "none" ? 0 : Math.max(0.12, config.tintOpacity)
+                  tintOpacity: tintMode === "none" ? 0 : Math.max(0.14, config.tintOpacity)
                 })
               }
               accent={theme.accent}
@@ -422,6 +525,18 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
               borderColor={theme.borderTint}
               cardBg={theme.card}
             />
+
+            {config.tintMode === "custom" && (
+              <ColorSwatchRow
+                label="Özel Cam Rengi"
+                sub="Alt bar cam gövdesinin renk tonu"
+                value={config.customTintColor}
+                swatches={GLASS_COLOR_SWATCHES}
+                onSelect={customTintColor => patch({ customTintColor })}
+                accent={theme.accent}
+                borderColor={theme.borderTint}
+              />
+            )}
 
             {config.tintMode !== "none" && (
               <StepperRow
@@ -438,6 +553,54 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
                 borderColor={theme.borderTint}
                 cardBg={theme.card}
               />
+            )}
+
+            <StepperRow
+              label="Alt Boşluk (Yükseklik Ayarı)"
+              sub="Sistem navigasyon çubuğunun üzerinde ekstra boşluk bırak"
+              valueLabel={`${Math.round(config.bottomOffset)} dp`}
+              progress={config.bottomOffset / 32}
+              onDecrement={() => patch({ bottomOffset: Math.max(0, config.bottomOffset - 4) })}
+              onIncrement={() => patch({ bottomOffset: Math.min(32, config.bottomOffset + 4) })}
+              accent={theme.accent}
+              borderColor={theme.borderTint}
+              cardBg={theme.card}
+            />
+
+            <View style={[styles.controlBlock, { borderBottomColor: theme.borderTint }]}>
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={styles.controlLabel}>Sekme Yazılarını Göster</Text>
+                  <Text style={styles.controlSub}>
+                    Kapatırsan ultra minimal sadece ikonlu yüzen bar olur
+                  </Text>
+                </View>
+                <Switch
+                  value={config.showLabels}
+                  onValueChange={showLabels => patch({ showLabels })}
+                  trackColor={{ false: "#334155", true: theme.accentSoft }}
+                  thumbColor={config.showLabels ? theme.accent : "#CBD5E1"}
+                />
+              </View>
+            </View>
+
+            {config.showLabels && (
+              <View style={[styles.controlBlock, { borderBottomColor: theme.borderTint }]}>
+                <View style={styles.switchRow}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.controlLabel}>Sadece Seçili Yazıyı Göster</Text>
+                    <Text style={styles.controlSub}>
+                      Yalnızca aktif sekmenin adı görünür, diğerleri ikon olarak kalır
+                    </Text>
+                  </View>
+                  <Switch
+                    value={config.showActiveLabelOnly}
+                    onValueChange={showActiveLabelOnly => patch({ showActiveLabelOnly })}
+                    trackColor={{ false: "#334155", true: theme.accentSoft }}
+                    thumbColor={config.showActiveLabelOnly ? theme.accent : "#CBD5E1"}
+                  />
+                </View>
+              </View>
             )}
 
             <ChoiceRow<56 | 62 | 68>
@@ -577,7 +740,8 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
               options={[
                 { label: "Tema + Beyaz", value: "theme-white" },
                 { label: "Saf Beyaz", value: "pure-white" },
-                { label: "Saf Şeffaf", value: "clear" }
+                { label: "Saf Şeffaf", value: "clear" },
+                { label: "Özel Renk", value: "custom" }
               ]}
               onSelect={dropletStyle => patch({ dropletStyle })}
               accent={theme.accent}
@@ -587,10 +751,22 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
               cardBg={theme.card}
             />
 
+            {config.dropletStyle === "custom" && (
+              <ColorSwatchRow
+                label="Özel Seçili Damla Rengi"
+                sub="Seçili sekme çerçevesi ve iç parıltısının rengi"
+                value={config.customDropletColor}
+                swatches={GLASS_COLOR_SWATCHES}
+                onSelect={customDropletColor => patch({ customDropletColor })}
+                accent={theme.accent}
+                borderColor={theme.borderTint}
+              />
+            )}
+
             {config.dropletStyle !== "clear" && (
               <StepperRow
                 label="Seçili Merkez Parlaklığı"
-                sub="Beyaz + tema renkli şeffaf çekirdek yoğunluğu"
+                sub="Beyaz + renkli şeffaf çekirdek yoğunluğu"
                 valueLabel={`%${Math.round(config.centerGlow * 100)}`}
                 progress={config.centerGlow}
                 onDecrement={() =>
@@ -610,12 +786,60 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
               value={config.activeIconMode}
               options={[
                 { label: "Beyaz", value: "white" },
-                { label: "Tema Rengi", value: "theme" }
+                { label: "Tema Rengi", value: "theme" },
+                { label: "Özel", value: "custom" }
               ]}
               onSelect={activeIconMode => patch({ activeIconMode })}
               accent={theme.accent}
               activeBg={theme.active}
               accentBorder={theme.accentBorder}
+              borderColor={theme.borderTint}
+              cardBg={theme.card}
+            />
+
+            {config.activeIconMode === "custom" && (
+              <ColorSwatchRow
+                label="Özel Seçili Simge Rengi"
+                value={config.customActiveColor}
+                swatches={GLASS_COLOR_SWATCHES}
+                onSelect={customActiveColor => patch({ customActiveColor })}
+                accent={theme.accent}
+                borderColor={theme.borderTint}
+              />
+            )}
+
+            <ColorSwatchRow
+              label="Pasif Simge & Yazı Rengi"
+              sub="Seçili olmayan sekmelerin rengi"
+              value={config.inactiveColor}
+              swatches={INACTIVE_COLOR_SWATCHES}
+              onSelect={inactiveColor => patch({ inactiveColor })}
+              accent={theme.accent}
+              borderColor={theme.borderTint}
+            />
+
+            <StepperRow
+              label="Pasif Simge Saydamlığı"
+              sub="Seçili olmayan sekmelerin görünürlük oranı"
+              valueLabel={`%${Math.round(config.inactiveOpacity * 100)}`}
+              progress={(config.inactiveOpacity - 0.35) / 0.65}
+              onDecrement={() =>
+                patch({
+                  inactiveOpacity: Math.max(
+                    0.35,
+                    Number((config.inactiveOpacity - 0.05).toFixed(2))
+                  )
+                })
+              }
+              onIncrement={() =>
+                patch({
+                  inactiveOpacity: Math.min(
+                    1,
+                    Number((config.inactiveOpacity + 0.05).toFixed(2))
+                  )
+                })
+              }
+              accent={theme.accent}
               borderColor={theme.borderTint}
               cardBg={theme.card}
             />

@@ -7,9 +7,9 @@ export type PreferredVideoLang = "all" | "tr" | "en";
 export type LiveFailoverTimeoutSeconds = 5 | 10 | 15 | 20 | 30;
 export type AutoSourceSwitchTimeoutSeconds = 5 | 8 | 10 | 15 | 20 | 30;
 export type LiquidGlassStyleMode = "regular" | "clear" | "prominent";
-export type LiquidGlassDropletStyle = "theme-white" | "pure-white" | "clear";
-export type LiquidGlassActiveIconMode = "white" | "theme";
-export type LiquidGlassTintMode = "none" | "dark" | "theme" | "light";
+export type LiquidGlassDropletStyle = "theme-white" | "pure-white" | "clear" | "custom";
+export type LiquidGlassActiveIconMode = "white" | "theme" | "custom";
+export type LiquidGlassTintMode = "none" | "dark" | "theme" | "light" | "custom";
 export type TvFocusScaleSetting = "auto" | 0 | 5 | 8 | 10 | 12 | 15;
 export type TvFocusSpeedSetting = "auto" | "very-slow" | "slow" | "normal" | "fast";
 export type TvScrollSpeedSetting = "very-slow" | "slow" | "normal" | "fast";
@@ -31,6 +31,22 @@ export type LiquidGlassConfig = {
   fresnelAmount: number;
   tintMode: LiquidGlassTintMode;
   tintOpacity: number;
+  /** Custom hex tint color when tintMode === "custom". */
+  customTintColor: string;
+  /** Custom hex droplet glow color when dropletStyle === "custom". */
+  customDropletColor: string;
+  /** Custom hex active icon/label color when activeIconMode === "custom". */
+  customActiveColor: string;
+  /** Unselected icon/label hex color (empty string = default soft white). */
+  inactiveColor: string;
+  /** Unselected icon/label opacity (0.35 .. 1.0). */
+  inactiveOpacity: number;
+  /** Extra floating offset above the system navigation bar (0 .. 32dp). */
+  bottomOffset: number;
+  /** Show text labels below tab icons. */
+  showLabels: boolean;
+  /** When labels are enabled, display the label only on the active tab. */
+  showActiveLabelOnly: boolean;
   barHeight: 56 | 62 | 68;
   iconSize: number;
   labelFontSize: number;
@@ -60,6 +76,14 @@ export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
   fresnelAmount: 0.32,
   tintMode: "none",
   tintOpacity: 0.08,
+  customTintColor: "#0EA5E9",
+  customDropletColor: "#38BDF8",
+  customActiveColor: "#FFFFFF",
+  inactiveColor: "#EBF0F8",
+  inactiveOpacity: 0.82,
+  bottomOffset: 0,
+  showLabels: true,
+  showActiveLabelOnly: false,
   barHeight: 62,
   iconSize: 21,
   labelFontSize: 10.5,
@@ -143,12 +167,78 @@ export const LIQUID_GLASS_PRESETS: Array<{
       tintOpacity: 0,
       ambientGlow: true
     }
+  },
+  {
+    key: "neon-cyber",
+    label: "Neon Siber",
+    config: {
+      ...DEFAULT_LIQUID_GLASS_CONFIG,
+      style: "clear",
+      tintMode: "custom",
+      customTintColor: "#06B6D4",
+      tintOpacity: 0.2,
+      dropletStyle: "custom",
+      customDropletColor: "#22D3EE",
+      centerGlow: 0.9,
+      activeIconMode: "custom",
+      customActiveColor: "#67E8F9",
+      inactiveColor: "#CBD5E1",
+      inactiveOpacity: 0.7,
+      rimStrength: 0.58,
+      ringPixels: 1.8,
+      saturation: 1.85,
+      ambientGlow: true
+    }
+  },
+  {
+    key: "sunset-amber",
+    label: "Gün Batımı",
+    config: {
+      ...DEFAULT_LIQUID_GLASS_CONFIG,
+      style: "clear",
+      tintMode: "custom",
+      customTintColor: "#F97316",
+      tintOpacity: 0.18,
+      dropletStyle: "custom",
+      customDropletColor: "#FB923C",
+      centerGlow: 0.75,
+      activeIconMode: "custom",
+      customActiveColor: "#FFF7ED",
+      inactiveColor: "#FED7AA",
+      inactiveOpacity: 0.75,
+      rimStrength: 0.44,
+      ambientGlow: true
+    }
+  },
+  {
+    key: "minimal-icons",
+    label: "Minimal İkon",
+    config: {
+      ...DEFAULT_LIQUID_GLASS_CONFIG,
+      showLabels: false,
+      barHeight: 56,
+      iconSize: 23,
+      selectionRadius: 100,
+      dropletStyle: "pure-white",
+      centerGlow: 0.55,
+      blurRadius: 10,
+      tintMode: "dark",
+      tintOpacity: 0.22,
+      ambientGlow: false
+    }
   }
 ];
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
   return Math.max(min, Math.min(max, v));
+}
+
+function sanitizeHexColor(v: unknown, fallback: string): string {
+  if (typeof v !== "string") return fallback;
+  const trimmed = v.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase();
+  return fallback;
 }
 
 export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
@@ -164,7 +254,8 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
     dropletStyle:
       src.dropletStyle === "theme-white" ||
       src.dropletStyle === "pure-white" ||
-      src.dropletStyle === "clear"
+      src.dropletStyle === "clear" ||
+      src.dropletStyle === "custom"
         ? src.dropletStyle
         : DEFAULT_LIQUID_GLASS_CONFIG.dropletStyle,
     centerGlow: clampNum(src.centerGlow, 0, 1, DEFAULT_LIQUID_GLASS_CONFIG.centerGlow),
@@ -188,10 +279,36 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
       src.tintMode === "none" ||
       src.tintMode === "dark" ||
       src.tintMode === "theme" ||
-      src.tintMode === "light"
+      src.tintMode === "light" ||
+      src.tintMode === "custom"
         ? src.tintMode
         : DEFAULT_LIQUID_GLASS_CONFIG.tintMode,
     tintOpacity: clampNum(src.tintOpacity, 0, 0.55, DEFAULT_LIQUID_GLASS_CONFIG.tintOpacity),
+    customTintColor: sanitizeHexColor(src.customTintColor, DEFAULT_LIQUID_GLASS_CONFIG.customTintColor),
+    customDropletColor: sanitizeHexColor(
+      src.customDropletColor,
+      DEFAULT_LIQUID_GLASS_CONFIG.customDropletColor
+    ),
+    customActiveColor: sanitizeHexColor(
+      src.customActiveColor,
+      DEFAULT_LIQUID_GLASS_CONFIG.customActiveColor
+    ),
+    inactiveColor: sanitizeHexColor(src.inactiveColor, DEFAULT_LIQUID_GLASS_CONFIG.inactiveColor),
+    inactiveOpacity: clampNum(
+      src.inactiveOpacity,
+      0.35,
+      1,
+      DEFAULT_LIQUID_GLASS_CONFIG.inactiveOpacity
+    ),
+    bottomOffset: clampNum(src.bottomOffset, 0, 32, DEFAULT_LIQUID_GLASS_CONFIG.bottomOffset),
+    showLabels:
+      typeof src.showLabels === "boolean"
+        ? src.showLabels
+        : DEFAULT_LIQUID_GLASS_CONFIG.showLabels,
+    showActiveLabelOnly:
+      typeof src.showActiveLabelOnly === "boolean"
+        ? src.showActiveLabelOnly
+        : DEFAULT_LIQUID_GLASS_CONFIG.showActiveLabelOnly,
     barHeight:
       src.barHeight === 56 || src.barHeight === 62 || src.barHeight === 68
         ? src.barHeight
@@ -224,7 +341,9 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
         ? src.ambientGlow
         : DEFAULT_LIQUID_GLASS_CONFIG.ambientGlow,
     activeIconMode:
-      src.activeIconMode === "white" || src.activeIconMode === "theme"
+      src.activeIconMode === "white" ||
+      src.activeIconMode === "theme" ||
+      src.activeIconMode === "custom"
         ? src.activeIconMode
         : DEFAULT_LIQUID_GLASS_CONFIG.activeIconMode
   };

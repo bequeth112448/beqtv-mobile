@@ -210,16 +210,36 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   // Uniform single-line slots sized for active icon pop so icons never shift vertically
   const iconSlotHeight = Math.round(Math.max(20, activeIconSize + 1));
   const labelSlotHeight = Math.round(Math.max(12, baseLabelSize + 3.5));
-  const dockPadBottom = embeddedPreview ? 0 : Math.max(isLandscape ? 6 : 8, bottomInset);
+  const dockPadBottom = embeddedPreview
+    ? 0
+    : Math.max(isLandscape ? 6 : 8, bottomInset) + (glassCfg.bottomOffset || 0);
 
-  const activeTabColor = glassCfg.activeIconMode === "theme" ? theme.accent : "#FFFFFF";
+  const activeTabColor =
+    glassCfg.activeIconMode === "custom" && glassCfg.customActiveColor
+      ? glassCfg.customActiveColor
+      : glassCfg.activeIconMode === "theme"
+        ? theme.accent
+        : "#FFFFFF";
+  const inactiveTabColor = hexToRgba(
+    glassCfg.inactiveColor || "#EBF0F8",
+    typeof glassCfg.inactiveOpacity === "number" && Number.isFinite(glassCfg.inactiveOpacity)
+      ? Math.max(0.35, Math.min(1, glassCfg.inactiveOpacity))
+      : 0.82
+  );
   const dropletThemeColor =
-    glassCfg.dropletStyle === "pure-white" ? "#FFFFFF" : theme.accent;
+    glassCfg.dropletStyle === "pure-white"
+      ? "#FFFFFF"
+      : glassCfg.dropletStyle === "custom" && glassCfg.customDropletColor
+        ? glassCfg.customDropletColor
+        : theme.accent;
   const dropletCenterGlow = glassCfg.dropletStyle === "clear" ? 0 : glassCfg.centerGlow;
 
   const barTintColor = React.useMemo(() => {
     if (glassCfg.tintMode === "none" || glassCfg.tintOpacity <= 0.005) {
       return undefined;
+    }
+    if (glassCfg.tintMode === "custom" && glassCfg.customTintColor) {
+      return hexToRgba(glassCfg.customTintColor, glassCfg.tintOpacity);
     }
     if (glassCfg.tintMode === "theme") {
       return hexToRgba(theme.accent, glassCfg.tintOpacity);
@@ -228,7 +248,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
       return `rgba(245, 248, 255, ${glassCfg.tintOpacity.toFixed(2)})`;
     }
     return `rgba(12, 14, 18, ${glassCfg.tintOpacity.toFixed(2)})`;
-  }, [glassCfg.tintMode, glassCfg.tintOpacity, theme.accent]);
+  }, [glassCfg.customTintColor, glassCfg.tintMode, glassCfg.tintOpacity, theme.accent]);
 
   const shaderUniforms = React.useMemo(() => {
     const dpr = Math.max(1, PixelRatio.get() || 2);
@@ -404,34 +424,38 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
           >
             {visibleTabs.map(tab => {
               const active = activeScreen === tab.key;
-              const iconColor = active ? activeTabColor : "rgba(235, 240, 248, 0.84)";
-              const textColor = active ? activeTabColor : "rgba(232, 237, 245, 0.84)";
+              const iconColor = active ? activeTabColor : inactiveTabColor;
+              const textColor = active ? activeTabColor : inactiveTabColor;
               const iconSize = active ? activeIconSize : baseIconSize;
               const labelSize = computeTabLabelSize(tab.label, active);
               const labelLineHeight = Math.max(9.5, Number((labelSize * 1.18).toFixed(1)));
+              const renderLabel =
+                glassCfg.showLabels && (!glassCfg.showActiveLabelOnly || active);
               return (
                 <View key={tab.key} style={styles.nativeTabContent}>
                   <View style={[styles.iconSlot, { height: iconSlotHeight }]}>
                     {tab.icon(iconColor, iconSize)}
                   </View>
-                  <View style={[styles.labelSlot, { height: labelSlotHeight }]}>
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.62}
-                      style={[
-                        styles.tabLabel,
-                        active && styles.tabLabelActive,
-                        {
-                          color: textColor,
-                          fontSize: labelSize,
-                          lineHeight: labelLineHeight
-                        }
-                      ]}
-                    >
-                      {tab.label}
-                    </Text>
-                  </View>
+                  {renderLabel && (
+                    <View style={[styles.labelSlot, { height: labelSlotHeight }]}>
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.62}
+                        style={[
+                          styles.tabLabel,
+                          active && styles.tabLabelActive,
+                          {
+                            color: textColor,
+                            fontSize: labelSize,
+                            lineHeight: labelLineHeight
+                          }
+                        ]}
+                      >
+                        {tab.label}
+                      </Text>
+                    </View>
+                  )}
                 </View>
               );
             })}
@@ -620,11 +644,13 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
               {visibleTabs.map(tab => {
                 const active = activeScreen === tab.key;
-                const iconColor = active ? activeTabColor : "rgba(238, 242, 248, 0.80)";
-                const textColor = active ? activeTabColor : "rgba(234, 238, 246, 0.80)";
+                const iconColor = active ? activeTabColor : inactiveTabColor;
+                const textColor = active ? activeTabColor : inactiveTabColor;
                 const iconSize = active ? activeIconSize : baseIconSize;
                 const labelSize = computeTabLabelSize(tab.label, active);
                 const labelLineHeight = Math.max(9.5, Number((labelSize * 1.18).toFixed(1)));
+                const renderLabel =
+                  glassCfg.showLabels && (!glassCfg.showActiveLabelOnly || active);
                 return (
                   <Pressable
                     key={tab.key}
@@ -640,24 +666,26 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                     <View style={[styles.iconSlot, { height: iconSlotHeight }]}>
                       {tab.icon(iconColor, iconSize)}
                     </View>
-                    <View style={[styles.labelSlot, { height: labelSlotHeight }]}>
-                      <Text
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.62}
-                        style={[
-                          styles.tabLabel,
-                          active && styles.tabLabelActive,
-                          {
-                            color: textColor,
-                            fontSize: labelSize,
-                            lineHeight: labelLineHeight
-                          }
-                        ]}
-                      >
-                        {tab.label}
-                      </Text>
-                    </View>
+                    {renderLabel && (
+                      <View style={[styles.labelSlot, { height: labelSlotHeight }]}>
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.62}
+                          style={[
+                            styles.tabLabel,
+                            active && styles.tabLabelActive,
+                            {
+                              color: textColor,
+                              fontSize: labelSize,
+                              lineHeight: labelLineHeight
+                            }
+                          ]}
+                        >
+                          {tab.label}
+                        </Text>
+                      </View>
+                    )}
                   </Pressable>
                 );
               })}
