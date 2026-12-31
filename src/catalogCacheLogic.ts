@@ -3,10 +3,10 @@ import type { VideoLangPref } from "./streamHelper";
 
 export const CATALOG_CACHE_VERSION = 1;
 export const CATALOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-export const MAX_CACHED_PLUGINS = 24;
-export const MAX_HOME_SECTIONS_PER_PLUGIN = 8;
-export const MAX_ITEMS_PER_HOME_SECTION = 24;
-export const MAX_SEARCH_INDEX_ITEMS = 600;
+export const MAX_CACHED_PLUGINS = 250;
+export const MAX_HOME_SECTIONS_PER_PLUGIN = 20;
+export const MAX_ITEMS_PER_HOME_SECTION = 60;
+export const MAX_SEARCH_INDEX_ITEMS = 5000;
 
 export type CatalogPluginMeta = {
   id: string;
