@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   FlatList,
+  findNodeHandle,
   Image,
   Keyboard,
   Modal,
@@ -503,6 +504,7 @@ const PosterCard = React.memo(function PosterCard({
   cardHeight,
   onPress,
   onCardFocus,
+  nextFocusUpNode,
   deferImage = false
 }: {
   item: DiscoverCardItem;
@@ -514,6 +516,7 @@ const PosterCard = React.memo(function PosterCard({
   cardHeight?: number;
   onPress: (item: DiscoverCardItem) => void;
   onCardFocus?: () => void;
+  nextFocusUpNode?: number | null;
   deferImage?: boolean;
 }) {
   const hasCustomSize = typeof cardWidth === "number" && cardWidth > 0;
@@ -538,6 +541,7 @@ const PosterCard = React.memo(function PosterCard({
     <FocusablePressable
       disableFocusScale
       focusRadius={RADII.md}
+      nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
       onPress={handlePress}
       style={[
@@ -620,13 +624,15 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
   isTvLayout = false,
   tv,
   onPress,
-  onCardFocus
+  onCardFocus,
+  nextFocusUpNode
 }: {
   item: DiscoverCardItem;
   isTvLayout?: boolean;
   tv?: TvScale;
   onPress: (item: DiscoverCardItem) => void;
   onCardFocus?: () => void;
+  nextFocusUpNode?: number | null;
 }) {
   const cardW = isTvLayout ? Math.round(206 * (tv ? tv.k : 1)) : 228;
   const cardH = Math.round(cardW * 0.5625);
@@ -638,6 +644,7 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
     <FocusablePressable
       disableFocusScale
       focusRadius={RADII.md}
+      nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
       onPress={handlePress}
       style={[styles.wideCard, { width: cardW, height: cardH }]}
@@ -684,7 +691,8 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   isTvLayout = false,
   tv,
   onPressItem,
-  onRowFocus
+  onRowFocus,
+  nextFocusUpNode
 }: {
   category: CategoryRowData;
   rowIndex?: number;
@@ -693,6 +701,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   tv?: TvScale;
   onPressItem: (item: DiscoverCardItem) => void;
   onRowFocus?: (rowIndex: number) => void;
+  nextFocusUpNode?: number | null;
 }) {
   const hListRef = useRef<FlatList<DiscoverCardItem>>(null);
   const layout = category.layout || "standard";
@@ -739,6 +748,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
             tv={tv}
             onPress={onPressItem}
             onCardFocus={onFocusThis}
+            nextFocusUpNode={nextFocusUpNode}
           />
         );
       }
@@ -765,6 +775,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
                 tv={tv}
                 onPress={onPressItem}
                 onCardFocus={onFocusThis}
+                nextFocusUpNode={nextFocusUpNode}
               />
             </View>
           </View>
@@ -778,10 +789,11 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
           tv={tv}
           onPress={onPressItem}
           onCardFocus={onFocusThis}
+          nextFocusUpNode={nextFocusUpNode}
         />
       );
     },
-    [handleCardFocusAt, isTop10, isTvLayout, isWide, onPressItem, rankW, showPluginBadge, slotSize, tv]
+    [handleCardFocusAt, isTop10, isTvLayout, isWide, nextFocusUpNode, onPressItem, rankW, showPluginBadge, slotSize, tv]
   );
 
   const keyExtractor = useCallback(
@@ -9677,6 +9689,20 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
   const curatedHomeListRef = useRef<FlatList<CategoryRowData>>(null);
   const tvPlatformScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const tvPlatformFirstRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
+  const tvHeroFirstRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
+  const [tvPlatformFirstNode, setTvPlatformFirstNode] = useState<number | null>(null);
+  const [tvHeroFirstNode, setTvHeroFirstNode] = useState<number | null>(null);
+  const registerTvPlatformFirstRef = useCallback((node: React.ComponentRef<typeof Pressable> | null) => {
+    tvPlatformFirstRef.current = node;
+    const handle = (node ? findNodeHandle(node) : null) ?? null;
+    setTvPlatformFirstNode(prev => (prev === handle ? prev : handle));
+  }, []);
+  const registerTvHeroFirstRef = useCallback((node: React.ComponentRef<typeof Pressable> | null) => {
+    tvHeroFirstRef.current = node;
+    const handle = (node ? findNodeHandle(node) : null) ?? null;
+    setTvHeroFirstNode(prev => (prev === handle ? prev : handle));
+  }, []);
   const lastFocusedHomeRowRef = useRef<number>(-1);
   const handleCuratedRowFocus = useCallback(
     (rowIdx: number) => {
@@ -9704,9 +9730,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         tv={tv}
         onPressItem={handlePressCuratedItem}
         onRowFocus={handleCuratedRowFocus}
+        nextFocusUpNode={
+          isTvLayout && index === 0 ? (tvHeroFirstNode ?? tvPlatformFirstNode) : undefined
+        }
       />
     ),
-    [handleCuratedRowFocus, handlePressCuratedItem, isTvLayout, tv]
+    [handleCuratedRowFocus, handlePressCuratedItem, isTvLayout, tv, tvHeroFirstNode, tvPlatformFirstNode]
   );
 
   const deferAllSearchImages = posterRevealCount === 0;
@@ -9907,12 +9936,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               >
                 <FocusablePressable
                   key="platform-hub-all"
+                  pressableRef={registerTvPlatformFirstRef}
                   focusScale={1.15}
                   noFocusWash
                   focusRadius={10}
                   accessibilityLabel="Tüm Platformlar"
                   onFocus={() => {
                     tvPlatformScrollRef.current?.scrollTo({ x: 0, animated: true });
+                    lastFocusedHomeRowRef.current = -1;
+                    try {
+                      curatedHomeListRef.current?.scrollToOffset({ offset: 0, animated: true });
+                    } catch {
+                      // ignore
+                    }
                   }}
                   onPress={() => setUnifiedPlatformFilter("all")}
                   style={[
@@ -11226,6 +11262,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
                     <View style={styles.heroBillboardActions}>
                       <FocusablePressable
+                        pressableRef={isTvLayout && idx === 0 ? registerTvHeroFirstRef : undefined}
+                        nextFocusUp={isTvLayout ? (tvPlatformFirstNode ?? undefined) : undefined}
                         disableFocusScale
                         focusRadius={RADII.pill}
                         accessibilityLabel={`${slide.name} hemen izle`}
@@ -11244,6 +11282,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                         </Text>
                       </FocusablePressable>
                       <FocusablePressable
+                        nextFocusUp={isTvLayout ? (tvPlatformFirstNode ?? undefined) : undefined}
                         disableFocusScale
                         focusRadius={RADII.pill}
                         accessibilityLabel={`${slide.name} detaylar`}

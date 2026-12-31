@@ -172,7 +172,14 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   const barHeight = isLandscape ? Math.max(54, baseHeight - 6) : baseHeight;
   const barRadius = glassCfg.cornerRadius >= 999 ? barHeight / 2 : glassCfg.cornerRadius;
   const pillHeight = barHeight - INSET * 2;
-  const pillRadius = glassCfg.cornerRadius >= 999 ? pillHeight / 2 : Math.max(10, glassCfg.cornerRadius - INSET);
+  const selectionRoundness =
+    typeof glassCfg.selectionRadius === "number" && Number.isFinite(glassCfg.selectionRadius)
+      ? Math.max(0, Math.min(100, glassCfg.selectionRadius)) / 100
+      : 1;
+  const pillRadius = Math.round(
+    (glassCfg.cornerRadius >= 999 ? pillHeight / 2 : Math.max(10, glassCfg.cornerRadius - INSET)) *
+      selectionRoundness
+  );
   const barWidth =
     typeof previewWidth === "number" && previewWidth > 0
       ? previewWidth

@@ -2255,13 +2255,24 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     scheduleHudHide();
   }
 
-  function showZapPillBriefly(label: string) {
+  function showZapPillBriefly(label: string, durationMs = 2000) {
     clearZapTimer();
     setZapPillText(label);
     zapTimerRef.current = setTimeout(() => {
       setZapPillText("");
-    }, 2000);
+    }, durationMs);
   }
+
+  const liveTvHintShownRef = useRef(false);
+  useEffect(() => {
+    if (!isTvUi || !source?.isLive) {
+      liveTvHintShownRef.current = false;
+      return;
+    }
+    if (liveTvHintShownRef.current || drawerOpen || hudVisible) return;
+    liveTvHintShownRef.current = true;
+    showZapPillBriefly("OK: Kanal Listesi  •  ▲▼: Kanal Değiştir  •  Geri: Çık", 4500);
+  }, [drawerOpen, hudVisible, isTvUi, source?.isLive]);
 
   function toggleHud() {
     if (hudVisible) {
@@ -3736,6 +3747,21 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               )}
             </View>
 
+            {isTvUi && source.isLive && (
+              <View pointerEvents="none" style={{ alignItems: "center", marginTop: 10 }}>
+                <Text
+                  style={{
+                    color: "rgba(255, 255, 255, 0.72)",
+                    fontSize: tv.font(11, 13),
+                    fontWeight: "700",
+                    letterSpacing: 0.3
+                  }}
+                >
+                  OK: Kanal Listesi  •  ▲▼: Kanal Değiştir  •  Geri: Kapat
+                </Text>
+              </View>
+            )}
+
             {/* BOTTOM SCRUB BAR (Touch drag + clean TV OK-to-grab 1-minute scrub lock + bottom-right Kaynak button) */}
             <Animated.View
               style={[
@@ -4361,6 +4387,20 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   </FocusablePressable>
                 )}
               </View>
+
+              {isTvUi && (
+                <Text
+                  style={{
+                    color: COLORS.muted,
+                    fontSize: tv.font(10, 12),
+                    fontWeight: "700",
+                    textAlign: "center",
+                    marginBottom: 6
+                  }}
+                >
+                  OK: Kanalı Aç  •  ▲▼: Gez  •  Geri: Kapat
+                </Text>
+              )}
 
               <FlatList
                 ref={drawerListRef}

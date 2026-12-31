@@ -492,6 +492,22 @@ export const LiquidGlassSettingsModal = React.memo(function LiquidGlassSettingsM
               cardBg={theme.card}
             />
 
+            <StepperRow
+              label="Seçili Kutu Yuvarlaklığı"
+              sub="Alt barda seçili sekmenin köşe yuvarlaklığı (0 = köşeli, 100 = tam kapsül)"
+              valueLabel={`%${Math.round(config.selectionRadius)}`}
+              progress={config.selectionRadius / 100}
+              onDecrement={() =>
+                patch({ selectionRadius: Math.max(0, Math.round(config.selectionRadius / 10) * 10 - 10) })
+              }
+              onIncrement={() =>
+                patch({ selectionRadius: Math.min(100, Math.round(config.selectionRadius / 10) * 10 + 10) })
+              }
+              accent={theme.accent}
+              borderColor={theme.borderTint}
+              cardBg={theme.card}
+            />
+
             <ChoiceRow<16 | 24 | 999>
               label="Köşe Yuvarlaklığı"
               value={config.cornerRadius}

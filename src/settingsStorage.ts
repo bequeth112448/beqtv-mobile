@@ -32,6 +32,8 @@ export type LiquidGlassConfig = {
   iconSize: number;
   labelFontSize: number;
   cornerRadius: 16 | 24 | 999;
+  /** Selected tab pill roundness, 0 (square) .. 100 (full capsule). */
+  selectionRadius: number;
   ambientGlow: boolean;
   activeIconMode: LiquidGlassActiveIconMode;
 };
@@ -57,6 +59,7 @@ export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
   iconSize: 21,
   labelFontSize: 10.5,
   cornerRadius: 999,
+  selectionRadius: 100,
   ambientGlow: true,
   activeIconMode: "white"
 };
@@ -198,6 +201,12 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
       src.cornerRadius === 16 || src.cornerRadius === 24 || src.cornerRadius === 999
         ? src.cornerRadius
         : DEFAULT_LIQUID_GLASS_CONFIG.cornerRadius,
+    selectionRadius: clampNum(
+      src.selectionRadius,
+      0,
+      100,
+      DEFAULT_LIQUID_GLASS_CONFIG.selectionRadius
+    ),
     ambientGlow:
       typeof src.ambientGlow === "boolean"
         ? src.ambientGlow

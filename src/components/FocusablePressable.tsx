@@ -27,6 +27,8 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
   focusBorderColor?: string;
   /** Disable inner translucent tint/elevation overlay (ideal for logo/artwork tiles). */
   noFocusWash?: boolean;
+  /** Optional ref forwarded to the underlying Pressable for Android TV nextFocus* node handles. */
+  pressableRef?: React.Ref<React.ComponentRef<typeof Pressable>>;
   children?: React.ReactNode | ((state: FocusableState) => React.ReactNode);
 };
 
@@ -46,6 +48,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   focusRadius,
   focusBorderColor,
   noFocusWash = false,
+  pressableRef,
   disabled,
   focusable = true,
   accessible,
@@ -176,6 +179,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
 
   const pressableNode = (
     <Pressable
+      ref={pressableRef}
       {...rest}
       disabled={disabled}
       focusable={canFocus}
