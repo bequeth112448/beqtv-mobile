@@ -1864,6 +1864,25 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const [heroPreviewMuted, setHeroPreviewMuted] = useState(true);
   const [heroPreviewPlaying, setHeroPreviewPlaying] = useState(false);
   const [seriesPreviewLinks, setSeriesPreviewLinks] = useState<ExtractorLink[]>([]);
+  const [lockedPreview, setLockedPreview] = useState<{
+    sessionKey: string;
+    links: ExtractorLink[];
+  } | null>(null);
+  useEffect(() => {
+    if (!detailVisible) {
+      setLockedPreview(null);
+      return;
+    }
+    if (lockedPreview) return;
+    const isSer = Boolean(detailData?.episodes && detailData.episodes.length > 0);
+    const candidates = isSer ? seriesPreviewLinks : links;
+    if (candidates.length > 0) {
+      setLockedPreview({
+        sessionKey: detailData?.url || "__detail__",
+        links: candidates
+      });
+    }
+  }, [detailData?.episodes, detailData?.url, detailVisible, links, lockedPreview, seriesPreviewLinks]);
   const [curatedResolvingSource, setCuratedResolvingSource] = useState(false);
   const [curatedSourceMessage, setCuratedSourceMessage] = useState("");
   const [curatedCastLine, setCuratedCastLine] = useState("");
@@ -12255,14 +12274,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           hasWideBackdrop={hasWideBackdrop}
                           links={
                             detailPreviewEnabled && !isTvLayout
-                              ? previewCandidates
+                              ? lockedPreview?.links ?? previewCandidates
                               : EMPTY_PREVIEW_LINKS
                           }
                           isLive={detailData.type === "Live"}
                           active={detailVisible && detailPreviewEnabled && !isTvLayout}
                           muted={heroPreviewMuted}
                           isTvLayout={isTvLayout}
-                          sessionKey={detailData.url}
+                          sessionKey={lockedPreview?.sessionKey ?? detailData.url}
                           onVideoActiveChange={setHeroPreviewPlaying}
                         />
 
