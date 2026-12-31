@@ -326,6 +326,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
         contentFit={contentFit}
         cachePolicy={isTv ? "disk" : "memory-disk"}
         allowDownscaling
+        autoplay={!isTv}
         priority={isTv ? "low" : "normal"}
         recyclingKey={`${itemKey}::${activeState.attemptIdx}`}
         transition={isTv ? 0 : 120}
@@ -343,6 +344,7 @@ export const SmartPosterImage = React.memo(function SmartPosterImage({
         contentFit={contentFit}
         cachePolicy={isTv ? "disk" : "memory-disk"}
         allowDownscaling
+        autoplay={!isTv}
         priority={isTv ? "low" : "normal"}
         recyclingKey={`fb::${itemKey}`}
         transition={isTv ? 0 : 120}
