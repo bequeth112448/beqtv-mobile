@@ -68,9 +68,8 @@ const TABS: TabDef[] = [
   },
   {
     key: "discover",
-    label: "Dizi ve\nFilmler",
+    label: "Dizi ve Filmler",
     accessibilityLabel: "Dizi ve Filmler",
-    multiline: true,
     icon: (color, size) => <EpisodesIcon size={size} color={color} />
   },
   {
@@ -386,9 +385,9 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                   </View>
                   <View style={[styles.labelSlot, { height: labelSlotHeight }]}>
                     <Text
-                      numberOfLines={tab.multiline ? 2 : 1}
+                      numberOfLines={1}
                       adjustsFontSizeToFit
-                      minimumFontScale={0.76}
+                      minimumFontScale={0.68}
                       style={[
                         styles.tabLabel,
                         active && styles.tabLabelActive,
@@ -602,9 +601,9 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                     </View>
                     <View style={[styles.labelSlot, { height: labelSlotHeight }]}>
                       <Text
-                        numberOfLines={tab.multiline ? 2 : 1}
+                        numberOfLines={1}
                         adjustsFontSizeToFit
-                        minimumFontScale={0.76}
+                        minimumFontScale={0.68}
                         style={[
                           styles.tabLabel,
                           active && styles.tabLabelActive,
@@ -667,7 +666,7 @@ const styles = StyleSheet.create({
   nativeTabContent: {
     alignItems: "center",
     justifyContent: "center",
-    gap: 1.5,
+    gap: 0,
     paddingHorizontal: 2
   },
   iconSlot: {
@@ -707,7 +706,7 @@ const styles = StyleSheet.create({
     height: "100%",
     alignItems: "center",
     justifyContent: "center",
-    gap: 1.5,
+    gap: 0,
     paddingHorizontal: 2
   },
   tabLabel: {
