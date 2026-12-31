@@ -967,15 +967,19 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
         </View>
       )}
 
-      <ScrollView
+      <FlatList
         horizontal
+        data={favoriteChannels}
+        keyExtractor={ch => ch.url}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        removeClippedSubviews={false}
         showsHorizontalScrollIndicator={false}
         style={compactInline ? { flex: 1, minWidth: 0 } : { flexGrow: 0 }}
         contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 11 : 8 }]}
-      >
-        {favoriteChannels.map(ch => (
+        renderItem={({ item: ch }) => (
           <FocusablePressable
-            key={ch.url}
             disableFocusScale
             focusRadius={RADII.md}
             onPress={() => onPlayFavoriteChannel?.(ch)}
@@ -1008,8 +1012,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
               {ch.name}
             </Text>
           </FocusablePressable>
-        ))}
-      </ScrollView>
+        )}
+      />
     </View>
   );
 

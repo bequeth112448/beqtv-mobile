@@ -3952,8 +3952,11 @@ export default function App() {
       : ["Tümü", ...base];
   }, [channels, favoriteChannelUrls.length]);
 
+  // Yazarken arama kutusu takılmasın diye liste süzme işi ertelenir.
+  const deferredSearch = React.useDeferredValue(search);
+
   const filteredChannels = useMemo(() => {
-    const tokens = tokenizeSearchQuery(search);
+    const tokens = tokenizeSearchQuery(deferredSearch);
     const favSet = new Set(favoriteChannelUrls);
     return channels.filter(
       channel =>
@@ -3961,9 +3964,9 @@ export default function App() {
           (selectedCategory === "Favoriler"
             ? favSet.has(channel.url)
             : channel.category === selectedCategory)) &&
-        (tokens.length === 0 || matchesSearchQuery(channel.name, search, tokens))
+        (tokens.length === 0 || matchesSearchQuery(channel.name, deferredSearch, tokens))
     );
-  }, [channels, favoriteChannelUrls, search, selectedCategory]);
+  }, [channels, favoriteChannelUrls, deferredSearch, selectedCategory]);
 
   async function persistCloudStream(
     nextRepos: CloudStreamRepo[],
