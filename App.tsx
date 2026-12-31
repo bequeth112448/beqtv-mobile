@@ -59,6 +59,7 @@ import type {
 } from "./src/cloudstream/types";
 import { AnimatedScreenTransition } from "./src/components/AnimatedScreenTransition";
 import { ApkUpdateModal } from "./src/components/ApkUpdateModal";
+import { TvFocusGlideProvider } from "./src/components/TvFocusGlide";
 import { EditPlaylistModal } from "./src/components/EditPlaylistModal";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { FocusablePressable } from "./src/components/FocusablePressable";
@@ -5994,6 +5995,7 @@ export default function App() {
       <TvModeContext.Provider value={isTvLayout}>
       <TvMotionContext.Provider value={tvMotionPrefs}>
       <ThemeContext.Provider value={activeTheme}>
+      <TvFocusGlideProvider enabled={isTvLayout}>
       <SafeAreaView
         style={[
           styles.safeArea,
@@ -6364,6 +6366,7 @@ export default function App() {
         </>
       )}
       </SafeAreaView>
+      </TvFocusGlideProvider>
     </ThemeContext.Provider>
     </TvMotionContext.Provider>
     </TvModeContext.Provider>

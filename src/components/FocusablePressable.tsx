@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { useTheme } from "../theme";
 import { useIsTvMode, useTvMotionPrefs } from "../tvScale";
+import { useTvFocusGlide } from "./TvFocusGlide";
 
 type FocusableState = PressableStateCallbackType & { focused: boolean };
 
@@ -29,6 +30,8 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
   noFocusWash?: boolean;
   /** Hide the default outer focus ring when children render their own artwork-hugging ring. */
   hideFocusRing?: boolean;
+  /** Optional ref to a child View (e.g. poster artwork) that the TV gliding ring should hug. */
+  focusTargetRef?: React.RefObject<React.ComponentRef<typeof View> | null>;
   /** Optional ref forwarded to the underlying Pressable for Android TV nextFocus* node handles. */
   pressableRef?: React.Ref<React.ComponentRef<typeof Pressable>>;
   children?: React.ReactNode | ((state: FocusableState) => React.ReactNode);
@@ -51,6 +54,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   focusBorderColor,
   noFocusWash = false,
   hideFocusRing = false,
+  focusTargetRef,
   pressableRef,
   disabled,
   focusable = true,
@@ -64,6 +68,12 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const theme = useTheme();
   const isTv = useIsTvMode();
   const tvMotion = useTvMotionPrefs();
+  const glide = useTvFocusGlide();
+  const useGlide = Boolean(isTv && glide?.enabled && !hideFocusRing);
+  const hostViewRef = useRef<React.ComponentRef<typeof View> | null>(null);
+  const glideTokenRef = useRef(0);
+  const glideTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const unscaledSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const scaleAnimRef = useRef<Animated.Value | null>(null);
   const ringOpacityRef = useRef<Animated.Value | null>(null);
   if (scaleAnimRef.current === null) {
@@ -137,6 +147,63 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     );
   }, [flatStyle?.backgroundColor, focusBorderColor, canFocus, theme.accent]);
 
+  const clearGlideTimers = useCallback(() => {
+    if (glideTimersRef.current.length > 0) {
+      for (const t of glideTimersRef.current) clearTimeout(t);
+      glideTimersRef.current = [];
+    }
+  }, []);
+
+  const measureAndReportGlide = useCallback(
+    (isInitial: boolean) => {
+      if (!useGlide || !glide) return;
+      const targetNode = focusTargetRef?.current ?? hostViewRef.current;
+      if (!targetNode || typeof targetNode.measureInWindow !== "function") return;
+      try {
+        targetNode.measureInWindow((x, y, width, height) => {
+          if (width <= 4 || height <= 4) return;
+          let effScale = 1;
+          if (isInitial) {
+            unscaledSizeRef.current = { w: width, h: height };
+            effScale = targetScale;
+          } else if (
+            unscaledSizeRef.current.w > 0 &&
+            width < unscaledSizeRef.current.w * (1 + (targetScale - 1) * 0.4)
+          ) {
+            effScale = targetScale;
+          }
+          const cx = x + width / 2;
+          const cy = y + height / 2;
+          const sw = width * effScale;
+          const sh = height * effScale;
+          const tok = glide.reportFocus(
+            {
+              x: cx - sw / 2,
+              y: cy - sh / 2,
+              width: sw,
+              height: sh,
+              radius: resolvedRadius
+            },
+            isInitial ? undefined : glideTokenRef.current
+          );
+          if (tok > 0) glideTokenRef.current = tok;
+        });
+      } catch {
+        // Ignore measurement errors on unmounted/transitioning views
+      }
+    },
+    [focusTargetRef, glide, resolvedRadius, targetScale, useGlide]
+  );
+
+  useEffect(() => {
+    return () => {
+      clearGlideTimers();
+      if (glide && glideTokenRef.current > 0) {
+        glide.reportBlur(glideTokenRef.current);
+      }
+    };
+  }, [clearGlideTimers, glide]);
+
   useEffect(() => {
     const scaleAnim = scaleAnimRef.current;
     const ringAnim = ringOpacityRef.current;
@@ -144,14 +211,17 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     if (lastFocusedRef.current === showFocused) return;
     lastFocusedRef.current = showFocused;
 
-    const animations: Animated.CompositeAnimation[] = [
-      Animated.timing(ringAnim, {
-        toValue: showFocused ? 1 : 0,
-        duration: isTv ? (showFocused ? tvTiming.ringIn : tvTiming.ringOut) : showFocused ? 160 : 120,
-        easing: showFocused ? Easing.out(Easing.cubic) : Easing.in(Easing.quad),
-        useNativeDriver: true
-      })
-    ];
+    const animations: Animated.CompositeAnimation[] = [];
+    if (!useGlide) {
+      animations.push(
+        Animated.timing(ringAnim, {
+          toValue: showFocused ? 1 : 0,
+          duration: isTv ? (showFocused ? tvTiming.ringIn : tvTiming.ringOut) : showFocused ? 160 : 120,
+          easing: showFocused ? Easing.out(Easing.cubic) : Easing.in(Easing.quad),
+          useNativeDriver: true
+        })
+      );
+    }
 
     if (targetScale !== 1) {
       animations.push(
@@ -165,26 +235,40 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       );
     }
 
+    if (animations.length === 0) return;
     const combo = Animated.parallel(animations);
     combo.start();
     return () => combo.stop();
-  }, [isTv, showFocused, targetScale, tvTiming]);
+  }, [isTv, showFocused, targetScale, tvTiming, useGlide]);
 
   const handleFocus = useCallback(
     (event: Parameters<NonNullable<PressableProps["onFocus"]>>[0]) => {
       if (!canFocus) return;
       setFocused(true);
+      if (useGlide) {
+        clearGlideTimers();
+        measureAndReportGlide(true);
+        // Re-sync after fast horizontal/vertical list scrolling settles so the ring stays locked onto the card.
+        glideTimersRef.current = [
+          setTimeout(() => measureAndReportGlide(false), 180),
+          setTimeout(() => measureAndReportGlide(false), 360)
+        ];
+      }
       onFocus?.(event);
     },
-    [canFocus, onFocus]
+    [canFocus, clearGlideTimers, measureAndReportGlide, onFocus, useGlide]
   );
 
   const handleBlur = useCallback(
     (event: Parameters<NonNullable<PressableProps["onBlur"]>>[0]) => {
       setFocused(false);
+      if (useGlide && glide && glideTokenRef.current > 0) {
+        clearGlideTimers();
+        glide.reportBlur(glideTokenRef.current);
+      }
       onBlur?.(event);
     },
-    [onBlur]
+    [clearGlideTimers, glide, onBlur, useGlide]
   );
 
   const pressableStyle = useCallback(
@@ -224,7 +308,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
           {typeof children === "function"
             ? children({ ...state, focused: showFocused })
             : children}
-          {!hideFocusRing && isTv && (
+          {!hideFocusRing && !useGlide && isTv && (
             <Animated.View
               pointerEvents="none"
               style={[
@@ -237,7 +321,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
               ]}
             />
           )}
-          {!hideFocusRing && (
+          {!hideFocusRing && !useGlide && (
             <Animated.View
               pointerEvents="none"
               style={[
@@ -267,6 +351,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
 
   return (
     <Animated.View
+      ref={hostViewRef}
       style={[
         containerStyle,
         showFocused && styles.scaledFocusZ,
