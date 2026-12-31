@@ -540,13 +540,12 @@ const PosterCard = React.memo(function PosterCard({
   const handlePress = useCallback(() => {
     onPress(item);
   }, [item, onPress]);
-  const posterWrapRef = useRef<React.ComponentRef<typeof View> | null>(null);
 
   return (
     <FocusablePressable
       disableFocusScale={!isTvLayout}
+      hideFocusRing={isTvLayout}
       noFocusWash={isTvLayout}
-      focusTargetRef={isTvLayout ? posterWrapRef : undefined}
       focusRadius={RADII.md}
       nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
@@ -559,9 +558,14 @@ const PosterCard = React.memo(function PosterCard({
       {({ focused }) => (
         <>
           <View
-            ref={posterWrapRef}
-            collapsable={false}
-            style={[styles.posterImageWrap, { width: imgW, height: imgH }]}
+            style={[
+              styles.posterImageWrap,
+              { width: imgW, height: imgH },
+              isTvLayout && focused && {
+                borderWidth: 1.5,
+                borderColor: "rgba(255, 255, 255, 0.65)"
+              }
+            ]}
           >
               <SmartPosterImage
                 uri={item.posterUrl}
