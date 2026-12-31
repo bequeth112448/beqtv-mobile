@@ -130,7 +130,8 @@ export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
           styles.focusRing,
           {
             borderRadius: radius,
-            borderColor: borderColor ?? "rgba(255, 255, 255, 0.68)",
+            borderColor: borderColor ?? theme.accent,
+            borderWidth: 2,
             opacity: ringOpacity
           }
         ]}
@@ -325,7 +326,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const ringBorderColor =
     focusBorderColor ??
     (isTv
-      ? "rgba(255, 255, 255, 0.68)"
+      ? theme.accent
       : isSolidColorBg
         ? "rgba(255, 255, 255, 0.85)"
         : theme.accent);

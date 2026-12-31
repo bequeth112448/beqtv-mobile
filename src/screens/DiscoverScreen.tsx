@@ -196,7 +196,7 @@ import {
 } from "../searchScheduler";
 
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
-import { type TvScale, useTvScale } from "../tvScale";
+import { type TvScale, useTvMotionPrefs, useTvScale } from "../tvScale";
 import type { WatchHistoryItem } from "../watchHistoryStorage";
 import {
   createEmptyCatalogCache,
@@ -744,11 +744,22 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
   const tvHScroll = useTvHorizontalScroll(hListRef, slotSize, category.items.length);
 
   // Scoped GPU-synced sliding indicator for horizontal TV rows (never desyncs on vertical or horizontal scroll).
+  const tvMotion = useTvMotionPrefs();
   const useRowGlide = isTvLayout && !isTop10;
-  const ringW = isWide ? wideW : cardW;
-  const ringH = isWide ? wideH : cardH;
-  const ringLeft = isWide ? 14 : 17; // paddingHorizontal: 14 (+ posterCard.padding: 3)
-  const ringTop = isWide ? 10 : 13;  // paddingVertical: 10 (+ posterCard.padding: 3)
+  const baseW = isWide ? wideW : cardW;
+  const baseH = isWide ? wideH : cardH;
+  const focusFactor =
+    tvMotion.focusScale === "auto" ? 1.08 : 1 + tvMotion.focusScale / 100;
+  const k = tv ? tv.k : 1;
+  // Exact scaled poster bounds so the growing artwork never overflows the sliding frame.
+  const scaledW = baseW * focusFactor;
+  const scaledH = baseH * focusFactor;
+  const cardCenterY = isWide ? 10 + baseH / 2 : 10 + (3 + baseH + 41 * k + 3) / 2;
+  const artTopUnscaled = isWide ? 10 : 13;
+  const ringW = Math.round(scaledW + 2);
+  const ringH = Math.round(scaledH + 2);
+  const ringLeft = Math.round((isWide ? 14 : 17) - (scaledW - baseW) / 2 - 1);
+  const ringTop = Math.round(cardCenterY + (artTopUnscaled - cardCenterY) * focusFactor - 1);
 
   const scrollX = useRef(new Animated.Value(0)).current;
   const glideX = useRef(new Animated.Value(0)).current;
@@ -1038,8 +1049,8 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
                 width: ringW,
                 height: ringH,
                 borderRadius: RADII.md,
-                borderWidth: 1.5,
-                borderColor: "rgba(255, 255, 255, 0.72)",
+                borderWidth: 2,
+                borderColor: theme.accent,
                 opacity: indicatorBorderOpacity,
                 transform: [{ translateX: indicatorTranslateX }]
               }}
