@@ -3308,6 +3308,16 @@ export default function App() {
     };
   }, []);
 
+  // The release can appear in the feed before CI has uploaded BeqTV.apk; only announce it once the file is downloadable.
+  const apkFileReady = async (url: string): Promise<boolean> => {
+    try {
+      const res = await fetch(url, { method: "HEAD", headers: { "Cache-Control": "no-cache" } });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
   const checkLatestApkRelease = async (
     allowApiFallback = true
   ): Promise<{
@@ -3326,6 +3336,9 @@ export default function App() {
         if (atomTag) {
           const directUrl = `${GITHUB_RELEASE_DOWNLOAD_BASE}/${encodeURIComponent(atomTag)}/BeqTV.apk`;
           if (isRemoteVersionNewer(atomTag, CURRENT_APP_VERSION)) {
+            if (!(await apkFileReady(directUrl))) {
+              return { found: false, version: "", url: null };
+            }
             return { found: true, version: atomTag, url: directUrl };
           }
           return { found: false, version: atomTag, url: null };
@@ -3345,6 +3358,9 @@ export default function App() {
       if (redirectedTag) {
         const directUrl = `${GITHUB_RELEASE_DOWNLOAD_BASE}/${encodeURIComponent(redirectedTag)}/BeqTV.apk`;
         if (isRemoteVersionNewer(redirectedTag, CURRENT_APP_VERSION)) {
+          if (!(await apkFileReady(directUrl))) {
+            return { found: false, version: "", url: null };
+          }
           return { found: true, version: redirectedTag, url: directUrl };
         }
         return { found: false, version: redirectedTag, url: null };
