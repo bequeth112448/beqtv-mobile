@@ -562,15 +562,14 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
           !inRow && styles.heroCardPortrait,
           inRow
             ? {
-                flex: 1,
-                minHeight: 108,
+                width: "100%",
+                height: isTabletPortrait ? 152 : 124,
                 backgroundColor: theme.surfaceElevated,
                 borderColor: theme.borderTint
               }
             : {
                 width: "100%",
-                height: 148,
-                minHeight: 138,
+                height: 144,
                 backgroundColor: theme.surfaceElevated,
                 borderColor: theme.borderTint
               }
@@ -578,7 +577,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
       >
         <CinemaCardBackdrop section={card.key} surfaceColor={theme.surfaceElevated} isTvMode={isTvMode} />
 
-        <View style={[styles.heroCardInner, inRow ? { padding: 15 } : { padding: 16 }]}>
+        <View style={[styles.heroCardInner, inRow ? { padding: 14 } : { padding: 16 }]}>
           <View style={styles.heroTopRow}>
             <View
               style={[
@@ -1273,7 +1272,6 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
             scrollEnabled
             style={{ flex: 1 }}
             contentContainerStyle={{
-              flexGrow: 1,
               gap: bodyGap,
               paddingBottom: isTvMode ? 28 : 96
             }}
@@ -1462,8 +1460,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
               style={[
                 styles.landscapeRow,
                 {
-                  flex: 1,
-                  minHeight: 112
+                  width: "100%",
+                  height: isCompactLandscape ? 116 : 138
                 }
               ]}
             >
@@ -1480,7 +1478,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
                     style={[
                       styles.landscapeCard,
                       {
-                        flex: 1,
+                        width: "100%",
+                        height: "100%",
                         backgroundColor: theme.surfaceElevated,
                         borderColor: theme.borderTint
                       }
@@ -1568,7 +1567,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
               <View
                 style={[
                   useSideBySideHero ? styles.heroRowTablet : styles.heroStackPhone,
-                  useSideBySideHero ? { flex: 1, minHeight: 108 } : { width: "100%" }
+                  { width: "100%" }
                 ]}
               >
                 {primaryCards.map((card, index) =>
