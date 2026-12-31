@@ -8,6 +8,7 @@
     "android": "expo start --android",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
+    "postinstall": "node scripts/patch-glass-tabs.cjs",
     "test": "node --experimental-strip-types --test tests/playlist.test.mjs tests/cloudstream.test.mjs tests/library.test.mjs tests/deviceAuth.test.mjs tests/extras.test.mjs"
   },
   "dependencies": {

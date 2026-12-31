@@ -57,17 +57,21 @@ export function isAndroidLiquidGlassSupported(): boolean {
 
 type SafeLiquidGlassBackdropProps = ViewProps & {
   sourceName?: string;
+  enabled?: boolean;
   blurTargetRef?: RefObject<ComponentRef<typeof View> | null>;
 };
 
 /**
  * Wraps the main screen workspace as a backdrop source:
- * - On Android 13+ (v1.8.0+ APK): uses GlassBackdropSource for real GPU AGSL refraction + blur
+ * - On Android 13+ (v1.8.0+ APK): uses GlassBackdropSource for real GPU AGSL refraction + blur.
+ *   When `enabled` is false, passes an empty name so our patched GlassBackdropSource skips all
+ *   display-list capture with zero React tree remounting.
  * - On Android <= 12 or v1.7.0 APK: falls back to SafeBlurTargetView (expo-blur)
  * - On Android TV: plain View with zero backdrop capture overhead
  */
 export const SafeLiquidGlassBackdrop = React.memo(function SafeLiquidGlassBackdrop({
   sourceName = "screen",
+  enabled = true,
   blurTargetRef,
   children,
   ...rest
@@ -76,7 +80,7 @@ export const SafeLiquidGlassBackdrop = React.memo(function SafeLiquidGlassBackdr
   if (glassMod) {
     const BackdropSource = glassMod.GlassBackdropSource;
     return (
-      <BackdropSource name={sourceName} {...rest}>
+      <BackdropSource name={enabled ? sourceName : ""} {...rest}>
         {children}
       </BackdropSource>
     );

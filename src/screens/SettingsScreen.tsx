@@ -336,6 +336,27 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             );
           })}
         </View>
+        {!isTvLayout && (
+          <View
+            style={{
+              marginTop: 14,
+              paddingTop: 10,
+              borderTopWidth: 1,
+              borderTopColor: theme.borderTint
+            }}
+          >
+            <SettingToggleRow
+              label="Liquid Glass Alt Bar"
+              sub="Gerçek zamanlı cam kırılması ve bulanıklık efekti. Düşük donanımlı telefonlarda kapatmak akıcılığı artırır"
+              value={settings.liquidGlassEnabled}
+              onToggle={value => onUpdateSettings({ liquidGlassEnabled: value })}
+              labelStyle={labelTvStyle}
+              subStyle={subTvStyle}
+              accent={theme.accent}
+              accentSoft={theme.accentSoft}
+            />
+          </View>
+        )}
       </View>
 
       {/* Önbellek & Depolama */}

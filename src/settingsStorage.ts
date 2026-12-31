@@ -24,6 +24,7 @@ export type AppSettings = {
   hudTimeoutSeconds: 3 | 4 | 6;
   bufferDurationSeconds: 10 | 20 | 30 | 60;
   themeColor: ThemePresetKey;
+  liquidGlassEnabled: boolean;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -42,7 +43,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   preferredSubtitleLang: "",
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
-  themeColor: "obsidian-crimson"
+  themeColor: "obsidian-crimson",
+  liquidGlassEnabled: true
 };
 
 function migrateThemeKey(raw: unknown): ThemePresetKey {
@@ -153,7 +155,11 @@ export async function loadAppSettings(): Promise<AppSettings> {
         parsed.bufferDurationSeconds === 60
           ? parsed.bufferDurationSeconds
           : DEFAULT_APP_SETTINGS.bufferDurationSeconds,
-      themeColor: migrateThemeKey(parsed.themeColor)
+      themeColor: migrateThemeKey(parsed.themeColor),
+      liquidGlassEnabled:
+        typeof parsed.liquidGlassEnabled === "boolean"
+          ? parsed.liquidGlassEnabled
+          : DEFAULT_APP_SETTINGS.liquidGlassEnabled
     };
   } catch {
     return DEFAULT_APP_SETTINGS;

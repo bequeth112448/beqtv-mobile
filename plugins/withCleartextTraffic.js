@@ -117,6 +117,10 @@ module.exports = function withCleartextTraffic(config) {
           fs.copyFileSync(src, dest);
         }
       }
+      const glassPatch = path.join(projectRoot, "scripts/patch-glass-tabs.cjs");
+      if (fs.existsSync(glassPatch)) {
+        require(glassPatch);
+      }
       return modConfig;
     }
   ]);

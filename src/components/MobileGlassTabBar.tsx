@@ -24,6 +24,7 @@ import {
   isAndroidLiquidGlassSupported,
   SafeAndroidGlassTabs
 } from "./SafeLiquidGlass";
+import { useTheme } from "../theme";
 
 export type MobileGlassTab = "home" | "live" | "discover" | "search" | "plugins" | "settings";
 
@@ -31,6 +32,7 @@ type MobileGlassTabBarProps = {
   activeScreen: MobileGlassTab;
   onSelectScreen: (screen: MobileGlassTab) => void;
   blurTargetRef?: RefObject<ComponentRef<typeof View> | null>;
+  liquidGlassEnabled?: boolean;
 };
 
 type TabDef = {
@@ -85,16 +87,20 @@ const INSET = 4;
 
 /**
  * Apple iOS 26 Liquid Glass floating bottom dock for mobile:
- * - On Android 13+ (v1.8.0+ APK): renders native GPU AGSL AndroidGlassTabs with real-time
- *   backdrop blur, optical edge/corner light refraction, chromatic dispersion, nested 4dp
- *   resting capsule, and interactive touch/drag/scrub sliding liquid glass droplet!
- * - On Android <= 12 or older APKs: seamlessly falls back to native expo-blur / smoked glass.
+ * - When `liquidGlassEnabled` is true:
+ *   - On Android 13+ (v1.8.0+ APK): renders native GPU AGSL AndroidGlassTabs with real-time
+ *     backdrop blur, optical edge/corner light refraction, and strictly clamped liquid droplet.
+ *   - On Android <= 12 or older APKs: falls back to native expo-blur / smoked glass.
+ * - When `liquidGlassEnabled` is false:
+ *   - Renders a lightweight zero-blur matte capsule using the active theme colors for max FPS.
  */
 export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   activeScreen,
   onSelectScreen,
-  blurTargetRef
+  blurTargetRef,
+  liquidGlassEnabled = true
 }: MobileGlassTabBarProps) {
+  const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
   const barHeight = isLandscape ? 58 : 68;
@@ -103,8 +109,9 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   const pillRadius = pillHeight / 2;
   const barWidth = isLandscape ? Math.min(470, width - 32) : Math.min(440, width - 16);
 
-  const hasNativeAgslGlass = isAndroidLiquidGlassSupported();
-  const hasRealBlur = !hasNativeAgslGlass && isNativeBlurAvailable() && Boolean(blurTargetRef);
+  const hasNativeAgslGlass = liquidGlassEnabled && isAndroidLiquidGlassSupported();
+  const hasRealBlur =
+    liquidGlassEnabled && !hasNativeAgslGlass && isNativeBlurAvailable() && Boolean(blurTargetRef);
 
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [innerWidth, setInnerWidth] = useState(0);
@@ -132,7 +139,11 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   }, []);
 
   useEffect(() => {
-    if (hasNativeAgslGlass || slotWidth <= 0) return;
+    if (hasNativeAgslGlass) {
+      initializedRef.current = false;
+      return;
+    }
+    if (slotWidth <= 0) return;
     const targetX = activeIndex * slotWidth;
     if (!initializedRef.current) {
       initializedRef.current = true;
@@ -239,21 +250,26 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
     );
   }
 
-  // Fallback for Android <= 12 or older APKs (native expo-blur when available, else smoked glass)
+  // Fallback for Android <= 12, older APKs, or when Liquid Glass is disabled in Settings
   return (
     <View pointerEvents="box-none" style={styles.rootAnchor}>
-      <View pointerEvents="none" style={[styles.bottomAtmosphere, { height: isLandscape ? 70 : 88 }]}>
-        <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="lg-native-veil" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor="#050608" stopOpacity="0" />
-              <Stop offset="62%" stopColor="#050608" stopOpacity="0.34" />
-              <Stop offset="100%" stopColor="#050608" stopOpacity="0.72" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100" height="100" fill="url(#lg-native-veil)" />
-        </Svg>
-      </View>
+      {liquidGlassEnabled && (
+        <View
+          pointerEvents="none"
+          style={[styles.bottomAtmosphere, { height: isLandscape ? 70 : 88 }]}
+        >
+          <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="lg-native-veil" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor="#050608" stopOpacity="0" />
+                <Stop offset="62%" stopColor="#050608" stopOpacity="0.34" />
+                <Stop offset="100%" stopColor="#050608" stopOpacity="0.72" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100" height="100" fill="url(#lg-native-veil)" />
+          </Svg>
+        </View>
+      )}
 
       <View
         pointerEvents="box-none"
@@ -266,7 +282,13 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
               width: barWidth,
               height: barHeight,
               borderRadius: barRadius,
-              backgroundColor: hasRealBlur ? "rgba(16, 18, 22, 0.24)" : "rgba(20, 22, 26, 0.62)"
+              backgroundColor: !liquidGlassEnabled
+                ? theme.surfaceElevated
+                : hasRealBlur
+                  ? "rgba(16, 18, 22, 0.24)"
+                  : "rgba(20, 22, 26, 0.62)",
+              borderWidth: !liquidGlassEnabled ? 1 : 0,
+              borderColor: !liquidGlassEnabled ? theme.borderTint : "transparent"
             }
           ]}
         >
@@ -281,35 +303,37 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
             />
           )}
 
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <Svg width="100%" height="100%" viewBox="0 0 360 62" preserveAspectRatio="none">
-              <Defs>
-                <LinearGradient id="lg-native-glaze" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={hasRealBlur ? "0.10" : "0.12"} />
-                  <Stop offset="28%" stopColor="#1B1D22" stopOpacity={hasRealBlur ? "0.26" : "0.70"} />
-                  <Stop offset="100%" stopColor="#121418" stopOpacity={hasRealBlur ? "0.38" : "0.80"} />
-                </LinearGradient>
-                <LinearGradient id="lg-native-rim" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
-                  <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.08" />
-                  <Stop offset="70%" stopColor="#FFFFFF" stopOpacity="0.07" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.16" />
-                </LinearGradient>
-              </Defs>
+          {liquidGlassEnabled && (
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <Svg width="100%" height="100%" viewBox="0 0 360 62" preserveAspectRatio="none">
+                <Defs>
+                  <LinearGradient id="lg-native-glaze" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={hasRealBlur ? "0.10" : "0.12"} />
+                    <Stop offset="28%" stopColor="#1B1D22" stopOpacity={hasRealBlur ? "0.26" : "0.70"} />
+                    <Stop offset="100%" stopColor="#121418" stopOpacity={hasRealBlur ? "0.38" : "0.80"} />
+                  </LinearGradient>
+                  <LinearGradient id="lg-native-rim" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
+                    <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.08" />
+                    <Stop offset="70%" stopColor="#FFFFFF" stopOpacity="0.07" />
+                    <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.16" />
+                  </LinearGradient>
+                </Defs>
 
-              <Rect x="0" y="0" width="360" height="62" rx="31" fill="url(#lg-native-glaze)" />
-              <Rect
-                x="0.5"
-                y="0.5"
-                width="359"
-                height="61"
-                rx="30.5"
-                fill="none"
-                stroke="url(#lg-native-rim)"
-                strokeWidth="0.9"
-              />
-            </Svg>
-          </View>
+                <Rect x="0" y="0" width="360" height="62" rx="31" fill="url(#lg-native-glaze)" />
+                <Rect
+                  x="0.5"
+                  y="0.5"
+                  width="359"
+                  height="61"
+                  rx="30.5"
+                  fill="none"
+                  stroke="url(#lg-native-rim)"
+                  strokeWidth="0.9"
+                />
+              </Svg>
+            </View>
+          )}
 
           <View style={styles.trackArea}>
             <View style={styles.pillRow} onLayout={handleRowLayout}>
@@ -322,36 +346,41 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                       width: slotWidth,
                       height: pillHeight,
                       borderRadius: pillRadius,
-                      transform: [{ translateX }, { scaleX: stretchX }]
+                      transform: [{ translateX }, { scaleX: stretchX }],
+                      backgroundColor: !liquidGlassEnabled ? theme.active : "transparent",
+                      borderWidth: !liquidGlassEnabled ? 1 : 0,
+                      borderColor: !liquidGlassEnabled ? theme.accentBorder : "transparent"
                     }
                   ]}
                 >
-                  <Svg width="100%" height="100%" viewBox="0 0 100 54" preserveAspectRatio="none">
-                    <Defs>
-                      <LinearGradient id="lg-native-active" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.19" />
-                        <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.12" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.15" />
-                      </LinearGradient>
-                      <LinearGradient id="lg-native-active-rim" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.20" />
-                        <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.04" />
-                        <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.12" />
-                      </LinearGradient>
-                    </Defs>
+                  {liquidGlassEnabled && (
+                    <Svg width="100%" height="100%" viewBox="0 0 100 54" preserveAspectRatio="none">
+                      <Defs>
+                        <LinearGradient id="lg-native-active" x1="0" y1="0" x2="0" y2="1">
+                          <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.19" />
+                          <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.12" />
+                          <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.15" />
+                        </LinearGradient>
+                        <LinearGradient id="lg-native-active-rim" x1="0" y1="0" x2="0" y2="1">
+                          <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.20" />
+                          <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.04" />
+                          <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.12" />
+                        </LinearGradient>
+                      </Defs>
 
-                    <Rect x="0" y="0" width="100" height="54" rx="27" fill="url(#lg-native-active)" />
-                    <Rect
-                      x="0.5"
-                      y="0.5"
-                      width="99"
-                      height="53"
-                      rx="26.5"
-                      fill="none"
-                      stroke="url(#lg-native-active-rim)"
-                      strokeWidth="0.7"
-                    />
-                  </Svg>
+                      <Rect x="0" y="0" width="100" height="54" rx="27" fill="url(#lg-native-active)" />
+                      <Rect
+                        x="0.5"
+                        y="0.5"
+                        width="99"
+                        height="53"
+                        rx="26.5"
+                        fill="none"
+                        stroke="url(#lg-native-active-rim)"
+                        strokeWidth="0.7"
+                      />
+                    </Svg>
+                  )}
                 </Animated.View>
               )}
 

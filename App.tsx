@@ -5775,6 +5775,7 @@ export default function App() {
 
       <SafeLiquidGlassBackdrop
         sourceName="screen"
+        enabled={settings.liquidGlassEnabled}
         blurTargetRef={mobileBlurTargetRef}
         style={[styles.workspace, isTvLayout && !isFullscreen && styles.rootLayoutTv]}
       >
@@ -6052,6 +6053,7 @@ export default function App() {
           activeScreen={activeScreen}
           onSelectScreen={stableCbs.selectSection}
           blurTargetRef={mobileBlurTargetRef}
+          liquidGlassEnabled={settings.liquidGlassEnabled}
         />
       )}
 
