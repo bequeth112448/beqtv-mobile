@@ -2282,10 +2282,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     if (!catalogCacheEnabled || !catalogCacheReady) return;
     const forceAll = catalogRefreshNonce > 0;
-    // Never run unsolicited background plugin home scraping while browsing on Android TV
-    if (isTvLayout && !forceAll) return;
     let cancelled = false;
-    const startDelayMs = forceAll ? 250 : 2500;
+    const startDelayMs = forceAll ? 250 : isTvLayout ? 3500 : 2500;
 
     const timer = setTimeout(() => {
       if (cancelled || catalogRefreshRunningRef.current) return;
@@ -2317,15 +2315,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             t => t.plugin,
             preferredVideoLangRef.current
           );
-          const maxRefresh = isTvLayout ? (forceAll ? 8 : 3) : 14;
+          const maxRefresh = 14;
           const candidates: Array<
             | { kind: "installed"; plugin: InstalledPlugin }
             | { kind: "uninstalled"; plugin: CloudStreamPluginEntry; repo: CloudStreamRepo }
           > = [
             ...installedVod.map(plugin => ({ kind: "installed" as const, plugin })),
-            ...(isTvLayout && !forceAll
-              ? []
-              : repoVod.map(t => ({ kind: "uninstalled" as const, plugin: t.plugin, repo: t.repo })))
+            ...repoVod.map(t => ({ kind: "uninstalled" as const, plugin: t.plugin, repo: t.repo }))
           ]
             .filter(target => {
               if (forceAll) return true;
@@ -3023,7 +3019,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         return scoreVodTarget(b.plugin, bWarm) - scoreVodTarget(a.plugin, aWarm);
       });
 
-    if (isTvLayout) return;
     const maxPlugins = 12;
     const targets: Array<
       | { kind: "installed"; plugin: InstalledPlugin }
