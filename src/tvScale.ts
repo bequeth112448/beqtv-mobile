@@ -6,7 +6,9 @@ import type {
   TvScrollSpeedSetting
 } from "./settingsStorage";
 
-export const TvModeContext = createContext<boolean>(Platform.isTV);
+import { isTvOrWsaDevice } from "./deviceEnv";
+
+export const TvModeContext = createContext<boolean>(isTvOrWsaDevice());
 
 export function useIsTvMode(): boolean {
   return useContext(TvModeContext);

@@ -196,6 +196,7 @@ import {
 } from "../searchScheduler";
 
 import { COLORS, RADII, type ThemePreset, useTheme } from "../theme";
+import { isTvOrWsaDevice } from "../deviceEnv";
 import { type TvScale, useTvMotionPrefs, useTvScale } from "../tvScale";
 import type { WatchHistoryItem } from "../watchHistoryStorage";
 import {
@@ -1557,7 +1558,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const adaptivePerf = useMemo(
     () =>
       getAdaptivePerfProfile({
-        isTv: Platform.isTV,
+        isTv: isTvOrWsaDevice(),
         screenWidth,
         screenHeight,
         pixelRatio: PixelRatio.get(),
@@ -4169,7 +4170,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       isUnified &&
       sortedColdTargets.length > 0 &&
       !isPastUnifiedDeadline() &&
-      !(Platform.isTV && accumulated.length >= 6)
+      !(isTvOrWsaDevice() && accumulated.length >= 6)
     ) {
       setSearchProgress(
         `${completedFast} tarandı · yeni kaynaklar (${sortedColdTargets.length}) arka planda…`
@@ -7586,7 +7587,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       }
 
-      const maxReadyWorkers = Platform.isTV ? 4 : 12;
+      const maxReadyWorkers = isTvOrWsaDevice() ? 4 : 12;
       let activeReadyWorkers = 0;
       const readyTasks: Promise<void>[] = [];
       const pumpReadyQueue = () => {
@@ -7610,7 +7611,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (nativeBatchTargets.length === 0) return;
         const byId = new Map(nativeBatchTargets.map(p => [p.id, p]));
         const batchReqId = `cs-cur-${reqId}-batch`;
-        const batchConcurrency = Platform.isTV ? 4 : 8;
+        const batchConcurrency = isTvOrWsaDevice() ? 4 : 8;
         try {
           await searchNativeBatch(
             nativeBatchTargets.map(p => p.id),

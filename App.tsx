@@ -72,7 +72,7 @@ import { RemoteControlBar } from "./src/components/RemoteControlBar";
 import { TvNavRail } from "./src/components/TvNavRail";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
-import { isDesktopOrWsaWindow, isWsaOrEmulatorDevice } from "./src/deviceEnv";
+import { isDesktopOrWsaWindow, isTvOrWsaDevice, isWsaOrEmulatorDevice } from "./src/deviceEnv";
 import { useAppSafeInsets } from "./src/safeArea";
 import {
   isNativeFrameMonitorSupported,
@@ -566,11 +566,11 @@ export default function App() {
 
   const player = useVideoPlayer(null, videoPlayer => {
     videoPlayer.loop = false;
-    videoPlayer.timeUpdateEventInterval = Platform.isTV ? 1.0 : 0.5;
+    videoPlayer.timeUpdateEventInterval = isTvOrWsaDevice() ? 1.0 : 0.5;
   });
 
   const [adaptiveLiveBufferSec, setAdaptiveLiveBufferSec] = useState<number>(() =>
-    Platform.isTV ? 22 : 26
+    isTvOrWsaDevice() ? 22 : 26
   );
 
   useEffect(() => {

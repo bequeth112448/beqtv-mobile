@@ -47,3 +47,11 @@ export function isDesktopOrWsaWindow(width: number, height: number): boolean {
   return Math.min(width, height) >= 540;
 }
 
+/**
+ * Returns true on Android TV as well as WSA/emulators so they share identical
+ * TV layout, animations/effects, concurrency limits, and poster behavior.
+ */
+export function isTvOrWsaDevice(): boolean {
+  return Boolean(Platform.isTV || isWsaOrEmulatorDevice());
+}
+
