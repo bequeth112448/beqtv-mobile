@@ -1,3 +1,4 @@
+import { useRemoteStatus } from "../remote/remoteStatusStore";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dimensions,
@@ -931,3 +932,9 @@ const styles = StyleSheet.create({
     fontWeight: "800"
   }
 });
+
+export function ConnectedRemoteControlBar(
+  props: Omit<React.ComponentProps<typeof RemoteControlBar>, "status">
+) {
+  return <RemoteControlBar {...props} status={useRemoteStatus()} />;
+}

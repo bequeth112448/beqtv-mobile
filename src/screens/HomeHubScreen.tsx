@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
+  FlatList,
   Image,
   type ImageSourcePropType,
   Modal,
@@ -806,13 +807,18 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
         </Text>
       </View>
 
-      <ScrollView
+      <FlatList
         horizontal
+        data={watchlist}
+        keyExtractor={item => item.id}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        removeClippedSubviews={false}
         showsHorizontalScrollIndicator={false}
         style={{ flexGrow: 0 }}
         contentContainerStyle={[styles.shelfRow, { gap: isTvMode ? 12 : 10 }]}
-      >
-        {watchlist.map(item =>
+        renderItem={({ item }) =>
           compactWatchlistCards ? (
             <FocusablePressable
               key={item.id}
@@ -927,8 +933,8 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
               </Text>
             </FocusablePressable>
           )
-        )}
-      </ScrollView>
+        }
+      />
     </View>
   );
 

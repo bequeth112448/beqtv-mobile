@@ -68,7 +68,8 @@ import { SourceModal } from "./src/components/SourceModal";
 import { BottomGlassAmbientGlow, MobileGlassTabBar } from "./src/components/MobileGlassTabBar";
 import { SafeLiquidGlassBackdrop } from "./src/components/SafeLiquidGlass";
 import { PlusIcon } from "./src/components/PlayerIcons";
-import { RemoteControlBar } from "./src/components/RemoteControlBar";
+import { ConnectedRemoteControlBar } from "./src/components/RemoteControlBar";
+import { setRemoteStatus } from "./src/remote/remoteStatusStore";
 import { TvNavRail } from "./src/components/TvNavRail";
 import { UpdateBanner } from "./src/components/UpdateBanner";
 import { VideoPlayerBar, type PlaybackSource } from "./src/components/VideoPlayerBar";
@@ -387,7 +388,6 @@ export default function App() {
   const [remotePeers, setRemotePeers] = useState<RemotePeer[]>([]);
   const [connectedPeer, setConnectedPeer] = useState<RemotePeer | null>(null);
   const [incomingPeers, setIncomingPeers] = useState<RemotePeer[]>([]);
-  const [remoteStatus, setRemoteStatus] = useState<RemotePlaybackStatus | null>(null);
   const [castToRemote, setCastToRemote] = useState(true);
   const remoteSupported = useMemo(() => isNativeRemoteSupported(), []);
   const localDeviceInfoRef = React.useRef<LocalDeviceInfo | null>(null);
@@ -6424,10 +6424,9 @@ export default function App() {
           />
 
           {connectedPeer && (
-            <RemoteControlBar
+            <ConnectedRemoteControlBar
               isTvLayout={isTvLayout}
               peer={connectedPeer}
-              status={remoteStatus}
               castMode={castToRemote}
               onToggleCastMode={stableCbs.toggleCastMode}
               onSendCommand={stableCbs.sendPeerCommand}
