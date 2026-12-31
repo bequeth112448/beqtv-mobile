@@ -309,6 +309,37 @@ internal class GlassThumb(
     console.log("[patch-glass-tabs] Patched AndroidGlassTabs.kt (V2)");
   }
 
+  // 2b. Slower tap slide: make Spring stiffness mutable, use a soft spring for taps, stiff for drag.
+  const springKtPath = path.join(
+    pkgDir,
+    "android/src/main/java/expo/modules/androidglassview/PressInteraction.kt"
+  );
+  let springKt = fs.readFileSync(springKtPath, "utf8");
+  if (!springKt.includes("var stiffness: Float")) {
+    springKt = replaceExact(
+      springKt,
+      "  private val stiffness: Float,\n  private val threshold: Float,",
+      "  var stiffness: Float,\n  private val threshold: Float,",
+      "PressInteraction.kt Spring stiffness var"
+    );
+    fs.writeFileSync(springKtPath, springKt, "utf8");
+    tabsKt = fs.readFileSync(tabsKtPath, "utf8");
+    tabsKt = replaceExact(
+      tabsKt,
+      "    value.target = v.coerceIn(0f, lastIndex)\n    trackVelocity = true",
+      "    value.stiffness = 1000f\n    value.target = v.coerceIn(0f, lastIndex)\n    trackVelocity = true",
+      "AndroidGlassTabs.kt updateValue stiffness"
+    );
+    tabsKt = replaceExact(
+      tabsKt,
+      "    value.target = v.coerceIn(0f, lastIndex)\n    trackVelocity = false",
+      "    value.stiffness = 70f // slow, gentle slide when the selection changes by tap\n    value.target = v.coerceIn(0f, lastIndex)\n    trackVelocity = false",
+      "AndroidGlassTabs.kt moveToValue stiffness"
+    );
+    fs.writeFileSync(tabsKtPath, tabsKt, "utf8");
+    console.log("[patch-glass-tabs] Patched slow tap slide");
+  }
+
   // 3. Patch ExpoAndroidGlassViewModule.kt to expose dropletThemeColor & dropletCenterGlow
   const moduleKtPath = path.join(
     pkgDir,

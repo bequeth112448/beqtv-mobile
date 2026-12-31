@@ -310,8 +310,8 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
     Animated.parallel([
       Animated.spring(translateX, {
         toValue: targetX,
-        stiffness: 290,
-        damping: 27,
+        stiffness: 95,
+        damping: 19,
         mass: 0.78,
         useNativeDriver: true
       }),
