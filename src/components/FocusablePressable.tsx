@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
+  Easing,
   Pressable,
   StyleSheet,
   View,
@@ -20,16 +21,18 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
   focusedStyle?: StyleProp<ViewStyle>;
   pressedStyle?: StyleProp<ViewStyle>;
   disableFocusScale?: boolean;
+  /** Custom focus scale factor. Defaults to 1.07 on Android TV (Apple TV / Netflix feel), 1.02 on mobile. */
+  focusScale?: number;
   focusRadius?: number;
   focusBorderColor?: string;
   children?: React.ReactNode | ((state: FocusableState) => React.ReactNode);
 };
 
 /**
- * Crisp TV, Tablet & Mobile focus wrapper with a zero-layout-shift inner focus ring.
- * Switches automatically to a clean white ring on solid accent/white buttons so
- * D-pad focus stays unmistakable across every theme and screen.
- * On TV mode, scale animations and zIndex invalidations are skipped for 60fps D-pad traversal.
+ * Apple TV / Netflix / Disney+ style focus wrapper:
+ * - Fluid spring scale-up using native GPU driver (60fps, zero layout shift)
+ * - Softly fading, razor-thin theme-matched luminous ring (no thick harsh borders)
+ * - Elevated zIndex + tinted glow shadow so focused items float cleanly above neighbors
  */
 export const FocusablePressable = React.memo(function FocusablePressable({
   style,
@@ -37,6 +40,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   focusedStyle,
   pressedStyle,
   disableFocusScale = false,
+  focusScale,
   focusRadius,
   focusBorderColor,
   disabled,
@@ -50,16 +54,30 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const [focused, setFocused] = useState(false);
   const theme = useTheme();
   const isTv = useIsTvMode();
-  const skipScale = disableFocusScale || isTv;
   const scaleAnimRef = useRef<Animated.Value | null>(null);
-  if (!skipScale && scaleAnimRef.current === null) {
+  const ringOpacityRef = useRef<Animated.Value | null>(null);
+  if (scaleAnimRef.current === null) {
     scaleAnimRef.current = new Animated.Value(1);
   }
-  const lastScaledFocusedRef = useRef(false);
+  if (ringOpacityRef.current === null) {
+    ringOpacityRef.current = new Animated.Value(0);
+  }
+  const lastFocusedRef = useRef(false);
   const canFocus = Boolean(focusable) && !disabled;
   const showFocused = focused && canFocus;
+  const targetScale =
+    typeof focusScale === "number"
+      ? focusScale
+      : disableFocusScale
+        ? isTv
+          ? 1.03
+          : 1
+        : isTv
+          ? 1.08
+          : 1.02;
 
-  const needsFlatStyle = showFocused && (typeof focusRadius !== "number" || !focusBorderColor);
+  const needsFlatStyle =
+    showFocused && (typeof focusRadius !== "number" || !focusBorderColor);
   const flatStyle = useMemo(
     () => (needsFlatStyle ? StyleSheet.flatten(style) : undefined),
     [needsFlatStyle, style]
@@ -88,24 +106,37 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   }, [flatStyle?.backgroundColor, focusBorderColor, showFocused, theme.accent]);
 
   useEffect(() => {
-    if (skipScale) {
-      lastScaledFocusedRef.current = false;
-      return;
-    }
     const scaleAnim = scaleAnimRef.current;
-    if (!scaleAnim) return;
-    if (lastScaledFocusedRef.current === showFocused) return;
-    lastScaledFocusedRef.current = showFocused;
+    const ringAnim = ringOpacityRef.current;
+    if (!scaleAnim || !ringAnim) return;
+    if (lastFocusedRef.current === showFocused) return;
+    lastFocusedRef.current = showFocused;
 
-    const anim = Animated.spring(scaleAnim, {
-      toValue: showFocused ? 1.015 : 1,
-      friction: 8,
-      tension: 160,
-      useNativeDriver: true
-    });
-    anim.start();
-    return () => anim.stop();
-  }, [showFocused, skipScale]);
+    const animations: Animated.CompositeAnimation[] = [
+      Animated.timing(ringAnim, {
+        toValue: showFocused ? 1 : 0,
+        duration: showFocused ? 160 : 120,
+        easing: showFocused ? Easing.out(Easing.cubic) : Easing.in(Easing.quad),
+        useNativeDriver: true
+      })
+    ];
+
+    if (targetScale !== 1) {
+      animations.push(
+        Animated.spring(scaleAnim, {
+          toValue: showFocused ? targetScale : 1,
+          stiffness: showFocused ? 270 : 300,
+          damping: showFocused ? 22 : 26,
+          mass: 0.72,
+          useNativeDriver: true
+        })
+      );
+    }
+
+    const combo = Animated.parallel(animations);
+    combo.start();
+    return () => combo.stop();
+  }, [showFocused, targetScale]);
 
   const handleFocus = useCallback(
     (event: Parameters<NonNullable<PressableProps["onFocus"]>>[0]) => {
@@ -134,7 +165,11 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   );
 
   const ringBorderColor = focusBorderColor ?? (isSolidColorBg ? "#FFFFFF" : theme.accent);
-  const ringWashColor = isSolidColorBg ? "rgba(255, 255, 255, 0.16)" : theme.focusWash;
+  const ringWashColor = isSolidColorBg
+    ? "rgba(255, 255, 255, 0.14)"
+    : isTv
+      ? "rgba(255, 255, 255, 0.06)"
+      : theme.focusWash;
 
   const pressableNode = (
     <Pressable
@@ -151,35 +186,37 @@ export const FocusablePressable = React.memo(function FocusablePressable({
           {typeof children === "function"
             ? children({ ...state, focused: showFocused })
             : children}
-          {showFocused && (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.focusRing,
-                (isSolidColorBg || isTv) && styles.focusRingStrong,
-                {
-                  borderRadius: resolvedRadius,
-                  borderColor: ringBorderColor,
-                  backgroundColor: ringWashColor
-                }
-              ]}
-            />
-          )}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.focusRing,
+              isSolidColorBg && styles.focusRingSolid,
+              showFocused && {
+                shadowColor: ringBorderColor,
+                shadowOpacity: isTv ? 0.55 : 0.35,
+                shadowRadius: isTv ? 10 : 6,
+                shadowOffset: { width: 0, height: 0 },
+                elevation: isTv ? 8 : 0
+              },
+              {
+                opacity: ringOpacityRef.current!,
+                borderRadius: resolvedRadius,
+                borderColor: ringBorderColor,
+                backgroundColor: ringWashColor
+              }
+            ]}
+          />
         </>
       )}
     </Pressable>
   );
-
-  if (skipScale || !scaleAnimRef.current) {
-    return containerStyle ? <View style={containerStyle}>{pressableNode}</View> : pressableNode;
-  }
 
   return (
     <Animated.View
       style={[
         containerStyle,
         showFocused && styles.scaledFocusZ,
-        { transform: [{ scale: scaleAnimRef.current }] }
+        targetScale !== 1 ? { transform: [{ scale: scaleAnimRef.current! }] } : undefined
       ]}
     >
       {pressableNode}
@@ -192,7 +229,7 @@ const styles = StyleSheet.create({
     opacity: 0.85
   },
   scaledFocusZ: {
-    zIndex: 20
+    zIndex: 25
   },
   focusRing: {
     position: "absolute",
@@ -200,10 +237,10 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderWidth: 2,
+    borderWidth: 1.5,
     zIndex: 99
   },
-  focusRingStrong: {
-    borderWidth: 3
+  focusRingSolid: {
+    borderWidth: 1.75
   }
 });

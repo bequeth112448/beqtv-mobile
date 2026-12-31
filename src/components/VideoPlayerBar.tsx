@@ -1955,21 +1955,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
       hudAnimRef.current.stop();
       hudAnimRef.current = null;
     }
-    if (isTvUi) {
-      if (hudVisible && !drawerOpen) {
-        hudOpacity.setValue(1);
-        setHudMounted(true);
-      } else {
-        hudOpacity.setValue(0);
-        setHudMounted(false);
-      }
-      return;
-    }
     if (hudVisible && !drawerOpen) {
       setHudMounted(true);
       const anim = Animated.timing(hudOpacity, {
         toValue: 1,
-        duration: 180,
+        duration: isTvUi ? 210 : 190,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       });
@@ -1980,7 +1970,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     } else {
       const anim = Animated.timing(hudOpacity, {
         toValue: 0,
-        duration: 160,
+        duration: isTvUi ? 170 : 160,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true
       });
@@ -3270,15 +3260,29 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </View>
 
             {/* TOP BAR */}
-            <View
+            <Animated.View
               pointerEvents={scrubLocked ? "none" : "box-none"}
               importantForAccessibility={scrubLocked ? "no-hide-descendants" : "auto"}
-              style={[styles.fullscreenTopBar, scrubLocked && { opacity: 0.4 }]}
+              style={[
+                styles.fullscreenTopBar,
+                scrubLocked && { opacity: 0.4 },
+                {
+                  transform: [
+                    {
+                      translateY: hudOpacity.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [-14, 0]
+                      })
+                    }
+                  ]
+                }
+              ]}
             >
               <View style={[styles.fullscreenTopLeft, isTvUi && { gap: tv.pad(10, 14) }]}>
                 <FocusablePressable
                   focusable={!scrubLocked}
                   disabled={scrubLocked}
+                  focusScale={isTvUi ? 1.15 : 1.05}
                   accessibilityLabel="Geri dön"
                   onFocus={showHudTemporarily}
                   onPress={scrubLocked ? undefined : onClose}
@@ -3546,7 +3550,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   </FocusablePressable>
                 )}
               </View>
-            </View>
+            </Animated.View>
 
             {/* CENTER TRANSPORT CONTROLS */}
             <View
@@ -3562,6 +3566,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 <FocusablePressable
                   focusable={!scrubLocked}
                   disabled={scrubLocked}
+                  focusScale={isTvUi ? 1.15 : 1.05}
                   accessibilityLabel="Önceki kanal"
                   onFocus={showHudTemporarily}
                   onPress={scrubLocked ? undefined : () => handleStepChannel(-1)}
@@ -3587,6 +3592,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 <FocusablePressable
                   focusable={!scrubLocked}
                   disabled={scrubLocked}
+                  focusScale={isTvUi ? 1.15 : 1.05}
                   accessibilityLabel="15 saniye geri"
                   onFocus={showHudTemporarily}
                   onPress={scrubLocked ? undefined : () => handleDpadScrub(-1)}
@@ -3613,6 +3619,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   <FocusablePressable
                     focusable={!scrubLocked}
                     disabled={scrubLocked}
+                    focusScale={isTvUi ? 1.14 : 1.05}
                     hasTVPreferredFocus={isTvUi && hudVisible && !scrubLocked}
                     focusBorderColor="#ffffff"
                     focusRadius={isTvUi ? tv.dim(32, 40) : 32}
@@ -3639,6 +3646,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 <FocusablePressable
                   focusable={!scrubLocked}
                   disabled={scrubLocked}
+                  focusScale={isTvUi ? 1.14 : 1.05}
                   hasTVPreferredFocus={isTvUi && hudVisible && !scrubLocked}
                   focusBorderColor="#ffffff"
                   focusRadius={isTvUi ? tv.dim(35, 44) : 35}
@@ -3679,6 +3687,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 <FocusablePressable
                   focusable={!scrubLocked}
                   disabled={scrubLocked}
+                  focusScale={isTvUi ? 1.15 : 1.05}
                   accessibilityLabel="15 saniye ileri"
                   onFocus={showHudTemporarily}
                   onPress={scrubLocked ? undefined : () => handleDpadScrub(1)}
@@ -3704,6 +3713,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 <FocusablePressable
                   focusable={!scrubLocked}
                   disabled={scrubLocked}
+                  focusScale={isTvUi ? 1.15 : 1.05}
                   accessibilityLabel="Sonraki kanal"
                   onFocus={showHudTemporarily}
                   onPress={scrubLocked ? undefined : () => handleStepChannel(1)}
@@ -3727,7 +3737,21 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </View>
 
             {/* BOTTOM SCRUB BAR (Touch drag + clean TV OK-to-grab 1-minute scrub lock + bottom-right Kaynak button) */}
-            <View style={styles.fullscreenBottomWrap}>
+            <Animated.View
+              style={[
+                styles.fullscreenBottomWrap,
+                {
+                  transform: [
+                    {
+                      translateY: hudOpacity.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [16, 0]
+                      })
+                    }
+                  ]
+                }
+              ]}
+            >
               {(scrubLocked || scrubFocused) && hasDuration && (
                 <View pointerEvents="none" style={styles.dpadScrubHintRow}>
                   <Text
@@ -4160,7 +4184,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   </View>
                 )}
               </View>
-            </View>
+            </Animated.View>
           </Animated.View>
         )}
 

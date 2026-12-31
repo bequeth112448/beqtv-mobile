@@ -117,7 +117,7 @@ const ChannelRow = React.memo(function ChannelRow({
         hasTVPreferredFocus={preferredFocus}
         onFocus={onItemFocus}
         containerStyle={{ flex: 1, minWidth: 0 }}
-        disableFocusScale
+        focusScale={isTvLayout ? 1.035 : 1}
         focusRadius={RADII.md}
         accessibilityRole="button"
         accessibilityState={{ selected }}
@@ -500,7 +500,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
               return (
                 <FocusablePressable
                   key={`tv-cat-${category}`}
-                  disableFocusScale
+                  focusScale={1.04}
                   focusRadius={12}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
@@ -602,6 +602,91 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 </Text>
               </FocusablePressable>
             </View>
+
+            {selectedChannelId && (() => {
+              const activeCh = channels.find(c => c.id === selectedChannelId);
+              if (!activeCh) return null;
+              const nn = epgVersion > 0 ? getChannelNowNext(activeCh.name, epgMap) : { current: null, next: null };
+              const progPct = nn.current ? getEpgProgressPct(nn.current) : 0;
+              const badge = formatNowNextBadge(nn);
+              return (
+                <FocusablePressable
+                  focusScale={1.02}
+                  focusRadius={14}
+                  onPress={() => onSelectChannel(activeCh)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: tv.pad(12, 16),
+                    paddingHorizontal: tv.pad(12, 16),
+                    paddingVertical: tv.pad(9, 12),
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: theme.accentBorder,
+                    backgroundColor: theme.active,
+                    marginTop: 2
+                  }}
+                >
+                  <ChannelLogo uri={activeCh.logo} name={activeCh.name} selected size={tv.dim(40, 48)} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 5,
+                          paddingHorizontal: 7,
+                          paddingVertical: 2,
+                          borderRadius: RADII.pill,
+                          backgroundColor: "rgba(255, 46, 76, 0.22)",
+                          borderWidth: 1,
+                          borderColor: "rgba(255, 59, 92, 0.55)"
+                        }}
+                      >
+                        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#ff3b5c" }} />
+                        <Text style={{ color: "#ff5c77", fontSize: tv.font(9, 10), fontWeight: "900", letterSpacing: 0.6 }}>
+                          ŞU AN CANLI
+                        </Text>
+                      </View>
+                      <Text numberOfLines={1} style={{ color: COLORS.text, fontSize: tv.font(14, 17), fontWeight: "800", flex: 1 }}>
+                        {activeCh.name}
+                      </Text>
+                    </View>
+                    {!!badge && (
+                      <Text numberOfLines={1} style={{ color: "#CBD5E1", fontSize: tv.font(11, 13), fontWeight: "600" }}>
+                        {badge}
+                        {nn.next ? `  •  Sonraki: ${nn.next.t}` : ""}
+                      </Text>
+                    )}
+                    {progPct > 0 && (
+                      <View
+                        style={{
+                          height: 3,
+                          borderRadius: 2,
+                          marginTop: 3,
+                          backgroundColor: "rgba(255,255,255,0.14)",
+                          overflow: "hidden"
+                        }}
+                      >
+                        <View style={{ height: "100%", width: `${progPct}%`, backgroundColor: theme.accent }} />
+                      </View>
+                    )}
+                  </View>
+                  <View
+                    style={{
+                      paddingHorizontal: tv.pad(12, 16),
+                      paddingVertical: tv.pad(7, 9),
+                      borderRadius: RADII.pill,
+                      backgroundColor: theme.accent
+                    }}
+                  >
+                    <Text style={{ color: theme.onAccent, fontSize: tv.font(11, 13), fontWeight: "800" }}>
+                      İzle
+                    </Text>
+                  </View>
+                </FocusablePressable>
+              );
+            })()}
 
             {playlists.length > 1 && (
               <ScrollView
