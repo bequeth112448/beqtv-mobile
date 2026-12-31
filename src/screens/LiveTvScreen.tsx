@@ -1,7 +1,9 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +21,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CloseIcon,
+  FolderIcon,
   PlayIcon,
   SearchIcon,
   StarFilledIcon,
@@ -53,6 +56,7 @@ type LiveTvScreenProps = {
   error: string;
   onTogglePlaylist: (playlistId: string) => void;
   onToggleFavoriteChannel?: (channel: Channel) => void;
+  onMoveChannel?: (channel: Channel, direction: -1 | 1) => void;
   onSelectCategory: (category: string) => void;
   onChangeSearch: (text: string) => void;
   onSelectChannel: (channel: Channel) => void;
@@ -75,6 +79,8 @@ type ChannelRowProps = {
   colGapHalf: number;
   onSelectChannel: (channel: Channel) => void;
   onToggleFavoriteChannel?: (channel: Channel) => void;
+  onMoveChannel?: (channel: Channel, direction: -1 | 1) => void;
+  editMode?: boolean;
 };
 
 const ChannelRow = React.memo(function ChannelRow({
@@ -92,7 +98,9 @@ const ChannelRow = React.memo(function ChannelRow({
   rowGap,
   colGapHalf,
   onSelectChannel,
-  onToggleFavoriteChannel
+  onToggleFavoriteChannel,
+  onMoveChannel,
+  editMode = false
 }: ChannelRowProps) {
   const theme = useTheme();
 
@@ -248,6 +256,28 @@ const ChannelRow = React.memo(function ChannelRow({
         </View>
       </FocusablePressable>
 
+      {editMode && onMoveChannel && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2, marginRight: 4 }}>
+          <FocusablePressable
+            disableFocusScale
+            focusRadius={8}
+            accessibilityLabel="Yukarı taşı"
+            onPress={() => onMoveChannel(item, -1)}
+            style={{ width: isTvLayout ? 36 : 30, height: isTvLayout ? 40 : 32, alignItems: "center", justifyContent: "center" }}
+          >
+            <Text style={{ color: COLORS.text, fontSize: 13, fontWeight: "900" }}>▲</Text>
+          </FocusablePressable>
+          <FocusablePressable
+            disableFocusScale
+            focusRadius={8}
+            accessibilityLabel="Aşağı taşı"
+            onPress={() => onMoveChannel(item, 1)}
+            style={{ width: isTvLayout ? 36 : 30, height: isTvLayout ? 40 : 32, alignItems: "center", justifyContent: "center" }}
+          >
+            <Text style={{ color: COLORS.text, fontSize: 13, fontWeight: "900" }}>▼</Text>
+          </FocusablePressable>
+        </View>
+      )}
       {onToggleFavoriteChannel && (
         <FocusablePressable
           disableFocusScale
@@ -294,6 +324,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
   error,
   onTogglePlaylist,
   onToggleFavoriteChannel,
+  onMoveChannel,
   onSelectCategory,
   onChangeSearch,
   onSelectChannel,
@@ -323,6 +354,8 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
   const [epgMap, setEpgMap] = useState<Record<string, EpgProgramme[]>>({});
   const [epgVersion, setEpgVersion] = useState(0);
   const [epgModalVisible, setEpgModalVisible] = useState(false);
+  const [playlistModalVisible, setPlaylistModalVisible] = useState(false);
+  const [editMode, setEditMode] = useState(false);
   const [epgLoading, setEpgLoading] = useState(false);
 
   const loadEpg = useCallback(async (force = false) => {
@@ -383,6 +416,8 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
           colGapHalf={colGapHalf}
           onSelectChannel={onSelectChannel}
           onToggleFavoriteChannel={onToggleFavoriteChannel}
+          onMoveChannel={onMoveChannel}
+          editMode={editMode}
         />
       );
     },
@@ -478,15 +513,16 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
             gap: 8
           }}
         >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 2 }}>
           <View
             style={[
               styles.searchBox,
               {
+                flex: 1,
                 height: tv.dim(36, 42),
                 paddingHorizontal: 10,
                 backgroundColor: theme.surfaceElevated,
-                borderColor: searchFocused ? theme.accent : theme.borderTint,
-                marginBottom: 2
+                borderColor: searchFocused ? theme.accent : theme.borderTint
               }
             ]}
           >
@@ -516,6 +552,27 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 <CloseIcon size={15} color={COLORS.muted} />
               </FocusablePressable>
             )}
+          </View>
+          {playlists.length > 0 && (
+            <FocusablePressable
+              disableFocusScale
+              focusRadius={10}
+              accessibilityLabel="Kanal listesi seç"
+              onPress={() => setPlaylistModalVisible(true)}
+              style={{
+                width: tv.dim(36, 42),
+                height: tv.dim(36, 42),
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.borderTint,
+                backgroundColor: theme.surfaceElevated,
+                alignItems: "center",
+                justifyContent: "center"
+              }}
+            >
+              <FolderIcon size={tv.dim(15, 18)} color={theme.accent} />
+            </FocusablePressable>
+          )}
           </View>
 
           <ScrollView
@@ -617,6 +674,27 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                 </Text>
               </View>
 
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {onMoveChannel && (
+                <FocusablePressable
+                  disableFocusScale
+                  focusRadius={RADII.pill}
+                  onPress={() => setEditMode(v => !v)}
+                  style={[
+                    styles.countBadge,
+                    {
+                      height: tv.dim(30, 36),
+                      paddingHorizontal: tv.pad(12, 14),
+                      backgroundColor: editMode ? theme.active : theme.surfaceElevated,
+                      borderColor: editMode ? theme.accent : theme.borderTint
+                    }
+                  ]}
+                >
+                  <Text style={[styles.countBadgeText, { fontSize: tv.font(11, 13), color: editMode ? theme.accent : COLORS.text }]}>
+                    {editMode ? "Bitti" : "Sırala"}
+                  </Text>
+                </FocusablePressable>
+              )}
               <FocusablePressable
                 disableFocusScale
                 focusRadius={RADII.pill}
@@ -640,6 +718,7 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
                   Yayın Akışı
                 </Text>
               </FocusablePressable>
+              </View>
             </View>
 
             {selectedChannelId && (() => {
@@ -827,7 +906,76 @@ export const LiveTvScreen = React.memo(function LiveTvScreen({
           />
         </View>
 
-        <EpgScheduleModal
+        <Modal
+        visible={playlistModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPlaylistModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.68)", alignItems: "center", justifyContent: "center", padding: 20 }}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPlaylistModalVisible(false)} />
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 420,
+              maxHeight: "75%",
+              borderRadius: 18,
+              backgroundColor: theme.surfaceElevated,
+              borderWidth: 1,
+              borderColor: theme.borderTint,
+              padding: 16,
+              gap: 10
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={{ color: "#FFFFFF", fontSize: 17, fontWeight: "800" }}>
+                Kanal Listeleri
+              </Text>
+              <FocusablePressable
+                disableFocusScale
+                focusRadius={10}
+                accessibilityLabel="Kapat"
+                onPress={() => setPlaylistModalVisible(false)}
+                style={{ padding: 6 }}
+              >
+                <CloseIcon size={18} color={COLORS.muted} />
+              </FocusablePressable>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 8 }}>
+              {playlists.map(pl => (
+                <FocusablePressable
+                  key={pl.id}
+                  disableFocusScale
+                  focusRadius={12}
+                  onPress={() => onTogglePlaylist(pl.id)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: pl.enabled ? theme.accentBorder : theme.borderTint,
+                    backgroundColor: pl.enabled ? theme.active : theme.card
+                  }}
+                >
+                  <FolderIcon size={16} color={pl.enabled ? theme.accent : COLORS.muted} />
+                  <Text numberOfLines={1} style={{ flex: 1, color: "#FFFFFF", fontSize: 14, fontWeight: "700" }}>
+                    {pl.name}
+                  </Text>
+                  <Text style={{ color: COLORS.muted, fontSize: 12, fontWeight: "700" }}>
+                    {pl.channels.length}
+                  </Text>
+                  {pl.enabled && <CheckIcon size={16} color={theme.accent} />}
+                </FocusablePressable>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      <EpgScheduleModal
           visible={epgModalVisible}
           isTvLayout
           channels={channels}

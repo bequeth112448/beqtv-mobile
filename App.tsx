@@ -181,6 +181,12 @@ import {
   ThemeContext
 } from "./src/theme";
 import {
+  applyChannelOrder,
+  loadChannelOrder,
+  moveChannelInOrder,
+  saveChannelOrder
+} from "./src/channelOrderStorage";
+import {
   TvModeContext,
   TvMotionContext,
   setGlobalTvScrollSpeed,
@@ -283,9 +289,17 @@ export default function App() {
   const [liveError, setLiveError] = useState("");
   const [liveNotice, setLiveNotice] = useState("");
 
+  const [channelOrder, setChannelOrder] = useState<string[]>([]);
+  const channelOrderRef = React.useRef<string[]>([]);
+  channelOrderRef.current = channelOrder;
+
   const channels = useMemo(
-    () => playlists.filter(pl => pl.enabled).flatMap(pl => pl.channels),
-    [playlists]
+    () =>
+      applyChannelOrder(
+        playlists.filter(pl => pl.enabled).flatMap(pl => pl.channels),
+        channelOrder
+      ),
+    [channelOrder, playlists]
   );
 
   const sourceLabel = useMemo(() => {
@@ -2977,6 +2991,14 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
+    loadChannelOrder()
+      .then(order => {
+        if (mounted && order.length > 0) {
+          channelOrderRef.current = order;
+          setChannelOrder(order);
+        }
+      })
+      .catch(() => {});
     loadAppSettings()
       .then(loadedSettings => {
         if (!mounted) return;
@@ -4814,6 +4836,14 @@ export default function App() {
     }
   }
 
+  function handleMoveChannel(channel: Channel, direction: -1 | 1) {
+    const raw = playlists.filter(pl => pl.enabled).flatMap(pl => pl.channels);
+    const next = moveChannelInOrder(raw, channelOrderRef.current, channel.url, direction);
+    channelOrderRef.current = next;
+    setChannelOrder(next);
+    void saveChannelOrder(next);
+  }
+
   function handleOpenWatchlistItem(item: WatchlistItem) {
     setPendingDetailItem(item);
     setActiveScreen("discover");
@@ -5020,6 +5050,7 @@ export default function App() {
     handleOpenWatchlistItem,
     handlePlayFavoriteChannel,
     handleToggleFavoriteChannel,
+    handleMoveChannel,
     handleToggleWatchlist,
     handleSendPeerCommand,
     handleAddRepo,
@@ -5056,6 +5087,7 @@ export default function App() {
     handleOpenWatchlistItem,
     handlePlayFavoriteChannel,
     handleToggleFavoriteChannel,
+    handleMoveChannel,
     handleToggleWatchlist,
     handleSendPeerCommand,
     handleAddRepo,
@@ -5137,6 +5169,8 @@ export default function App() {
       selectSection: (section: AppScreen) => setActiveScreen(section),
       toggleFavoriteChannel: (channel: Channel) =>
         appHandlersRef.current.handleToggleFavoriteChannel(channel),
+      moveChannel: (channel: Channel, direction: -1 | 1) =>
+        appHandlersRef.current.handleMoveChannel(channel, direction),
       openSourceModal: () => setShowPlaylistForm(true),
       closeSourceModal: () => setShowPlaylistForm(false),
       goToPlugins: () => setActiveScreen("plugins"),
@@ -6113,6 +6147,9 @@ export default function App() {
               onTogglePlaylist={stableCbs.togglePlaylist}
               onSetDrawerOpen={stableCbs.setDrawerOpenIfLive}
               onSelectChannel={stableCbs.playChannel}
+              favoriteChannelUrls={isM3uLivePlayback ? favoriteChannelUrls : undefined}
+              onToggleFavoriteChannel={isM3uLivePlayback ? stableCbs.toggleFavoriteChannel : undefined}
+              onMoveChannel={isM3uLivePlayback ? stableCbs.moveChannel : undefined}
               onSelectSource={stableCbs.selectSource}
               onSelectEpisode={stableCbs.selectEpisode}
               onAutoNextEpisode={stableCbs.autoNextEpisode}
@@ -6225,6 +6262,7 @@ export default function App() {
                 error={liveError}
                 onTogglePlaylist={stableCbs.togglePlaylist}
                 onToggleFavoriteChannel={stableCbs.toggleFavoriteChannel}
+                onMoveChannel={stableCbs.moveChannel}
                 onSelectCategory={setSelectedCategory}
                 onChangeSearch={setSearch}
                 onSelectChannel={stableCbs.playChannel}

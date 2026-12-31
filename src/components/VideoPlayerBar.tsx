@@ -81,6 +81,8 @@ import {
   SettingsGearIcon,
   SkipBackIcon,
   SkipForwardIcon,
+  StarFilledIcon,
+  StarIcon,
   SlidersIcon,
   SubtitleIcon
 } from "./PlayerIcons";
@@ -136,6 +138,9 @@ type VideoPlayerBarProps = {
   onTogglePlaylist: (playlistId: string) => void;
   onSetDrawerOpen: (open: boolean) => void;
   onSelectChannel: (channel: Channel) => void;
+  favoriteChannelUrls?: string[];
+  onToggleFavoriteChannel?: (channel: Channel) => void;
+  onMoveChannel?: (channel: Channel, direction: -1 | 1) => void;
   onSelectSource?: (source: PlaybackSource) => void;
   onSelectEpisode?: (episode: EpisodeItem) => void;
   onAutoNextEpisode?: (fromEpisodeData: string, nextEpisode: EpisodeItem) => void;
@@ -1628,6 +1633,9 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   onTogglePlaylist,
   onSetDrawerOpen,
   onSelectChannel,
+  favoriteChannelUrls = [],
+  onToggleFavoriteChannel,
+  onMoveChannel,
   onSelectSource,
   onSelectEpisode,
   onAutoNextEpisode,
@@ -1646,7 +1654,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const isTvUi = Boolean(Platform.isTV || isTvLayout);
   const tv = useTvScale(isTvUi);
   const playerSafeInsets = useAppSafeInsets(isTvUi, true);
-  const drawerRowHeight = isTvUi ? tv.dim(64, 86) : 62;
+  const drawerRowHeight = isTvUi ? tv.dim(48, 56) : 52;
   const drawerListRef = useRef<FlatList<Channel>>(null);
   const videoViewRef = useRef<VideoView>(null);
   const [hudVisible, setHudVisible] = useState(false);
@@ -1696,6 +1704,54 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const [drawerSearchVisible, setDrawerSearchVisible] = useState(false);
   const [drawerSearchQuery, setDrawerSearchQuery] = useState("");
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
+  const [drawerEditMode, setDrawerEditMode] = useState(false);
+  const [numericBuffer, setNumericBuffer] = useState("");
+  const [numpadVisible, setNumpadVisible] = useState(false);
+  const numericTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const favoriteSet = useMemo(() => new Set(favoriteChannelUrls), [favoriteChannelUrls]);
+
+  const commitNumericJump = useCallback(
+    (digits: string) => {
+      if (numericTimerRef.current) {
+        clearTimeout(numericTimerRef.current);
+        numericTimerRef.current = null;
+      }
+      const clean = digits.replace(/[^0-9]/g, "");
+      setNumericBuffer("");
+      if (!clean || channels.length === 0) return;
+      const num = parseInt(clean, 10);
+      if (!Number.isFinite(num) || num < 1 || num > channels.length) {
+        showZapPillBriefly(`Kanal bulunamadı: ${clean}`, 2000);
+        return;
+      }
+      const target = channels[num - 1];
+      if (target) {
+        onSelectChannel(target);
+        showZapPillBriefly(`${String(num).padStart(2, "0")} • ${target.name}`, 3200);
+      }
+    },
+    [channels, onSelectChannel]
+  );
+
+  const pushNumericDigit = useCallback(
+    (digit: string) => {
+      setNumericBuffer(prev => {
+        const next = (prev + digit).replace(/[^0-9]/g, "").slice(-4);
+        if (numericTimerRef.current) clearTimeout(numericTimerRef.current);
+        numericTimerRef.current = setTimeout(() => {
+          commitNumericJump(next);
+        }, 1300);
+        return next;
+      });
+    },
+    [commitNumericJump]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (numericTimerRef.current) clearTimeout(numericTimerRef.current);
+    };
+  }, []);
   const [sourcePickerVisible, setSourcePickerVisible] = useState(false);
   const [qualityPickerVisible, setQualityPickerVisible] = useState(false);
   const [playerSettingsVisible, setPlayerSettingsVisible] = useState(false);
@@ -2835,6 +2891,83 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
   const sharedModals = (
     <>
+            <Modal
+              visible={numpadVisible}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setNumpadVisible(false)}
+            >
+              <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.68)", alignItems: "center", justifyContent: "center", padding: 20 }}>
+                <Pressable style={StyleSheet.absoluteFill} onPress={() => setNumpadVisible(false)} />
+                <View
+                  style={{
+                    width: 248,
+                    borderRadius: 18,
+                    padding: 16,
+                    backgroundColor: "rgba(10, 13, 20, 0.96)",
+                    borderWidth: 1,
+                    borderColor: theme.borderTint,
+                    gap: 10
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <Text style={{ color: "#FFFFFF", fontSize: 15, fontWeight: "800" }}>
+                      Kanal No: {numericBuffer || "—"}
+                    </Text>
+                    <FocusablePressable
+                      disableFocusScale
+                      focusRadius={8}
+                      accessibilityLabel="Kapat"
+                      onPress={() => setNumpadVisible(false)}
+                      style={{ padding: 4 }}
+                    >
+                      <CloseIcon size={16} color={COLORS.muted} />
+                    </FocusablePressable>
+                  </View>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
+                    {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Sil", "0", "Aç"].map(key => (
+                      <FocusablePressable
+                        key={key}
+                        disableFocusScale
+                        focusRadius={10}
+                        onPress={() => {
+                          if (key === "Sil") {
+                            setNumericBuffer(prev => prev.slice(0, -1));
+                          } else if (key === "Aç") {
+                            if (numericBuffer) commitNumericJump(numericBuffer);
+                            setNumpadVisible(false);
+                          } else {
+                            pushNumericDigit(key);
+                          }
+                        }}
+                        style={{
+                          width: 64,
+                          height: 44,
+                          borderRadius: 10,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: key === "Aç" ? theme.accent : theme.card,
+                          borderWidth: 1,
+                          borderColor: key === "Aç" ? theme.accent : theme.borderTint
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: key === "Aç" ? theme.onAccent : "#FFFFFF",
+                            fontSize: key.length > 1 ? 13 : 17,
+                            fontWeight: "800"
+                          }}
+                        >
+                          {key}
+                        </Text>
+                      </FocusablePressable>
+                    ))}
+                  </View>
+                </View>
+              </View>
+            </Modal>
+
+
       <ChannelEpgModal
         visible={Boolean(source.isLive && channelEpgVisible)}
         isTvLayout={isTvUi}
@@ -3052,56 +3185,75 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
           />
         )}
 
-        {/* Unified subtle notice pill / TV broadcast zap banner */}
+        {/* Unified subtle notice pill / TV top-left broadcast banner with EPG now playing */}
         {!!zapPillText && !drawerOpen && !error && (
-          isTvUi && source?.isLive ? (
-            <View
-              pointerEvents="none"
-              importantForAccessibility="no-hide-descendants"
-              style={{
-                position: "absolute",
-                left: 28,
-                right: 28,
-                bottom: hudVisible ? 116 : 28,
-                alignItems: "center"
-              }}
-            >
+          isTvUi && source?.isLive ? (() => {
+            const chIdx = channels.findIndex(c => c.id === source.id);
+            const chNum = chIdx >= 0 ? String(chIdx + 1).padStart(2, "0") : "";
+            const zapNowNext =
+              epgVersion > 0
+                ? getChannelNowNext(activeChannelObj?.name || source.title, epgMap)
+                : { current: null, next: null };
+            const zapEpgText = zapNowNext.current
+              ? `${zapNowNext.current.t} (${formatNowNextBadge(zapNowNext)})`
+              : formatNowNextBadge(zapNowNext);
+            const zapEpgProgress = zapNowNext.current ? getEpgProgressPct(zapNowNext.current) : 0;
+            return (
               <View
+                pointerEvents="none"
+                importantForAccessibility="no-hide-descendants"
                 style={{
-                  width: "100%",
-                  maxWidth: 880,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 14,
-                  paddingHorizontal: 18,
-                  paddingVertical: 12,
-                  borderRadius: 16,
-                  backgroundColor: "rgba(9, 12, 18, 0.92)",
-                  borderWidth: 1,
-                  borderColor: "rgba(255, 255, 255, 0.14)"
+                  position: "absolute",
+                  top: 22,
+                  left: 26,
+                  maxWidth: 440,
+                  zIndex: 40
                 }}
               >
-                <ChannelLogo
-                  uri={activeChannelObj?.logo || source.posterUrl}
-                  name={source.title}
-                  selected
-                  size={44}
-                />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 5,
-                        paddingHorizontal: 7,
-                        paddingVertical: 2,
-                        borderRadius: 999,
-                        backgroundColor: "rgba(239, 68, 68, 0.22)",
-                        borderWidth: 1,
-                        borderColor: "rgba(239, 68, 68, 0.55)"
-                      }}
-                    >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 11,
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    borderRadius: 14,
+                    backgroundColor: "rgba(8, 11, 17, 0.88)",
+                    borderWidth: 1,
+                    borderColor: "rgba(255, 255, 255, 0.14)"
+                  }}
+                >
+                  <ChannelLogo
+                    uri={activeChannelObj?.logo || source.posterUrl}
+                    name={source.title}
+                    selected
+                    size={38}
+                  />
+                  <View style={{ flexShrink: 1, minWidth: 140 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {!!chNum && (
+                        <Text
+                          style={{
+                            color: theme.accent,
+                            fontSize: 13,
+                            fontWeight: "900",
+                            fontVariant: ["tabular-nums"]
+                          }}
+                        >
+                          {chNum}
+                        </Text>
+                      )}
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: "#FFFFFF",
+                          fontSize: 16,
+                          fontWeight: "800",
+                          flexShrink: 1
+                        }}
+                      >
+                        {source.title}
+                      </Text>
                       <View
                         style={{
                           width: 6,
@@ -3110,44 +3262,57 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                           backgroundColor: "#EF4444"
                         }}
                       />
-                      <Text
-                        style={{
-                          color: "#FCA5A5",
-                          fontSize: 10,
-                          fontWeight: "900",
-                          letterSpacing: 0.4
-                        }}
-                      >
-                        CANLI
-                      </Text>
                     </View>
+                    {!!zapEpgText && (
+                      <>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: "#93C5FD",
+                            fontSize: 12,
+                            fontWeight: "700",
+                            marginTop: 2
+                          }}
+                        >
+                          ● {zapEpgText}
+                        </Text>
+                        {zapEpgProgress > 0 && (
+                          <View
+                            style={{
+                              height: 2,
+                              borderRadius: 2,
+                              backgroundColor: "rgba(255,255,255,0.16)",
+                              marginTop: 3,
+                              overflow: "hidden"
+                            }}
+                          >
+                            <View
+                              style={{
+                                height: "100%",
+                                width: `${zapEpgProgress}%`,
+                                backgroundColor: theme.accent
+                              }}
+                            />
+                          </View>
+                        )}
+                      </>
+                    )}
                     <Text
                       numberOfLines={1}
                       style={{
-                        color: "#FFFFFF",
-                        fontSize: 19,
-                        fontWeight: "800",
-                        flex: 1
+                        color: "rgba(255, 255, 255, 0.56)",
+                        fontSize: 10.5,
+                        fontWeight: "600",
+                        marginTop: 3
                       }}
                     >
-                      {source.title}
+                      OK: Kanallar • ▲▼: Kanal • 0-9: Ara • Geri: Çık
                     </Text>
                   </View>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: "rgba(255, 255, 255, 0.72)",
-                      fontSize: 12.5,
-                      fontWeight: "600",
-                      marginTop: 2
-                    }}
-                  >
-                    OK: Kanal Listesi  •  ▲▼: Kanal Değiştir  •  ◀▶: Kontroller  •  Geri: Çık
-                  </Text>
                 </View>
               </View>
-            </View>
-          ) : (
+            );
+          })() : (
             <View
               pointerEvents="none"
               importantForAccessibility="no-hide-descendants"
@@ -3161,6 +3326,79 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             </View>
           )
         )}
+
+        {/* Top-Right Numeric Channel Jump OSD + Hardware 0-9 Listener (Android TV Live TV) */}
+        {isTvUi && source?.isLive && !drawerOpen && (
+          <TextInput
+            value=""
+            onChangeText={text => {
+              const digits = text.replace(/[^0-9]/g, "");
+              if (digits) pushNumericDigit(digits[digits.length - 1]);
+            }}
+            onSubmitEditing={() => {
+              if (numericBuffer) commitNumericJump(numericBuffer);
+            }}
+            keyboardType="number-pad"
+            showSoftInputOnFocus={false}
+            caretHidden
+            blurOnSubmit={false}
+            accessible={false}
+            style={{
+              position: "absolute",
+              width: 1,
+              height: 1,
+              opacity: 0,
+              top: 0,
+              right: 0
+            }}
+          />
+        )}
+        {isTvUi && source?.isLive && !!numericBuffer && (() => {
+          const idx = parseInt(numericBuffer, 10);
+          const previewCh =
+            Number.isFinite(idx) && idx >= 1 && idx <= channels.length ? channels[idx - 1] : null;
+          return (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: 22,
+                right: 28,
+                zIndex: 45,
+                paddingHorizontal: 16,
+                paddingVertical: 10,
+                borderRadius: 14,
+                backgroundColor: "rgba(8, 11, 17, 0.92)",
+                borderWidth: 1.5,
+                borderColor: theme.accent,
+                alignItems: "flex-end",
+                minWidth: 96
+              }}
+            >
+              <Text
+                style={{
+                  color: "#FFFFFF",
+                  fontSize: 28,
+                  fontWeight: "900",
+                  fontVariant: ["tabular-nums"]
+                }}
+              >
+                {numericBuffer}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: previewCh ? theme.accent : "#FCA5A5",
+                  fontSize: 11.5,
+                  fontWeight: "700",
+                  maxWidth: 200
+                }}
+              >
+                {previewCh ? previewCh.name : "Kanal yok"}
+              </Text>
+            </View>
+          );
+        })()}
 
         {/* Double-tap / D-Pad Seek Feedback Badge */}
         {seekBadge && !isSeeking && (
@@ -3921,6 +4159,28 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                   <FocusablePressable
                     disableFocusScale
                     focusRadius={12}
+                    accessibilityLabel="Kanal numarası gir"
+                    onFocus={showHudTemporarily}
+                    onPress={() => setNumpadVisible(true)}
+                    style={{
+                      height: 44,
+                      paddingHorizontal: 16,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: "rgba(255,255,255,0.16)",
+                      backgroundColor: "rgba(15, 20, 30, 0.85)",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6
+                    }}
+                  >
+                    <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "800", fontVariant: ["tabular-nums"] }}>
+                      123
+                    </Text>
+                  </FocusablePressable>
+                  <FocusablePressable
+                    disableFocusScale
+                    focusRadius={12}
                     accessibilityLabel="Oynatıcıdan çık"
                     onFocus={showHudTemporarily}
                     onPress={onClose}
@@ -4415,13 +4675,13 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               style={[
                 styles.drawerPanel,
                 isTvUi && {
-                  width: tv.dim(340, 470),
-                  maxWidth: "56%",
-                  paddingTop: tv.pad(14, 22),
-                  paddingHorizontal: tv.pad(12, 18)
+                  width: tv.dim(250, 305),
+                  maxWidth: "35%",
+                  paddingTop: tv.pad(10, 14),
+                  paddingHorizontal: tv.pad(8, 10)
                 },
                 {
-                  backgroundColor: "rgba(9, 11, 16, 0.96)",
+                  backgroundColor: "rgba(8, 10, 15, 0.88)",
                   borderRightWidth: 1,
                   borderRightColor: "rgba(255,255,255,0.08)"
                 }
@@ -4449,8 +4709,24 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     </Text>
                   </View>
                 </View>
-                <View style={styles.drawerHeaderActions}>
+                <View style={[styles.drawerHeaderActions, { gap: 4 }]}>
+                  {playlists.length > 0 && (
+                    <FocusablePressable
+                      disableFocusScale
+                      focusRadius={10}
+                      accessibilityLabel="Kanal listesi seç"
+                      onPress={() => setPickerMode("playlist")}
+                      style={[
+                        styles.drawerIconBtn,
+                        isTvUi && { width: tv.dim(28, 34), height: tv.dim(28, 34) }
+                      ]}
+                    >
+                      <FolderIcon size={isTvUi ? tv.dim(14, 16) : 14} color={theme.accent} />
+                    </FocusablePressable>
+                  )}
                   <FocusablePressable
+                    disableFocusScale
+                    focusRadius={10}
                     accessibilityLabel="Kanal ara"
                     onPress={() => {
                       if (drawerSearchVisible) {
@@ -4462,7 +4738,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     }}
                     style={[
                       styles.drawerIconBtn,
-                      isTvUi && { width: tv.dim(32, 42), height: tv.dim(32, 42) },
+                      isTvUi && { width: tv.dim(28, 34), height: tv.dim(28, 34) },
                       drawerSearchVisible && {
                         backgroundColor: theme.active,
                         borderColor: theme.accentBorder,
@@ -4471,19 +4747,43 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     ]}
                   >
                     <SearchIcon
-                      size={isTvUi ? tv.dim(15, 20) : 15}
+                      size={isTvUi ? tv.dim(14, 16) : 14}
                       color={drawerSearchVisible ? theme.accent : COLORS.text}
                     />
                   </FocusablePressable>
+                  {(onMoveChannel || onToggleFavoriteChannel) && (
+                    <FocusablePressable
+                      disableFocusScale
+                      focusRadius={10}
+                      accessibilityLabel="Favori ve sıralama düzenle"
+                      onPress={() => setDrawerEditMode(v => !v)}
+                      style={[
+                        styles.drawerIconBtn,
+                        isTvUi && { width: tv.dim(28, 34), height: tv.dim(28, 34) },
+                        drawerEditMode && {
+                          backgroundColor: theme.active,
+                          borderColor: theme.accentBorder,
+                          borderWidth: 1
+                        }
+                      ]}
+                    >
+                      <SlidersIcon
+                        size={isTvUi ? tv.dim(13, 15) : 13}
+                        color={drawerEditMode ? theme.accent : COLORS.text}
+                      />
+                    </FocusablePressable>
+                  )}
                   <FocusablePressable
+                    disableFocusScale
+                    focusRadius={10}
                     accessibilityLabel="Kanal listesini kapat"
                     onPress={closeDrawer}
                     style={[
                       styles.drawerIconBtn,
-                      isTvUi && { width: tv.dim(32, 42), height: tv.dim(32, 42) }
+                      isTvUi && { width: tv.dim(28, 34), height: tv.dim(28, 34) }
                     ]}
                   >
-                    <CloseIcon size={isTvUi ? tv.dim(16, 21) : 16} color={COLORS.text} />
+                    <CloseIcon size={isTvUi ? tv.dim(14, 17) : 15} color={COLORS.text} />
                   </FocusablePressable>
                 </View>
               </View>
@@ -4526,61 +4826,39 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 </View>
               )}
 
-              {/* Compact 2-Button Filter Bar */}
-              <View style={styles.drawerFilterBar}>
-                {playlists.length > 0 && (
-                  <FocusablePressable
-                    disableFocusScale
-                    focusRadius={10}
-                    containerStyle={styles.drawerFilterWrap}
-                    onPress={() => setPickerMode("playlist")}
-                    style={[
-                      styles.drawerFilterBtn,
-                      isTvUi && { height: tv.dim(38, 46) },
-                      { backgroundColor: theme.card, borderColor: theme.borderTint }
-                    ]}
+              {drawerCategories.length > 1 && (
+                <FocusablePressable
+                  disableFocusScale
+                  focusRadius={9}
+                  onPress={() => setPickerMode("category")}
+                  style={{
+                    height: isTvUi ? tv.dim(28, 32) : 30,
+                    paddingHorizontal: 10,
+                    marginBottom: 6,
+                    borderRadius: 9,
+                    borderWidth: 1,
+                    borderColor: theme.borderTint,
+                    backgroundColor: "rgba(255,255,255,0.05)",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 6
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: COLORS.textSecondary,
+                      fontSize: isTvUi ? tv.font(10.5, 12.5) : 11,
+                      fontWeight: "700",
+                      flex: 1
+                    }}
                   >
-                    <FolderIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.drawerFilterText,
-                        isTvUi && { fontSize: tv.font(12, 15) }
-                      ]}
-                    >
-                      {enabledPlaylistsCount === 1
-                        ? playlists.find(p => p.enabled)?.name
-                        : `${enabledPlaylistsCount} Liste`}
-                    </Text>
-                    <ChevronDownIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
-                  </FocusablePressable>
-                )}
-
-                {drawerCategories.length > 1 && (
-                  <FocusablePressable
-                    disableFocusScale
-                    focusRadius={10}
-                    containerStyle={styles.drawerFilterWrap}
-                    onPress={() => setPickerMode("category")}
-                    style={[
-                      styles.drawerFilterBtn,
-                      isTvUi && { height: tv.dim(38, 46) },
-                      { backgroundColor: theme.card, borderColor: theme.borderTint }
-                    ]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.drawerFilterText,
-                        isTvUi && { fontSize: tv.font(12, 15) }
-                      ]}
-                    >
-                      {getCategoryIcon(drawerCategory)} {drawerCategory}
-                    </Text>
-                    <ChevronDownIcon size={isTvUi ? tv.dim(14, 18) : 14} color={theme.accent} />
-                  </FocusablePressable>
-                )}
-              </View>
+                    {getCategoryIcon(drawerCategory)} {drawerCategory}
+                  </Text>
+                  <ChevronDownIcon size={13} color={theme.accent} />
+                </FocusablePressable>
+              )}
 
               {isTvUi && (
                 <Text
@@ -4730,26 +5008,58 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                               </Text>
                             )}
                           </View>
-                          {active && (
+                          {drawerEditMode ? (
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                              {onToggleFavoriteChannel && (
+                                <FocusablePressable
+                                  disableFocusScale
+                                  focusRadius={7}
+                                  accessibilityLabel={favoriteSet.has(item.url) ? "Favorilerden çıkar" : "Favorilere ekle"}
+                                  onPress={() => onToggleFavoriteChannel(item)}
+                                  style={{ width: 26, height: 26, alignItems: "center", justifyContent: "center" }}
+                                >
+                                  {favoriteSet.has(item.url) ? (
+                                    <StarFilledIcon size={14} color={COLORS.amber} />
+                                  ) : (
+                                    <StarIcon size={14} color={COLORS.muted} />
+                                  )}
+                                </FocusablePressable>
+                              )}
+                              {onMoveChannel && (
+                                <>
+                                  <FocusablePressable
+                                    disableFocusScale
+                                    focusRadius={7}
+                                    accessibilityLabel="Yukarı taşı"
+                                    onPress={() => onMoveChannel(item, -1)}
+                                    style={{ width: 24, height: 26, alignItems: "center", justifyContent: "center" }}
+                                  >
+                                    <Text style={{ color: COLORS.text, fontSize: 11, fontWeight: "900" }}>▲</Text>
+                                  </FocusablePressable>
+                                  <FocusablePressable
+                                    disableFocusScale
+                                    focusRadius={7}
+                                    accessibilityLabel="Aşağı taşı"
+                                    onPress={() => onMoveChannel(item, 1)}
+                                    style={{ width: 24, height: 26, alignItems: "center", justifyContent: "center" }}
+                                  >
+                                    <Text style={{ color: COLORS.text, fontSize: 11, fontWeight: "900" }}>▼</Text>
+                                  </FocusablePressable>
+                                </>
+                              )}
+                            </View>
+                          ) : active ? (
                             <View
                               style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                gap: 4,
-                                backgroundColor: "rgba(239,68,68,0.18)",
-                                borderColor: "rgba(239,68,68,0.5)",
-                                borderWidth: 1,
-                                borderRadius: 6,
-                                paddingHorizontal: 6,
-                                paddingVertical: 2
+                                width: 8,
+                                height: 8,
+                                borderRadius: 4,
+                                backgroundColor: "#EF4444"
                               }}
-                            >
-                              <View style={[styles.drawerPlayingDot, { backgroundColor: "#EF4444", marginRight: 0, width: 6, height: 6 }]} />
-                              <Text style={{ color: "#FCA5A5", fontSize: isTvUi ? tv.font(8.5, 10) : 8.5, fontWeight: "900", letterSpacing: 0.4 }}>
-                                CANLI
-                              </Text>
-                            </View>
-                          )}
+                            />
+                          ) : favoriteSet.has(item.url) ? (
+                            <StarFilledIcon size={12} color={COLORS.amber} />
+                          ) : null}
                         </>
                       )}
                     </FocusablePressable>
