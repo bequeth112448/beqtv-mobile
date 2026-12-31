@@ -409,6 +409,15 @@ export default function App() {
   const playlistsRef = React.useRef<SavedPlaylist[]>([]);
   playlistsRef.current = playlists;
   reposRef.current = repos;
+  const bootstrapDoneResolveRef = React.useRef<(() => void) | null>(null);
+  const bootstrapDonePromiseRef = React.useRef<Promise<void> | null>(null);
+  if (!bootstrapDonePromiseRef.current) {
+    bootstrapDonePromiseRef.current = new Promise<void>(resolve => {
+      bootstrapDoneResolveRef.current = resolve;
+    });
+  }
+  const syncRemoteSourcesRef = React.useRef<((code: string) => Promise<void>) | null>(null);
+  const syncRemoteInFlightRef = React.useRef<Promise<void> | null>(null);
   const installedPluginsRef = React.useRef<InstalledPlugin[]>([]);
   installedPluginsRef.current = installedPlugins;
   const [watchHistory, setWatchHistory] = useState<WatchHistoryItem[]>([]);
@@ -3209,7 +3218,9 @@ export default function App() {
             }
           }
 
+          playlistsRef.current = initialPlaylists;
           setPlaylists(initialPlaylists);
+          bootstrapDoneResolveRef.current?.();
 
           // Silent refresh from private device-gated server endpoint (/api/playlist)
           void (async () => {
@@ -3239,7 +3250,8 @@ export default function App() {
               if (!ghRes.ok) return;
               const ghChannels = parseM3U(await ghRes.text());
               if (ghChannels.length === 0 || !mounted) return;
-              const existingGh = initialPlaylists.find(
+              const latestPlaylists = playlistsRef.current || [];
+              const existingGh = latestPlaylists.find(
                 pl => pl.id === DEFAULT_GITHUB_PLAYLIST_ID
               );
               const migratingFromLegacy =
@@ -3255,8 +3267,9 @@ export default function App() {
               };
               const merged = [
                 ghPlaylist,
-                ...initialPlaylists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID)
+                ...latestPlaylists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID)
               ];
+              playlistsRef.current = merged;
               setPlaylists(merged);
               await savePlaylists(merged);
               if (ghPlaylist.enabled) {
@@ -3285,6 +3298,7 @@ export default function App() {
           setLiveError("Kayıtlı kanal listeleri açılamadı.");
         }
       } finally {
+        bootstrapDoneResolveRef.current?.();
         if (mounted) setLoadingSavedPlaylist(false);
       }
     }
@@ -5449,13 +5463,96 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+
+    const refreshPrimaryServerPlaylist = async (code: string): Promise<number> => {
+      try {
+        const ghRes = await fetch(
+          `${DEFAULT_GITHUB_PLAYLIST_URL}?code=${encodeURIComponent(code)}&t=${Date.now()}`,
+          {
+            headers: {
+              Accept:
+                "application/x-mpegURL, application/vnd.apple.mpegurl, text/plain, */*",
+              "Cache-Control": "no-cache"
+            }
+          }
+        );
+        if (!ghRes.ok) return 0;
+        const ghChannels = parseM3U(await ghRes.text());
+        if (ghChannels.length === 0 || !active) return 0;
+        const latestPlaylists = playlistsRef.current || [];
+        const existingGh = latestPlaylists.find(
+          pl => pl.id === DEFAULT_GITHUB_PLAYLIST_ID
+        );
+        const migratingFromLegacy =
+          !existingGh || existingGh.url !== DEFAULT_GITHUB_PLAYLIST_URL;
+        const ghPlaylist: SavedPlaylist = {
+          id: DEFAULT_GITHUB_PLAYLIST_ID,
+          name: "BeqTV Kanallar",
+          sourceType: "url",
+          url: DEFAULT_GITHUB_PLAYLIST_URL,
+          enabled: migratingFromLegacy ? true : existingGh.enabled,
+          channels: prefixPlaylistChannels(DEFAULT_GITHUB_PLAYLIST_ID, ghChannels),
+          updatedAt: new Date().toISOString()
+        };
+        const merged = [
+          ghPlaylist,
+          ...latestPlaylists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID)
+        ];
+        playlistsRef.current = merged;
+        setPlaylists(merged);
+        await savePlaylists(merged);
+        if (ghPlaylist.enabled) {
+          void preloadChannelLogos(ghPlaylist.channels, entries => {
+            void savePersistedLogoCache(entries);
+          });
+        }
+        return ghChannels.length;
+      } catch {
+        return 0;
+      }
+    };
+
     const syncAdminPushedDefaults = async (code: string) => {
       try {
+        if (bootstrapDonePromiseRef.current) {
+          await bootstrapDonePromiseRef.current;
+        }
+        if (!active) return;
+
+        // Ensure primary server playlist (/api/playlist) is fetched if missing or empty
+        // (on first launch before device approval, bootstrap()'s initial fetch gets 403).
+        const existingPrimary = (playlistsRef.current || []).find(
+          pl => pl.id === DEFAULT_GITHUB_PLAYLIST_ID
+        );
+        let primaryLoadedCount = 0;
+        if (!existingPrimary || existingPrimary.channels.length === 0) {
+          primaryLoadedCount = await refreshPrimaryServerPlaylist(code);
+        }
+
         const defaults = await fetchDeviceDefaults(code);
-        if (!active || !defaults || defaults.pushVersion <= 0) return;
+        if (!active || !defaults) return;
+        const hasServerDefaults =
+          (defaults.m3uLists?.length || 0) > 0 ||
+          (defaults.repoUrls?.length || 0) > 0 ||
+          Boolean(defaults.primaryPlaylist?.channelCount);
+        if (defaults.pushVersion <= 0 && !hasServerDefaults) return;
+
         const lastRaw = await SecureStore.getItemAsync(ADMIN_DEFAULTS_VERSION_KEY);
         const lastVer = Number(lastRaw || "0");
-        if (Number.isFinite(lastVer) && defaults.pushVersion <= lastVer) return;
+        const totalLocalChannels = (playlistsRef.current || []).reduce(
+          (sum, pl) => sum + (pl.channels?.length || 0),
+          0
+        );
+        const isFreshOrEmpty = !Number.isFinite(lastVer) || lastVer <= 0 || totalLocalChannels === 0;
+        const hasNewVersion =
+          defaults.pushVersion > 0 && (!Number.isFinite(lastVer) || defaults.pushVersion > lastVer);
+
+        if (!hasNewVersion && !isFreshOrEmpty) return;
+
+        // Refresh primary server playlist on explicit admin push too
+        if (hasNewVersion && primaryLoadedCount === 0 && defaults.primaryPlaylist?.channelCount) {
+          primaryLoadedCount = await refreshPrimaryServerPlaylist(code);
+        }
 
         // 1. Remove any repos deleted by admin
         const removedRepoSet = new Set(
@@ -5507,11 +5604,17 @@ export default function App() {
         const removedPlaylists = beforeCount - currentPlaylists.length;
 
         // 4. Fetch and add any pushed M3U playlists (remote URL or server-hosted uploaded file)
-        const existingPlaylistIds = new Set(currentPlaylists.map(pl => pl.id));
+        const existingPlaylistIds = new Set(
+          currentPlaylists.filter(pl => pl.channels.length > 0).map(pl => pl.id)
+        );
         const existingPlaylistUrls = new Set(
-          currentPlaylists.map(pl => (pl.url || "").trim().toLowerCase()).filter(Boolean)
+          currentPlaylists
+            .filter(pl => pl.channels.length > 0)
+            .map(pl => (pl.url || "").trim().toLowerCase())
+            .filter(Boolean)
         );
         const newPlaylists: SavedPlaylist[] = [];
+        let hadM3uFetchFailure = false;
         for (const item of defaults.m3uLists || []) {
           const isFile = item.sourceType === "file" && Boolean(item.id);
           const id = item.id
@@ -5535,9 +5638,15 @@ export default function App() {
                 "Cache-Control": "no-cache"
               }
             });
-            if (!res.ok) continue;
+            if (!res.ok) {
+              hadM3uFetchFailure = true;
+              continue;
+            }
             const parsed = parseM3U(await res.text());
-            if (parsed.length === 0) continue;
+            if (parsed.length === 0) {
+              hadM3uFetchFailure = true;
+              continue;
+            }
             newPlaylists.push({
               id,
               name: (item.name || "M3U Liste").trim(),
@@ -5550,25 +5659,74 @@ export default function App() {
             existingPlaylistIds.add(id);
             existingPlaylistUrls.add(canonicalUrl.toLowerCase());
           } catch {
-            // skip unreachable M3U
+            hadM3uFetchFailure = true;
           }
         }
         if ((removedPlaylists > 0 || newPlaylists.length > 0) && active) {
-          const merged = [...currentPlaylists, ...newPlaylists];
+          const newIdSet = new Set(newPlaylists.map(p => p.id));
+          const latestBase = (playlistsRef.current || []).filter(pl => {
+            if (newIdSet.has(pl.id)) return false;
+            const plId = pl.id || "";
+            const rawAdminId = plId.startsWith("admin-m3u-") ? plId.slice("admin-m3u-".length) : "";
+            if (rawAdminId && removedM3uIdSet.has(rawAdminId)) return false;
+            const plUrl = (pl.url || "").trim().toLowerCase();
+            if (plUrl && removedM3uUrlSet.has(plUrl)) return false;
+            return true;
+          });
+          const merged = [...latestBase, ...newPlaylists];
+          playlistsRef.current = merged;
           setPlaylists(merged);
           await savePlaylists(merged);
+          const addedChannels = newPlaylists
+            .filter(pl => pl.enabled)
+            .flatMap(pl => pl.channels);
+          if (addedChannels.length > 0) {
+            void preloadChannelLogos(addedChannels, entries => {
+              void savePersistedLogoCache(entries);
+            });
+          }
         }
 
-        await SecureStore.setItemAsync(ADMIN_DEFAULTS_VERSION_KEY, String(defaults.pushVersion));
-        if (active && (addedRepos > 0 || removedRepos > 0 || newPlaylists.length > 0 || removedPlaylists > 0)) {
+        if (!hadM3uFetchFailure && defaults.pushVersion > 0) {
+          await SecureStore.setItemAsync(ADMIN_DEFAULTS_VERSION_KEY, String(defaults.pushVersion));
+        }
+        if (
+          active &&
+          (primaryLoadedCount > 0 ||
+            addedRepos > 0 ||
+            removedRepos > 0 ||
+            newPlaylists.length > 0 ||
+            removedPlaylists > 0)
+        ) {
+          const totalAfter = (playlistsRef.current || [])
+            .filter(pl => pl.enabled)
+            .reduce((sum, pl) => sum + pl.channels.length, 0);
           setLiveNotice(
-            `Kaynaklar güncellendi (+${addedRepos} repo / -${removedRepos}, +${newPlaylists.length} M3U / -${removedPlaylists}).`
+            primaryLoadedCount > 0 && addedRepos === 0 && newPlaylists.length === 0
+              ? `${primaryLoadedCount} kanal otomatik yüklendi.`
+              : `Kaynaklar güncellendi (${totalAfter} kanal).`
           );
         }
       } catch {
         // silent fallback if offline or not yet approved
       }
     };
+
+    const syncRemoteSources = async (code: string) => {
+      if (!code || !active) return;
+      if (syncRemoteInFlightRef.current) {
+        await syncRemoteInFlightRef.current.catch(() => {});
+        if (!active) return;
+      }
+      const run = syncAdminPushedDefaults(code).finally(() => {
+        if (syncRemoteInFlightRef.current === run) {
+          syncRemoteInFlightRef.current = null;
+        }
+      });
+      syncRemoteInFlightRef.current = run;
+      await run;
+    };
+    syncRemoteSourcesRef.current = syncRemoteSources;
 
     const startWatchLoop = (code: string) => {
       let sig = "";
@@ -5587,7 +5745,7 @@ export default function App() {
             if (watched.changed && watched.registry) {
               setDeviceRegistry(watched.registry);
               setDeviceAuthReady(true);
-              void syncAdminPushedDefaults(code);
+              void syncRemoteSources(code);
             }
           } catch {
             if (!active) break;
@@ -5622,6 +5780,7 @@ export default function App() {
       if (!active) return;
       setDeviceRegistry(result.registry ?? cached ?? EMPTY_DEVICE_REGISTRY);
       setDeviceAuthReady(true);
+      void syncRemoteSources(code);
       stopWatch = startWatchLoop(code);
     })();
     const sendHeartbeat = () => {
@@ -5634,6 +5793,13 @@ export default function App() {
       }).then(res => {
         if (active && res.registry) {
           setDeviceRegistry(res.registry);
+          const totalCh = (playlistsRef.current || []).reduce(
+            (sum, pl) => sum + (pl.channels?.length || 0),
+            0
+          );
+          if (totalCh === 0) {
+            void syncRemoteSources(code);
+          }
         }
       });
     };
@@ -5645,6 +5811,7 @@ export default function App() {
     });
     return () => {
       active = false;
+      syncRemoteSourcesRef.current = null;
       stopWatch?.();
       clearInterval(heartbeatTimer);
       appStateSub.remove();
@@ -5660,6 +5827,12 @@ export default function App() {
       }),
     [deviceCode, deviceRegistry, isAdminUnlocked]
   );
+
+  // Immediately pull server playlist & admin defaults the moment a fresh install becomes allowed
+  useEffect(() => {
+    if (!deviceAccess.allowed || !deviceCode) return;
+    void syncRemoteSourcesRef.current?.(deviceCode);
+  }, [deviceAccess.allowed, deviceCode]);
 
   if (!settingsReady || !deviceAuthReady) {
     return (
