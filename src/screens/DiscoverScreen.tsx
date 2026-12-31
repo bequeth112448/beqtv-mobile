@@ -10740,18 +10740,83 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         );
         if (filtered.length > 0) return filtered.slice(0, 6);
       }
-      const fallback: DiscoverCardItem[] = [];
+
+      const slides: DiscoverCardItem[] = [];
       const seen = new Set<string>();
-      for (const row of activeUnifiedHomeRows) {
-        for (const it of row.items) {
-          if ((it.backgroundPosterUrl || it.posterUrl) && !seen.has(it.url)) {
-            seen.add(it.url);
-            fallback.push(it);
-            if (fallback.length >= 6) return fallback;
+      const pushSlide = (it: DiscoverCardItem): boolean => {
+        if (!it?.name || !it?.url) return false;
+        const normKey = `${it.type || ""}::${it.name.trim().toLowerCase()}`;
+        if (seen.has(it.url) || seen.has(normKey)) return false;
+        seen.add(it.url);
+        seen.add(normKey);
+        slides.push(it);
+        return slides.length >= 6;
+      };
+
+      // Platform-specific spotlight slides (Netflix, Prime, Disney+, BluTV, Exxen, Tabii, Gain, Apple TV+, MUBI)
+      if (
+        unifiedPlatformFilter !== "all" &&
+        selectedPlatformCatalog &&
+        selectedPlatformCatalog.platformKey === unifiedPlatformFilter &&
+        selectedPlatformCatalog.featuredItems.length > 0
+      ) {
+        const pDef = PLATFORM_HUB_MAP.get(unifiedPlatformFilter);
+        for (const f of selectedPlatformCatalog.featuredItems) {
+          const ck = canonicalPlatformKey(f);
+          const verified = selectedPlatformVerifiedMap.get(ck);
+          const card: DiscoverCardItem = verified
+            ? {
+                ...verified,
+                posterUrl: f.posterUrl || verified.posterUrl,
+                posterHeaders: f.posterUrl ? undefined : verified.posterHeaders,
+                backgroundPosterUrl: f.backgroundPosterUrl || verified.backgroundPosterUrl,
+                rating: f.rating || verified.rating,
+                year: f.year || verified.year,
+                description: f.description || verified.description,
+                genres: f.genres?.length ? f.genres : verified.genres,
+                curatedRawId: f.rawId || verified.curatedRawId
+              }
+            : {
+                name: f.name,
+                originalTitle: f.originalTitle,
+                url: `curated://platform/${unifiedPlatformFilter}/${f.rawId || ck}`,
+                type: f.type,
+                posterUrl: f.posterUrl,
+                backgroundPosterUrl: f.backgroundPosterUrl,
+                year: f.year,
+                rating: f.rating,
+                genres: f.genres,
+                description: f.description,
+                curatedRawId: f.rawId,
+                pluginId: "__curated__",
+                pluginName: pDef?.label || "Platform",
+                repoName: ""
+              };
+          if (
+            unifiedCategoryFilter === "all" ||
+            classifyUnifiedItemCategories(card).includes(unifiedCategoryFilter)
+          ) {
+            if (pushSlide(card)) return slides;
           }
         }
       }
-      return fallback;
+
+      // Pass 1: Prefer items with wide backdrop or ready poster URL
+      for (const row of activeUnifiedHomeRows) {
+        for (const it of row.items) {
+          if (it.backgroundPosterUrl || it.posterUrl) {
+            if (pushSlide(it)) return slides;
+          }
+        }
+      }
+      // Pass 2: Include top platform seed items even before hydration completes
+      // (SmartPosterImage inside the hero banner resolves their HD artwork automatically)
+      for (const row of activeUnifiedHomeRows) {
+        for (const it of row.items) {
+          if (pushSlide(it)) return slides;
+        }
+      }
+      return slides;
     }
     if (loadingHome) return [];
     for (const row of categoryRows) {
@@ -10765,6 +10830,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     curatedCatalog,
     loadingHome,
     searchResults,
+    selectedPlatformCatalog,
+    selectedPlatformVerifiedMap,
     unifiedCategoryFilter,
     unifiedPlatformFilter,
     unifiedSearchEnabled
