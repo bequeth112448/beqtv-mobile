@@ -361,7 +361,7 @@ export const HomeHubScreen = React.memo(function HomeHubScreen({
     },
     {
       key: "discover",
-      title: "Film ve Diziler",
+      title: "İçerikler",
       eyebrow: "SİNEMA & DİZİ",
       subtitle: pluginCount > 0 ? `${pluginCount} kurulu eklenti` : "Eklenti keşfet"
     }

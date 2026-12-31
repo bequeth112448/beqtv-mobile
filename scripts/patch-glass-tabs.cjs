@@ -400,6 +400,25 @@ internal class GlassThumb(
     console.log("[patch-glass-tabs] Patched AndroidGlassTabs.kt (V3 rotation & mount sync)");
   }
 
+  // 2d. V4: Do not pass the capture-path `under` callback to droplet.draw — on Android 13+
+  //     forcing lensNode every frame creates a sharp vertical seam and distorted corner smear
+  //     cutting right through the active tab text/icon (especially visible in landscape mode).
+  //     The outer bar still renders full real-time GPU AGSL refraction & blur, while the droplet
+  //     renders cleanly with drawDropletSurface + drawAccentCopy and exact tab alignment.
+  const MARKER_V4 = "// BEQTV_LIQUID_GLASS_PATCH_V4";
+  tabsKt = fs.readFileSync(tabsKtPath, "utf8");
+  if (!tabsKt.includes(MARKER_V4)) {
+    tabsKt = replaceExact(
+      tabsKt,
+      `    droplet.draw(canvas, cx, cy, w, h, 1f, sx, sy, under)`,
+      `    ${MARKER_V4}
+    droplet.draw(canvas, cx, cy, w, h, 1f, sx, sy, null)`,
+      "AndroidGlassTabs.kt V4 disable misaligned lensNode under overlay"
+    );
+    fs.writeFileSync(tabsKtPath, tabsKt, "utf8");
+    console.log("[patch-glass-tabs] Patched AndroidGlassTabs.kt (V4 remove lensNode seam)");
+  }
+
   // 3. Patch ExpoAndroidGlassViewModule.kt to expose dropletThemeColor & dropletCenterGlow
   const moduleKtPath = path.join(
     pkgDir,
