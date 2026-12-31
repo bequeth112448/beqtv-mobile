@@ -13,9 +13,9 @@ import {
 } from "./PlayerIcons";
 import { COLORS, useTheme } from "../theme";
 import { useTvScale } from "../tvScale";
+import { APP_ICON_DATA_URI } from "../assets/appIconData";
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const APP_LOGO_SRC = require("../../assets/icon.png");
+const APP_LOGO_SRC = { uri: APP_ICON_DATA_URI };
 
 export type TvRailSection = "live" | "discover" | "search" | "plugins" | "settings";
 
@@ -100,17 +100,7 @@ export const TvNavRail = React.memo(function TvNavRail({
     }
   ];
 
-  if (activeScreen === "discover") {
-    items.push({
-      key: "filter",
-      label: filterActive ? filterLabel : "Filtre",
-      active: false,
-      highlight: filterActive,
-      accessibilityLabel: `Filtre: ${filterLabel}`,
-      icon: (color, size) => <SlidersIcon size={size} color={color} />,
-      onPress: onTriggerFilter
-    });
-  } else if (activeScreen === "live") {
+  if (activeScreen === "live") {
     items.push({
       key: "m3u",
       label: "Liste",

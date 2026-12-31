@@ -3138,19 +3138,19 @@ export default function App() {
                 return;
               }
               const nextSeededSet = new Set(existingSeededSet);
-              for (const url of pendingUrls) {
-                nextSeededSet.add(url.trim().toLowerCase());
-              }
-              defaultReposSeededRef.current = true;
               try {
                 const settled = await Promise.allSettled(
-                  pendingUrls.map(url => fetchCloudStreamRepos(url))
+                  pendingUrls.map(async url => ({
+                    url,
+                    repos: await fetchCloudStreamRepos(url)
+                  }))
                 );
                 if (!mounted) return;
                 const fetchedRepos: CloudStreamRepo[] = [];
                 for (const item of settled) {
-                  if (item.status === "fulfilled") {
-                    fetchedRepos.push(...item.value);
+                  if (item.status === "fulfilled" && item.value.repos.length > 0) {
+                    fetchedRepos.push(...item.value.repos);
+                    nextSeededSet.add(item.value.url.trim().toLowerCase());
                   }
                 }
                 const mergedRepos =
@@ -3158,26 +3158,23 @@ export default function App() {
                     ? deduplicateRepos([...reposRef.current, ...fetchedRepos])
                     : reposRef.current;
                 if (fetchedRepos.length > 0) {
+                  defaultReposSeededRef.current = true;
                   reposRef.current = mergedRepos;
                   setRepos(mergedRepos);
                   if (!preferredRepoId) {
                     setPreferredRepoId(fetchedRepos[0].id);
                   }
                 }
-                await saveCloudStreamState({
-                  repos: mergedRepos,
-                  installedPlugins: installedPluginsRef.current,
-                  defaultReposSeeded: true,
-                  seededRepoUrls: Array.from(nextSeededSet)
-                });
+                if (nextSeededSet.size > existingSeededSet.size || mergedRepos.length > 0) {
+                  await saveCloudStreamState({
+                    repos: mergedRepos,
+                    installedPlugins: installedPluginsRef.current,
+                    defaultReposSeeded: mergedRepos.length > 0,
+                    seededRepoUrls: Array.from(nextSeededSet)
+                  });
+                }
               } catch {
-                // Save seeded set so we don't spam retries on offline devices
-                await saveCloudStreamState({
-                  repos: reposRef.current,
-                  installedPlugins: installedPluginsRef.current,
-                  defaultReposSeeded: true,
-                  seededRepoUrls: Array.from(nextSeededSet)
-                });
+                // Keep unseeded so next check retries cleanly if device was offline during launch
               }
             })();
           }, 0));
@@ -3895,6 +3892,8 @@ export default function App() {
     nextRepos: CloudStreamRepo[],
     nextPlugins: InstalledPlugin[]
   ) {
+    reposRef.current = nextRepos;
+    installedPluginsRef.current = nextPlugins;
     setRepos(nextRepos);
     setInstalledPlugins(nextPlugins);
     defaultReposSeededRef.current = true;
@@ -4157,8 +4156,8 @@ export default function App() {
     setPluginNotice("");
     try {
       const addedList = await fetchCloudStreamRepos(rawUrl);
-      const nextRepos = deduplicateRepos([...addedList, ...repos]);
-      await persistCloudStream(nextRepos, installedPlugins);
+      const nextRepos = deduplicateRepos([...addedList, ...reposRef.current]);
+      await persistCloudStream(nextRepos, installedPluginsRef.current);
       setPreferredRepoId(addedList[0]?.id || null);
       const totalPlugins = addedList.reduce((acc, r) => acc + r.plugins.length, 0);
       setPluginNotice(
@@ -4168,6 +4167,7 @@ export default function App() {
       );
     } catch (err) {
       setPluginError(err instanceof Error ? err.message : "Repo eklenemedi.");
+      throw err;
     } finally {
       setPluginBusy(false);
     }
@@ -4179,8 +4179,8 @@ export default function App() {
     setPluginNotice("");
     try {
       const updated = await fetchCloudStreamRepo(repo.url);
-      const nextRepos = repos.map(r => (r.id === repo.id ? { ...updated, id: repo.id } : r));
-      await persistCloudStream(nextRepos, installedPlugins);
+      const nextRepos = reposRef.current.map(r => (r.id === repo.id ? { ...updated, id: repo.id } : r));
+      await persistCloudStream(nextRepos, installedPluginsRef.current);
       setPluginNotice(`${updated.name} güncellendi (${updated.plugins.length} eklenti).`);
     } catch (err) {
       setPluginError(err instanceof Error ? err.message : "Repo güncellenemedi.");
@@ -4190,19 +4190,21 @@ export default function App() {
   }
 
   function handleRemoveRepo(repoId: string) {
-    const targetRepo = repos.find(r => r.id === repoId);
-    const nextRepos = repos.filter(r => r.id !== repoId);
+    const currentRepos = reposRef.current;
+    const currentPlugins = installedPluginsRef.current;
+    const targetRepo = currentRepos.find(r => r.id === repoId);
+    const nextRepos = currentRepos.filter(r => r.id !== repoId);
 
     if (!targetRepo) {
-      void persistCloudStream(nextRepos, installedPlugins);
+      void persistCloudStream(nextRepos, currentPlugins);
       setPluginNotice("Repo kaldırıldı.");
       return;
     }
 
-    const removedPlugins = installedPlugins.filter(p =>
+    const removedPlugins = currentPlugins.filter(p =>
       doesPluginBelongToRepo(p, targetRepo)
     );
-    const nextPlugins = installedPlugins.filter(
+    const nextPlugins = currentPlugins.filter(
       p => !doesPluginBelongToRepo(p, targetRepo)
     );
 
@@ -5288,7 +5290,7 @@ export default function App() {
         setIsBuffering(true);
         setPlaybackSource(source);
       },
-      addRepo: (rawUrl: string) => appHandlersRef.current.handleAddRepo(rawUrl),
+      addRepo: (rawUrl: string) => appHandlersRef.current.handleAddRepo(rawUrl).catch(() => {}),
       refreshRepo: (repo: CloudStreamRepo) => appHandlersRef.current.handleRefreshRepo(repo),
       removeRepo: (repoId: string) => appHandlersRef.current.handleRemoveRepo(repoId),
       addJsProviderUrl: (rawUrl: string) => appHandlersRef.current.handleAddJsProviderUrl(rawUrl),
@@ -5543,7 +5545,12 @@ export default function App() {
           (sum, pl) => sum + (pl.channels?.length || 0),
           0
         );
-        const isFreshOrEmpty = !Number.isFinite(lastVer) || lastVer <= 0 || totalLocalChannels === 0;
+        const totalLocalRepos = (reposRef.current || []).length;
+        const isFreshOrEmpty =
+          !Number.isFinite(lastVer) ||
+          lastVer <= 0 ||
+          totalLocalChannels === 0 ||
+          totalLocalRepos === 0;
         const hasNewVersion =
           defaults.pushVersion > 0 && (!Number.isFinite(lastVer) || defaults.pushVersion > lastVer);
 
@@ -5574,7 +5581,14 @@ export default function App() {
             .map(r => (r.url || "").trim().toLowerCase())
         );
         let addedRepos = 0;
-        for (const repoUrl of defaults.repoUrls || []) {
+        let hadRepoFetchFailure = false;
+        const targetRepoUrls =
+          (defaults.repoUrls || []).length > 0
+            ? defaults.repoUrls
+            : totalLocalRepos === 0
+              ? DEFAULT_CLOUDSTREAM_REPO_URLS
+              : [];
+        for (const repoUrl of targetRepoUrls) {
           const clean = String(repoUrl || "").trim();
           if (!clean || existingRepoUrls.has(clean.toLowerCase())) continue;
           try {
@@ -5582,7 +5596,7 @@ export default function App() {
             existingRepoUrls.add(clean.toLowerCase());
             addedRepos += 1;
           } catch {
-            // skip unreachable repo
+            hadRepoFetchFailure = true;
           }
         }
 
@@ -5687,7 +5701,7 @@ export default function App() {
           }
         }
 
-        if (!hadM3uFetchFailure && defaults.pushVersion > 0) {
+        if (!hadM3uFetchFailure && !hadRepoFetchFailure && defaults.pushVersion > 0) {
           await SecureStore.setItemAsync(ADMIN_DEFAULTS_VERSION_KEY, String(defaults.pushVersion));
         }
         if (
@@ -5797,7 +5811,7 @@ export default function App() {
             (sum, pl) => sum + (pl.channels?.length || 0),
             0
           );
-          if (totalCh === 0) {
+          if (totalCh === 0 || (reposRef.current || []).length === 0) {
             void syncRemoteSources(code);
           }
         }
@@ -6227,6 +6241,7 @@ export default function App() {
           onSelectScreen={stableCbs.selectSection}
           blurTargetRef={mobileBlurTargetRef}
           liquidGlassEnabled={settings.liquidGlassEnabled}
+          liquidGlassConfig={settings.liquidGlassConfig}
         />
       )}
 

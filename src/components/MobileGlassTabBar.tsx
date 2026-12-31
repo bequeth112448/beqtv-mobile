@@ -10,7 +10,7 @@ import {
   View,
   useWindowDimensions
 } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import { HomeIcon } from "./HomeIcon";
 import {
   EpisodesIcon,
@@ -24,6 +24,10 @@ import {
   isAndroidLiquidGlassSupported,
   SafeAndroidGlassTabs
 } from "./SafeLiquidGlass";
+import {
+  DEFAULT_LIQUID_GLASS_CONFIG,
+  type LiquidGlassConfig
+} from "../settingsStorage";
 import { useTheme } from "../theme";
 
 export type MobileGlassTab = "home" | "live" | "discover" | "search" | "plugins" | "settings";
@@ -33,6 +37,10 @@ type MobileGlassTabBarProps = {
   onSelectScreen: (screen: MobileGlassTab) => void;
   blurTargetRef?: RefObject<ComponentRef<typeof View> | null>;
   liquidGlassEnabled?: boolean;
+  liquidGlassConfig?: LiquidGlassConfig;
+  backdropSourceName?: string;
+  embeddedPreview?: boolean;
+  previewWidth?: number;
 };
 
 type TabDef = {
@@ -89,7 +97,8 @@ const INSET = 4;
  * Apple iOS 26 Liquid Glass floating bottom dock for mobile:
  * - When `liquidGlassEnabled` is true:
  *   - On Android 13+ (v1.8.0+ APK): renders native GPU AGSL AndroidGlassTabs with real-time
- *     backdrop blur, optical edge/corner light refraction, and strictly clamped liquid droplet.
+ *     backdrop blur, optical edge/corner light refraction, white-centered theme-matched
+ *     transparent glass droplet, and strictly clamped drag bounds.
  *   - On Android <= 12 or older APKs: falls back to native expo-blur / smoked glass.
  * - When `liquidGlassEnabled` is false:
  *   - Renders a lightweight zero-blur matte capsule using the active theme colors for max FPS.
@@ -98,16 +107,43 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   activeScreen,
   onSelectScreen,
   blurTargetRef,
-  liquidGlassEnabled = true
+  liquidGlassEnabled = true,
+  liquidGlassConfig = DEFAULT_LIQUID_GLASS_CONFIG,
+  backdropSourceName = "screen",
+  embeddedPreview = false,
+  previewWidth
 }: MobileGlassTabBarProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
-  const barHeight = isLandscape ? 58 : 68;
+  const isLandscape = !embeddedPreview && width > height;
+  const barHeight = embeddedPreview ? 62 : isLandscape ? 58 : 68;
   const barRadius = barHeight / 2;
   const pillHeight = barHeight - INSET * 2;
   const pillRadius = pillHeight / 2;
-  const barWidth = isLandscape ? Math.min(470, width - 32) : Math.min(440, width - 16);
+  const barWidth =
+    typeof previewWidth === "number" && previewWidth > 0
+      ? previewWidth
+      : isLandscape
+        ? Math.min(470, width - 32)
+        : Math.min(440, width - 16);
+
+  const glassCfg = liquidGlassConfig || DEFAULT_LIQUID_GLASS_CONFIG;
+  const activeTabColor = glassCfg.activeIconMode === "theme" ? theme.accent : "#FFFFFF";
+  const dropletThemeColor =
+    glassCfg.dropletStyle === "pure-white" ? "#FFFFFF" : theme.accent;
+  const dropletCenterGlow = glassCfg.dropletStyle === "clear" ? 0 : glassCfg.centerGlow;
+  const barTintColor =
+    glassCfg.tintOpacity > 0.005
+      ? `rgba(12, 14, 18, ${glassCfg.tintOpacity.toFixed(2)})`
+      : undefined;
+  const shaderUniforms = React.useMemo(
+    () => ({
+      lensRefraction: glassCfg.refractionStrength,
+      dispersion: glassCfg.dispersion,
+      ringStrength: glassCfg.rimStrength
+    }),
+    [glassCfg.dispersion, glassCfg.refractionStrength, glassCfg.rimStrength]
+  );
 
   const hasNativeAgslGlass = liquidGlassEnabled && isAndroidLiquidGlassSupported();
   const hasRealBlur =
@@ -188,29 +224,43 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
     }
   };
 
-  if (keyboardOpen) return null;
+  if (keyboardOpen && !embeddedPreview) return null;
 
-  // Native Android 13+ GPU AGSL Liquid Glass Tab Bar (real refraction + chromatic dispersion + droplet!)
+  const visibleTabs = embeddedPreview ? TABS.slice(0, 4) : TABS;
+  const visibleActiveIndex = Math.max(
+    0,
+    visibleTabs.findIndex(t => t.key === activeScreen)
+  );
+  const gradSuffix = embeddedPreview ? "prev" : "main";
+
+  // Native Android 13+ GPU AGSL Liquid Glass Tab Bar (real refraction + chromatic dispersion + white/theme droplet!)
   if (hasNativeAgslGlass) {
     return (
-      <View pointerEvents="box-none" style={styles.rootAnchor}>
+      <View
+        pointerEvents="box-none"
+        style={embeddedPreview ? styles.previewAnchor : styles.rootAnchor}
+      >
         <View
           pointerEvents="box-none"
-          style={[styles.dockWrap, { paddingBottom: isLandscape ? 8 : 12 }]}
+          style={[styles.dockWrap, { paddingBottom: embeddedPreview ? 0 : isLandscape ? 8 : 12 }]}
         >
           <SafeAndroidGlassTabs
-            backdropSource="screen"
-            selectedIndex={activeIndex}
+            backdropSource={backdropSourceName}
+            selectedIndex={visibleActiveIndex}
             onTabSelected={idx => {
-              const target = TABS[idx];
+              const target = visibleTabs[idx];
               if (target) onSelectScreen(target.key);
             }}
             theme="dark"
-            glassEffectStyle="regular"
-            refraction={true}
-            blurRadius={6.5}
+            glassEffectStyle={glassCfg.style}
+            refraction={glassCfg.refraction}
+            blurRadius={glassCfg.blurRadius}
             cornerRadius={999}
-            accentColor="#FFFFFF"
+            accentColor={activeTabColor}
+            dropletThemeColor={dropletThemeColor}
+            dropletCenterGlow={dropletCenterGlow}
+            tintColor={barTintColor}
+            uniforms={shaderUniforms}
             fallbackColor="rgba(22, 24, 28, 0.88)"
             style={[
               styles.nativeGlassBar,
@@ -220,13 +270,16 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
               }
             ]}
           >
-            {TABS.map(tab => {
+            {visibleTabs.map(tab => {
               const active = activeScreen === tab.key;
-              const iconColor = active ? "#FFFFFF" : "rgba(235, 240, 248, 0.82)";
-              const textColor = active ? "#FFFFFF" : "rgba(232, 237, 245, 0.82)";
+              const iconColor = active ? activeTabColor : "rgba(235, 240, 248, 0.84)";
+              const textColor = active ? activeTabColor : "rgba(232, 237, 245, 0.84)";
               return (
                 <View key={tab.key} style={styles.nativeTabContent}>
-                  {tab.icon(iconColor, isLandscape ? (active ? 21 : 20) : active ? 23 : 22)}
+                  {tab.icon(
+                    iconColor,
+                    embeddedPreview ? (active ? 21 : 20) : isLandscape ? (active ? 21 : 20) : active ? 23 : 22
+                  )}
                   <Text
                     numberOfLines={tab.multiline ? 2 : 1}
                     adjustsFontSizeToFit
@@ -251,29 +304,39 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   }
 
   // Fallback for Android <= 12, older APKs, or when Liquid Glass is disabled in Settings
+  const previewSlotWidth = innerWidth > 0 ? innerWidth / visibleTabs.length : 0;
+  const fallbackBlurIntensity = Math.round(Math.min(90, Math.max(4, glassCfg.blurRadius * 7)));
+  const fallbackRimOpacity = Math.min(0.45, Math.max(0.08, glassCfg.rimStrength * 0.24));
+  const fallbackWhiteCoreAlpha = (0.36 * dropletCenterGlow).toFixed(2);
+  const fallbackThemeMidAlpha = (0.28 * dropletCenterGlow).toFixed(2);
+  const fallbackThemeRimAlpha = (0.34 * dropletCenterGlow).toFixed(2);
+
   return (
-    <View pointerEvents="box-none" style={styles.rootAnchor}>
-      {liquidGlassEnabled && (
+    <View
+      pointerEvents="box-none"
+      style={embeddedPreview ? styles.previewAnchor : styles.rootAnchor}
+    >
+      {liquidGlassEnabled && !embeddedPreview && (
         <View
           pointerEvents="none"
           style={[styles.bottomAtmosphere, { height: isLandscape ? 70 : 88 }]}
         >
           <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
             <Defs>
-              <LinearGradient id="lg-native-veil" x1="0" y1="0" x2="0" y2="1">
+              <LinearGradient id={`lg-veil-${gradSuffix}`} x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor="#050608" stopOpacity="0" />
                 <Stop offset="62%" stopColor="#050608" stopOpacity="0.34" />
                 <Stop offset="100%" stopColor="#050608" stopOpacity="0.72" />
               </LinearGradient>
             </Defs>
-            <Rect x="0" y="0" width="100" height="100" fill="url(#lg-native-veil)" />
+            <Rect x="0" y="0" width="100" height="100" fill={`url(#lg-veil-${gradSuffix})`} />
           </Svg>
         </View>
       )}
 
       <View
         pointerEvents="box-none"
-        style={[styles.dockWrap, { paddingBottom: isLandscape ? 8 : 12 }]}
+        style={[styles.dockWrap, { paddingBottom: embeddedPreview ? 0 : isLandscape ? 8 : 12 }]}
       >
         <View
           style={[
@@ -285,18 +348,18 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
               backgroundColor: !liquidGlassEnabled
                 ? theme.surfaceElevated
                 : hasRealBlur
-                  ? "rgba(16, 18, 22, 0.24)"
-                  : "rgba(20, 22, 26, 0.62)",
+                  ? `rgba(14, 16, 20, ${(0.12 + glassCfg.tintOpacity * 0.7).toFixed(2)})`
+                  : `rgba(18, 20, 24, ${(0.45 + glassCfg.tintOpacity * 0.8).toFixed(2)})`,
               borderWidth: !liquidGlassEnabled ? 1 : 0,
               borderColor: !liquidGlassEnabled ? theme.borderTint : "transparent"
             }
           ]}
         >
-          {hasRealBlur && (
+          {hasRealBlur && glassCfg.blurRadius > 0 && (
             <SafeBlurView
               pointerEvents="none"
               blurTarget={blurTargetRef}
-              intensity={48}
+              intensity={fallbackBlurIntensity}
               blurReductionFactor={3}
               tint="dark"
               style={[StyleSheet.absoluteFill, { borderRadius: barRadius }]}
@@ -307,20 +370,19 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
               <Svg width="100%" height="100%" viewBox="0 0 360 62" preserveAspectRatio="none">
                 <Defs>
-                  <LinearGradient id="lg-native-glaze" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={hasRealBlur ? "0.10" : "0.12"} />
-                    <Stop offset="28%" stopColor="#1B1D22" stopOpacity={hasRealBlur ? "0.26" : "0.70"} />
-                    <Stop offset="100%" stopColor="#121418" stopOpacity={hasRealBlur ? "0.38" : "0.80"} />
+                  <LinearGradient id={`lg-glaze-${gradSuffix}`} x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={glassCfg.style === "clear" ? "0.08" : "0.14"} />
+                    <Stop offset="35%" stopColor="#1B1D22" stopOpacity={(glassCfg.style === "clear" ? 0.14 : 0.30).toFixed(2)} />
+                    <Stop offset="100%" stopColor="#121418" stopOpacity={(glassCfg.style === "clear" ? 0.24 : 0.44).toFixed(2)} />
                   </LinearGradient>
-                  <LinearGradient id="lg-native-rim" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
-                    <Stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.08" />
-                    <Stop offset="70%" stopColor="#FFFFFF" stopOpacity="0.07" />
-                    <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.16" />
+                  <LinearGradient id={`lg-rim-${gradSuffix}`} x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={fallbackRimOpacity.toFixed(2)} />
+                    <Stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.06" />
+                    <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={(fallbackRimOpacity * 0.65).toFixed(2)} />
                   </LinearGradient>
                 </Defs>
 
-                <Rect x="0" y="0" width="360" height="62" rx="31" fill="url(#lg-native-glaze)" />
+                <Rect x="0" y="0" width="360" height="62" rx="31" fill={`url(#lg-glaze-${gradSuffix})`} />
                 <Rect
                   x="0.5"
                   y="0.5"
@@ -328,8 +390,8 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                   height="61"
                   rx="30.5"
                   fill="none"
-                  stroke="url(#lg-native-rim)"
-                  strokeWidth="0.9"
+                  stroke={`url(#lg-rim-${gradSuffix})`}
+                  strokeWidth="0.95"
                 />
               </Svg>
             </View>
@@ -337,16 +399,18 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
           <View style={styles.trackArea}>
             <View style={styles.pillRow} onLayout={handleRowLayout}>
-              {slotWidth > 0 && (
+              {previewSlotWidth > 0 && (
                 <Animated.View
                   pointerEvents="none"
                   style={[
                     styles.activePill,
                     {
-                      width: slotWidth,
+                      width: previewSlotWidth,
                       height: pillHeight,
                       borderRadius: pillRadius,
-                      transform: [{ translateX }, { scaleX: stretchX }],
+                      transform: embeddedPreview
+                        ? [{ translateX: visibleActiveIndex * previewSlotWidth }]
+                        : [{ translateX }, { scaleX: stretchX }],
                       backgroundColor: !liquidGlassEnabled ? theme.active : "transparent",
                       borderWidth: !liquidGlassEnabled ? 1 : 0,
                       borderColor: !liquidGlassEnabled ? theme.accentBorder : "transparent"
@@ -356,19 +420,27 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                   {liquidGlassEnabled && (
                     <Svg width="100%" height="100%" viewBox="0 0 100 54" preserveAspectRatio="none">
                       <Defs>
-                        <LinearGradient id="lg-native-active" x1="0" y1="0" x2="0" y2="1">
-                          <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.19" />
-                          <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.12" />
-                          <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.15" />
-                        </LinearGradient>
-                        <LinearGradient id="lg-native-active-rim" x1="0" y1="0" x2="0" y2="1">
-                          <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.20" />
-                          <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.04" />
-                          <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.12" />
+                        <RadialGradient
+                          id={`lg-active-core-${gradSuffix}`}
+                          cx="50%"
+                          cy="50%"
+                          rx="56%"
+                          ry="56%"
+                          fx="50%"
+                          fy="50%"
+                        >
+                          <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={fallbackWhiteCoreAlpha} />
+                          <Stop offset="55%" stopColor={dropletThemeColor} stopOpacity={fallbackThemeMidAlpha} />
+                          <Stop offset="100%" stopColor={dropletThemeColor} stopOpacity="0.03" />
+                        </RadialGradient>
+                        <LinearGradient id={`lg-active-rim-${gradSuffix}`} x1="0" y1="0" x2="0" y2="1">
+                          <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={Math.max(0.24, Number(fallbackThemeRimAlpha)).toFixed(2)} />
+                          <Stop offset="55%" stopColor={dropletThemeColor} stopOpacity={fallbackThemeRimAlpha} />
+                          <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.16" />
                         </LinearGradient>
                       </Defs>
 
-                      <Rect x="0" y="0" width="100" height="54" rx="27" fill="url(#lg-native-active)" />
+                      <Rect x="0" y="0" width="100" height="54" rx="27" fill={`url(#lg-active-core-${gradSuffix})`} />
                       <Rect
                         x="0.5"
                         y="0.5"
@@ -376,18 +448,18 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                         height="53"
                         rx="26.5"
                         fill="none"
-                        stroke="url(#lg-native-active-rim)"
-                        strokeWidth="0.7"
+                        stroke={`url(#lg-active-rim-${gradSuffix})`}
+                        strokeWidth="0.95"
                       />
                     </Svg>
                   )}
                 </Animated.View>
               )}
 
-              {TABS.map(tab => {
+              {visibleTabs.map(tab => {
                 const active = activeScreen === tab.key;
-                const iconColor = active ? "#FFFFFF" : "rgba(238, 242, 248, 0.80)";
-                const textColor = active ? "#FFFFFF" : "rgba(234, 238, 246, 0.80)";
+                const iconColor = active ? activeTabColor : "rgba(238, 242, 248, 0.80)";
+                const textColor = active ? activeTabColor : "rgba(234, 238, 246, 0.80)";
                 return (
                   <Pressable
                     key={tab.key}
@@ -400,7 +472,10 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                       pressed && styles.pressed
                     ]}
                   >
-                    {tab.icon(iconColor, isLandscape ? (active ? 21 : 20) : active ? 23 : 22)}
+                    {tab.icon(
+                      iconColor,
+                      embeddedPreview ? (active ? 21 : 20) : isLandscape ? (active ? 21 : 20) : active ? 23 : 22
+                    )}
                     <Text
                       numberOfLines={tab.multiline ? 2 : 1}
                       adjustsFontSizeToFit
@@ -433,6 +508,11 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 40
+  },
+  previewAnchor: {
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center"
   },
   bottomAtmosphere: {
     position: "absolute",

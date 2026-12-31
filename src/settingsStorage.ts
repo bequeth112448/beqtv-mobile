@@ -6,6 +6,69 @@ const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
 export type PreferredVideoLang = "all" | "tr" | "en";
 export type LiveFailoverTimeoutSeconds = 5 | 10 | 15 | 20 | 30;
 export type AutoSourceSwitchTimeoutSeconds = 5 | 8 | 10 | 15 | 20 | 30;
+export type LiquidGlassStyleMode = "regular" | "clear";
+export type LiquidGlassDropletStyle = "theme-white" | "pure-white" | "clear";
+export type LiquidGlassActiveIconMode = "white" | "theme";
+
+export type LiquidGlassConfig = {
+  style: LiquidGlassStyleMode;
+  dropletStyle: LiquidGlassDropletStyle;
+  centerGlow: number;
+  blurRadius: number;
+  refraction: boolean;
+  refractionStrength: number;
+  dispersion: number;
+  rimStrength: number;
+  tintOpacity: number;
+  activeIconMode: LiquidGlassActiveIconMode;
+};
+
+export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
+  style: "clear",
+  dropletStyle: "theme-white",
+  centerGlow: 0.6,
+  blurRadius: 6,
+  refraction: true,
+  refractionStrength: 0.32,
+  dispersion: 0.01,
+  rimStrength: 0.95,
+  tintOpacity: 0.08,
+  activeIconMode: "white"
+};
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, v));
+}
+
+export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
+  const src = raw && typeof raw === "object" ? (raw as Partial<LiquidGlassConfig>) : {};
+  return {
+    style: src.style === "regular" || src.style === "clear" ? src.style : DEFAULT_LIQUID_GLASS_CONFIG.style,
+    dropletStyle:
+      src.dropletStyle === "theme-white" ||
+      src.dropletStyle === "pure-white" ||
+      src.dropletStyle === "clear"
+        ? src.dropletStyle
+        : DEFAULT_LIQUID_GLASS_CONFIG.dropletStyle,
+    centerGlow: clampNum(src.centerGlow, 0, 1, DEFAULT_LIQUID_GLASS_CONFIG.centerGlow),
+    blurRadius: clampNum(src.blurRadius, 0, 20, DEFAULT_LIQUID_GLASS_CONFIG.blurRadius),
+    refraction: typeof src.refraction === "boolean" ? src.refraction : DEFAULT_LIQUID_GLASS_CONFIG.refraction,
+    refractionStrength: clampNum(
+      src.refractionStrength,
+      0.12,
+      0.6,
+      DEFAULT_LIQUID_GLASS_CONFIG.refractionStrength
+    ),
+    dispersion: clampNum(src.dispersion, 0, 0.03, DEFAULT_LIQUID_GLASS_CONFIG.dispersion),
+    rimStrength: clampNum(src.rimStrength, 0.2, 1.8, DEFAULT_LIQUID_GLASS_CONFIG.rimStrength),
+    tintOpacity: clampNum(src.tintOpacity, 0, 0.55, DEFAULT_LIQUID_GLASS_CONFIG.tintOpacity),
+    activeIconMode:
+      src.activeIconMode === "white" || src.activeIconMode === "theme"
+        ? src.activeIconMode
+        : DEFAULT_LIQUID_GLASS_CONFIG.activeIconMode
+  };
+}
 
 export type AppSettings = {
   autoLandscapePlayer: boolean;
@@ -25,6 +88,7 @@ export type AppSettings = {
   bufferDurationSeconds: 10 | 20 | 30 | 60;
   themeColor: ThemePresetKey;
   liquidGlassEnabled: boolean;
+  liquidGlassConfig: LiquidGlassConfig;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -44,7 +108,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   hudTimeoutSeconds: 4,
   bufferDurationSeconds: 20,
   themeColor: "obsidian-crimson",
-  liquidGlassEnabled: true
+  liquidGlassEnabled: true,
+  liquidGlassConfig: { ...DEFAULT_LIQUID_GLASS_CONFIG }
 };
 
 function migrateThemeKey(raw: unknown): ThemePresetKey {
@@ -159,7 +224,8 @@ export async function loadAppSettings(): Promise<AppSettings> {
       liquidGlassEnabled:
         typeof parsed.liquidGlassEnabled === "boolean"
           ? parsed.liquidGlassEnabled
-          : DEFAULT_APP_SETTINGS.liquidGlassEnabled
+          : DEFAULT_APP_SETTINGS.liquidGlassEnabled,
+      liquidGlassConfig: sanitizeLiquidGlassConfig(parsed.liquidGlassConfig)
     };
   } catch {
     return DEFAULT_APP_SETTINGS;

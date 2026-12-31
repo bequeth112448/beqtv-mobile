@@ -391,12 +391,12 @@ const CARD_SLOT = CARD_WIDTH + 6 + CARD_GAP;
 const MAX_HOME_CACHE = 24;
 const MAX_DETAIL_CACHE = 60;
 const MAX_LINKS_CACHE = 100;
-const SEARCH_PLUGIN_TIMEOUT_MS = 5500;
-const UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS = 4200;
-const UNIFIED_PROVIDER_LOAD_TIMEOUT_MS = 4500;
+const SEARCH_PLUGIN_TIMEOUT_MS = 7000;
+const UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS = 6500;
+const UNIFIED_PROVIDER_LOAD_TIMEOUT_MS = 5500;
 const INSTALL_TEMP_TIMEOUT_MS = 9000;
-const UNIFIED_SEARCH_MAX_MS = 22000;
-const CURATED_MATCH_MAX_MS = 26000;
+const UNIFIED_SEARCH_MAX_MS = 26000;
+const CURATED_MATCH_MAX_MS = 30000;
 const EMPTY_PREVIEW_LINKS: ExtractorLink[] = [];
 
 function isSuspiciousMoviePackEpisodes(
@@ -2059,7 +2059,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           // Do not skip a plugin permanently on a single transient timeout
           const fails = (tempInstallFailCountRef.current.get(baseId) || 0) + 1;
           tempInstallFailCountRef.current.set(baseId, fails);
-          if (fails >= 2) {
+          if (fails >= 4) {
             skippedTempBaseIdsRef.current.add(baseId);
           }
           return [];
@@ -3992,7 +3992,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         try {
           if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
           const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
-            timeoutMs: 2800,
+            timeoutMs: 9000,
             priority: "normal",
             isCancelled: () => searchReqIdRef.current !== reqId || isPastUnifiedDeadline()
           });
@@ -7488,7 +7488,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 const entry = diskWarmPool[dIdx++];
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
-                    timeoutMs: 4000
+                    timeoutMs: 9000
                   });
                   if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
                     return;
@@ -7536,7 +7536,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 const entry = coldUninstalledPool[coldIdx++];
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
-                    timeoutMs: 4000
+                    timeoutMs: 9000
                   });
                   if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || resolvedSuccess) {
                     return;
@@ -10040,62 +10040,42 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             )}
           </View>
 
-          {!onTvFilterMetaChange && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <FocusablePressable
-                accessibilityLabel="Arama aç"
-                onPress={() => setTvSearchExpanded(true)}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            <FocusablePressable
+              accessibilityLabel={`Filtre: ${activeFilterLabel}`}
+              onPress={openFilterModal}
+              style={[
+                styles.filterPillBtn,
+                styles.filterPillBtnCompact,
+                {
+                  height: tv.dim(34, 40),
+                  paddingHorizontal: tv.pad(11, 15),
+                  borderRadius: RADII.pill,
+                  gap: 6,
+                  backgroundColor: hasActiveFilter ? theme.accent : theme.surfaceElevated,
+                  borderColor: hasActiveFilter ? theme.accent : theme.borderTint
+                }
+              ]}
+            >
+              <SlidersIcon
+                size={tv.dim(14, 17)}
+                color={hasActiveFilter ? theme.onAccent : theme.accent}
+              />
+              <Text
+                numberOfLines={1}
                 style={[
-                  styles.filterPillBtn,
-                  styles.filterPillBtnCompact,
+                  styles.filterPillText,
                   {
-                    width: tv.dim(38, 44),
-                    height: tv.dim(36, 42),
-                    paddingHorizontal: 0,
-                    borderRadius: RADII.pill,
-                    backgroundColor: theme.surfaceElevated,
-                    borderColor: theme.borderTint
+                    fontSize: tv.font(12, 14),
+                    maxWidth: 140,
+                    color: hasActiveFilter ? theme.onAccent : COLORS.text
                   }
                 ]}
               >
-                <SearchIcon size={tv.dim(15, 19)} color={theme.accent} />
-              </FocusablePressable>
-              <FocusablePressable
-                accessibilityLabel={`Filtre: ${activeFilterLabel}`}
-                onPress={openFilterModal}
-                style={[
-                  styles.filterPillBtn,
-                  styles.filterPillBtnCompact,
-                  {
-                    height: tv.dim(36, 42),
-                    paddingHorizontal: tv.pad(11, 15),
-                    borderRadius: RADII.pill,
-                    gap: 6,
-                    backgroundColor: hasActiveFilter ? theme.accent : theme.surfaceElevated,
-                    borderColor: hasActiveFilter ? theme.accent : theme.borderTint
-                  }
-                ]}
-              >
-                <SlidersIcon
-                  size={tv.dim(14, 17)}
-                  color={hasActiveFilter ? theme.onAccent : theme.accent}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.filterPillText,
-                    {
-                      fontSize: tv.font(12, 14),
-                      maxWidth: 140,
-                      color: hasActiveFilter ? theme.onAccent : COLORS.text
-                    }
-                  ]}
-                >
-                  {activeFilterLabel}
-                </Text>
-              </FocusablePressable>
-            </View>
-          )}
+                {activeFilterLabel}
+              </Text>
+            </FocusablePressable>
+          </View>
         </View>
       ) : (
       <View style={useCompactBar ? styles.compactSingleRow : styles.portraitStack}>
@@ -10161,6 +10141,34 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </FocusablePressable>
             )}
           </View>
+
+          {(isTvLayout || searchQuery.trim().length > 0) && (
+            <FocusablePressable
+              accessibilityLabel="Ara"
+              onPress={() => void handleSearch(unifiedSearchEnabled)}
+              style={[
+                styles.filterPillBtn,
+                useCompactBar && styles.filterPillBtnCompact,
+                isTvLayout && { height: tv.dim(38, 44), paddingHorizontal: tv.pad(12, 18), gap: 6, borderRadius: RADII.pill },
+                {
+                  backgroundColor: theme.accent,
+                  borderColor: theme.accent
+                }
+              ]}
+            >
+              <SearchIcon size={isTvLayout ? tv.dim(14, 17) : 14} color={theme.onAccent} />
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.filterPillText,
+                  isTvLayout && { fontSize: tv.font(12, 14) },
+                  { color: theme.onAccent, fontWeight: "800" }
+                ]}
+              >
+                Ara
+              </Text>
+            </FocusablePressable>
+          )}
 
           <FocusablePressable
             accessibilityLabel={`Filtre: ${activeFilterLabel}`}

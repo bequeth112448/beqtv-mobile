@@ -2,8 +2,9 @@ import React, { useState } from "react";
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { AdminDevicePanel } from "../components/AdminDevicePanel";
 import { FocusablePressable } from "../components/FocusablePressable";
+import { LiquidGlassSettingsModal } from "../components/LiquidGlassSettingsModal";
 import { ScreenBackdrop } from "../components/ScreenBackdrop";
-import { CheckIcon } from "../components/PlayerIcons";
+import { CheckIcon, SettingsGearIcon } from "../components/PlayerIcons";
 import { verifyAdminPin, type DeviceRegistry } from "../deviceAuthLogic";
 import { clearAppErrorLogs, formatAppErrorLogText, getAppErrorLogs } from "../errorLog";
 import { deletePersistedLogoCache } from "../logoCacheStorage";
@@ -155,6 +156,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
 
   const [timeoutPickerKind, setTimeoutPickerKind] = useState<"none" | "vod" | "live">("none");
   const [cacheModalVisible, setCacheModalVisible] = useState(false);
+  const [liquidGlassModalVisible, setLiquidGlassModalVisible] = useState(false);
 
   const handleVersionTap = () => {
     const now = Date.now();
@@ -345,15 +347,49 @@ export const SettingsScreen = React.memo(function SettingsScreen({
               borderTopColor: theme.borderTint
             }}
           >
-            <SettingToggleRow
-              label="Liquid Glass Alt Bar"
-              sub="Gerçek zamanlı cam kırılması ve bulanıklık efekti. Düşük donanımlı telefonlarda kapatmak akıcılığı artırır"
-              value={settings.liquidGlassEnabled}
-              onToggle={value => onUpdateSettings({ liquidGlassEnabled: value })}
-              labelStyle={labelTvStyle}
-              subStyle={subTvStyle}
-              accent={theme.accent}
-              accentSoft={theme.accentSoft}
+            <View style={styles.toggleRow}>
+              <View style={styles.settingText}>
+                <Text style={[styles.settingLabel, labelTvStyle]}>Liquid Glass Alt Bar</Text>
+                <Text style={[styles.settingSub, subTvStyle]}>
+                  Gerçek zamanlı cam kırılması ve bulanıklık efekti. Düşük donanımlı telefonlarda kapatmak akıcılığı artırır
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {settings.liquidGlassEnabled && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Liquid Glass ayarlarını aç"
+                    onPress={() => setLiquidGlassModalVisible(true)}
+                    style={({ pressed }) => [
+                      {
+                        width: 36,
+                        height: 36,
+                        borderRadius: 18,
+                        borderWidth: 1,
+                        backgroundColor: theme.card,
+                        borderColor: theme.accentBorder,
+                        alignItems: "center",
+                        justifyContent: "center"
+                      },
+                      pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] }
+                    ]}
+                  >
+                    <SettingsGearIcon size={17} color={theme.accent} />
+                  </Pressable>
+                )}
+                <Switch
+                  value={settings.liquidGlassEnabled}
+                  onValueChange={value => onUpdateSettings({ liquidGlassEnabled: value })}
+                  trackColor={{ false: "#334155", true: theme.accentSoft }}
+                  thumbColor={settings.liquidGlassEnabled ? theme.accent : "#CBD5E1"}
+                />
+              </View>
+            </View>
+            <LiquidGlassSettingsModal
+              visible={liquidGlassModalVisible}
+              config={settings.liquidGlassConfig}
+              onChange={next => onUpdateSettings({ liquidGlassConfig: next })}
+              onClose={() => setLiquidGlassModalVisible(false)}
             />
           </View>
         )}

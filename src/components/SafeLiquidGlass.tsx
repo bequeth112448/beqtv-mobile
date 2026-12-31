@@ -92,11 +92,17 @@ export const SafeLiquidGlassBackdrop = React.memo(function SafeLiquidGlassBackdr
   );
 });
 
+export type ExtendedAndroidGlassTabsProps = AndroidGlassTabsProps & {
+  dropletThemeColor?: string;
+  dropletCenterGlow?: number;
+  uniforms?: Record<string, number>;
+};
+
 export const SafeAndroidGlassTabs = React.memo(function SafeAndroidGlassTabs(
-  props: AndroidGlassTabsProps
+  props: ExtendedAndroidGlassTabsProps
 ) {
   const glassMod = getAndroidLiquidGlassModule();
   if (!glassMod) return null;
-  const NativeTabs = glassMod.AndroidGlassTabs;
+  const NativeTabs = glassMod.AndroidGlassTabs as React.ComponentType<ExtendedAndroidGlassTabsProps>;
   return <NativeTabs {...props} />;
 });
