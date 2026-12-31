@@ -50,14 +50,13 @@ export function computeSafeInsets(params: {
 
     if (isPortrait) {
       // Some Android 15/16 edge-to-edge devices report StatusBar.currentHeight = 0 or
-      // window.height === screen.height even with a cutout / 3-button nav bar.
+      // window.height === screen.height. Keep fallback compact so gesture-nav phones
+      // do not get a huge floating gap above the bottom edge.
       const top = Math.min(Math.max(statusBarHeight, 26), 54);
       const bottom =
         rawBottom >= 16
-          ? Math.min(rawBottom, 64)
-          : screenH / Math.max(1, screenW) >= 1.75
-            ? 38
-            : 22;
+          ? Math.min(rawBottom, 52)
+          : 14;
       return { top, bottom, left: 0, right: 0 };
     }
 
@@ -66,7 +65,7 @@ export function computeSafeInsets(params: {
     const sideCutout = isTallAspect ? Math.min(Math.max(statusBarHeight, 16), 36) : 0;
     return {
       top: Math.min(Math.max(statusBarHeight, 8), 24),
-      bottom: rawBottom >= 10 ? Math.min(rawBottom, 28) : 10,
+      bottom: rawBottom >= 10 ? Math.min(rawBottom, 24) : 6,
       left: sideCutout,
       right: sideCutout
     };

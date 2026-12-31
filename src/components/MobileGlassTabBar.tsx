@@ -194,7 +194,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   // Identical fixed slots for all 6 tabs so the 2-line "Dizi ve\nFilmler" label never shifts its icon upward
   const iconSlotHeight = Math.round(Math.max(20, baseIconSize + 2));
   const labelSlotHeight = Math.round(Math.max(19, Math.min(25, baseLabelSize * 2.05)));
-  const dockPadBottom = embeddedPreview ? 0 : Math.max(isLandscape ? 8 : 10, bottomInset + 6);
+  const dockPadBottom = embeddedPreview ? 0 : Math.max(isLandscape ? 6 : 8, bottomInset);
 
   const activeTabColor = glassCfg.activeIconMode === "theme" ? theme.accent : "#FFFFFF";
   const dropletThemeColor =
