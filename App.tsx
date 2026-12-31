@@ -239,6 +239,15 @@ const DEFAULT_REPOS_MANIFEST_URL =
   "https://raw.githubusercontent.com/bequeth112448/beqtv-mobile/master/default-repos.json";
 const DEFAULT_GITHUB_PLAYLIST_ID = "default-github-playlist";
 const DEFAULT_GITHUB_PLAYLIST_URL = `${DEVICE_ADMIN_PANEL_URL}/api/playlist`;
+
+function isBuiltInPlaylist(pl: Pick<SavedPlaylist, "id" | "url"> | null | undefined): boolean {
+  if (!pl) return false;
+  if (pl.id === DEFAULT_GITHUB_PLAYLIST_ID) return true;
+  const u = (pl.url || "").trim().toLowerCase();
+  if (!u) return false;
+  const base = DEVICE_ADMIN_PANEL_URL.trim().toLowerCase();
+  return u === DEFAULT_GITHUB_PLAYLIST_URL.toLowerCase() || (Boolean(base) && u.startsWith(base));
+}
 const GITHUB_RELEASES_ATOM_URL =
   "https://github.com/bequeth112448/beqtv-mobile/releases.atom";
 const GITHUB_LATEST_RELEASE_URL =
@@ -4106,6 +4115,8 @@ export default function App() {
   }
 
   function handleTogglePlaylist(playlistId: string) {
+    const target = playlists.find(pl => pl.id === playlistId);
+    if (isBuiltInPlaylist(target)) return;
     const nextPlaylists = playlists.map(pl =>
       pl.id === playlistId ? { ...pl, enabled: !pl.enabled } : pl
     );
@@ -4114,6 +4125,8 @@ export default function App() {
   }
 
   function handleRemovePlaylist(playlistId: string) {
+    const target = playlists.find(pl => pl.id === playlistId);
+    if (isBuiltInPlaylist(target)) return;
     const nextPlaylists = playlists.filter(pl => pl.id !== playlistId);
     void persistPlaylists(nextPlaylists);
     if (nextPlaylists.filter(pl => pl.enabled).length === 0 && playbackSource?.isLive) {
@@ -5039,7 +5052,7 @@ export default function App() {
 
   const activeTheme = THEME_PRESETS[settings.themeColor] || THEME_PRESETS["obsidian-crimson"];
   const settingsPlaylists = useMemo(
-    () => playlists.filter(pl => pl.id !== DEFAULT_GITHUB_PLAYLIST_ID),
+    () => playlists.filter(pl => !isBuiltInPlaylist(pl)),
     [playlists]
   );
   const stableEmpty = useMemo(
@@ -5443,6 +5456,7 @@ export default function App() {
         );
       },
       editPlaylist: (pl: SavedPlaylist) => {
+        if (isBuiltInPlaylist(pl)) return;
         setEditError("");
         setEditingPlaylist(pl);
       },
@@ -6386,7 +6400,7 @@ export default function App() {
             visible={showPlaylistForm && !editingPlaylist}
             playlistName={playlistName}
             playlistUrl={playlistUrl}
-            playlists={playlists}
+            playlists={settingsPlaylists}
             loading={loading}
             notice={liveNotice}
             error={liveError}
