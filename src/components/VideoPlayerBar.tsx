@@ -5,6 +5,7 @@ import {
   AppState,
   Easing,
   FlatList,
+  findNodeHandle,
   Image,
   Modal,
   PanResponder,
@@ -141,6 +142,7 @@ type VideoPlayerBarProps = {
   favoriteChannelUrls?: string[];
   onToggleFavoriteChannel?: (channel: Channel) => void;
   onMoveChannel?: (channel: Channel, direction: -1 | 1) => void;
+  onMoveChannelTo?: (fromUrl: string, toUrl: string) => void;
   onSelectSource?: (source: PlaybackSource) => void;
   onSelectEpisode?: (episode: EpisodeItem) => void;
   onAutoNextEpisode?: (fromEpisodeData: string, nextEpisode: EpisodeItem) => void;
@@ -1636,6 +1638,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   favoriteChannelUrls = [],
   onToggleFavoriteChannel,
   onMoveChannel,
+  onMoveChannelTo,
   onSelectSource,
   onSelectEpisode,
   onAutoNextEpisode,
@@ -1705,6 +1708,22 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const [drawerSearchQuery, setDrawerSearchQuery] = useState("");
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
   const [drawerEditMode, setDrawerEditMode] = useState(false);
+  const [movingChannelUrl, setMovingChannelUrl] = useState<string | null>(null);
+  const [drawerHeaderNode, setDrawerHeaderNode] = useState<number | null>(null);
+  const registerDrawerHeaderRef = useCallback(
+    (node: React.ComponentRef<typeof Pressable> | null) => {
+      let handle: number | null = null;
+      if (node) {
+        try {
+          handle = findNodeHandle(node) ?? null;
+        } catch {
+          handle = null;
+        }
+      }
+      setDrawerHeaderNode(prev => (prev === handle ? prev : handle));
+    },
+    []
+  );
   const [numericBuffer, setNumericBuffer] = useState("");
   const numericTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastZapAtRef = useRef(0);
@@ -4613,8 +4632,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               style={[
                 styles.drawerPanel,
                 isTvUi && {
-                  width: tv.dim(250, 305),
-                  maxWidth: "35%",
+                  width: tv.dim(310, 385),
+                  maxWidth: "43%",
                   paddingTop: tv.pad(10, 14),
                   paddingHorizontal: tv.pad(8, 10)
                 },
@@ -4650,6 +4669,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 <View style={[styles.drawerHeaderActions, { gap: 4 }]}>
                   {playlists.length > 0 && (
                     <FocusablePressable
+                      pressableRef={registerDrawerHeaderRef}
                       disableFocusScale
                       focusRadius={10}
                       accessibilityLabel="Kanal listesi seç"
@@ -4694,7 +4714,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       disableFocusScale
                       focusRadius={10}
                       accessibilityLabel="Favori ve sıralama düzenle"
-                      onPress={() => setDrawerEditMode(v => !v)}
+                      onPress={() => { setMovingChannelUrl(null); setDrawerEditMode(v => !v); }}
                       style={[
                         styles.drawerIconBtn,
                         isTvUi && { width: tv.dim(28, 34), height: tv.dim(28, 34) },
@@ -4808,7 +4828,11 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     marginBottom: 6
                   }}
                 >
-                  OK: Kanalı Aç  •  ▲▼: Gez  •  Geri: Kapat
+                  {drawerEditMode
+                    ? movingChannelUrl
+                      ? `Taşınıyor: ${channels.find(c => c.url === movingChannelUrl)?.name || ""} • Hedefte OK: Bırak`
+                      : "OK: Taşımak için seç  •  ◀: Üst Menü  •  Geri: Kapat"
+                    : "OK: Kanalı Aç  •  ◀: Üst Menü  •  Geri: Kapat"}
                 </Text>
               )}
 
@@ -4858,8 +4882,20 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                     <FocusablePressable
                       disableFocusScale
                       focusRadius={12}
-                      hasTVPreferredFocus={isTvUi && active}
+                      nextFocusLeft={isTvUi ? (drawerHeaderNode ?? undefined) : undefined}
+                      hasTVPreferredFocus={isTvUi && active && !drawerEditMode}
                       onPress={() => {
+                        if (drawerEditMode && onMoveChannelTo) {
+                          if (!movingChannelUrl) {
+                            setMovingChannelUrl(item.url);
+                          } else if (movingChannelUrl === item.url) {
+                            setMovingChannelUrl(null);
+                          } else {
+                            onMoveChannelTo(movingChannelUrl, item.url);
+                            setMovingChannelUrl(null);
+                          }
+                          return;
+                        }
                         onSelectChannel(item);
                         closeDrawer();
                       }}
@@ -4874,7 +4910,12 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                           paddingHorizontal: tv.pad(10, 14),
                           gap: tv.pad(10, 12)
                         },
-                        active && {
+                        movingChannelUrl === item.url && {
+                          backgroundColor: theme.active,
+                          borderColor: theme.accent,
+                          borderWidth: 2
+                        },
+                        active && movingChannelUrl !== item.url && {
                           backgroundColor: theme.active,
                           borderColor: theme.activeBorder
                         }
@@ -4947,43 +4988,35 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                             )}
                           </View>
                           {drawerEditMode ? (
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                              {movingChannelUrl === item.url && (
+                                <View
+                                  style={{
+                                    paddingHorizontal: 7,
+                                    paddingVertical: 2,
+                                    borderRadius: 6,
+                                    backgroundColor: theme.accent
+                                  }}
+                                >
+                                  <Text style={{ color: theme.onAccent, fontSize: 10, fontWeight: "900" }}>
+                                    TAŞI
+                                  </Text>
+                                </View>
+                              )}
                               {onToggleFavoriteChannel && (
                                 <FocusablePressable
                                   disableFocusScale
-                                  focusRadius={7}
+                                  focusRadius={8}
                                   accessibilityLabel={favoriteSet.has(item.url) ? "Favorilerden çıkar" : "Favorilere ekle"}
                                   onPress={() => onToggleFavoriteChannel(item)}
-                                  style={{ width: 26, height: 26, alignItems: "center", justifyContent: "center" }}
+                                  style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
                                 >
                                   {favoriteSet.has(item.url) ? (
-                                    <StarFilledIcon size={14} color={COLORS.amber} />
+                                    <StarFilledIcon size={16} color={COLORS.amber} />
                                   ) : (
-                                    <StarIcon size={14} color={COLORS.muted} />
+                                    <StarIcon size={16} color={COLORS.muted} />
                                   )}
                                 </FocusablePressable>
-                              )}
-                              {onMoveChannel && (
-                                <>
-                                  <FocusablePressable
-                                    disableFocusScale
-                                    focusRadius={7}
-                                    accessibilityLabel="Yukarı taşı"
-                                    onPress={() => onMoveChannel(item, -1)}
-                                    style={{ width: 24, height: 26, alignItems: "center", justifyContent: "center" }}
-                                  >
-                                    <Text style={{ color: COLORS.text, fontSize: 11, fontWeight: "900" }}>▲</Text>
-                                  </FocusablePressable>
-                                  <FocusablePressable
-                                    disableFocusScale
-                                    focusRadius={7}
-                                    accessibilityLabel="Aşağı taşı"
-                                    onPress={() => onMoveChannel(item, 1)}
-                                    style={{ width: 24, height: 26, alignItems: "center", justifyContent: "center" }}
-                                  >
-                                    <Text style={{ color: COLORS.text, fontSize: 11, fontWeight: "900" }}>▼</Text>
-                                  </FocusablePressable>
-                                </>
                               )}
                             </View>
                           ) : active ? (

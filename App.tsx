@@ -184,6 +184,7 @@ import {
   applyChannelOrder,
   loadChannelOrder,
   moveChannelInOrder,
+  placeChannelAt,
   saveChannelOrder
 } from "./src/channelOrderStorage";
 import {
@@ -4844,6 +4845,14 @@ export default function App() {
     void saveChannelOrder(next);
   }
 
+  function handleMoveChannelTo(fromUrl: string, toUrl: string) {
+    const raw = playlists.filter(pl => pl.enabled).flatMap(pl => pl.channels);
+    const next = placeChannelAt(raw, channelOrderRef.current, fromUrl, toUrl);
+    channelOrderRef.current = next;
+    setChannelOrder(next);
+    void saveChannelOrder(next);
+  }
+
   function handleOpenWatchlistItem(item: WatchlistItem) {
     setPendingDetailItem(item);
     setActiveScreen("discover");
@@ -5051,6 +5060,7 @@ export default function App() {
     handlePlayFavoriteChannel,
     handleToggleFavoriteChannel,
     handleMoveChannel,
+    handleMoveChannelTo,
     handleToggleWatchlist,
     handleSendPeerCommand,
     handleAddRepo,
@@ -5088,6 +5098,7 @@ export default function App() {
     handlePlayFavoriteChannel,
     handleToggleFavoriteChannel,
     handleMoveChannel,
+    handleMoveChannelTo,
     handleToggleWatchlist,
     handleSendPeerCommand,
     handleAddRepo,
@@ -5177,6 +5188,8 @@ export default function App() {
         appHandlersRef.current.handleToggleFavoriteChannel(channel),
       moveChannel: (channel: Channel, direction: -1 | 1) =>
         appHandlersRef.current.handleMoveChannel(channel, direction),
+      moveChannelTo: (fromUrl: string, toUrl: string) =>
+        appHandlersRef.current.handleMoveChannelTo(fromUrl, toUrl),
       openSourceModal: () => setShowPlaylistForm(true),
       closeSourceModal: () => setShowPlaylistForm(false),
       goToPlugins: () => setActiveScreen("plugins"),
@@ -6156,6 +6169,7 @@ export default function App() {
               favoriteChannelUrls={isM3uLivePlayback ? favoriteChannelUrls : undefined}
               onToggleFavoriteChannel={isM3uLivePlayback ? stableCbs.toggleFavoriteChannel : undefined}
               onMoveChannel={isM3uLivePlayback ? stableCbs.moveChannel : undefined}
+              onMoveChannelTo={isM3uLivePlayback ? stableCbs.moveChannelTo : undefined}
               onSelectSource={stableCbs.selectSource}
               onSelectEpisode={stableCbs.selectEpisode}
               onAutoNextEpisode={stableCbs.autoNextEpisode}

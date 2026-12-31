@@ -44,6 +44,24 @@ export function moveChannelInOrder(
   return copy;
 }
 
+/** Pure helper: moves channel at fromUrl directly to the position of toUrl and returns the new URL order array. */
+export function placeChannelAt(
+  channels: Channel[],
+  currentOrder: string[],
+  fromUrl: string,
+  toUrl: string
+): string[] {
+  if (!fromUrl || !toUrl || fromUrl === toUrl) return currentOrder;
+  const effective = applyChannelOrder(channels, currentOrder).map(c => c.url);
+  const fromIdx = effective.indexOf(fromUrl);
+  const toIdx = effective.indexOf(toUrl);
+  if (fromIdx < 0 || toIdx < 0) return effective;
+  const copy = [...effective];
+  const [moved] = copy.splice(fromIdx, 1);
+  copy.splice(toIdx, 0, moved);
+  return copy;
+}
+
 export async function loadChannelOrder(): Promise<string[]> {
   try {
     if (!CHANNEL_ORDER_FILE.exists) return [];
