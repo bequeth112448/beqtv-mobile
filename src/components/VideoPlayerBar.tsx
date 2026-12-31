@@ -1790,6 +1790,8 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     };
   }, []);
 
+  const isLiveRef = useRef(Boolean(source?.isLive));
+  isLiveRef.current = Boolean(source?.isLive);
   const stepChannelRef = useRef<(direction: -1 | 1, viaZap?: boolean) => void>(() => {});
   useEffect(() => {
     if (!isTvUi || !source?.isLive) return;
@@ -2454,15 +2456,38 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gesture) =>
-          !isSeekingRef.current &&
-          Math.abs(gesture.dx) > 18 &&
-          Math.abs(gesture.dx) > Math.abs(gesture.dy),
+        onMoveShouldSetPanResponder: (_, gesture) => {
+          if (isSeekingRef.current) return false;
+          const absDx = Math.abs(gesture.dx);
+          const absDy = Math.abs(gesture.dy);
+          if (absDx > 18 && absDx > absDy) return true;
+          // Vertical swipe on Live TV (only when drawer is closed) changes channels.
+          if (
+            !drawerOpenRef.current &&
+            isLiveRef.current &&
+            channels.length > 1 &&
+            absDy > 24 &&
+            absDy > absDx * 1.3
+          ) {
+            return true;
+          }
+          return false;
+        },
         onPanResponderRelease: (_, gesture) => {
-          if (gesture.dx > 48 && channels.length > 0) {
-            openDrawer();
-          } else if (gesture.dx < -48 && drawerOpenRef.current) {
-            closeDrawer();
+          const absDx = Math.abs(gesture.dx);
+          const absDy = Math.abs(gesture.dy);
+          if (absDx >= absDy) {
+            if (gesture.dx > 48 && channels.length > 0) {
+              openDrawer();
+            } else if (gesture.dx < -48 && drawerOpenRef.current) {
+              closeDrawer();
+            }
+          } else if (!drawerOpenRef.current && isLiveRef.current && channels.length > 1) {
+            if (gesture.dy < -48) {
+              stepChannelRef.current(1, true);
+            } else if (gesture.dy > 48) {
+              stepChannelRef.current(-1, true);
+            }
           }
         }
       }),
@@ -3180,7 +3205,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
         {/* Unified subtle notice pill / TV top-left broadcast banner with EPG now playing */}
         {!!zapPillText && !drawerOpen && !error && (
-          isTvUi && source?.isLive ? (() => {
+          source?.isLive ? (() => {
             const chIdx = channels.findIndex(c => c.id === source.id);
             const chNum = chIdx >= 0 ? String(chIdx + 1).padStart(2, "0") : "";
             const zapNowNext =
@@ -3299,7 +3324,9 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                         marginTop: 3
                       }}
                     >
-                      OK: Kanallar • ▲▼: Kanal • 0-9: Ara • Geri: Çık
+                      {isTvUi
+                        ? "OK: Kanallar • ▲▼: Kanal • 0-9: Ara • Geri: Çık"
+                        : "▲▼ Sürükle: Kanal • Sağa Sürükle: Kanallar • Dokun: Kontrol"}
                     </Text>
                   </View>
                 </View>
@@ -4655,12 +4682,19 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
             <View
               style={[
                 styles.drawerPanel,
-                isTvUi && {
-                  width: tv.dim(310, 385),
-                  maxWidth: "43%",
-                  paddingTop: tv.pad(10, 14),
-                  paddingHorizontal: tv.pad(8, 10)
-                },
+                isTvUi
+                  ? {
+                      width: tv.dim(310, 385),
+                      maxWidth: "43%",
+                      paddingTop: tv.pad(10, 14),
+                      paddingHorizontal: tv.pad(8, 10)
+                    }
+                  : {
+                      width: 295,
+                      maxWidth: "72%",
+                      paddingTop: 12,
+                      paddingHorizontal: 10
+                    },
                 {
                   backgroundColor: "rgba(8, 10, 15, 0.88)",
                   borderRightWidth: 1,
@@ -4842,23 +4876,26 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 </FocusablePressable>
               )}
 
-              {isTvUi && (
-                <Text
-                  style={{
-                    color: COLORS.muted,
-                    fontSize: tv.font(10, 12),
-                    fontWeight: "700",
-                    textAlign: "center",
-                    marginBottom: 6
-                  }}
-                >
-                  {drawerEditMode
-                    ? movingChannelUrl
-                      ? `Taşınıyor: ${channels.find(c => c.url === movingChannelUrl)?.name || ""} • Hedefte OK: Bırak`
-                      : "OK: Taşımak için seç  •  ◀: Üst Menü  •  Geri: Kapat"
-                    : "OK: Kanalı Aç  •  ◀: Üst Menü  •  Geri: Kapat"}
-                </Text>
-              )}
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: drawerEditMode ? theme.accent : COLORS.muted,
+                  fontSize: isTvUi ? tv.font(10, 12) : 10.5,
+                  fontWeight: "700",
+                  textAlign: "center",
+                  marginBottom: 6
+                }}
+              >
+                {drawerEditMode
+                  ? movingChannelUrl
+                    ? `Taşınıyor: ${channels.find(c => c.url === movingChannelUrl)?.name || ""} • Hedefe dokun`
+                    : isTvUi
+                      ? "OK: Taşımak için seç  •  ◀: Üst Menü"
+                      : "Taşımak için kanala dokun • Hedefte bırak"
+                  : isTvUi
+                    ? "OK: Kanalı Aç  •  ◀: Üst Menü  •  Geri: Kapat"
+                    : "Basılı tut: Sırala • Sola sürükle: Kapat"}
+              </Text>
 
               <FlatList
                 ref={drawerListRef}
@@ -4908,6 +4945,15 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       focusRadius={12}
                       nextFocusLeft={isTvUi ? (drawerHeaderNode ?? undefined) : undefined}
                       hasTVPreferredFocus={isTvUi && active && !drawerEditMode}
+                      onLongPress={
+                        onMoveChannelTo
+                          ? () => {
+                              setDrawerEditMode(true);
+                              setMovingChannelUrl(item.url);
+                            }
+                          : undefined
+                      }
+                      delayLongPress={380}
                       onPress={() => {
                         if (drawerEditMode && onMoveChannelTo) {
                           if (!movingChannelUrl) {
