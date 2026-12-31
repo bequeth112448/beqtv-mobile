@@ -1706,8 +1706,9 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const [pickerMode, setPickerMode] = useState<"none" | "playlist" | "category">("none");
   const [drawerEditMode, setDrawerEditMode] = useState(false);
   const [numericBuffer, setNumericBuffer] = useState("");
-  const [numpadVisible, setNumpadVisible] = useState(false);
   const numericTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastZapAtRef = useRef(0);
+  const centerTapRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
   const favoriteSet = useMemo(() => new Set(favoriteChannelUrls), [favoriteChannelUrls]);
 
   const commitNumericJump = useCallback(
@@ -1736,11 +1737,24 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
   const pushNumericDigit = useCallback(
     (digit: string) => {
       setNumericBuffer(prev => {
-        const next = (prev + digit).replace(/[^0-9]/g, "").slice(-4);
-        if (numericTimerRef.current) clearTimeout(numericTimerRef.current);
-        numericTimerRef.current = setTimeout(() => {
-          commitNumericJump(next);
-        }, 1300);
+        const cleanPrev = prev.replace(/[^0-9]/g, "");
+        if (cleanPrev.length >= 4) return cleanPrev;
+        const next = (cleanPrev + digit).replace(/[^0-9]/g, "").slice(0, 4);
+        if (numericTimerRef.current) {
+          clearTimeout(numericTimerRef.current);
+          numericTimerRef.current = null;
+        }
+        if (next.length >= 4) {
+          // 4 digits completed: jump immediately on next tick.
+          numericTimerRef.current = setTimeout(() => {
+            commitNumericJump(next);
+          }, 0);
+        } else {
+          // Wait 3 seconds for another digit before jumping.
+          numericTimerRef.current = setTimeout(() => {
+            commitNumericJump(next);
+          }, 3000);
+        }
         return next;
       });
     },
@@ -2440,10 +2454,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
     onSelectChannel(nextChannel);
 
     if (viaZap) {
+      lastZapAtRef.current = Date.now();
       setSteppingEdge(true);
       if (edgeRafRef.current !== null) cancelAnimationFrame(edgeRafRef.current);
       edgeRafRef.current = requestAnimationFrame(() => {
         edgeRafRef.current = null;
+        try {
+          centerTapRef.current?.focus();
+        } catch {
+          // ignore
+        }
         setSteppingEdge(false);
       });
       showZapPillBriefly(nextChannel.name);
@@ -2891,83 +2911,6 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
 
   const sharedModals = (
     <>
-            <Modal
-              visible={numpadVisible}
-              transparent
-              animationType="fade"
-              onRequestClose={() => setNumpadVisible(false)}
-            >
-              <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.68)", alignItems: "center", justifyContent: "center", padding: 20 }}>
-                <Pressable style={StyleSheet.absoluteFill} onPress={() => setNumpadVisible(false)} />
-                <View
-                  style={{
-                    width: 248,
-                    borderRadius: 18,
-                    padding: 16,
-                    backgroundColor: "rgba(10, 13, 20, 0.96)",
-                    borderWidth: 1,
-                    borderColor: theme.borderTint,
-                    gap: 10
-                  }}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                    <Text style={{ color: "#FFFFFF", fontSize: 15, fontWeight: "800" }}>
-                      Kanal No: {numericBuffer || "—"}
-                    </Text>
-                    <FocusablePressable
-                      disableFocusScale
-                      focusRadius={8}
-                      accessibilityLabel="Kapat"
-                      onPress={() => setNumpadVisible(false)}
-                      style={{ padding: 4 }}
-                    >
-                      <CloseIcon size={16} color={COLORS.muted} />
-                    </FocusablePressable>
-                  </View>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
-                    {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Sil", "0", "Aç"].map(key => (
-                      <FocusablePressable
-                        key={key}
-                        disableFocusScale
-                        focusRadius={10}
-                        onPress={() => {
-                          if (key === "Sil") {
-                            setNumericBuffer(prev => prev.slice(0, -1));
-                          } else if (key === "Aç") {
-                            if (numericBuffer) commitNumericJump(numericBuffer);
-                            setNumpadVisible(false);
-                          } else {
-                            pushNumericDigit(key);
-                          }
-                        }}
-                        style={{
-                          width: 64,
-                          height: 44,
-                          borderRadius: 10,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: key === "Aç" ? theme.accent : theme.card,
-                          borderWidth: 1,
-                          borderColor: key === "Aç" ? theme.accent : theme.borderTint
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: key === "Aç" ? theme.onAccent : "#FFFFFF",
-                            fontSize: key.length > 1 ? 13 : 17,
-                            fontWeight: "800"
-                          }}
-                        >
-                          {key}
-                        </Text>
-                      </FocusablePressable>
-                    ))}
-                  </View>
-                </View>
-              </View>
-            </Modal>
-
-
       <ChannelEpgModal
         visible={Boolean(source.isLive && channelEpgVisible)}
         isTvLayout={isTvUi}
@@ -3143,13 +3086,19 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 <Pressable
                   focusable
                   accessibilityLabel="Oynatıcı kontrollerini göster"
-                  onFocus={() => showHudTemporarily()}
+                  onFocus={() => {
+                    if (Date.now() - lastZapAtRef.current < 450) return;
+                    showHudTemporarily();
+                  }}
                   style={styles.leftEdgeTrigger}
                 />
                 <Pressable
                   focusable
                   accessibilityLabel="Oynatıcı kontrollerini göster"
-                  onFocus={() => showHudTemporarily()}
+                  onFocus={() => {
+                    if (Date.now() - lastZapAtRef.current < 450) return;
+                    showHudTemporarily();
+                  }}
                   style={styles.rightEdgeTrigger}
                 />
               </>
@@ -3176,6 +3125,7 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
         {/* Center tap / TV OK layer (remains interactive even while subtle retry warning is shown) */}
         {!drawerOpen && (
           <Pressable
+            ref={centerTapRef}
             focusable={!hudMounted && !drawerOpen}
             hasTVPreferredFocus={isTvUi && !hudMounted && !drawerOpen}
             accessibilityLabel="Oynatıcı kontrollerini göster veya gizle"
@@ -3363,16 +3313,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
               style={{
                 position: "absolute",
                 top: 22,
-                right: 28,
-                zIndex: 45,
+                left: 26,
+                zIndex: 55,
                 paddingHorizontal: 16,
                 paddingVertical: 10,
                 borderRadius: 14,
-                backgroundColor: "rgba(8, 11, 17, 0.92)",
+                backgroundColor: "rgba(8, 11, 17, 0.94)",
                 borderWidth: 1.5,
                 borderColor: theme.accent,
-                alignItems: "flex-end",
-                minWidth: 96
+                alignItems: "flex-start",
+                minWidth: 150
               }}
             >
               <Text
@@ -3395,6 +3345,16 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                 }}
               >
                 {previewCh ? previewCh.name : "Kanal yok"}
+              </Text>
+              <Text
+                style={{
+                  color: "rgba(255,255,255,0.58)",
+                  fontSize: 10.5,
+                  fontWeight: "600",
+                  marginTop: 2
+                }}
+              >
+                {numericBuffer.length >= 4 ? "Açılıyor…" : "3 sn içinde açılır"}
               </Text>
             </View>
           );
@@ -4156,28 +4116,6 @@ export const VideoPlayerBar = React.memo(function VideoPlayerBar({
                       </FocusablePressable>
                     </>
                   )}
-                  <FocusablePressable
-                    disableFocusScale
-                    focusRadius={12}
-                    accessibilityLabel="Kanal numarası gir"
-                    onFocus={showHudTemporarily}
-                    onPress={() => setNumpadVisible(true)}
-                    style={{
-                      height: 44,
-                      paddingHorizontal: 16,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: "rgba(255,255,255,0.16)",
-                      backgroundColor: "rgba(15, 20, 30, 0.85)",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6
-                    }}
-                  >
-                    <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "800", fontVariant: ["tabular-nums"] }}>
-                      123
-                    </Text>
-                  </FocusablePressable>
                   <FocusablePressable
                     disableFocusScale
                     focusRadius={12}
