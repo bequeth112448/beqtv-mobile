@@ -1,4 +1,5 @@
 import { File as ExpoFile, Paths } from "expo-file-system";
+import { isTvOrWsaDevice } from "./deviceEnv";
 import {
   createEmptyCatalogCache,
   sanitizeCatalogCache,
@@ -7,6 +8,7 @@ import {
 
 const CATALOG_CACHE_FILE = new ExpoFile(Paths.document, "beqtv-catalog-cache.json");
 const SAVE_DEBOUNCE_MS = 2500;
+const TV_SAVE_DEBOUNCE_MS = 8000;
 
 let maxCatalogCacheBytes = 60 * 1024 * 1024; // 60% of default 100 MB budget
 let pendingSnapshot: CatalogCacheSnapshot | null = null;
@@ -29,7 +31,7 @@ export function getCatalogCacheSizeBytes(): number {
 }
 
 function serializeCatalogWithBudget(snapshot: CatalogCacheSnapshot): string {
-  let raw = JSON.stringify(snapshot);
+  const raw = JSON.stringify(snapshot);
   if (raw.length <= maxCatalogCacheBytes) return raw;
 
   const homes = { ...snapshot.homes };
@@ -39,12 +41,17 @@ function serializeCatalogWithBudget(snapshot: CatalogCacheSnapshot): string {
     return at - bt;
   });
 
+  let estBytes = raw.length;
+  let removedAny = false;
   for (const k of keys) {
-    if (raw.length <= maxCatalogCacheBytes) break;
+    if (estBytes <= maxCatalogCacheBytes) break;
+    const entry = homes[k];
+    if (!entry) continue;
+    estBytes -= k.length + JSON.stringify(entry).length + 4;
     delete homes[k];
-    raw = JSON.stringify({ ...snapshot, homes });
+    removedAny = true;
   }
-  return raw;
+  return removedAny ? JSON.stringify({ ...snapshot, homes }) : raw;
 }
 
 export async function loadCatalogCache(): Promise<CatalogCacheSnapshot> {
@@ -76,6 +83,7 @@ export async function saveCatalogCacheNow(snapshot: CatalogCacheSnapshot): Promi
 export function scheduleSaveCatalogCache(snapshot: CatalogCacheSnapshot): void {
   pendingSnapshot = snapshot;
   if (saveTimer) return;
+  const delayMs = isTvOrWsaDevice() ? TV_SAVE_DEBOUNCE_MS : SAVE_DEBOUNCE_MS;
   saveTimer = setTimeout(() => {
     saveTimer = null;
     const toWrite = pendingSnapshot;
@@ -83,12 +91,16 @@ export function scheduleSaveCatalogCache(snapshot: CatalogCacheSnapshot): void {
     if (!toWrite) return;
     requestAnimationFrame(() => {
       setTimeout(() => {
-        void CATALOG_CACHE_FILE.write(serializeCatalogWithBudget(toWrite)).catch(() => {
-          // Ignore background cache persistence error
-        });
+        try {
+          void CATALOG_CACHE_FILE.write(serializeCatalogWithBudget(toWrite)).catch(() => {
+            // Ignore background cache persistence error
+          });
+        } catch {
+          // Ignore serialization failure
+        }
       }, 0);
     });
-  }, SAVE_DEBOUNCE_MS);
+  }, delayMs);
 }
 
 export async function deleteCatalogCache(): Promise<void> {

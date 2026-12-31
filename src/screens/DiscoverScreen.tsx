@@ -2462,7 +2462,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             ) {
               seededShowcase = true;
             }
-            if (i > 0 && i % 4 === 0) {
+            if (isTvOrWsaDevice() || (i > 0 && i % 4 === 0)) {
               await new Promise<void>(r => setTimeout(r, 0));
             }
           }
@@ -8160,12 +8160,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       prov = detailProviderRef.current;
       activePluginIdForCall = detailPluginIdRef.current;
       activePluginNameForCall = detailPluginNameRef.current;
+      if (!prov && activePluginIdForCall) {
+        const fallbackPlugin = findPluginById(activePluginIdForCall);
+        if (fallbackPlugin) {
+          try {
+            prov = await withTimeout(getOrLoadProvider(fallbackPlugin), 6000);
+            detailProviderRef.current = prov;
+          } catch {
+            prov = null;
+          }
+        }
+      }
     }
     if (!prov) {
+      const msg = `${opts?.preferredPluginName || activePluginNameForCall || "İzlenen eklenti"} bulunamadı veya yanıt vermedi.`;
       if (isStrictPin) {
-        onResolveStreamFailed(
-          `${opts?.preferredPluginName || "İzlenen eklenti"} bulunamadı veya yanıt vermedi.`
-        );
+        onResolveStreamFailed(msg);
+      } else {
+        setDetailError(msg);
       }
       return;
     }
@@ -9038,13 +9050,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const playableLinks = links.filter(
       l => !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
     );
-    if (playableLinks.length > 0) {
+    const linksToPlay = playableLinks.length > 0 ? playableLinks : links;
+    if (linksToPlay.length > 0) {
       const movieResume = findMovieResumeEntry(watchHistory, detailData.name);
       const resumeAt =
         typeof smartTarget?.resumeAtSeconds === "number"
           ? smartTarget.resumeAtSeconds
           : movieResume?.positionSeconds ?? 0;
-      const mapped = playableLinks.map((l, idx) =>
+      const mapped = linksToPlay.map((l, idx) =>
         mapLinkToSource(detailData, l, idx, undefined, detailPluginName, resumeAt)
       );
       const ranked = rankSourcesForPlayback(mapped, preferredVideoLangRef.current);
@@ -9057,6 +9070,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
     if (!loadingLinks && !loadingDetail && detailData.dataUrl) {
       void handleRetryDetailLinks();
+      return;
+    }
+    if (loadingLinks || loadingDetail) {
+      setDetailError("Kaynak bağlantısı hazırlanıyor, lütfen birkaç saniye bekleyin…");
       return;
     }
     if (!curatedResolvingSource && curatedTargetRef.current) {
@@ -12103,7 +12120,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       {/* Full-Screen Netflix-Style Content Detail Modal */}
       <Modal
-        animationType="fade"
+        animationType={isTvLayout ? "none" : "fade"}
         transparent={false}
         visible={detailVisible}
         onRequestClose={closeDetailModal}
@@ -12170,9 +12187,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             !isScanningDetail &&
             !activeProviderFailed &&
             Boolean(detailData?.episodes?.length);
-          const hasPlayableConfirmed =
-            (detailHasConfirmedSource && (!activeProviderFailed || links.length > 0)) ||
-            hasConfirmedOrUsableSeries;
+          const hasPlayableConfirmed = isSeries
+            ? (detailHasConfirmedSource && !activeProviderFailed) || hasConfirmedOrUsableSeries
+            : links.length > 0 && (detailHasConfirmedSource || !activeProviderFailed);
           const primaryBusy =
             loadingDetail ||
             curatedResolvingSource ||
