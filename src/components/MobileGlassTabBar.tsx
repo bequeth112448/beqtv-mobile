@@ -278,6 +278,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   const stretchX = useRef(new Animated.Value(1)).current;
   const initializedRef = useRef(false);
   const prevIndexRef = useRef(activeIndex);
+  const prevSlotWidthRef = useRef(0);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -293,13 +294,20 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
   useEffect(() => {
     if (hasNativeAgslGlass) {
       initializedRef.current = false;
+      prevSlotWidthRef.current = 0;
       return;
     }
     if (slotWidth <= 0) return;
     const targetX = activeIndex * slotWidth;
-    if (!initializedRef.current) {
+    const resized =
+      prevSlotWidthRef.current > 0 && Math.abs(prevSlotWidthRef.current - slotWidth) > 0.5;
+    prevSlotWidthRef.current = slotWidth;
+
+    if (!initializedRef.current || (resized && prevIndexRef.current === activeIndex)) {
       initializedRef.current = true;
       prevIndexRef.current = activeIndex;
+      translateX.stopAnimation();
+      stretchX.setValue(1);
       translateX.setValue(targetX);
       return;
     }
@@ -366,6 +374,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
           style={[styles.dockWrap, { paddingBottom: dockPadBottom }]}
         >
           <SafeAndroidGlassTabs
+            key={`glass-tabs-${isLandscape ? "land" : "port"}-${Math.round(barWidth)}x${Math.round(barHeight)}`}
             backdropSource={backdropSourceName}
             selectedIndex={visibleActiveIndex}
             onTabSelected={idx => {
@@ -559,7 +568,12 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                   ]}
                 >
                   {liquidGlassEnabled && (
-                    <Svg width="100%" height="100%" viewBox="0 0 100 54" preserveAspectRatio="none">
+                    <Svg
+                      width="100%"
+                      height="100%"
+                      viewBox={`0 0 ${Math.max(1, Math.round(previewSlotWidth))} ${Math.max(1, Math.round(pillHeight))}`}
+                      preserveAspectRatio="none"
+                    >
                       <Defs>
                         <RadialGradient
                           id={`lg-active-core-${gradSuffix}`}
@@ -581,13 +595,20 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
                         </LinearGradient>
                       </Defs>
 
-                      <Rect x="0" y="0" width="100" height="54" rx="27" fill={`url(#lg-active-core-${gradSuffix})`} />
+                      <Rect
+                        x="0"
+                        y="0"
+                        width={Math.max(1, Math.round(previewSlotWidth))}
+                        height={Math.max(1, Math.round(pillHeight))}
+                        rx={pillRadius}
+                        fill={`url(#lg-active-core-${gradSuffix})`}
+                      />
                       <Rect
                         x="0.5"
                         y="0.5"
-                        width="99"
-                        height="53"
-                        rx="26.5"
+                        width={Math.max(1, Math.round(previewSlotWidth) - 1)}
+                        height={Math.max(1, Math.round(pillHeight) - 1)}
+                        rx={Math.max(0, pillRadius - 0.5)}
                         fill="none"
                         stroke={`url(#lg-active-rim-${gradSuffix})`}
                         strokeWidth="0.95"
