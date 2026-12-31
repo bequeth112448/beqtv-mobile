@@ -1,0 +1,98 @@
+import React, { type ComponentRef, type RefObject } from "react";
+import { Platform, View, type ViewProps } from "react-native";
+import type {
+  AndroidGlassTabsProps,
+  GlassBackdropSourceProps
+} from "expo-android-glass-view";
+import { SafeBlurTargetView } from "./SafeBlurView";
+
+type AndroidGlassModuleExports = {
+  AndroidGlassTabs: React.ComponentType<AndroidGlassTabsProps>;
+  GlassBackdropSource: React.ComponentType<GlassBackdropSourceProps>;
+};
+
+let cachedGlassMod: AndroidGlassModuleExports | null | undefined;
+
+/**
+ * Runtime-safe loader for native AGSL GPU Liquid Glass (expo-android-glass-view).
+ * - Active on Android 13+ (API 33+) when compiled into the APK (v1.8.0+)
+ * - Safely returns null on Android TV, Android <= 12, or older APKs receiving OTA
+ */
+export function getAndroidLiquidGlassModule(): AndroidGlassModuleExports | null {
+  if (cachedGlassMod !== undefined) return cachedGlassMod;
+  if (Platform.OS !== "android" || Platform.isTV) {
+    cachedGlassMod = null;
+    return null;
+  }
+  const apiLevel = typeof Platform.Version === "number"
+    ? Platform.Version
+    : parseInt(String(Platform.Version || "0"), 10) || 0;
+  if (apiLevel < 33) {
+    cachedGlassMod = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoCore = require("expo-modules-core") as {
+      requireOptionalNativeModule?: (name: string) => unknown;
+    };
+    const nativeMod = expoCore?.requireOptionalNativeModule?.("ExpoAndroidGlassView");
+    if (!nativeMod) {
+      cachedGlassMod = null;
+      return null;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("expo-android-glass-view") as AndroidGlassModuleExports;
+    cachedGlassMod =
+      mod?.AndroidGlassTabs && mod?.GlassBackdropSource ? mod : null;
+  } catch {
+    cachedGlassMod = null;
+  }
+  return cachedGlassMod;
+}
+
+export function isAndroidLiquidGlassSupported(): boolean {
+  return getAndroidLiquidGlassModule() !== null;
+}
+
+type SafeLiquidGlassBackdropProps = ViewProps & {
+  sourceName?: string;
+  blurTargetRef?: RefObject<ComponentRef<typeof View> | null>;
+};
+
+/**
+ * Wraps the main screen workspace as a backdrop source:
+ * - On Android 13+ (v1.8.0+ APK): uses GlassBackdropSource for real GPU AGSL refraction + blur
+ * - On Android <= 12 or v1.7.0 APK: falls back to SafeBlurTargetView (expo-blur)
+ * - On Android TV: plain View with zero backdrop capture overhead
+ */
+export const SafeLiquidGlassBackdrop = React.memo(function SafeLiquidGlassBackdrop({
+  sourceName = "screen",
+  blurTargetRef,
+  children,
+  ...rest
+}: SafeLiquidGlassBackdropProps) {
+  const glassMod = getAndroidLiquidGlassModule();
+  if (glassMod) {
+    const BackdropSource = glassMod.GlassBackdropSource;
+    return (
+      <BackdropSource name={sourceName} {...rest}>
+        {children}
+      </BackdropSource>
+    );
+  }
+  return (
+    <SafeBlurTargetView ref={blurTargetRef} {...rest}>
+      {children}
+    </SafeBlurTargetView>
+  );
+});
+
+export const SafeAndroidGlassTabs = React.memo(function SafeAndroidGlassTabs(
+  props: AndroidGlassTabsProps
+) {
+  const glassMod = getAndroidLiquidGlassModule();
+  if (!glassMod) return null;
+  const NativeTabs = glassMod.AndroidGlassTabs;
+  return <NativeTabs {...props} />;
+});

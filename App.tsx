@@ -66,7 +66,7 @@ import { HomeIcon } from "./src/components/HomeIcon";
 import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
 import { SourceModal } from "./src/components/SourceModal";
 import { MobileGlassTabBar } from "./src/components/MobileGlassTabBar";
-import { SafeBlurTargetView } from "./src/components/SafeBlurView";
+import { SafeLiquidGlassBackdrop } from "./src/components/SafeLiquidGlass";
 import { PlusIcon } from "./src/components/PlayerIcons";
 import { RemoteControlBar } from "./src/components/RemoteControlBar";
 import { TvNavRail } from "./src/components/TvNavRail";
@@ -5773,8 +5773,9 @@ export default function App() {
         />
       )}
 
-      <SafeBlurTargetView
-        ref={mobileBlurTargetRef}
+      <SafeLiquidGlassBackdrop
+        sourceName="screen"
+        blurTargetRef={mobileBlurTargetRef}
         style={[styles.workspace, isTvLayout && !isFullscreen && styles.rootLayoutTv]}
       >
         {isTvLayout && !isFullscreen && (
@@ -6044,7 +6045,7 @@ export default function App() {
           </AnimatedScreenTransition>
           )}
         </View>
-      </SafeBlurTargetView>
+      </SafeLiquidGlassBackdrop>
 
       {!isFullscreen && !isTvLayout && (
         <MobileGlassTabBar
