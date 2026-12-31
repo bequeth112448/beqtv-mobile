@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useRef } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { getGlobalTvScrollDurationMs } from "./tvScale";
 
-const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 /**
- * Slow, eased scrolling for Android TV lists. Native animated scrolls have a fixed short duration,
- * so the offset is animated by hand and applied with `animated: false` on every frame.
+ * Fast, fluid eased scrolling for Android TV lists. Immediate frame-1 response
+ * with silky deceleration and guarded scroll calls so unmounted lists never crash.
  */
 export class SmoothScroller {
   private current = 0;
@@ -19,7 +19,10 @@ export class SmoothScroller {
   /** Pass to the list's onScroll (with scrollEventThrottle={16}). */
   onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (this.animating) return;
-    this.current = this.axis === "x" ? e.nativeEvent.contentOffset.x : e.nativeEvent.contentOffset.y;
+    const offset = e?.nativeEvent?.contentOffset;
+    if (!offset) return;
+    const next = this.axis === "x" ? offset.x : offset.y;
+    if (Number.isFinite(next)) this.current = next;
   };
 
   cancel() {
@@ -29,6 +32,7 @@ export class SmoothScroller {
   }
 
   animateTo(target: number, apply: (offset: number) => void, duration?: number) {
+    if (!Number.isFinite(target)) return;
     const to = Math.max(0, target);
     if (this.animating && Math.abs(to - this.lastTarget) < 1) return;
     const from = this.current;
@@ -38,16 +42,20 @@ export class SmoothScroller {
     this.animating = true;
     const start = Date.now();
     const base = duration ?? getGlobalTvScrollDurationMs();
-    const maxCap = Math.max(1200, base * 1.45);
-    const dur = Math.min(maxCap, Math.max(base, base * 0.6 + Math.abs(to - from) * 0.35));
+    const dur = Math.min(Math.max(base * 1.35, 340), Math.max(180, base * 0.72 + Math.abs(to - from) * 0.14));
     const step = () => {
-      const t = Math.min(1, (Date.now() - start) / dur);
-      const value = from + (to - from) * easeInOutCubic(t);
-      this.current = value;
-      apply(value);
-      if (t < 1) {
-        this.raf = requestAnimationFrame(step);
-      } else {
+      try {
+        const t = Math.min(1, (Date.now() - start) / dur);
+        const value = from + (to - from) * easeOutCubic(t);
+        this.current = value;
+        apply(value);
+        if (t < 1) {
+          this.raf = requestAnimationFrame(step);
+        } else {
+          this.raf = null;
+          this.animating = false;
+        }
+      } catch {
         this.raf = null;
         this.animating = false;
       }

@@ -27,6 +27,8 @@ type FocusablePressableProps = Omit<PressableProps, "style" | "children"> & {
   focusBorderColor?: string;
   /** Disable inner translucent tint/elevation overlay (ideal for logo/artwork tiles). */
   noFocusWash?: boolean;
+  /** Hide the default outer focus ring when children render their own artwork-hugging ring. */
+  hideFocusRing?: boolean;
   /** Optional ref forwarded to the underlying Pressable for Android TV nextFocus* node handles. */
   pressableRef?: React.Ref<React.ComponentRef<typeof Pressable>>;
   children?: React.ReactNode | ((state: FocusableState) => React.ReactNode);
@@ -48,6 +50,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   focusRadius,
   focusBorderColor,
   noFocusWash = false,
+  hideFocusRing = false,
   pressableRef,
   disabled,
   focusable = true,
@@ -91,16 +94,17 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const tvTiming = useMemo(() => {
     switch (tvMotion.focusSpeed) {
       case "very-slow":
-        return { ringIn: 560, ringOut: 440, stiffIn: 55, stiffOut: 65, damp: 16, mass: 1.0 };
+        return { ringIn: 360, ringOut: 280, stiffIn: 140, stiffOut: 160, damp: 20, mass: 0.85 };
       case "slow":
-        return { ringIn: 440, ringOut: 340, stiffIn: 80, stiffOut: 95, damp: 17, mass: 0.92 };
+        return { ringIn: 240, ringOut: 190, stiffIn: 210, stiffOut: 240, damp: 22, mass: 0.78 };
       case "normal":
-        return { ringIn: 240, ringOut: 190, stiffIn: 170, stiffOut: 200, damp: 21, mass: 0.8 };
+        return { ringIn: 140, ringOut: 110, stiffIn: 300, stiffOut: 330, damp: 25, mass: 0.7 };
       case "fast":
-        return { ringIn: 130, ringOut: 100, stiffIn: 300, stiffOut: 340, damp: 24, mass: 0.68 };
+        return { ringIn: 95, ringOut: 75, stiffIn: 420, stiffOut: 450, damp: 28, mass: 0.6 };
       case "auto":
       default:
-        return { ringIn: 380, ringOut: 300, stiffIn: 95, stiffOut: 110, damp: 17, mass: 0.9 };
+        // Crisp, responsive Apple TV / Netflix feel: immediate feedback, velvety settle.
+        return { ringIn: 115, ringOut: 90, stiffIn: 360, stiffOut: 390, damp: 26, mass: 0.65 };
     }
   }, [tvMotion.focusSpeed]);
 
@@ -192,13 +196,16 @@ export const FocusablePressable = React.memo(function FocusablePressable({
     [focusedStyle, pressedStyle, showFocused, style]
   );
 
-  const ringBorderColor = focusBorderColor ?? (isSolidColorBg ? "#FFFFFF" : theme.accent);
+  const ringBorderColor =
+    focusBorderColor ??
+    (isTv ? "rgba(255, 255, 255, 0.94)" : isSolidColorBg ? "#FFFFFF" : theme.accent);
+  const outerHaloColor = focusBorderColor ? "rgba(255, 255, 255, 0.22)" : theme.accentBorder;
   const ringWashColor = noFocusWash
     ? "transparent"
     : isSolidColorBg
       ? "rgba(255, 255, 255, 0.14)"
       : isTv
-        ? "rgba(255, 255, 255, 0.06)"
+        ? "transparent"
         : theme.focusWash;
 
   const pressableNode = (
@@ -217,26 +224,42 @@ export const FocusablePressable = React.memo(function FocusablePressable({
           {typeof children === "function"
             ? children({ ...state, focused: showFocused })
             : children}
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.focusRing,
-              isSolidColorBg && styles.focusRingSolid,
-              // No elevation on TV: Android renders it as a dark shadow inside the translucent ring.
-              showFocused && !noFocusWash && !isTv && {
-                shadowColor: ringBorderColor,
-                shadowOpacity: 0.35,
-                shadowRadius: 6,
-                shadowOffset: { width: 0, height: 0 }
-              },
-              {
-                opacity: ringOpacityRef.current!,
-                borderRadius: resolvedRadius,
-                borderColor: ringBorderColor,
-                backgroundColor: ringWashColor
-              }
-            ]}
-          />
+          {!hideFocusRing && isTv && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.focusOuterHalo,
+                {
+                  opacity: ringOpacityRef.current!,
+                  borderRadius: resolvedRadius + 3,
+                  borderColor: outerHaloColor
+                }
+              ]}
+            />
+          )}
+          {!hideFocusRing && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.focusRing,
+                isTv && styles.focusRingTv,
+                isSolidColorBg && styles.focusRingSolid,
+                // No elevation on TV: Android renders it as a dark shadow inside the translucent ring.
+                showFocused && !noFocusWash && !isTv && {
+                  shadowColor: ringBorderColor,
+                  shadowOpacity: 0.35,
+                  shadowRadius: 6,
+                  shadowOffset: { width: 0, height: 0 }
+                },
+                {
+                  opacity: ringOpacityRef.current!,
+                  borderRadius: resolvedRadius,
+                  borderColor: ringBorderColor,
+                  backgroundColor: ringWashColor
+                }
+              ]}
+            />
+          )}
         </>
       )}
     </Pressable>
@@ -262,6 +285,15 @@ const styles = StyleSheet.create({
   scaledFocusZ: {
     zIndex: 25
   },
+  focusOuterHalo: {
+    position: "absolute",
+    top: -3,
+    left: -3,
+    right: -3,
+    bottom: -3,
+    borderWidth: 2,
+    zIndex: 98
+  },
   focusRing: {
     position: "absolute",
     top: 0,
@@ -270,6 +302,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     borderWidth: 1.5,
     zIndex: 99
+  },
+  focusRingTv: {
+    borderWidth: 2
   },
   focusRingSolid: {
     borderWidth: 1.75

@@ -544,6 +544,8 @@ const PosterCard = React.memo(function PosterCard({
   return (
     <FocusablePressable
       disableFocusScale={!isTvLayout}
+      hideFocusRing={isTvLayout}
+      noFocusWash={isTvLayout}
       focusRadius={RADII.md}
       nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
@@ -553,72 +555,99 @@ const PosterCard = React.memo(function PosterCard({
         hasCustomSize ? { width: cardWidth } : isTvLayout && { width: imgW + 6 }
       ]}
     >
-      <View
-        style={[
-          styles.posterImageWrap,
-          { width: imgW, height: imgH }
-        ]}
-      >
-        <SmartPosterImage
-          uri={item.posterUrl}
-          pageUrl={item.url}
-          headers={item.posterHeaders}
-          altPosterUrl={item.altPosterUrl}
-          altPosterHeaders={item.altPosterHeaders}
-          title={item.name}
-          contentType={item.type}
-          resizeMode="cover"
-          deferLoad={deferImage}
-          style={styles.posterImage}
-          fallbackStyle={POSTER_FALLBACK_STYLE}
-          fallbackLabel={item.name}
-        />
-        {!!item.quality && (
-          <View style={styles.qualityBadge}>
-            <Text style={[styles.qualityBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 10) : 10 }]}>
-              {item.quality}
-            </Text>
+      {({ focused }) => (
+        <>
+          <View style={{ width: imgW, height: imgH }}>
+            {isTvLayout && focused && (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  top: -3,
+                  left: -3,
+                  right: -3,
+                  bottom: -3,
+                  borderRadius: RADII.md + 3,
+                  borderWidth: 2,
+                  borderColor: "rgba(255, 255, 255, 0.28)"
+                }}
+              />
+            )}
+            <View
+              style={[
+                styles.posterImageWrap,
+                { width: imgW, height: imgH },
+                isTvLayout && focused && {
+                  borderWidth: 2.5,
+                  borderColor: "rgba(255, 255, 255, 0.96)"
+                }
+              ]}
+            >
+              <SmartPosterImage
+                uri={item.posterUrl}
+                pageUrl={item.url}
+                headers={item.posterHeaders}
+                altPosterUrl={item.altPosterUrl}
+                altPosterHeaders={item.altPosterHeaders}
+                title={item.name}
+                contentType={item.type}
+                resizeMode="cover"
+                deferLoad={deferImage}
+                style={styles.posterImage}
+                fallbackStyle={POSTER_FALLBACK_STYLE}
+                fallbackLabel={item.name}
+              />
+              {!!item.quality && (
+                <View style={styles.qualityBadge}>
+                  <Text style={[styles.qualityBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 10) : 10 }]}>
+                    {item.quality}
+                  </Text>
+                </View>
+              )}
+              {showSourceCount && !!item.altSources?.length && (
+                <View style={styles.sourceCountBadge}>
+                  <Text style={[styles.sourceCountBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 10) : 10 }]}>
+                    {item.altSources.length + 1} kaynak
+                  </Text>
+                </View>
+              )}
+              {!!item.rating && (
+                <View style={styles.ratingBadge}>
+                  <Text style={[styles.ratingBadgeText, isTvLayout && { fontSize: tv ? tv.font(10, 11) : 11 }]}>
+                    ★ {item.rating}
+                  </Text>
+                </View>
+              )}
+            </View>
           </View>
-        )}
-        {showSourceCount && !!item.altSources?.length && (
-          <View style={styles.sourceCountBadge}>
-            <Text style={[styles.sourceCountBadgeText, isTvLayout && { fontSize: tv ? tv.font(9, 10) : 10 }]}>
-              {item.altSources.length + 1} kaynak
-            </Text>
-          </View>
-        )}
-        {!!item.rating && (
-          <View style={styles.ratingBadge}>
-            <Text style={[styles.ratingBadgeText, isTvLayout && { fontSize: tv ? tv.font(10, 11) : 11 }]}>
-              ★ {item.rating}
-            </Text>
-          </View>
-        )}
-      </View>
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.posterTitle,
-          isTvLayout && {
-            fontSize: tv ? tv.font(12, 15) : 15,
-            lineHeight: tv ? tv.font(16, 19) : 19,
-            marginTop: 3
-          }
-        ]}
-      >
-        {item.name}
-      </Text>
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.posterMeta,
-          isTvLayout && { fontSize: tv ? tv.font(10, 12) : 12, marginTop: 1 }
-        ]}
-      >
-        {showPluginBadge
-          ? `${item.pluginName} • ${item.type}`
-          : `${item.type}${item.year ? ` • ${item.year}` : ""}`}
-      </Text>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.posterTitle,
+              isTvLayout && {
+                fontSize: tv ? tv.font(12, 15) : 15,
+                lineHeight: tv ? tv.font(16, 19) : 19,
+                marginTop: 5
+              },
+              isTvLayout && focused && { color: "#FFFFFF", fontWeight: "800" }
+            ]}
+          >
+            {item.name}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.posterMeta,
+              isTvLayout && { fontSize: tv ? tv.font(10, 12) : 12, marginTop: 1 },
+              isTvLayout && focused && { color: "rgba(255, 255, 255, 0.78)" }
+            ]}
+          >
+            {showPluginBadge
+              ? `${item.pluginName} • ${item.type}`
+              : `${item.type}${item.year ? ` • ${item.year}` : ""}`}
+          </Text>
+        </>
+      )}
     </FocusablePressable>
   );
 });
@@ -647,6 +676,7 @@ const WideBackdropCard = React.memo(function WideBackdropCard({
   return (
     <FocusablePressable
       disableFocusScale={!isTvLayout}
+      noFocusWash={isTvLayout}
       focusRadius={RADII.md}
       nextFocusUp={nextFocusUpNode ?? undefined}
       onFocus={onCardFocus}
@@ -9745,12 +9775,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const [tvHeroFirstNode, setTvHeroFirstNode] = useState<number | null>(null);
   const registerTvPlatformFirstRef = useCallback((node: React.ComponentRef<typeof Pressable> | null) => {
     tvPlatformFirstRef.current = node;
-    const handle = (node ? findNodeHandle(node) : null) ?? null;
+    let handle: number | null = null;
+    if (node) {
+      try {
+        handle = findNodeHandle(node) ?? null;
+      } catch {
+        handle = null;
+      }
+    }
     setTvPlatformFirstNode(prev => (prev === handle ? prev : handle));
   }, []);
   const registerTvHeroFirstRef = useCallback((node: React.ComponentRef<typeof Pressable> | null) => {
     tvHeroFirstRef.current = node;
-    const handle = (node ? findNodeHandle(node) : null) ?? null;
+    let handle: number | null = null;
+    if (node) {
+      try {
+        handle = findNodeHandle(node) ?? null;
+      } catch {
+        handle = null;
+      }
+    }
     setTvHeroFirstNode(prev => (prev === handle ? prev : handle));
   }, []);
   const lastFocusedHomeRowRef = useRef<number>(-1);

@@ -242,7 +242,7 @@ const appBridge = createCloudStreamBridge();
 type AppScreen = "home" | HubSection;
 
 const NAV_ITEMS: ReadonlyArray<{ key: AppScreen; label: string; icon: string }> = [
-  { key: "home", label: "Ana Sayfa", icon: "🏠" },
+  { key: "home", label: "Anasayfa", icon: "🏠" },
   { key: "live", label: "Canlı TV", icon: "📺" },
   { key: "discover", label: "İçerikler", icon: "🎬" },
   { key: "plugins", label: "Eklentiler", icon: "🧩" },

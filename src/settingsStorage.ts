@@ -275,7 +275,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   liquidGlassConfig: { ...DEFAULT_LIQUID_GLASS_CONFIG },
   tvFocusScale: "auto",
   tvFocusSpeed: "auto",
-  tvScrollSpeed: "very-slow"
+  tvScrollSpeed: "fast"
 };
 
 function migrateThemeKey(raw: unknown): ThemePresetKey {

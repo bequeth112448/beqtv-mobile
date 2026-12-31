@@ -57,8 +57,8 @@ type TabDef = {
 const TABS: TabDef[] = [
   {
     key: "home",
-    label: "Ana",
-    accessibilityLabel: "Ana Sayfa",
+    label: "Anasayfa",
+    accessibilityLabel: "Anasayfa",
     icon: (color, size) => <HomeIcon size={size} color={color} />
   },
   {

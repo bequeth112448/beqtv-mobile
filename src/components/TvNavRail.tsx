@@ -68,9 +68,9 @@ export const TvNavRail = React.memo(function TvNavRail({
   const items: RailItemDef[] = [
     {
       key: "home",
-      label: "Ana",
+      label: "Anasayfa",
       active: activeScreen === "home",
-      accessibilityLabel: "Ana Sayfa",
+      accessibilityLabel: "Anasayfa",
       icon: (color, size) => <HomeIcon size={size} color={color} />,
       onPress: onGoHome
     },

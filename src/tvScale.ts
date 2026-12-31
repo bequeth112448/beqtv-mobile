@@ -31,20 +31,20 @@ export function useTvMotionPrefs(): TvMotionPrefs {
 }
 
 export const TV_SCROLL_BASE_MS: Record<TvScrollSpeedSetting, number> = {
-  "very-slow": 950,
-  slow: 680,
-  normal: 420,
-  fast: 220
+  "very-slow": 420,
+  slow: 320,
+  normal: 250,
+  fast: 180
 };
 
-let currentScrollSpeed: TvScrollSpeedSetting = DEFAULT_TV_MOTION_PREFS.scrollSpeed;
+let currentScrollSpeed: TvScrollSpeedSetting = "fast";
 
 export function setGlobalTvScrollSpeed(speed: TvScrollSpeedSetting): void {
   currentScrollSpeed = speed;
 }
 
 export function getGlobalTvScrollDurationMs(): number {
-  return TV_SCROLL_BASE_MS[currentScrollSpeed] ?? TV_SCROLL_BASE_MS["very-slow"];
+  return TV_SCROLL_BASE_MS[currentScrollSpeed] ?? 260;
 }
 
 export type TvScale = {
