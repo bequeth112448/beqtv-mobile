@@ -353,6 +353,9 @@ test("synchronizes installed plugins with repos, deduplicates GitHub branches, a
 test("detects stream content types, fallback order, headers, and extractor errors", () => {
   assert.equal(inferInitialContentType("https://cdn.example/video/master.txt", true), "hls");
   assert.equal(inferInitialContentType("https://cdn.example/hls/live/index?tok=1"), "hls");
+  assert.equal(inferInitialContentType("https://cdn.example/hls/film.mp4"), "progressive");
+  assert.equal(inferInitialContentType("https://cdn.example/dash/film.mkv?x=1"), "progressive");
+  assert.equal(inferInitialContentType("https://cdn.example/v.mp4/index.m3u8"), "hls");
   assert.equal(inferInitialContentType("https://cdn.example/channel.hls?auth=1"), "hls");
   assert.equal(inferInitialContentType("https://cdn.example/live/stream?output=m3u8"), "hls");
   assert.equal(inferInitialContentType("https://cdn.example/stream.mpd"), "dash");

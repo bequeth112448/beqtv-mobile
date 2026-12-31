@@ -47,6 +47,13 @@ export function inferInitialContentType(
   if (isM3u8Hint) return "hls";
   const lower = (url || "").toLowerCase();
 
+  // Dosya uzantısı klasör adından önce gelir: /hls/film.mp4 bir HLS listesi değildir.
+  const path = lower.split(/[?#]/)[0];
+  const hasFormatParam = /[?&](?:type|format|output|ext|fmt|mode)=(?:m3u8|hls|dash)\b/.test(lower);
+  if (!hasFormatParam && /\.(?:mp4|mkv|webm|mov|avi|m4v)$/.test(path)) {
+    return "progressive";
+  }
+
   if (
     /\.(?:m3u8|m3u|hls)(?:$|[?#&/_])/.test(lower) ||
     /\/hls\b|\/m3u8\b|master\.txt|chunklist|playlist\.m3u|mono\.m3u|index\.m3u|manifest\.m3u8|master\.m3u8/.test(lower) ||
