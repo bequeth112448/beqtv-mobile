@@ -93,6 +93,55 @@ const TABS: TabDef[] = [
 
 const INSET = 4;
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = (hex || "").replace("#", "").trim();
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
+    }
+  }
+  return `rgba(14, 16, 20, ${alpha.toFixed(2)})`;
+}
+
+/**
+ * Soft theme-tinted ambient light horizon placed INSIDE SafeLiquidGlassBackdrop
+ * behind the bottom dock so transparent AGSL refraction & blur stay as vivid
+ * on dark screens (Settings/Live TV/Plugins) as over bright movie posters.
+ */
+export const BottomGlassAmbientGlow = React.memo(function BottomGlassAmbientGlow({
+  visible = true,
+  height = 96
+}: {
+  visible?: boolean;
+  height?: number;
+}) {
+  const theme = useTheme();
+  if (!visible) return null;
+  return (
+    <View pointerEvents="none" style={[styles.ambientGlowWrap, { height }]}>
+      <Svg width="100%" height="100%" viewBox="0 0 400 100" preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id="lg-amb-v" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor={theme.accent} stopOpacity="0" />
+            <Stop offset="55%" stopColor={theme.accent} stopOpacity="0.16" />
+            <Stop offset="100%" stopColor={theme.accentSecondary} stopOpacity="0.28" />
+          </LinearGradient>
+          <RadialGradient id="lg-amb-c" cx="50%" cy="82%" rx="48%" ry="60%" fx="50%" fy="82%">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.18" />
+            <Stop offset="42%" stopColor={theme.accent} stopOpacity="0.24" />
+            <Stop offset="100%" stopColor={theme.accent} stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect x="0" y="0" width="400" height="100" fill="url(#lg-amb-v)" />
+        <Rect x="0" y="0" width="400" height="100" fill="url(#lg-amb-c)" />
+      </Svg>
+    </View>
+  );
+});
+
 /**
  * Apple iOS 26 Liquid Glass floating bottom dock for mobile:
  * - When `liquidGlassEnabled` is true:
@@ -115,34 +164,63 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 }: MobileGlassTabBarProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
+  const glassCfg = liquidGlassConfig || DEFAULT_LIQUID_GLASS_CONFIG;
   const isLandscape = !embeddedPreview && width > height;
-  const barHeight = embeddedPreview ? 62 : isLandscape ? 58 : 68;
-  const barRadius = barHeight / 2;
+  const baseHeight = glassCfg.barHeight || 62;
+  const barHeight = isLandscape ? Math.max(54, baseHeight - 6) : baseHeight;
+  const barRadius = glassCfg.cornerRadius >= 999 ? barHeight / 2 : glassCfg.cornerRadius;
   const pillHeight = barHeight - INSET * 2;
-  const pillRadius = pillHeight / 2;
+  const pillRadius = glassCfg.cornerRadius >= 999 ? pillHeight / 2 : Math.max(10, glassCfg.cornerRadius - INSET);
   const barWidth =
     typeof previewWidth === "number" && previewWidth > 0
       ? previewWidth
       : isLandscape
-        ? Math.min(470, width - 32)
-        : Math.min(440, width - 16);
+        ? Math.min(470, width - 28)
+        : Math.min(440, width - 12);
 
-  const glassCfg = liquidGlassConfig || DEFAULT_LIQUID_GLASS_CONFIG;
   const activeTabColor = glassCfg.activeIconMode === "theme" ? theme.accent : "#FFFFFF";
   const dropletThemeColor =
     glassCfg.dropletStyle === "pure-white" ? "#FFFFFF" : theme.accent;
   const dropletCenterGlow = glassCfg.dropletStyle === "clear" ? 0 : glassCfg.centerGlow;
-  const barTintColor =
-    glassCfg.tintOpacity > 0.005
-      ? `rgba(12, 14, 18, ${glassCfg.tintOpacity.toFixed(2)})`
-      : undefined;
+
+  const barTintColor = React.useMemo(() => {
+    if (glassCfg.tintMode === "none" || glassCfg.tintOpacity <= 0.005) {
+      return undefined;
+    }
+    if (glassCfg.tintMode === "theme") {
+      return hexToRgba(theme.accent, glassCfg.tintOpacity);
+    }
+    if (glassCfg.tintMode === "light") {
+      return `rgba(245, 248, 255, ${glassCfg.tintOpacity.toFixed(2)})`;
+    }
+    return `rgba(12, 14, 18, ${glassCfg.tintOpacity.toFixed(2)})`;
+  }, [glassCfg.tintMode, glassCfg.tintOpacity, theme.accent]);
+
   const shaderUniforms = React.useMemo(
     () => ({
       lensRefraction: glassCfg.refractionStrength,
+      lensMirror: glassCfg.lensMirror,
       dispersion: glassCfg.dispersion,
-      ringStrength: glassCfg.rimStrength
+      bendSplit: glassCfg.dispersion > 0.001 ? 1.25 : 0.15,
+      ringStrength: glassCfg.rimStrength,
+      ringPixels: glassCfg.ringPixels,
+      saturation: glassCfg.saturation,
+      lift: glassCfg.lift,
+      gain: glassCfg.gain,
+      fresnelAmount: glassCfg.fresnelAmount,
+      edgeHighlight: Number((1.4 + glassCfg.rimStrength * 0.8).toFixed(2))
     }),
-    [glassCfg.dispersion, glassCfg.refractionStrength, glassCfg.rimStrength]
+    [
+      glassCfg.dispersion,
+      glassCfg.fresnelAmount,
+      glassCfg.gain,
+      glassCfg.lensMirror,
+      glassCfg.lift,
+      glassCfg.refractionStrength,
+      glassCfg.rimStrength,
+      glassCfg.ringPixels,
+      glassCfg.saturation
+    ]
   );
 
   const hasNativeAgslGlass = liquidGlassEnabled && isAndroidLiquidGlassSupported();
@@ -226,7 +304,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
 
   if (keyboardOpen && !embeddedPreview) return null;
 
-  const visibleTabs = embeddedPreview ? TABS.slice(0, 4) : TABS;
+  const visibleTabs = TABS;
   const visibleActiveIndex = Math.max(
     0,
     visibleTabs.findIndex(t => t.key === activeScreen)
@@ -255,7 +333,7 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
             glassEffectStyle={glassCfg.style}
             refraction={glassCfg.refraction}
             blurRadius={glassCfg.blurRadius}
-            cornerRadius={999}
+            cornerRadius={glassCfg.cornerRadius}
             accentColor={activeTabColor}
             dropletThemeColor={dropletThemeColor}
             dropletCenterGlow={dropletCenterGlow}
@@ -274,19 +352,22 @@ export const MobileGlassTabBar = React.memo(function MobileGlassTabBar({
               const active = activeScreen === tab.key;
               const iconColor = active ? activeTabColor : "rgba(235, 240, 248, 0.84)";
               const textColor = active ? activeTabColor : "rgba(232, 237, 245, 0.84)";
+              const iconSize =
+                barHeight <= 56
+                  ? active ? 20 : 19
+                  : barHeight >= 68
+                    ? active ? 23 : 22
+                    : active ? 21 : 20;
               return (
                 <View key={tab.key} style={styles.nativeTabContent}>
-                  {tab.icon(
-                    iconColor,
-                    embeddedPreview ? (active ? 21 : 20) : isLandscape ? (active ? 21 : 20) : active ? 23 : 22
-                  )}
+                  {tab.icon(iconColor, iconSize)}
                   <Text
                     numberOfLines={tab.multiline ? 2 : 1}
                     adjustsFontSizeToFit
-                    minimumFontScale={0.82}
+                    minimumFontScale={0.78}
                     style={[
                       styles.tabLabel,
-                      isLandscape && styles.tabLabelLandscape,
+                      barHeight <= 56 && styles.tabLabelLandscape,
                       tab.multiline && styles.tabLabelCompact,
                       active && styles.tabLabelActive,
                       { color: textColor }
@@ -513,6 +594,13 @@ const styles = StyleSheet.create({
     width: "100%",
     alignItems: "center",
     justifyContent: "center"
+  },
+  ambientGlowWrap: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 5
   },
   bottomAtmosphere: {
     position: "absolute",

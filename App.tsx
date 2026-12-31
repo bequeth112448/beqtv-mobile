@@ -65,7 +65,7 @@ import { FocusablePressable } from "./src/components/FocusablePressable";
 import { HomeIcon } from "./src/components/HomeIcon";
 import { MandatoryUpdateScreen } from "./src/components/MandatoryUpdateScreen";
 import { SourceModal } from "./src/components/SourceModal";
-import { MobileGlassTabBar } from "./src/components/MobileGlassTabBar";
+import { BottomGlassAmbientGlow, MobileGlassTabBar } from "./src/components/MobileGlassTabBar";
 import { SafeLiquidGlassBackdrop } from "./src/components/SafeLiquidGlass";
 import { PlusIcon } from "./src/components/PlayerIcons";
 import { RemoteControlBar } from "./src/components/RemoteControlBar";
@@ -6233,6 +6233,9 @@ export default function App() {
           </AnimatedScreenTransition>
           )}
         </View>
+        {!isFullscreen && !isTvLayout && settings.liquidGlassEnabled && settings.liquidGlassConfig.ambientGlow && (
+          <BottomGlassAmbientGlow visible={true} height={settings.liquidGlassConfig.barHeight + 34} />
+        )}
       </SafeLiquidGlassBackdrop>
 
       {!isFullscreen && !isTvLayout && (

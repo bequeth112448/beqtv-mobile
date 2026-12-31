@@ -6,9 +6,10 @@ const SETTINGS_FILE = new ExpoFile(Paths.document, "beqtv-settings.json");
 export type PreferredVideoLang = "all" | "tr" | "en";
 export type LiveFailoverTimeoutSeconds = 5 | 10 | 15 | 20 | 30;
 export type AutoSourceSwitchTimeoutSeconds = 5 | 8 | 10 | 15 | 20 | 30;
-export type LiquidGlassStyleMode = "regular" | "clear";
+export type LiquidGlassStyleMode = "regular" | "clear" | "prominent";
 export type LiquidGlassDropletStyle = "theme-white" | "pure-white" | "clear";
 export type LiquidGlassActiveIconMode = "white" | "theme";
+export type LiquidGlassTintMode = "none" | "dark" | "theme" | "light";
 
 export type LiquidGlassConfig = {
   style: LiquidGlassStyleMode;
@@ -17,24 +18,118 @@ export type LiquidGlassConfig = {
   blurRadius: number;
   refraction: boolean;
   refractionStrength: number;
+  lensMirror: number;
   dispersion: number;
   rimStrength: number;
+  ringPixels: number;
+  saturation: number;
+  lift: number;
+  gain: number;
+  fresnelAmount: number;
+  tintMode: LiquidGlassTintMode;
   tintOpacity: number;
+  barHeight: 56 | 62 | 68;
+  cornerRadius: 16 | 24 | 999;
+  ambientGlow: boolean;
   activeIconMode: LiquidGlassActiveIconMode;
 };
 
 export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
   style: "clear",
   dropletStyle: "theme-white",
-  centerGlow: 0.6,
+  centerGlow: 0.65,
   blurRadius: 6,
   refraction: true,
   refractionStrength: 0.32,
-  dispersion: 0.01,
-  rimStrength: 0.95,
+  lensMirror: 1.0,
+  dispersion: 0.012,
+  rimStrength: 0.85,
+  ringPixels: 1.3,
+  saturation: 1.45,
+  lift: 0.08,
+  gain: 1.12,
+  fresnelAmount: 0.32,
+  tintMode: "none",
   tintOpacity: 0.08,
+  barHeight: 62,
+  cornerRadius: 999,
+  ambientGlow: true,
   activeIconMode: "white"
 };
+
+export const LIQUID_GLASS_PRESETS: Array<{
+  key: string;
+  label: string;
+  config: LiquidGlassConfig;
+}> = [
+  {
+    key: "ios-crystal",
+    label: "iOS Kristal",
+    config: { ...DEFAULT_LIQUID_GLASS_CONFIG }
+  },
+  {
+    key: "theme-glow",
+    label: "Tema Camı",
+    config: {
+      ...DEFAULT_LIQUID_GLASS_CONFIG,
+      style: "clear",
+      dropletStyle: "theme-white",
+      centerGlow: 0.8,
+      blurRadius: 8,
+      tintMode: "theme",
+      tintOpacity: 0.16,
+      saturation: 1.6,
+      lift: 0.1,
+      gain: 1.18,
+      rimStrength: 1.1,
+      ambientGlow: true
+    }
+  },
+  {
+    key: "frosted-lux",
+    label: "Buzlu Lüks",
+    config: {
+      ...DEFAULT_LIQUID_GLASS_CONFIG,
+      style: "regular",
+      dropletStyle: "pure-white",
+      centerGlow: 0.55,
+      blurRadius: 12,
+      refractionStrength: 0.24,
+      lensMirror: 0.5,
+      dispersion: 0.006,
+      tintMode: "dark",
+      tintOpacity: 0.18,
+      saturation: 1.35,
+      lift: 0.06,
+      gain: 1.05,
+      rimStrength: 0.65,
+      ambientGlow: true
+    }
+  },
+  {
+    key: "prism-pro",
+    label: "Prizma Pro",
+    config: {
+      ...DEFAULT_LIQUID_GLASS_CONFIG,
+      style: "clear",
+      dropletStyle: "theme-white",
+      centerGlow: 0.7,
+      blurRadius: 4,
+      refractionStrength: 0.48,
+      lensMirror: 1.0,
+      dispersion: 0.024,
+      rimStrength: 1.35,
+      ringPixels: 1.8,
+      saturation: 1.8,
+      lift: 0.12,
+      gain: 1.25,
+      fresnelAmount: 0.52,
+      tintMode: "none",
+      tintOpacity: 0,
+      ambientGlow: true
+    }
+  }
+];
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
@@ -44,7 +139,10 @@ function clampNum(v: unknown, min: number, max: number, fallback: number): numbe
 export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
   const src = raw && typeof raw === "object" ? (raw as Partial<LiquidGlassConfig>) : {};
   return {
-    style: src.style === "regular" || src.style === "clear" ? src.style : DEFAULT_LIQUID_GLASS_CONFIG.style,
+    style:
+      src.style === "regular" || src.style === "clear" || src.style === "prominent"
+        ? src.style
+        : DEFAULT_LIQUID_GLASS_CONFIG.style,
     dropletStyle:
       src.dropletStyle === "theme-white" ||
       src.dropletStyle === "pure-white" ||
@@ -60,9 +158,34 @@ export function sanitizeLiquidGlassConfig(raw: unknown): LiquidGlassConfig {
       0.6,
       DEFAULT_LIQUID_GLASS_CONFIG.refractionStrength
     ),
+    lensMirror: clampNum(src.lensMirror, 0, 1, DEFAULT_LIQUID_GLASS_CONFIG.lensMirror),
     dispersion: clampNum(src.dispersion, 0, 0.03, DEFAULT_LIQUID_GLASS_CONFIG.dispersion),
     rimStrength: clampNum(src.rimStrength, 0.2, 1.8, DEFAULT_LIQUID_GLASS_CONFIG.rimStrength),
+    ringPixels: clampNum(src.ringPixels, 0.6, 2.6, DEFAULT_LIQUID_GLASS_CONFIG.ringPixels),
+    saturation: clampNum(src.saturation, 0.6, 2.2, DEFAULT_LIQUID_GLASS_CONFIG.saturation),
+    lift: clampNum(src.lift, 0, 0.24, DEFAULT_LIQUID_GLASS_CONFIG.lift),
+    gain: clampNum(src.gain, 0.85, 1.5, DEFAULT_LIQUID_GLASS_CONFIG.gain),
+    fresnelAmount: clampNum(src.fresnelAmount, 0.05, 0.7, DEFAULT_LIQUID_GLASS_CONFIG.fresnelAmount),
+    tintMode:
+      src.tintMode === "none" ||
+      src.tintMode === "dark" ||
+      src.tintMode === "theme" ||
+      src.tintMode === "light"
+        ? src.tintMode
+        : DEFAULT_LIQUID_GLASS_CONFIG.tintMode,
     tintOpacity: clampNum(src.tintOpacity, 0, 0.55, DEFAULT_LIQUID_GLASS_CONFIG.tintOpacity),
+    barHeight:
+      src.barHeight === 56 || src.barHeight === 62 || src.barHeight === 68
+        ? src.barHeight
+        : DEFAULT_LIQUID_GLASS_CONFIG.barHeight,
+    cornerRadius:
+      src.cornerRadius === 16 || src.cornerRadius === 24 || src.cornerRadius === 999
+        ? src.cornerRadius
+        : DEFAULT_LIQUID_GLASS_CONFIG.cornerRadius,
+    ambientGlow:
+      typeof src.ambientGlow === "boolean"
+        ? src.ambientGlow
+        : DEFAULT_LIQUID_GLASS_CONFIG.ambientGlow,
     activeIconMode:
       src.activeIconMode === "white" || src.activeIconMode === "theme"
         ? src.activeIconMode
