@@ -39,7 +39,8 @@ import {
   isNativeCs3Supported,
   loadNativeLinksStream,
   searchNativeBatch,
-  searchNativeCancellable
+  searchNativeCancellable,
+  type NativeSearchBatchEvent
 } from "../cloudstream/nativeBridge";
 import { createCloudStreamBridge, loadProviderFromPlugin } from "../cloudstream/runtime";
 import type {
@@ -4093,13 +4094,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             ) {
               return;
             }
-            pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
+            const isTimeoutErr =
+              msg === "timeout" || /timeout|zaman aşımı/i.test(msg);
+            if (isTimeoutErr) {
+              pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
+            }
             recordPluginFailure(plugin.id);
             if (/dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
               break;
             }
-            if (msg === "timeout") {
+            if (isTimeoutErr) {
               break;
             }
           }
@@ -4111,6 +4116,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           );
           if (strictMatches.length > 0) {
             pushMatches(plugin, strictMatches);
+          } else if (remoteResults.length <= 8) {
+            const validAlt = remoteResults.filter(r => Boolean(r?.name && r?.url)).slice(0, 6);
+            if (validAlt.length > 0) {
+              pushMatches(plugin, validAlt);
+            }
           }
         } else if (!skipHomeFallback) {
           const pages = await withTimeout(prov.getMainPage(bridge), SEARCH_PLUGIN_TIMEOUT_MS);
@@ -4178,6 +4188,47 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const batchTimeoutMs = isUnified
         ? UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS
         : SEARCH_PLUGIN_TIMEOUT_MS;
+      const emptyBatchPlugins: InstalledPlugin[] = [];
+
+      const handleBatchEvent = (event: NativeSearchBatchEvent, allowVariantRetry: boolean) => {
+        completedFast += 1;
+        if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
+        const plugin = byId.get(event.pluginId);
+        if (!plugin) return;
+        if (event.ok) {
+          pluginLatencyRef.current.set(plugin.id, event.elapsedMs);
+          recordPluginSuccess(plugin.id, event.elapsedMs);
+          if (event.items.length > 0) {
+            const strictMatches = event.items.filter(
+              r => r?.name && matchesSearchQuery(r.name, q, tokens)
+            );
+            if (strictMatches.length > 0) {
+              pushMatches(plugin, strictMatches);
+            } else if (event.items.length <= 8) {
+              const validAlt = event.items.filter(r => Boolean(r?.name && r?.url)).slice(0, 6);
+              if (validAlt.length > 0) {
+                pushMatches(plugin, validAlt);
+              }
+            }
+          } else if (allowVariantRetry && queryVariants.length > 1) {
+            emptyBatchPlugins.push(plugin);
+          }
+        } else {
+          const isTimeoutErr =
+            Boolean(event.error) && /timeout|zaman aşımı/i.test(event.error!);
+          if (isTimeoutErr) {
+            pluginLatencyRef.current.set(plugin.id, batchTimeoutMs + 2000);
+          }
+          recordPluginFailure(plugin.id);
+          if (
+            event.error &&
+            /dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(event.error)
+          ) {
+            evictTempBundle(plugin.id.split("::")[0]);
+          }
+        }
+      };
+
       try {
         await searchNativeBatch(
           nativeFastTargets.map(p => p.id),
@@ -4185,34 +4236,23 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           batchReqId,
           Math.min(fastLimit, getSearchSchedulerLimits().maxDex),
           batchTimeoutMs,
-          event => {
-            completedFast += 1;
-            if (searchReqIdRef.current !== reqId || isPastUnifiedDeadline()) return;
-            const plugin = byId.get(event.pluginId);
-            if (!plugin) return;
-            if (event.ok) {
-              pluginLatencyRef.current.set(plugin.id, event.elapsedMs);
-              recordPluginSuccess(plugin.id, event.elapsedMs);
-              if (event.items.length > 0) {
-                const strictMatches = event.items.filter(
-                  r => r?.name && matchesSearchQuery(r.name, q, tokens)
-                );
-                if (strictMatches.length > 0) {
-                  pushMatches(plugin, strictMatches);
-                }
-              }
-            } else {
-              pluginLatencyRef.current.set(plugin.id, batchTimeoutMs + 2000);
-              recordPluginFailure(plugin.id);
-              if (
-                event.error &&
-                /dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(event.error)
-              ) {
-                evictTempBundle(plugin.id.split("::")[0]);
-              }
-            }
-          }
+          event => handleBatchEvent(event, true)
         );
+        if (
+          queryVariants.length > 1 &&
+          emptyBatchPlugins.length > 0 &&
+          searchReqIdRef.current === reqId &&
+          !isPastUnifiedDeadline()
+        ) {
+          await searchNativeBatch(
+            emptyBatchPlugins.map(p => p.id),
+            queryVariants[1],
+            `cs-srch-${reqId}-batch-v2`,
+            Math.min(fastLimit, getSearchSchedulerLimits().maxDex),
+            Math.min(batchTimeoutMs, 4200),
+            event => handleBatchEvent(event, false)
+          );
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
         const code = (err as { code?: string })?.code || "";
@@ -4257,8 +4297,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     if (
       isUnified &&
       sortedColdTargets.length > 0 &&
-      !isPastUnifiedDeadline() &&
-      !(isTvOrWsaDevice() && accumulated.length >= 6)
+      !isPastUnifiedDeadline()
     ) {
       setSearchProgress(
         `${completedFast} tarandı · yeni kaynaklar (${sortedColdTargets.length}) arka planda…`
@@ -4496,19 +4535,24 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               resolve(res);
             };
 
-            void loadNativeLinksStream(plugin.id, targetUrl, link => {
-              if (!link?.url || seenUrls.has(link.url)) return;
-              if (isStreamMarkedUnplayable(link.url) || isUnsupportedProtocolUrl(link.url)) {
-                return;
-              }
-              seenUrls.add(link.url);
-              collected.push(link);
-              const ranked = filterAndRank(collected);
-              if (ranked.length > 0) {
-                cacheLinks(linksKey, ranked);
-                finish({ status: "ok", links: ranked });
-              }
-            })
+            void loadNativeLinksStream(
+              plugin.id,
+              targetUrl,
+              link => {
+                if (!link?.url || seenUrls.has(link.url)) return;
+                if (isStreamMarkedUnplayable(link.url) || isUnsupportedProtocolUrl(link.url)) {
+                  return;
+                }
+                seenUrls.add(link.url);
+                collected.push(link);
+                const ranked = filterAndRank(collected);
+                if (ranked.length > 0) {
+                  cacheLinks(linksKey, ranked);
+                  finish({ status: "ok", links: ranked });
+                }
+              },
+              { isCancelled: () => settled, execTimeoutMs: timeoutMs }
+            )
               .then(finalList => {
                 for (const l of finalList || []) {
                   if (!l?.url || seenUrls.has(l.url)) continue;
@@ -5062,7 +5106,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           link => {
             clearDirectLiveTimer();
             handleSingleLink(link);
-          }
+          },
+          { isCancelled }
         ).finally(clearDirectLiveTimer);
         for (const link of finalLinks) {
           if (link?.url && !streamedUrls.has(link.url) && !isBlockedLink(link.url)) {
@@ -8436,7 +8481,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 const streamed = await loadNativeLinksStream(
                   altPlugin.id,
                   targetDataUrl,
-                  link => emitLinks([link])
+                  link => emitLinks([link]),
+                  {
+                    priority: "normal",
+                    isCancelled: () => linksReqIdRef.current !== reqId,
+                    execTimeoutMs: 6500
+                  }
                 );
                 if (streamed.length > 0) {
                   const ranked = rankSourcesForPlayback(
@@ -9108,7 +9158,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 const streamed = await loadNativeLinksStream(
                   altPlugin.id,
                   altLoaded.dataUrl,
-                  link => emitLinks([link])
+                  link => emitLinks([link]),
+                  {
+                    priority: "normal",
+                    isCancelled: () => movieStreamReqIdRef.current !== streamReqId,
+                    execTimeoutMs: 6500
+                  }
                 );
                 if (streamed.length > 0) {
                   cacheLinks(altLinksKey, streamed);

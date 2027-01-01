@@ -174,31 +174,61 @@ export function hasNativeLinkStreaming(): boolean {
 export async function loadNativeLinksStream(
   pluginId: string,
   data: string,
-  onLink: (link: ExtractorLink) => void
+  onLink: (link: ExtractorLink) => void,
+  schedOpts?: NativeScheduleOptions
 ): Promise<ExtractorLink[]> {
   const mod = getNativeModule();
   if (!mod) {
     throw new Error("Native .cs3 DEX modülü bu ortamda aktif değil.");
   }
 
+  const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   return scheduleSearchTask(
     {
       lane: "dex",
-      priority: "critical",
-      tag: `cs3-links-${pluginId}`
+      priority: schedOpts?.priority ?? "critical",
+      tag: schedOpts?.tag || `cs3-links-${pluginId}`,
+      isCancelled: schedOpts?.isCancelled,
+      dropIfPaused: schedOpts?.dropIfPaused,
+      execTimeoutMs: schedOpts?.execTimeoutMs,
+      onExecTimeout: () => {
+        if (typeof mod.cancelRequest === "function") {
+          try {
+            mod.cancelRequest(requestId);
+          } catch {
+            // ignore
+          }
+        }
+        schedOpts?.onExecTimeout?.();
+      }
     },
     async () => {
       if (typeof mod.loadLinksStream !== "function" || typeof mod.addListener !== "function") {
         const json = await mod.loadLinks(pluginId, data);
         markDexPluginWarm(pluginId);
         const all = JSON.parse(json) as ExtractorLink[];
-        for (const item of all) onLink(item);
+        for (const item of all) {
+          if (schedOpts?.isCancelled?.()) break;
+          onLink(item);
+        }
         return all;
       }
 
-      const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      let cancelledSent = false;
       const subscription = mod.addListener("onLinkFound", payload => {
-        if (!payload || payload.requestId !== requestId || !payload.linkJson) return;
+        if (!payload || payload.requestId !== requestId) return;
+        if (schedOpts?.isCancelled?.()) {
+          if (!cancelledSent && typeof mod.cancelRequest === "function") {
+            cancelledSent = true;
+            try {
+              mod.cancelRequest(requestId);
+            } catch {
+              // ignore
+            }
+          }
+          return;
+        }
+        if (!payload.linkJson) return;
         try {
           const parsed = JSON.parse(payload.linkJson) as ExtractorLink;
           if (parsed?.url) onLink(parsed);
