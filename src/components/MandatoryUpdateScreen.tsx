@@ -1,5 +1,15 @@
-import React from "react";
-import { ActivityIndicator, Platform, SafeAreaView, StatusBar, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+  findNodeHandle
+} from "react-native";
 import { COLORS, RADII, useTheme } from "../theme";
 import { FocusablePressable } from "./FocusablePressable";
 
@@ -31,6 +41,42 @@ export function MandatoryUpdateScreen({
   const tv = useTvScale(tvUi);
   const isApk = mode === "apk";
   const cleanNotes = (releaseNotes || "").trim();
+
+  const updateBtnRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
+  const exitBtnRef = useRef<React.ComponentRef<typeof Pressable> | null>(null);
+  const [updateNode, setUpdateNode] = useState<number | undefined>(undefined);
+  const [exitNode, setExitNode] = useState<number | undefined>(undefined);
+  const hasAnyFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!tvUi) return;
+    const syncNodes = () => {
+      try {
+        const u = updateBtnRef.current ? findNodeHandle(updateBtnRef.current) : null;
+        const e = exitBtnRef.current ? findNodeHandle(exitBtnRef.current) : null;
+        setUpdateNode(typeof u === "number" ? u : undefined);
+        setExitNode(typeof e === "number" ? e : undefined);
+      } catch {
+        // ignore handle errors
+      }
+    };
+    const focusUpdate = () => {
+      syncNodes();
+      if (!hasAnyFocusRef.current && !(updating && !isApk)) {
+        try {
+          (updateBtnRef.current as unknown as { focus?: () => void } | null)?.focus?.();
+        } catch {
+          // ignore
+        }
+      }
+    };
+    const t1 = setTimeout(focusUpdate, 80);
+    const t2 = setTimeout(focusUpdate, 360);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [isApk, tvUi, updating]);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
@@ -91,8 +137,19 @@ export function MandatoryUpdateScreen({
 
           <View style={styles.actions}>
             <FocusablePressable
+              pressableRef={updateBtnRef}
               hasTVPreferredFocus={tvUi}
+              focusable={!(updating && !isApk)}
               disabled={updating && !isApk}
+              focusRadius={RADII.md}
+              focusBorderColor="#FFFFFF"
+              nextFocusDown={exitNode}
+              nextFocusUp={updateNode}
+              nextFocusLeft={updateNode}
+              nextFocusRight={updateNode}
+              onFocus={() => {
+                hasAnyFocusRef.current = true;
+              }}
               onPress={onUpdate}
               style={[
                 styles.actionBtn,
@@ -107,6 +164,16 @@ export function MandatoryUpdateScreen({
             </FocusablePressable>
 
             <FocusablePressable
+              pressableRef={exitBtnRef}
+              focusable
+              focusRadius={RADII.md}
+              nextFocusUp={updating && !isApk ? exitNode : updateNode}
+              nextFocusDown={exitNode}
+              nextFocusLeft={exitNode}
+              nextFocusRight={exitNode}
+              onFocus={() => {
+                hasAnyFocusRef.current = true;
+              }}
               onPress={onExit}
               style={[styles.exitBtn, tvUi && { height: tv.dim(44, 52) }, { backgroundColor: theme.card }]}
             >
