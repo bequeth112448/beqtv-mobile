@@ -1021,10 +1021,10 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
           onScrollToIndexFailed={handleScrollToIndexFailed}
           removeClippedSubviews={false}
           showsHorizontalScrollIndicator={false}
-          initialNumToRender={isTvLayout ? (isWide ? 3 : 4) : isWide ? 4 : 5}
-          maxToRenderPerBatch={isTvLayout ? 2 : isWide ? 3 : 5}
-          windowSize={isTvLayout ? 2 : 3}
-          updateCellsBatchingPeriod={isTvLayout ? 80 : 50}
+          initialNumToRender={isTvLayout ? 6 : isWide ? 4 : 5}
+          maxToRenderPerBatch={isTvLayout ? 4 : isWide ? 3 : 5}
+          windowSize={isTvLayout ? 5 : 3}
+          updateCellsBatchingPeriod={50}
           contentContainerStyle={[
             styles.carousel,
             isWide && { gap: CARD_GAP },

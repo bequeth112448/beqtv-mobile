@@ -82,15 +82,7 @@ export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
           opacity: active ? 1 : 0
         }
       ]}
-    >
-      <View
-        pointerEvents="none"
-        style={[
-          styles.focusInnerRim,
-          { borderRadius: Math.max(0, radius - 2) }
-        ]}
-      />
-    </View>
+    />
   );
 });
 
@@ -287,15 +279,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
                   opacity: showFocused ? 1 : 0
                 }
               ]}
-            >
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.focusInnerRim,
-                  { borderRadius: Math.max(0, resolvedRadius - 2) }
-                ]}
-              />
-            </View>
+            />
           )}
           {!hideFocusRing && !isTv && (
             <Animated.View
@@ -328,8 +312,8 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       <View
         style={[
           containerStyle,
-          showFocused && targetScale !== 1
-            ? [styles.scaledFocusTv, { transform: [{ scale: targetScale }] }]
+          targetScale !== 1
+            ? { transform: [{ scale: showFocused ? targetScale : 1 }] }
             : undefined
         ]}
       >
@@ -357,18 +341,6 @@ const styles = StyleSheet.create({
   },
   scaledFocusZ: {
     zIndex: 25
-  },
-  scaledFocusTv: {
-    zIndex: 10
-  },
-  focusInnerRim: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.48)"
   },
   focusRing: {
     position: "absolute",
