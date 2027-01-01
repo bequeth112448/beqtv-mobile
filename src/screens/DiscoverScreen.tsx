@@ -1023,7 +1023,7 @@ const CategoryCarouselRow = React.memo(function CategoryCarouselRow({
           showsHorizontalScrollIndicator={false}
           initialNumToRender={isTvLayout ? (isWide ? 3 : 4) : isWide ? 4 : 5}
           maxToRenderPerBatch={isTvLayout ? 2 : isWide ? 3 : 5}
-          windowSize={3}
+          windowSize={isTvLayout ? 2 : 3}
           updateCellsBatchingPeriod={isTvLayout ? 80 : 50}
           contentContainerStyle={[
             styles.carousel,
@@ -9785,9 +9785,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const norm = normalizePosterUrl(it.posterUrl, it.url);
         return Boolean(norm && !isKnownFailedPosterUrl(norm));
       },
-      { typeFilter: unifiedCategoryFilter, maxItemsPerRow: 30, maxUncategorizedRows: 4 }
+      { typeFilter: unifiedCategoryFilter, maxItemsPerRow: isTvLayout ? 18 : 30, maxUncategorizedRows: isTvLayout ? 3 : 4 }
     );
-  }, [unifiedCategoryFilter, unifiedSearchEnabled, vodShowcaseVersion]);
+  }, [isTvLayout, unifiedCategoryFilter, unifiedSearchEnabled, vodShowcaseVersion]);
 
   const liveVodAliasIndex = useMemo(() => {
     const map = new Map<string, DiscoverCardItem[]>();
@@ -12253,10 +12253,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </View>
             )
           }
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          windowSize={5}
-          updateCellsBatchingPeriod={50}
+          initialNumToRender={isTvLayout ? 1 : 3}
+          maxToRenderPerBatch={isTvLayout ? 1 : 3}
+          windowSize={isTvLayout ? 3 : 5}
+          updateCellsBatchingPeriod={isTvLayout ? 90 : 50}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
@@ -12295,10 +12295,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </Text>
             ) : undefined
           }
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          windowSize={5}
-          updateCellsBatchingPeriod={50}
+          initialNumToRender={isTvLayout ? 1 : 3}
+          maxToRenderPerBatch={isTvLayout ? 1 : 3}
+          windowSize={isTvLayout ? 3 : 5}
+          updateCellsBatchingPeriod={isTvLayout ? 90 : 50}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
