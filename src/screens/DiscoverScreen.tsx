@@ -5830,7 +5830,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ): Promise<number> => {
         if (!hasMultipleProviders || startAsDirectLive) return 0;
         const sortedAlts = [...rawAltSources].sort((a, b) => scoreAltEntry(b) - scoreAltEntry(a));
-        const limit = isTvLayout ? 3 : 4;
+        const limit = adaptivePerfRef.current.tier === "low" ? 3 : 4;
         let cursor = 0;
         let foundCount = 0;
         let promoted = false;
@@ -6072,7 +6072,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         void (async () => {
           try {
             let cursor = 0;
-            const workers = Math.min(isTvLayout ? 4 : 6, sortedAlts.length);
+            const workers = Math.min(adaptivePerfRef.current.tier === "low" ? 4 : 6, sortedAlts.length);
             await Promise.all(
               Array.from({ length: workers }, async () => {
                 while (cursor < sortedAlts.length) {
@@ -6294,11 +6294,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         };
 
         const perf = adaptivePerfRef.current;
-        const searchConcurrency = isTvLayout
-          ? Math.max(4, Math.min(8, perf.fastSearchConcurrency))
+        const isLowTier = perf.tier === "low";
+        const searchConcurrency = isLowTier
+          ? Math.max(3, Math.min(5, perf.fastSearchConcurrency))
           : Math.max(4, perf.fastSearchConcurrency);
         const verifyConcurrency = Math.min(
-          Math.max(isTvLayout ? 4 : 5, perf.altVerifyWorkers),
+          Math.max(isLowTier ? 3 : 5, perf.altVerifyWorkers),
           10
         );
         const searchTimeoutMs = isTvLayout ? 5500 : 2800;
@@ -6308,7 +6309,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         beginBgVerify();
         void (async () => {
           try {
-            const MAX_ENRICHER_ALTS = isTvOrWsaDevice() ? 5 : 8;
+            const MAX_ENRICHER_ALTS = isLowTier ? 5 : 8;
             // Stage 2: decoupled verification queue so slow load/probe calls never block plugin discovery
             const verifyQueue: Array<{ candPlugin: InstalledPlugin; match: SearchResponseItem }> = [];
             const verifyTasks: Promise<void>[] = [];
@@ -7215,8 +7216,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let resolvedSuccess = false;
       let activeResolvers = 0;
       let resolverAttempts = 0;
-      const MAX_RESOLVERS = isTvLayout ? 3 : 4;
-      const TARGET_RESOLVED_ALTS = isTvOrWsaDevice() ? 4 : 6;
+      const isCuratedLowTier = adaptivePerfRef.current.tier === "low";
+      const MAX_RESOLVERS = isCuratedLowTier ? 3 : 4;
+      const TARGET_RESOLVED_ALTS = isCuratedLowTier ? 4 : 6;
       const MAX_RESOLVER_ATTEMPTS = 10;
       const activeResolverPromises = new Set<Promise<void>>();
       const activeCuratedBatchReqIds = new Set<string>();
@@ -7759,7 +7761,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       }
 
-      const maxReadyWorkers = isTvOrWsaDevice() ? 4 : 8;
+      const maxReadyWorkers = isCuratedLowTier ? 4 : 8;
       let activeReadyWorkers = 0;
       const readyTasks: Promise<void>[] = [];
       const pumpReadyQueue = () => {
@@ -7784,7 +7786,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (nativeBatchTargets.length === 0 || hasEnoughResolvedSources()) return;
         const byId = new Map(nativeBatchTargets.map(p => [p.id, p]));
         const batchReqId = `cs-cur-${reqId}-batch`;
-        const batchConcurrency = isTvOrWsaDevice() ? 4 : 8;
+        const batchConcurrency = isCuratedLowTier ? 4 : 8;
         activeCuratedBatchReqIds.add(batchReqId);
         try {
           await searchNativeBatch(
@@ -7874,7 +7876,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             return;
           }
           let dIdx = 0;
-          const dWorkers = Math.min(isTvLayout ? 2 : 4, diskWarmPool.length);
+          const dWorkers = Math.min(isCuratedLowTier ? 2 : 4, diskWarmPool.length);
           await Promise.all(
             Array.from({ length: dWorkers }, async () => {
               while (
@@ -7922,7 +7924,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             return;
           }
           let coldIdx = 0;
-          const coldWorkerCount = Math.min(isTvLayout ? 2 : 3, coldUninstalledPool.length);
+          const coldWorkerCount = Math.min(isCuratedLowTier ? 2 : 3, coldUninstalledPool.length);
           await Promise.all(
             Array.from({ length: coldWorkerCount }, async () => {
               while (
@@ -7973,7 +7975,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       ) {
         const variant2 = queryVariants[1];
         let v2Idx = 0;
-        const v2Workers = Math.min(isTvLayout ? 4 : 6, emptyVariant1Plugins.length);
+        const v2Workers = Math.min(isCuratedLowTier ? 4 : 6, emptyVariant1Plugins.length);
         await Promise.all(
           Array.from({ length: v2Workers }, async () => {
             while (
