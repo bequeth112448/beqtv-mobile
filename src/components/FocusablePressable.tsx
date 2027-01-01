@@ -59,31 +59,63 @@ export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
   borderColor?: string;
 }) {
   const theme = useTheme();
+  const baseColor = borderColor ?? theme.accent;
+  const outerHalo = useMemo(
+    () => accentWithAlpha(baseColor, 0.22, theme.accentSoft),
+    [baseColor, theme.accentSoft]
+  );
+  const midGlow = useMemo(
+    () => accentWithAlpha(baseColor, 0.5, theme.accent),
+    [baseColor, theme.accent]
+  );
   const tintColor = useMemo(
-    () => accentWithAlpha(theme.accent, 0.1, theme.accentSoft),
-    [theme.accent, theme.accentSoft]
+    () => accentWithAlpha(baseColor, 0.08, theme.accentSoft),
+    [baseColor, theme.accentSoft]
   );
 
+  if (!active) return null;
+
   return (
-    <View
-      pointerEvents="none"
-      style={[
-        styles.focusRing,
-        {
-          borderRadius: radius,
-          borderColor: borderColor ?? theme.accent,
-          borderWidth: 2,
-          backgroundColor: tintColor,
-          opacity: active ? 1 : 0
-        }
-      ]}
-    />
+    <>
+      <View
+        pointerEvents="none"
+        style={[
+          styles.focusHaloOuter,
+          {
+            borderRadius: radius + 3,
+            borderColor: outerHalo
+          }
+        ]}
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          styles.focusHaloMid,
+          {
+            borderRadius: radius + 1,
+            borderColor: midGlow
+          }
+        ]}
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          styles.focusRing,
+          {
+            borderRadius: radius,
+            borderColor: "rgba(255, 255, 255, 0.78)",
+            borderWidth: 1.5,
+            backgroundColor: tintColor
+          }
+        ]}
+      />
+    </>
   );
 });
 
 /**
  * Dual-mode focus wrapper:
- * - Android TV: zero animations, zero springs, zero loops — instant crisp focus ring + subtle tint.
+ * - Android TV: zero animation loops, subtle 1.05 lift + soft multi-layered glow border.
  * - Mobile: smooth native-driver scale & soft fade.
  */
 export const FocusablePressable = React.memo(function FocusablePressable({
@@ -125,7 +157,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
   const tvConfiguredScale = disableFocusScale
     ? 1
     : tvMotion.focusScale === "auto"
-      ? 1
+      ? 1.05
       : 1 + tvMotion.focusScale / 100;
   const targetScale = isTv
     ? tvConfiguredScale
@@ -231,8 +263,16 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       : isSolidColorBg
         ? "rgba(255, 255, 255, 0.85)"
         : theme.accent);
+  const tvOuterHalo = useMemo(
+    () => accentWithAlpha(ringBorderColor, 0.22, theme.accentSoft),
+    [ringBorderColor, theme.accentSoft]
+  );
+  const tvMidGlow = useMemo(
+    () => accentWithAlpha(ringBorderColor, 0.5, theme.accent),
+    [ringBorderColor, theme.accent]
+  );
   const tvThemeTint = useMemo(
-    () => (noFocusWash ? "transparent" : accentWithAlpha(theme.accent, 0.1, theme.accentSoft)),
+    () => (noFocusWash ? "transparent" : accentWithAlpha(theme.accent, 0.08, theme.accentSoft)),
     [noFocusWash, theme.accent, theme.accentSoft]
   );
   const ringWashColor = noFocusWash
@@ -257,20 +297,41 @@ export const FocusablePressable = React.memo(function FocusablePressable({
           {typeof children === "function"
             ? children({ ...state, focused: showFocused })
             : children}
-          {!hideFocusRing && isTv && (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.focusRing,
-                styles.focusRingTv,
-                {
-                  borderRadius: resolvedRadius,
-                  borderColor: ringBorderColor,
-                  backgroundColor: tvThemeTint,
-                  opacity: showFocused ? 1 : 0
-                }
-              ]}
-            />
+          {!hideFocusRing && isTv && showFocused && (
+            <>
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.focusHaloOuter,
+                  {
+                    borderRadius: resolvedRadius + 3,
+                    borderColor: tvOuterHalo
+                  }
+                ]}
+              />
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.focusHaloMid,
+                  {
+                    borderRadius: resolvedRadius + 1,
+                    borderColor: tvMidGlow
+                  }
+                ]}
+              />
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.focusRing,
+                  styles.focusRingTv,
+                  {
+                    borderRadius: resolvedRadius,
+                    borderColor: isSolidColorBg ? "rgba(255, 255, 255, 0.85)" : "rgba(255, 255, 255, 0.72)",
+                    backgroundColor: tvThemeTint
+                  }
+                ]}
+              />
+            </>
           )}
           {!hideFocusRing && !isTv && (
             <Animated.View
@@ -303,7 +364,9 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       <View
         style={[
           containerStyle,
-          showFocused && targetScale !== 1 ? { transform: [{ scale: targetScale }] } : undefined
+          showFocused && targetScale !== 1
+            ? [styles.scaledFocusZ, { transform: [{ scale: targetScale }] }]
+            : undefined
         ]}
       >
         {pressableNode}
@@ -329,7 +392,26 @@ const styles = StyleSheet.create({
     opacity: 0.85
   },
   scaledFocusZ: {
-    zIndex: 25
+    zIndex: 25,
+    elevation: 6
+  },
+  focusHaloOuter: {
+    position: "absolute",
+    top: -3,
+    left: -3,
+    right: -3,
+    bottom: -3,
+    borderWidth: 2.5,
+    zIndex: 97
+  },
+  focusHaloMid: {
+    position: "absolute",
+    top: -1.5,
+    left: -1.5,
+    right: -1.5,
+    bottom: -1.5,
+    borderWidth: 2,
+    zIndex: 98
   },
   focusRing: {
     position: "absolute",
@@ -341,7 +423,7 @@ const styles = StyleSheet.create({
     zIndex: 99
   },
   focusRingTv: {
-    borderWidth: 2
+    borderWidth: 1.5
   },
   focusRingSolid: {
     borderWidth: 1.75

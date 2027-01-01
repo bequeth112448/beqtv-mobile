@@ -3347,9 +3347,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         flushTimer = null;
         if (!cancelled && dirty) {
           dirty = false;
-          setVodShowcaseVersion(v => v + 1);
+          requestAnimationFrame(() => {
+            setTimeout(() => {
+              if (!cancelled) {
+                setVodShowcaseVersion(v => v + 1);
+              }
+            }, 0);
+          });
         }
-      }, isTvLayout ? 1500 : 220);
+      }, isTvLayout ? 1200 : 220);
     };
 
     const appendPluginPages = (p: InstalledPlugin, pages: HomePageList[]) => {
@@ -3357,6 +3363,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (vodShowcaseLoadedIdsRef.current.has(pKey)) return;
       vodShowcaseLoadedIdsRef.current.add(pKey);
       let added = false;
+      const perSectionCap = isTvLayout ? 20 : 60;
       for (const cat of pages || []) {
         if (!cat?.list?.length) continue;
         const enrichedItems: DiscoverCardItem[] = [];
@@ -3370,6 +3377,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             repoName: p.repoName,
             pluginTvTypes: p.tvTypes
           });
+          if (enrichedItems.length >= perSectionCap) break;
         }
         if (enrichedItems.length === 0) continue;
         vodShowcaseSectionsRef.current.push({
@@ -3388,6 +3396,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     let cursor = 0;
     const concurrency = Math.min(isTvLayout ? 1 : 3, pendingTargets.length);
     const workers = Array.from({ length: concurrency }, async () => {
+      if (isTvLayout && !cancelled) {
+        await new Promise<void>(resolve => setTimeout(resolve, 600));
+      }
       while (cursor < pendingTargets.length) {
         if (cancelled) return;
         const target = pendingTargets[cursor++];
@@ -3419,7 +3430,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 if (!cancelled) {
                   cacheHomePages(p.id, fetchedPages, p);
                 }
-              }, 0);
+              }, isTvLayout ? 1200 : 0);
             }
             if (isTvLayout && !cancelled) {
               await new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -3427,7 +3438,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             appendPluginPages(p, pages);
           }
           if (isTvLayout && !cancelled) {
-            await new Promise<void>(resolve => setTimeout(resolve, 350));
+            await new Promise<void>(resolve => setTimeout(resolve, 800));
           }
         } catch {
           vodShowcaseLoadedIdsRef.current.add(baseKey);
