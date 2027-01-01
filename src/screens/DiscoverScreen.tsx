@@ -1981,6 +1981,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const [loadingSourceCategory, setLoadingSourceCategory] = useState(false);
   const [vodShowcaseVersion, setVodShowcaseVersion] = useState(0);
   const [loadingVodShowcase, setLoadingVodShowcase] = useState(false);
+  const loadingVodShowcaseRef = useRef(false);
+  loadingVodShowcaseRef.current = loadingVodShowcase;
   const [platformHomePreviews, setPlatformHomePreviews] = useState<
     Map<string, PlatformCatalogItem[]>
   >(() => new Map());
@@ -3395,7 +3397,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const pluginsToLoad =
             target.kind === "installed"
               ? [target.plugin]
-              : await loadTempRepoProviders(target.plugin, target.repo);
+              : await loadTempRepoProviders(target.plugin, target.repo, {
+                  timeoutMs: 4500,
+                  priority: "background",
+                  dropIfPaused: true,
+                  isCancelled: () => cancelled
+                });
           if (target.kind === "uninstalled") {
             vodShowcaseLoadedIdsRef.current.add(baseKey);
           }
@@ -3404,9 +3411,18 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             if (!isMovieOrSeriesPlugin(p)) continue;
             let pages = homeCacheRef.current.get(p.id);
             if (!pages) {
-              const prov = await withTimeout(getOrLoadProvider(p), 4500);
+              const prov = await withTimeout(getOrLoadProvider(p, "background"), 4500);
               pages = await withTimeout(prov.getMainPage(bridge), 5000);
-              cacheHomePages(p.id, pages);
+              if (cancelled) return;
+              const fetchedPages = pages;
+              setTimeout(() => {
+                if (!cancelled) {
+                  cacheHomePages(p.id, fetchedPages, p);
+                }
+              }, 0);
+            }
+            if (isTvLayout && !cancelled) {
+              await new Promise<void>(resolve => setTimeout(resolve, 0));
             }
             appendPluginPages(p, pages);
           }
