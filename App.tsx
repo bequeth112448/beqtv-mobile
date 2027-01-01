@@ -434,7 +434,6 @@ export default function App() {
     label: "Filtre",
     active: false
   });
-  const [discoverEntryNode, setDiscoverEntryNode] = useState<number | null>(null);
   useEffect(() => {
     void loadCatalogCache().then(snap => {
       const s = getCatalogCacheStats(snap);
@@ -6264,7 +6263,6 @@ export default function App() {
                   tvSearchTrigger={discoverSearchTrigger}
                   tvFilterTrigger={discoverFilterTrigger}
                   onTvFilterMetaChange={setDiscoverFilterMeta}
-                  onTvEntryNodeChange={setDiscoverEntryNode}
                   onCatalogCacheStats={stableCbs.reportCatalogCacheStats}
                   detailPreviewEnabled={settings.detailPreviewEnabled}
                   preferredVideoLang={settings.preferredVideoLang}

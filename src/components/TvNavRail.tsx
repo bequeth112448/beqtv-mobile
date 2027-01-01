@@ -23,7 +23,6 @@ type TvNavRailProps = {
   activeScreen: "home" | TvRailSection;
   filterActive?: boolean;
   filterLabel?: string;
-  nextFocusRightNode?: number | null;
   onGoHome: () => void;
   onSelectSection: (section: TvRailSection) => void;
   onTriggerSearch: () => void;
@@ -51,7 +50,6 @@ export const TvNavRail = React.memo(function TvNavRail({
   activeScreen,
   filterActive = false,
   filterLabel = "Filtre",
-  nextFocusRightNode = null,
   onGoHome,
   onSelectSection,
   onTriggerSearch,
@@ -242,7 +240,6 @@ export const TvNavRail = React.memo(function TvNavRail({
               <FocusablePressable
                 disableFocusScale
                 focusRadius={14}
-                nextFocusRight={nextFocusRightNode ?? undefined}
                 accessibilityRole="button"
                 accessibilityLabel={item.accessibilityLabel}
                 accessibilityState={{ selected: item.active || isHighlight }}

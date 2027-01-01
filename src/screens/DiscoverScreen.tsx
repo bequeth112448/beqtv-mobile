@@ -231,7 +231,6 @@ type DiscoverScreenProps = {
   tvSearchTrigger?: number;
   tvFilterTrigger?: number;
   onTvFilterMetaChange?: (meta: { label: string; active: boolean }) => void;
-  onTvEntryNodeChange?: (node: number | null) => void;
   onCatalogCacheStats?: (stats: { pluginCount: number; itemCount: number }) => void;
   detailPreviewEnabled?: boolean;
   preferredVideoLang?: VideoLangPref;
@@ -1551,7 +1550,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   tvSearchTrigger = 0,
   tvFilterTrigger = 0,
   onTvFilterMetaChange,
-  onTvEntryNodeChange,
   onCatalogCacheStats,
   detailPreviewEnabled = false,
   preferredVideoLang = "tr",
@@ -10308,12 +10306,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         tv={tv}
         onPressItem={pressCuratedRowItem}
         onRowFocus={handleCuratedRowFocus}
-        nextFocusUpNode={
-          isTvLayout && index === 0 ? (tvHeroFirstNode ?? tvPlatformFirstNode) : undefined
-        }
       />
     ),
-    [handleCuratedRowFocus, pressCuratedRowItem, isTvLayout, tv, tvHeroFirstNode, tvPlatformFirstNode]
+    [handleCuratedRowFocus, pressCuratedRowItem, isTvLayout, tv]
   );
 
   const deferAllSearchImages = posterRevealCount === 0;
@@ -10466,32 +10461,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     if (!isTvLayout || !onTvFilterMetaChange) return;
     onTvFilterMetaChange({ label: activeFilterLabel, active: hasActiveFilter });
   }, [activeFilterLabel, hasActiveFilter, isTvLayout, onTvFilterMetaChange]);
-
-  useEffect(() => {
-    if (!isTvLayout || !onTvEntryNodeChange) return;
-    onTvEntryNodeChange(tvPlatformFirstNode ?? tvHeroFirstNode ?? null);
-    return () => {
-      onTvEntryNodeChange(null);
-    };
-  }, [isTvLayout, onTvEntryNodeChange, tvHeroFirstNode, tvPlatformFirstNode]);
-
-  const didAutoFocusDiscoverRef = useRef(false);
-  useEffect(() => {
-    if (!isTvLayout || mode !== "browse" || detailVisible || isHidden) return;
-    if (didAutoFocusDiscoverRef.current) return;
-    const target = tvPlatformFirstRef.current || tvHeroFirstRef.current;
-    if (!target) return;
-    const t = setTimeout(() => {
-      if (didAutoFocusDiscoverRef.current) return;
-      didAutoFocusDiscoverRef.current = true;
-      try {
-        (target as unknown as { focus?: () => void }).focus?.();
-      } catch {
-        // ignore focus error
-      }
-    }, 150);
-    return () => clearTimeout(t);
-  }, [detailVisible, isHidden, isTvLayout, mode, tvHeroFirstNode, tvPlatformFirstNode]);
 
   const isSearchPageMode = mode === "search";
   const prevModeRef = useRef(mode);
@@ -11865,7 +11834,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     <View style={styles.heroBillboardActions}>
                       <FocusablePressable
                         pressableRef={isTvLayout && idx === 0 ? registerTvHeroFirstRef : undefined}
-                        nextFocusUp={isTvLayout ? (tvPlatformFirstNode ?? undefined) : undefined}
                         disableFocusScale
                         focusRadius={RADII.pill}
                         accessibilityLabel={`${slide.name} hemen izle`}
@@ -11884,7 +11852,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                         </Text>
                       </FocusablePressable>
                       <FocusablePressable
-                        nextFocusUp={isTvLayout ? (tvPlatformFirstNode ?? undefined) : undefined}
                         disableFocusScale
                         focusRadius={RADII.pill}
                         accessibilityLabel={`${slide.name} detaylar`}
