@@ -60,56 +60,37 @@ export const TvFocusArtworkOverlay = React.memo(function TvFocusArtworkOverlay({
 }) {
   const theme = useTheme();
   const baseColor = borderColor ?? theme.accent;
-  const outerHalo = useMemo(
-    () => accentWithAlpha(baseColor, 0.22, theme.accentSoft),
-    [baseColor, theme.accentSoft]
-  );
-  const midGlow = useMemo(
-    () => accentWithAlpha(baseColor, 0.5, theme.accent),
+  const outerBorder = useMemo(
+    () => accentWithAlpha(baseColor, 0.85, theme.accent),
     [baseColor, theme.accent]
   );
   const tintColor = useMemo(
-    () => accentWithAlpha(baseColor, 0.08, theme.accentSoft),
+    () => accentWithAlpha(baseColor, 0.1, theme.accentSoft),
     [baseColor, theme.accentSoft]
   );
 
-  if (!active) return null;
-
   return (
-    <>
+    <View
+      pointerEvents="none"
+      style={[
+        styles.focusRing,
+        {
+          borderRadius: radius,
+          borderColor: outerBorder,
+          borderWidth: 2,
+          backgroundColor: tintColor,
+          opacity: active ? 1 : 0
+        }
+      ]}
+    >
       <View
         pointerEvents="none"
         style={[
-          styles.focusHaloOuter,
-          {
-            borderRadius: radius + 3,
-            borderColor: outerHalo
-          }
+          styles.focusInnerRim,
+          { borderRadius: Math.max(0, radius - 2) }
         ]}
       />
-      <View
-        pointerEvents="none"
-        style={[
-          styles.focusHaloMid,
-          {
-            borderRadius: radius + 1,
-            borderColor: midGlow
-          }
-        ]}
-      />
-      <View
-        pointerEvents="none"
-        style={[
-          styles.focusRing,
-          {
-            borderRadius: radius,
-            borderColor: "rgba(255, 255, 255, 0.78)",
-            borderWidth: 1.5,
-            backgroundColor: tintColor
-          }
-        ]}
-      />
-    </>
+    </View>
   );
 });
 
@@ -263,16 +244,12 @@ export const FocusablePressable = React.memo(function FocusablePressable({
       : isSolidColorBg
         ? "rgba(255, 255, 255, 0.85)"
         : theme.accent);
-  const tvOuterHalo = useMemo(
-    () => accentWithAlpha(ringBorderColor, 0.22, theme.accentSoft),
-    [ringBorderColor, theme.accentSoft]
-  );
-  const tvMidGlow = useMemo(
-    () => accentWithAlpha(ringBorderColor, 0.5, theme.accent),
+  const tvOuterBorder = useMemo(
+    () => accentWithAlpha(ringBorderColor, 0.85, theme.accent),
     [ringBorderColor, theme.accent]
   );
   const tvThemeTint = useMemo(
-    () => (noFocusWash ? "transparent" : accentWithAlpha(theme.accent, 0.08, theme.accentSoft)),
+    () => (noFocusWash ? "transparent" : accentWithAlpha(theme.accent, 0.1, theme.accentSoft)),
     [noFocusWash, theme.accent, theme.accentSoft]
   );
   const ringWashColor = noFocusWash
@@ -297,41 +274,28 @@ export const FocusablePressable = React.memo(function FocusablePressable({
           {typeof children === "function"
             ? children({ ...state, focused: showFocused })
             : children}
-          {!hideFocusRing && isTv && showFocused && (
-            <>
+          {!hideFocusRing && isTv && (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.focusRing,
+                styles.focusRingTv,
+                {
+                  borderRadius: resolvedRadius,
+                  borderColor: isSolidColorBg ? "rgba(255, 255, 255, 0.9)" : tvOuterBorder,
+                  backgroundColor: tvThemeTint,
+                  opacity: showFocused ? 1 : 0
+                }
+              ]}
+            >
               <View
                 pointerEvents="none"
                 style={[
-                  styles.focusHaloOuter,
-                  {
-                    borderRadius: resolvedRadius + 3,
-                    borderColor: tvOuterHalo
-                  }
+                  styles.focusInnerRim,
+                  { borderRadius: Math.max(0, resolvedRadius - 2) }
                 ]}
               />
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.focusHaloMid,
-                  {
-                    borderRadius: resolvedRadius + 1,
-                    borderColor: tvMidGlow
-                  }
-                ]}
-              />
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.focusRing,
-                  styles.focusRingTv,
-                  {
-                    borderRadius: resolvedRadius,
-                    borderColor: isSolidColorBg ? "rgba(255, 255, 255, 0.85)" : "rgba(255, 255, 255, 0.72)",
-                    backgroundColor: tvThemeTint
-                  }
-                ]}
-              />
-            </>
+            </View>
           )}
           {!hideFocusRing && !isTv && (
             <Animated.View
@@ -365,7 +329,7 @@ export const FocusablePressable = React.memo(function FocusablePressable({
         style={[
           containerStyle,
           showFocused && targetScale !== 1
-            ? [styles.scaledFocusZ, { transform: [{ scale: targetScale }] }]
+            ? [styles.scaledFocusTv, { transform: [{ scale: targetScale }] }]
             : undefined
         ]}
       >
@@ -392,26 +356,19 @@ const styles = StyleSheet.create({
     opacity: 0.85
   },
   scaledFocusZ: {
-    zIndex: 25,
-    elevation: 6
+    zIndex: 25
   },
-  focusHaloOuter: {
-    position: "absolute",
-    top: -3,
-    left: -3,
-    right: -3,
-    bottom: -3,
-    borderWidth: 2.5,
-    zIndex: 97
+  scaledFocusTv: {
+    zIndex: 10
   },
-  focusHaloMid: {
+  focusInnerRim: {
     position: "absolute",
-    top: -1.5,
-    left: -1.5,
-    right: -1.5,
-    bottom: -1.5,
-    borderWidth: 2,
-    zIndex: 98
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.48)"
   },
   focusRing: {
     position: "absolute",
@@ -423,7 +380,7 @@ const styles = StyleSheet.create({
     zIndex: 99
   },
   focusRingTv: {
-    borderWidth: 1.5
+    borderWidth: 2
   },
   focusRingSolid: {
     borderWidth: 1.75

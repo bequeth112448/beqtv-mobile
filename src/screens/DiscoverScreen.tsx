@@ -2695,9 +2695,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               }
             })
           );
-          if (!cancelled && showcaseDirty) {
+          if (!cancelled && showcaseDirty && !isTvLayout) {
             sourceCatCacheRef.current.clear();
             setVodShowcaseVersion(v => v + 1);
+          } else if (!cancelled && showcaseDirty) {
+            sourceCatCacheRef.current.clear();
           }
         } finally {
           catalogRefreshRunningRef.current = false;
@@ -3342,20 +3344,19 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
     const scheduleFlush = () => {
       dirty = true;
+      if (isTvLayout) {
+        // On Android TV, batch all sections and flush once at the end so the entire
+        // DiscoverScreen does not repeatedly freeze or steal D-pad focus mid-browse.
+        return;
+      }
       if (flushTimer || cancelled) return;
       flushTimer = setTimeout(() => {
         flushTimer = null;
         if (!cancelled && dirty) {
           dirty = false;
-          requestAnimationFrame(() => {
-            setTimeout(() => {
-              if (!cancelled) {
-                setVodShowcaseVersion(v => v + 1);
-              }
-            }, 0);
-          });
+          setVodShowcaseVersion(v => v + 1);
         }
-      }, isTvLayout ? 1200 : 220);
+      }, 220);
     };
 
     const appendPluginPages = (p: InstalledPlugin, pages: HomePageList[]) => {
@@ -3363,7 +3364,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (vodShowcaseLoadedIdsRef.current.has(pKey)) return;
       vodShowcaseLoadedIdsRef.current.add(pKey);
       let added = false;
-      const perSectionCap = isTvLayout ? 20 : 60;
+      const perSectionCap = isTvLayout ? 18 : 60;
       for (const cat of pages || []) {
         if (!cat?.list?.length) continue;
         const enrichedItems: DiscoverCardItem[] = [];
@@ -3394,11 +3395,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     };
 
     let cursor = 0;
-    const concurrency = Math.min(isTvLayout ? 1 : 3, pendingTargets.length);
+    const concurrency = Math.min(isTvLayout ? 2 : 3, pendingTargets.length);
     const workers = Array.from({ length: concurrency }, async () => {
-      if (isTvLayout && !cancelled) {
-        await new Promise<void>(resolve => setTimeout(resolve, 600));
-      }
       while (cursor < pendingTargets.length) {
         if (cancelled) return;
         const target = pendingTargets[cursor++];
@@ -3409,7 +3407,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             target.kind === "installed"
               ? [target.plugin]
               : await loadTempRepoProviders(target.plugin, target.repo, {
-                  timeoutMs: 4500,
+                  timeoutMs: 4000,
                   priority: "background",
                   dropIfPaused: true,
                   isCancelled: () => cancelled
@@ -3422,23 +3420,17 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             if (!isMovieOrSeriesPlugin(p)) continue;
             let pages = homeCacheRef.current.get(p.id);
             if (!pages) {
-              const prov = await withTimeout(getOrLoadProvider(p, "background"), 4500);
-              pages = await withTimeout(prov.getMainPage(bridge), 5000);
+              const prov = await withTimeout(getOrLoadProvider(p, "background"), 4000);
+              pages = await withTimeout(prov.getMainPage(bridge), 4500);
               if (cancelled) return;
               const fetchedPages = pages;
               setTimeout(() => {
                 if (!cancelled) {
                   cacheHomePages(p.id, fetchedPages, p);
                 }
-              }, isTvLayout ? 1200 : 0);
-            }
-            if (isTvLayout && !cancelled) {
-              await new Promise<void>(resolve => setTimeout(resolve, 0));
+              }, 0);
             }
             appendPluginPages(p, pages);
-          }
-          if (isTvLayout && !cancelled) {
-            await new Promise<void>(resolve => setTimeout(resolve, 800));
           }
         } catch {
           vodShowcaseLoadedIdsRef.current.add(baseKey);
