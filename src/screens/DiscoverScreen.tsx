@@ -6250,10 +6250,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
         const perf = adaptivePerfRef.current;
         const searchConcurrency = isTvLayout
-          ? Math.min(2, perf.fastSearchConcurrency)
+          ? Math.max(4, Math.min(8, perf.fastSearchConcurrency))
           : Math.max(4, perf.fastSearchConcurrency);
         const verifyConcurrency = Math.min(
-          Math.max(isTvLayout ? 2 : 5, perf.altVerifyWorkers),
+          Math.max(isTvLayout ? 4 : 5, perf.altVerifyWorkers),
           10
         );
         const searchTimeoutMs = isTvLayout ? 5500 : 2800;
@@ -12198,10 +12198,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </View>
             )
           }
-          initialNumToRender={isTvLayout ? 2 : 3}
-          maxToRenderPerBatch={isTvLayout ? 1 : 3}
-          windowSize={isTvLayout ? 3 : 5}
-          updateCellsBatchingPeriod={isTvLayout ? 120 : 50}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          updateCellsBatchingPeriod={50}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
@@ -12240,10 +12240,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               </Text>
             ) : undefined
           }
-          initialNumToRender={isTvLayout ? 2 : 3}
-          maxToRenderPerBatch={isTvLayout ? 1 : 3}
-          windowSize={isTvLayout ? 3 : 5}
-          updateCellsBatchingPeriod={isTvLayout ? 120 : 50}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          updateCellsBatchingPeriod={50}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,

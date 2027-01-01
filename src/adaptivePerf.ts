@@ -96,10 +96,15 @@ export function detectDevicePerfTier(
     tier = "low";
   } else if (typeof hints.memoryClassMb === "number" && hints.memoryClassMb > 0) {
     const isMultiCoreNonTv = !hints.isTv && typeof hints.cpuCores === "number" && hints.cpuCores >= 6;
-    if (
-      (hints.memoryClassMb <= 192 && !isMultiCoreNonTv) ||
-      (hints.cpuCores !== undefined && hints.cpuCores <= 4 && hints.isTv)
-    ) {
+    if (hints.isTv) {
+      if (hints.memoryClassMb <= 128) {
+        tier = "low";
+      } else if (hints.memoryClassMb >= 512 && (!hints.cpuCores || hints.cpuCores >= 6)) {
+        tier = "high";
+      } else {
+        tier = "mid";
+      }
+    } else if (hints.memoryClassMb <= 192 && !isMultiCoreNonTv) {
       tier = "low";
     } else if (hints.memoryClassMb >= 512 && (!hints.cpuCores || hints.cpuCores >= 8)) {
       tier = "high";
@@ -107,7 +112,7 @@ export function detectDevicePerfTier(
       tier = "mid";
     }
   } else if (hints.isTv) {
-    tier = "low";
+    tier = "mid";
   } else {
     const pxW = hints.screenWidth * (hints.pixelRatio || 2);
     const pxH = hints.screenHeight * (hints.pixelRatio || 2);

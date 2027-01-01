@@ -2135,7 +2135,15 @@ test("catalogCacheLogic stores metadata, honors TTL, skips Live items, and searc
 });
 
 test("adaptivePerf scales device tiers safely and plugin circuit breaker skips dead plugins", () => {
-  assert.equal(detectDevicePerfTier({ isTv: true, screenWidth: 1920, screenHeight: 1080 }), "low");
+  assert.equal(detectDevicePerfTier({ isTv: true, screenWidth: 1920, screenHeight: 1080 }), "mid");
+  assert.equal(
+    detectDevicePerfTier({ isTv: true, screenWidth: 1920, screenHeight: 1080, isLowRamDevice: true }),
+    "low"
+  );
+  assert.equal(
+    detectDevicePerfTier({ isTv: true, screenWidth: 1920, screenHeight: 1080, memoryClassMb: 256, cpuCores: 4 }),
+    "mid"
+  );
   assert.equal(detectDevicePerfTier({ isTv: false, screenWidth: 412, screenHeight: 915, pixelRatio: 3 }), "high");
   assert.equal(
     detectDevicePerfTier({ isTv: false, screenWidth: 412, screenHeight: 915, pixelRatio: 3 }, 4),
