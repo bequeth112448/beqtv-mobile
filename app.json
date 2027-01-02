@@ -2,7 +2,7 @@
   "expo": {
     "name": "BeqTV",
     "slug": "beqtv-mobile",
-    "version": "2.0.11",
+    "version": "2.0.12",
     "icon": "./assets/icon.png",
     "orientation": "default",
     "userInterfaceStyle": "dark",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.beqtv.mobile",
-      "versionCode": 25,
+      "versionCode": 26,
       "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
