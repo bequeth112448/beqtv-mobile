@@ -4123,8 +4123,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               msg === "timeout" || /timeout|zaman aşımı/i.test(msg);
             if (isTimeoutErr) {
               pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
+            } else {
+              recordPluginFailure(plugin.id);
             }
-            recordPluginFailure(plugin.id);
             if (/dosyası bulunamadı|yeniden yükle|dex.*missing|no such file/i.test(msg)) {
               evictTempBundle(plugin.id.split("::")[0]);
               break;
@@ -4161,9 +4162,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             pushMatches(plugin, pageHits);
           }
         }
-      } catch {
+      } catch (outerErr) {
+        const outerMsg = outerErr instanceof Error ? outerErr.message : "";
+        const isTimeoutErr =
+          outerMsg === "timeout" || /timeout|zaman aşımı/i.test(outerMsg);
         pluginLatencyRef.current.set(plugin.id, baseTimeoutMs + 2000);
-        recordPluginFailure(plugin.id);
+        if (!isTimeoutErr) {
+          recordPluginFailure(plugin.id);
+        }
       }
     }
 
@@ -7913,11 +7919,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           if (code === "CS3_SEARCH_CANCELLED" || /iptal edildi/i.test(msg)) {
             return;
           }
-          pluginLatencyRef.current.set(plugin.id, UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS + 2000);
-          pluginFailCountRef.current.set(
-            plugin.id,
-            (pluginFailCountRef.current.get(plugin.id) || 0) + 1
-          );
+          const isTimeoutErr =
+            msg === "timeout" || /timeout|zaman aşımı/i.test(msg);
+          if (isTimeoutErr) {
+            pluginLatencyRef.current.set(plugin.id, UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS + 2000);
+          } else {
+            pluginFailCountRef.current.set(
+              plugin.id,
+              (pluginFailCountRef.current.get(plugin.id) || 0) + 1
+            );
+          }
         }
       };
 
@@ -9144,7 +9155,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           const backupPool = filterPluginsByVideoLang(
             runnablePlugins.filter(p => {
               if (triedAltPluginIds.has(p.id) || isInstallerOrMetaPlugin(p)) return false;
-              if ((pluginFailCountRef.current.get(p.id) || 0) >= 2) return false;
+              if ((pluginFailCountRef.current.get(p.id) || 0) >= 6) return false;
               const cats = classifyPluginCategories(p);
               if (cats.includes("live") && cats.length === 1) return false;
               if (cats.includes("sports") && cats.length === 1) return false;
