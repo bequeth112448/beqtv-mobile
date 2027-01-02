@@ -1907,8 +1907,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     if (isPlayerActive) {
       setSearchSchedulerFocusMode("playing");
-      if (isTvLayout && providerCacheRef.current.size > 4) {
-        while (providerCacheRef.current.size > 4) {
+      if (adaptivePerfRef.current.tier === "low" && providerCacheRef.current.size > 8) {
+        while (providerCacheRef.current.size > 8) {
           const oldest = providerCacheRef.current.keys().next().value;
           if (!oldest) break;
           providerCacheRef.current.delete(oldest);
@@ -8388,7 +8388,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       const alts = Array.from(candidatesMap.values());
       if (alts.length === 0) return;
       const isSingleEp = (activeData.episodes?.length || 0) === 1;
-      const maxWorkers = isTvLayout ? 2 : 4;
+      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 2 : 4;
       let cursor = 0;
 
       void Promise.all(
@@ -8473,9 +8473,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   l => l?.url && !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
                 );
                 if (eligible.length === 0) return;
-                const mapped = eligible.map((l, idx) =>
-                  mapLinkToSource(
-                    altLoaded,
+                const mapped = eligible.map((l, idx) => ({
+                  ...mapLinkToSource(
+                    { ...altLoaded, name: activeData.name },
                     {
                       ...l,
                       pluginId: l.pluginId || altPlugin!.id,
@@ -8483,11 +8483,15 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                       pluginLanguage: l.pluginLanguage || altPlugin!.language
                     },
                     idx,
-                    matchedEp,
+                    matchedEp || episode,
                     altPlugin!.name,
                     resumeAtSeconds
-                  )
-                );
+                  ),
+                  showTitle: activeData.name,
+                  season: episode.season ?? matchedEp?.season,
+                  episode: episode.episode ?? matchedEp?.episode,
+                  episodeName: episode.name || matchedEp?.name
+                }));
                 onAppendSources(mapped);
               };
 
@@ -9090,7 +9094,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (candidates.length === 0) return;
 
       const targetYear = movieData.year ?? extractYearFromTitle(movieData.name);
-      const maxWorkers = isTvLayout ? 2 : 4;
+      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 2 : 4;
       let cursor = 0;
 
       void Promise.all(

@@ -644,12 +644,18 @@ export function isSameSeriesOrEpisodeSource(
     isLive?: boolean;
     episodeData?: string;
     showTitle?: string;
+    season?: number;
+    episode?: number;
+    episodeName?: string;
     title?: string;
   } | null | undefined,
   candidate: {
     isLive?: boolean;
     episodeData?: string;
     showTitle?: string;
+    season?: number;
+    episode?: number;
+    episodeName?: string;
     title?: string;
   } | null | undefined
 ): boolean {
@@ -664,6 +670,26 @@ export function isSameSeriesOrEpisodeSource(
 
   const activeEpData = (active.episodeData || "").trim();
   const candEpData = (candidate.episodeData || "").trim();
+  if (activeEpData && candEpData && candEpData === activeEpData) {
+    return true;
+  }
+
+  // Match the same episode across DIFFERENT providers (whose episodeData URLs always differ)
+  if (activeShow && candShow && activeShow === candShow) {
+    const hasActiveEpNum = typeof active.episode === "number" && Number.isFinite(active.episode);
+    const hasCandEpNum = typeof candidate.episode === "number" && Number.isFinite(candidate.episode);
+    if (hasActiveEpNum && hasCandEpNum) {
+      const aSeason = typeof active.season === "number" ? active.season : 1;
+      const cSeason = typeof candidate.season === "number" ? candidate.season : 1;
+      return aSeason === cSeason && active.episode === candidate.episode;
+    }
+    const aEpName = normalizeLibraryTitle(active.episodeName);
+    const cEpName = normalizeLibraryTitle(candidate.episodeName);
+    if (aEpName && cEpName) {
+      return aEpName === cEpName;
+    }
+  }
+
   if (activeEpData) {
     if (!candEpData || candEpData !== activeEpData) return false;
     return true;

@@ -797,6 +797,34 @@ test("isSameSeriesOrEpisodeSource blocks stale background sources from different
     false
   );
   assert.equal(
+    isSameSeriesOrEpisodeSource(
+      { ...active, season: 1, episode: 2 },
+      {
+        isLive: false,
+        showTitle: "Harry Potter",
+        season: 1,
+        episode: 2,
+        title: "Harry Potter • S1 B2",
+        episodeData: "https://other-provider.example/bolum-2"
+      }
+    ),
+    true
+  );
+  assert.equal(
+    isSameSeriesOrEpisodeSource(
+      { ...active, season: 1, episode: 2 },
+      {
+        isLive: false,
+        showTitle: "Harry Potter",
+        season: 1,
+        episode: 1,
+        title: "Harry Potter • S1 B1",
+        episodeData: "https://other-provider.example/bolum-1"
+      }
+    ),
+    false
+  );
+  assert.equal(
     isSameSeriesOrEpisodeSource(active, {
       isLive: true,
       title: "Canlı Yayın"
