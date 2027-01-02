@@ -1576,7 +1576,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   preferredVideoLangRef.current = preferredVideoLang;
   const isPlayerActiveRef = useRef(isPlayerActive);
   isPlayerActiveRef.current = isPlayerActive;
+  const reopenDetailAfterPlayerRef = useRef(false);
+  const prevPlayerActiveRef = useRef(isPlayerActive);
   useEffect(() => {
+    const wasPlaying = prevPlayerActiveRef.current;
+    prevPlayerActiveRef.current = isPlayerActive;
     if (!isPlayerActive) {
       movieStreamReqIdRef.current += 1;
       activeMovieStreamTitleRef.current = "";
@@ -1584,6 +1588,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       activeMovieStreamResumeAtRef.current = 0;
       activeEpisodeStreamRef.current = null;
       streamAltEpisodeToPlayerRef.current = null;
+      if (wasPlaying && reopenDetailAfterPlayerRef.current && detailDataRef.current) {
+        reopenDetailAfterPlayerRef.current = false;
+        setDetailVisible(true);
+      }
     }
   }, [isPlayerActive]);
   const catalogCacheEnabledRef = useRef(catalogCacheEnabled);
@@ -4689,6 +4697,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         ? prioritizePreferredSource(rankedBase, preferredSource)
         : rankedBase;
       if (ranked.length === 0) return;
+      if (detailVisibleRef.current) reopenDetailAfterPlayerRef.current = true;
       setDetailVisible(false);
       onPlayStream(ranked[0], ranked, loadedData.episodes);
     },
@@ -5018,6 +5027,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (startedPlayback || isCancelled() || list.length === 0) return;
         startedPlayback = true;
         const ranked = rankSourcesForPlayback(list, preferredVideoLangRef.current);
+        if (detailVisibleRef.current) reopenDetailAfterPlayerRef.current = true;
         setDetailVisible(false);
         onPlayStream(ranked[0], ranked, loadedData.episodes);
       };
@@ -8840,6 +8850,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     }
 
     // Open player immediately with "Kaynak aranıyor…" status!
+    if (detailVisibleRef.current) reopenDetailAfterPlayerRef.current = true;
     setDetailVisible(false);
     const badge =
       typeof episode.season === "number" || typeof episode.episode === "number"
@@ -9540,6 +9551,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     if (detailPluginIdRef.current) {
       alreadyLoadedPluginIds.add(detailPluginIdRef.current);
     }
+    if (detailVisibleRef.current) reopenDetailAfterPlayerRef.current = true;
     setDetailVisible(false);
     onPlayStream(chosen, [chosen, ...orderedFallbacks], detailData.episodes);
     if (!matchedEp && detailData.type !== "Live") {
@@ -9587,6 +9599,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (detailPluginIdRef.current) {
           alreadyLoadedPluginIds.add(detailPluginIdRef.current);
         }
+        if (detailVisibleRef.current) reopenDetailAfterPlayerRef.current = true;
         setDetailVisible(false);
         onPlayStream(ranked[0], ranked, undefined);
         streamRemainingMovieAltsToPlayer(detailData, resumeAt, alreadyLoadedPluginIds);
@@ -9681,6 +9694,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     setCuratedCastLine("");
     curatedTargetRef.current = null;
     pendingHeroAutoPlayUrlRef.current = null;
+    reopenDetailAfterPlayerRef.current = false;
     setDetailVisible(false);
   }
 
