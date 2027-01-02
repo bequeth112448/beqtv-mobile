@@ -4255,11 +4255,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       try {
+        const nativeBatchConcurrency = getSearchSchedulerLimits().maxNativeBatch;
         await searchNativeBatch(
           nativeFastTargets.map(p => p.id),
           primaryQuery,
           batchReqId,
-          Math.min(fastLimit, getSearchSchedulerLimits().maxDex),
+          nativeBatchConcurrency,
           batchTimeoutMs,
           event => handleBatchEvent(event, true)
         );
@@ -4273,7 +4274,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             emptyBatchPlugins.map(p => p.id),
             queryVariants[1],
             `cs-srch-${reqId}-batch-v2`,
-            Math.min(fastLimit, getSearchSchedulerLimits().maxDex),
+            nativeBatchConcurrency,
             Math.min(batchTimeoutMs, 4200),
             event => handleBatchEvent(event, false)
           );
@@ -6358,7 +6359,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               seenAltKeys.add(altKey);
               seenPluginIds.add(candPlugin.id);
               try {
-                const candProv = await withTimeout(getOrLoadProvider(candPlugin), 3200);
+                const candProv = await withTimeout(getOrLoadProvider(candPlugin, "high"), 4200);
                 if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
                 const altLoaded =
                   detailCacheRef.current.get(altKey) ||
@@ -6474,6 +6475,31 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     publishMergedLinks();
                   }
                   if (
+                    isPlayerActiveRef.current &&
+                    activeMovieStreamDataRef.current &&
+                    activeMovieStreamTitleRef.current === activeMovieStreamDataRef.current.name &&
+                    validAltLinks.length > 0
+                  ) {
+                    const liveMapped = validAltLinks.map((l, idx) =>
+                      mapLinkToSource(
+                        activeMovieStreamDataRef.current!,
+                        {
+                          ...l,
+                          pluginId: l.pluginId || candPlugin.id,
+                          pluginName: l.pluginName || candPlugin.name,
+                          pluginLanguage: l.pluginLanguage || candPlugin.language
+                        },
+                        idx,
+                        undefined,
+                        candPlugin.name,
+                        activeMovieStreamResumeAtRef.current
+                      )
+                    );
+                    if (liveMapped.length > 0) {
+                      onAppendSourcesRef.current?.(liveMapped);
+                    }
+                  }
+                  if (
                     validAltLinks.length > 0 &&
                     !lockedWorkingProviderKey &&
                     !userSwitchedDetailProviderRef.current
@@ -6553,34 +6579,56 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               if (nativePool.length === 0) return;
               const byId = new Map(nativePool.map(p => [p.id, p]));
               const batchReqId = `cs-enr-${reqId}-batch`;
+              const nativeBatchConcurrency = getSearchSchedulerLimits().maxNativeBatch;
+              const emptyPlugins: InstalledPlugin[] = [];
               let batchCancelled = false;
+              const onBatchEvt = (event: NativeSearchBatchEvent, allowRetry: boolean) => {
+                if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
+                if (verifiedAltMap.size >= MAX_ENRICHER_ALTS) {
+                  if (!batchCancelled) {
+                    batchCancelled = true;
+                    cancelNativeRequest(batchReqId);
+                  }
+                  return;
+                }
+                const candPlugin = byId.get(event.pluginId);
+                if (!candPlugin) return;
+                if (event.ok) {
+                  pluginLatencyRef.current.set(candPlugin.id, event.elapsedMs);
+                  recordPluginSuccess(candPlugin.id, event.elapsedMs);
+                  if (event.items.length > 0) {
+                    handleSearchHits(candPlugin, event.items);
+                  } else if (allowRetry && queryVariants.length > 1) {
+                    emptyPlugins.push(candPlugin);
+                  }
+                } else {
+                  recordPluginFailure(candPlugin.id);
+                }
+              };
               try {
                 await searchNativeBatch(
                   nativePool.map(p => p.id),
                   variant,
                   batchReqId,
-                  Math.min(searchConcurrency, getSearchSchedulerLimits().maxDex),
+                  nativeBatchConcurrency,
                   searchTimeoutMs,
-                  event => {
-                    if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
-                    if (verifiedAltMap.size >= MAX_ENRICHER_ALTS) {
-                      if (!batchCancelled) {
-                        batchCancelled = true;
-                        cancelNativeRequest(batchReqId);
-                      }
-                      return;
-                    }
-                    const candPlugin = byId.get(event.pluginId);
-                    if (!candPlugin) return;
-                    if (event.ok) {
-                      pluginLatencyRef.current.set(candPlugin.id, event.elapsedMs);
-                      recordPluginSuccess(candPlugin.id, event.elapsedMs);
-                      handleSearchHits(candPlugin, event.items);
-                    } else {
-                      recordPluginFailure(candPlugin.id);
-                    }
-                  }
+                  event => onBatchEvt(event, true)
                 );
+                if (
+                  queryVariants.length > 1 &&
+                  emptyPlugins.length > 0 &&
+                  detailReqIdRef.current === reqId &&
+                  Date.now() < deadline
+                ) {
+                  await searchNativeBatch(
+                    emptyPlugins.map(p => p.id),
+                    queryVariants[1],
+                    `cs-enr-${reqId}-batch-v2`,
+                    nativeBatchConcurrency,
+                    Math.min(searchTimeoutMs, 4200),
+                    event => onBatchEvt(event, false)
+                  );
+                }
               } catch (err) {
                 const msg = err instanceof Error ? err.message : "";
                 const code = (err as { code?: string })?.code || "";
@@ -6649,7 +6697,87 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               );
             };
 
-            await Promise.all([runNativeEnrichBatch(), runJsEnrichPool()]);
+            const runUninstalledEnrichPool = async () => {
+              const filteredRepoTargets = filterPluginsByVideoLang(
+                uninstalledRepoTargets.filter(t => {
+                  const baseId = t.plugin.id.split("::")[0];
+                  if (skippedTempBaseIdsRef.current.has(baseId)) return false;
+                  if (seenPoolIds.has(t.plugin.id) || seenPluginIds.has(t.plugin.id)) return false;
+                  if (loadedTempBundlesRef.current.has(baseId)) return false;
+                  if (isPluginCircuitOpen(t.plugin.id)) return false;
+                  const cats = classifyPluginCategories(t.plugin);
+                  if (cats.includes("live") && cats.length === 1) return false;
+                  return true;
+                }),
+                t => t.plugin,
+                preferredVideoLangRef.current
+              ).sort((a, b) => {
+                const aWarm = persistedTempBundlesRef.current[a.plugin.id.split("::")[0]]?.kind === "provider" ? 1 : 0;
+                const bWarm = persistedTempBundlesRef.current[b.plugin.id.split("::")[0]]?.kind === "provider" ? 1 : 0;
+                if (bWarm !== aWarm) return bWarm - aWarm;
+                return (
+                  scorePluginVideoLanguage(b.plugin, preferredVideoLangRef.current) -
+                  scorePluginVideoLanguage(a.plugin, preferredVideoLangRef.current)
+                );
+              });
+              if (filteredRepoTargets.length === 0) return;
+
+              let rIdx = 0;
+              const repoWorkers = Math.min(Math.max(3, perf.coldSearchConcurrency), filteredRepoTargets.length);
+              await Promise.all(
+                Array.from({ length: repoWorkers }, async () => {
+                  while (rIdx < filteredRepoTargets.length && Date.now() < deadline) {
+                    if (detailReqIdRef.current !== reqId) return;
+                    const target = filteredRepoTargets[rIdx++];
+                    try {
+                      const loadedSubs = await loadTempRepoProviders(target.plugin, target.repo, {
+                        timeoutMs: 7500,
+                        priority: "high",
+                        isCancelled: () => detailReqIdRef.current !== reqId || Date.now() >= deadline
+                      });
+                      if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
+                      const freshSubs = loadedSubs.filter(
+                        sub => !seenPoolIds.has(sub.id) && !seenPluginIds.has(sub.id)
+                      );
+                      for (const sub of freshSubs) seenPoolIds.add(sub.id);
+                      await Promise.all(
+                        freshSubs.map(async sub => {
+                          if (detailReqIdRef.current !== reqId || Date.now() >= deadline) return;
+                          const started = Date.now();
+                          try {
+                            const nativeReqId =
+                              sub.runtimeType === "cs3-dex" && hasNativeCancellableSearch()
+                                ? `cs-enr-${reqId}-${sub.id}-${Math.random().toString(36).slice(2, 6)}`
+                                : "";
+                            const hits = await withTimeout(
+                              nativeReqId
+                                ? searchNativeCancellable(sub.id, variant, nativeReqId, {
+                                    priority: "high",
+                                    tag: `cs-enr-${reqId}`,
+                                    isCancelled: () => detailReqIdRef.current !== reqId || Date.now() >= deadline,
+                                    execTimeoutMs: searchTimeoutMs,
+                                    onExecTimeout: () => cancelNativeRequest(nativeReqId)
+                                  })
+                                : (await withTimeout(getOrLoadProvider(sub, "high"), 3200)).search(variant, bridge),
+                              searchTimeoutMs,
+                              nativeReqId ? () => cancelNativeRequest(nativeReqId) : undefined
+                            );
+                            recordPluginSuccess(sub.id, Date.now() - started);
+                            handleSearchHits(sub, hits || []);
+                          } catch {
+                            recordPluginFailure(sub.id);
+                          }
+                        })
+                      );
+                    } catch {
+                      // Skip unreachable temp repo plugin silently
+                    }
+                  }
+                })
+              );
+            };
+
+            await Promise.all([runNativeEnrichBatch(), runJsEnrichPool(), runUninstalledEnrichPool()]);
             pumpVerify();
             if (verifyTasks.length > 0) {
               await Promise.allSettled(verifyTasks);
@@ -7244,7 +7372,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let activeResolvers = 0;
       let resolverAttempts = 0;
       const isCuratedLowTier = adaptivePerfRef.current.tier === "low";
-      const MAX_RESOLVERS = isCuratedLowTier ? 3 : 4;
+      const MAX_RESOLVERS = isCuratedLowTier ? 5 : 8;
       const TARGET_RESOLVED_ALTS = Number.MAX_SAFE_INTEGER;
       const MAX_RESOLVER_ATTEMPTS = Number.MAX_SAFE_INTEGER;
       const activeResolverPromises = new Set<Promise<void>>();
@@ -7335,12 +7463,30 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
         }
         if (merged.length > 0) {
-          setLinks(
-            rankSourcesForPlayback(
-              merged.map(l => ({ ...l, serverName: l.name || l.source })),
-              preferredVideoLangRef.current
-            )
+          const rankedLinks = rankSourcesForPlayback(
+            merged.map(l => ({ ...l, serverName: l.name || l.source })),
+            preferredVideoLangRef.current
           );
+          setLinks(rankedLinks);
+          if (
+            isPlayerActiveRef.current &&
+            activeMovieStreamDataRef.current &&
+            activeMovieStreamTitleRef.current === activeMovieStreamDataRef.current.name
+          ) {
+            const liveMapped = rankedLinks.map((l, idx) =>
+              mapLinkToSource(
+                activeMovieStreamDataRef.current!,
+                l,
+                idx,
+                undefined,
+                l.pluginName || detailPluginNameRef.current,
+                activeMovieStreamResumeAtRef.current
+              )
+            );
+            if (liveMapped.length > 0) {
+              onAppendSourcesRef.current?.(liveMapped);
+            }
+          }
         }
       };
 
@@ -7403,7 +7549,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             return;
           }
           const loadKey = altKey;
-          const prov = await withTimeout(getOrLoadProvider(next.plugin), INSTALL_TEMP_TIMEOUT_MS);
+          const prov = await withTimeout(getOrLoadProvider(next.plugin, "high"), INSTALL_TEMP_TIMEOUT_MS);
           if (detailReqIdRef.current !== reqId) return;
 
           const cachedDet = detailCacheRef.current.get(loadKey);
@@ -7788,7 +7934,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       }
 
-      const maxReadyWorkers = isCuratedLowTier ? 4 : 8;
+      const maxReadyWorkers = isCuratedLowTier ? 8 : 14;
       let activeReadyWorkers = 0;
       const readyTasks: Promise<void>[] = [];
       const pumpReadyQueue = () => {
@@ -7813,7 +7959,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (nativeBatchTargets.length === 0 || hasEnoughResolvedSources()) return;
         const byId = new Map(nativeBatchTargets.map(p => [p.id, p]));
         const batchReqId = `cs-cur-${reqId}-batch`;
-        const batchConcurrency = isCuratedLowTier ? 4 : 8;
+        const batchConcurrency = getSearchSchedulerLimits().maxNativeBatch;
         activeCuratedBatchReqIds.add(batchReqId);
         try {
           await searchNativeBatch(
@@ -7821,7 +7967,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             variant1,
             batchReqId,
             batchConcurrency,
-            isTvOrWsaDevice() ? 6000 : 3600,
+            isTvOrWsaDevice() ? 5500 : 3800,
             event => {
               if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
               if (hasEnoughResolvedSources()) {
@@ -7839,7 +7985,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   emptyVariant1Plugins.push(plugin);
                 }
               } else {
-                pluginLatencyRef.current.set(plugin.id, UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS + 2000);
+                const isTimeoutErr =
+                  Boolean(event.error) && /timeout|zaman aşımı/i.test(event.error!);
+                if (isTimeoutErr) {
+                  pluginLatencyRef.current.set(plugin.id, UNIFIED_SEARCH_PLUGIN_TIMEOUT_MS + 2000);
+                }
                 pluginFailCountRef.current.set(
                   plugin.id,
                   (pluginFailCountRef.current.get(plugin.id) || 0) + 1
@@ -7861,12 +8011,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       };
 
       const warmPassPromise = (async () => {
-        // Give Stage 0A (remembered sources) and Stage 0B (disk catalog cache) a short head start
-        // so repeat opens play/preview immediately without competing against dozens of searches.
+        // Brief 180ms head start so remembered/cached hits grab the first resolver slot
+        // without delaying full-speed parallel discovery of all remaining providers.
         if (activeResolverPromises.size > 0) {
           await Promise.race([
             Promise.allSettled(Array.from(activeResolverPromises)),
-            new Promise<void>(resolve => setTimeout(resolve, isTvOrWsaDevice() ? 950 : 750))
+            new Promise<void>(resolve => setTimeout(resolve, 180))
           ]);
         }
         if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || hasEnoughResolvedSources()) {
@@ -7884,38 +8034,31 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         ]);
       })();
 
-      // Defer disk-persisted bundle expansion slightly so warm native search + load() get 100% priority;
-      // skip completely if we already resolved >= 2 working sources!
+      // Expand disk-persisted bundles in parallel without early cutoff so every provider is discovered
       let diskWarmPromise: Promise<void> = Promise.resolve();
       if (diskWarmPool.length > 0) {
         diskWarmPromise = (async () => {
           if (seenWarmIds.size >= 3) {
             await Promise.race([
               warmPassPromise,
-              new Promise<void>(resolve => setTimeout(resolve, 900))
+              new Promise<void>(resolve => setTimeout(resolve, 200))
             ]);
           }
-          if (
-            detailReqIdRef.current !== reqId ||
-            isPastMatchDeadline() ||
-            (resolvedSuccess && collectedAltSources.length >= 2)
-          ) {
+          if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
             return;
           }
           let dIdx = 0;
-          const dWorkers = Math.min(isCuratedLowTier ? 2 : 4, diskWarmPool.length);
+          const dWorkers = Math.min(isCuratedLowTier ? 3 : 6, diskWarmPool.length);
           await Promise.all(
             Array.from({ length: dWorkers }, async () => {
-              while (
-                dIdx < diskWarmPool.length &&
-                !isPastMatchDeadline() &&
-                !(resolvedSuccess && collectedAltSources.length >= 3)
-              ) {
+              while (dIdx < diskWarmPool.length && !isPastMatchDeadline()) {
                 if (detailReqIdRef.current !== reqId) return;
                 const entry = diskWarmPool[dIdx++];
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
-                    timeoutMs: 9000
+                    timeoutMs: 8000,
+                    priority: "high",
+                    isCancelled: () => detailReqIdRef.current !== reqId || isPastMatchDeadline()
                   });
                   if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
                     return;
@@ -7933,47 +8076,39 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         })();
       }
 
-      // Only cold-download uninstalled bundles if warm search didn't already find a working source!
+      // Download & search uninstalled repo bundles in parallel (never skipped just because 1 source won)
       let coldPromise: Promise<void> = Promise.resolve();
       if (coldUninstalledPool.length > 0) {
         coldPromise = (async () => {
           if (seenWarmIds.size >= 2) {
             await Promise.race([
               warmPassPromise,
-              new Promise<void>(resolve => setTimeout(resolve, 2200))
+              new Promise<void>(resolve => setTimeout(resolve, 400))
             ]);
           }
-          if (
-            detailReqIdRef.current !== reqId ||
-            isPastMatchDeadline() ||
-            resolvedSuccess
-          ) {
+          if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
             return;
           }
           let coldIdx = 0;
-          const coldWorkerCount = Math.min(isCuratedLowTier ? 2 : 3, coldUninstalledPool.length);
+          const coldWorkerCount = Math.min(isCuratedLowTier ? 3 : 5, coldUninstalledPool.length);
           await Promise.all(
             Array.from({ length: coldWorkerCount }, async () => {
-              while (
-                coldIdx < coldUninstalledPool.length &&
-                !isPastMatchDeadline() &&
-                !resolvedSuccess
-              ) {
+              while (coldIdx < coldUninstalledPool.length && !isPastMatchDeadline()) {
                 if (detailReqIdRef.current !== reqId) return;
                 const entry = coldUninstalledPool[coldIdx++];
                 try {
                   const loadedSubs = await loadTempRepoProviders(entry.plugin, entry.repo, {
-                    timeoutMs: 9000
+                    timeoutMs: 8000,
+                    priority: "high",
+                    isCancelled: () => detailReqIdRef.current !== reqId || isPastMatchDeadline()
                   });
-                  if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || resolvedSuccess) {
+                  if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
                     return;
                   }
                   for (const sub of loadedSubs) {
-                    if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || resolvedSuccess) {
-                      return;
-                    }
-                    await searchPluginWithVariant(sub, variant1, false);
+                    enqueueReady(sub);
                   }
+                  pumpReadyQueue();
                 } catch {
                   // ignore
                 }
@@ -7983,8 +8118,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         })();
       }
 
-      await warmPassPromise;
-      await diskWarmPromise;
+      await Promise.all([warmPassPromise, diskWarmPromise, coldPromise]);
       while (readyTasks.length > 0 || (readyQueue.length > 0 && !isPastMatchDeadline())) {
         pumpReadyQueue();
         if (readyTasks.length === 0) break;
@@ -7992,33 +8126,67 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         await Promise.all(batch);
       }
 
-      // Stage 2: Try Variant 2 on plugins that returned empty on Variant 1 if few sources matched
+      // Stage 2: Try Variant 2 on ALL plugins that returned empty on Variant 1 (batching native .cs3!)
       if (
-        collectedAltSources.length < 4 &&
         queryVariants.length > 1 &&
         emptyVariant1Plugins.length > 0 &&
         detailReqIdRef.current === reqId &&
         !isPastMatchDeadline()
       ) {
         const variant2 = queryVariants[1];
-        let v2Idx = 0;
-        const v2Workers = Math.min(isCuratedLowTier ? 4 : 6, emptyVariant1Plugins.length);
-        await Promise.all(
-          Array.from({ length: v2Workers }, async () => {
-            while (
-              v2Idx < emptyVariant1Plugins.length &&
-              collectedAltSources.length < 8 &&
-              !isPastMatchDeadline()
-            ) {
-              if (detailReqIdRef.current !== reqId) return;
-              const p = emptyVariant1Plugins[v2Idx++];
-              await searchPluginWithVariant(p, variant2, false);
-            }
-          })
-        );
+        const v2Native = useDetailNativeBatch
+          ? emptyVariant1Plugins.filter(p => p.runtimeType === "cs3-dex")
+          : [];
+        const v2Js = useDetailNativeBatch
+          ? emptyVariant1Plugins.filter(p => p.runtimeType !== "cs3-dex")
+          : emptyVariant1Plugins;
+
+        const runV2Native = async () => {
+          if (v2Native.length === 0) return;
+          const byId = new Map(v2Native.map(p => [p.id, p]));
+          const batchReqId = `cs-cur-${reqId}-batch-v2`;
+          activeCuratedBatchReqIds.add(batchReqId);
+          try {
+            await searchNativeBatch(
+              v2Native.map(p => p.id),
+              variant2,
+              batchReqId,
+              getSearchSchedulerLimits().maxNativeBatch,
+              isTvOrWsaDevice() ? 4500 : 3400,
+              event => {
+                if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
+                const plugin = byId.get(event.pluginId);
+                if (!plugin) return;
+                if (event.ok && event.items.length > 0) {
+                  enqueueMatches(plugin, event.items);
+                }
+              }
+            );
+          } catch {
+            // Best-effort variant 2 batch
+          } finally {
+            activeCuratedBatchReqIds.delete(batchReqId);
+          }
+        };
+
+        const runV2Js = async () => {
+          if (v2Js.length === 0) return;
+          let v2Idx = 0;
+          const v2Workers = Math.min(isCuratedLowTier ? 5 : 10, v2Js.length);
+          await Promise.all(
+            Array.from({ length: v2Workers }, async () => {
+              while (v2Idx < v2Js.length && !isPastMatchDeadline()) {
+                if (detailReqIdRef.current !== reqId) return;
+                const p = v2Js[v2Idx++];
+                await searchPluginWithVariant(p, variant2, false);
+              }
+            })
+          );
+        };
+
+        await Promise.all([runV2Native(), runV2Js()]);
       }
 
-      await coldPromise;
       pumpResolvers();
       while (activeResolverPromises.size > 0) {
         await Promise.all(Array.from(activeResolverPromises));
@@ -8376,7 +8544,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         seenKeys
       };
       const isSingleEp = (activeData.episodes?.length || 0) === 1;
-      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 2 : 4;
+      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 3 : 6;
       const pendingQueue: UnifiedAltSourceEntry[] = [];
       let activeWorkers = 0;
 
@@ -8389,8 +8557,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
               if (match) {
                 const loadedSubs = await withTimeout(
-                  loadTempRepoProviders(match, repo, { timeoutMs: 3200 }),
-                  3800
+                  loadTempRepoProviders(match, repo, { timeoutMs: 4500, priority: "high" }),
+                  5200
                 );
                 altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
                 break;
@@ -8398,11 +8566,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             }
           }
           if (!altPlugin || linksReqIdRef.current !== reqId) return;
-          const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3200);
+          const altProv = await withTimeout(getOrLoadProvider(altPlugin, "high"), 4200);
           const altDetailKey = `${altPlugin.id}@@${alt.url}`;
           const altLoaded =
             detailCacheRef.current.get(altDetailKey) ||
-            (await withTimeout(altProv.load(alt.url, bridge), 3800));
+            (await withTimeout(altProv.load(alt.url, bridge), 4800));
           cacheDetail(altDetailKey, altLoaded);
           if (linksReqIdRef.current !== reqId) return;
 
@@ -9124,7 +9292,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       if (candidates.length === 0) return;
 
       const targetYear = movieData.year ?? extractYearFromTitle(movieData.name);
-      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 2 : 4;
+      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 3 : 6;
       let cursor = 0;
 
       void Promise.all(
@@ -9143,8 +9311,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
                   if (match) {
                     const loadedSubs = await withTimeout(
-                      loadTempRepoProviders(match, repo, { timeoutMs: 3200 }),
-                      3800
+                      loadTempRepoProviders(match, repo, { timeoutMs: 4500, priority: "high" }),
+                      5200
                     );
                     altPlugin =
                       loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
@@ -9154,11 +9322,11 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               }
               if (!altPlugin || movieStreamReqIdRef.current !== streamReqId) continue;
 
-              const altProv = await withTimeout(getOrLoadProvider(altPlugin), 2800);
+              const altProv = await withTimeout(getOrLoadProvider(altPlugin, "high"), 4200);
               const altDetailKey = `${altPlugin.id}@@${alt.url}`;
               const altLoaded =
                 detailCacheRef.current.get(altDetailKey) ||
-                (await withTimeout(altProv.load(alt.url, bridge), 3200));
+                (await withTimeout(altProv.load(alt.url, bridge), 4800));
               cacheDetail(altDetailKey, altLoaded);
               if (movieStreamReqIdRef.current !== streamReqId) return;
 

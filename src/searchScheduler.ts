@@ -8,6 +8,7 @@ export type SchedulerLimits = {
   tier: DevicePerfTier;
   maxDex: number;
   maxNetwork: number;
+  maxNativeBatch: number;
   dexSessionSoftCap: number;
   dexSessionHighCap: number;
   providerCacheMax: number;
@@ -26,28 +27,31 @@ const TIER_LIMITS: Record<DevicePerfTier, SchedulerLimits> = {
     tier: "low",
     maxDex: 2,
     maxNetwork: 4,
+    maxNativeBatch: 10,
     dexSessionSoftCap: 24,
     dexSessionHighCap: 40,
     providerCacheMax: 8,
-    maxConcurrentProbes: 3
+    maxConcurrentProbes: 6
   },
   mid: {
     tier: "mid",
-    maxDex: 4,
-    maxNetwork: 8,
+    maxDex: 8,
+    maxNetwork: 16,
+    maxNativeBatch: 16,
     dexSessionSoftCap: 48,
     dexSessionHighCap: 80,
-    providerCacheMax: 24,
-    maxConcurrentProbes: 8
+    providerCacheMax: 32,
+    maxConcurrentProbes: 12
   },
   high: {
     tier: "high",
-    maxDex: 6,
-    maxNetwork: 12,
+    maxDex: 12,
+    maxNetwork: 20,
+    maxNativeBatch: 20,
     dexSessionSoftCap: 90,
     dexSessionHighCap: 140,
-    providerCacheMax: 48,
-    maxConcurrentProbes: 12
+    providerCacheMax: 56,
+    maxConcurrentProbes: 16
   }
 };
 

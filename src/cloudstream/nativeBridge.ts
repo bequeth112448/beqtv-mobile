@@ -380,7 +380,7 @@ export async function searchNativeBatch(
   // do NOT hold the JS dex lane locked across the whole multi-plugin batch so
   // critical detail load()/loadLinks() calls can execute immediately as hits stream in.
   const limits = getSearchSchedulerLimits();
-  const clampedConcurrency = Math.max(1, Math.min(maxConcurrency, limits.maxDex));
+  const clampedConcurrency = Math.max(1, Math.min(maxConcurrency, limits.maxNativeBatch));
   const subscription = mod.addListener("onSearchBatchResult", payload => {
     if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
     markDexPluginWarm(payload.pluginId);
