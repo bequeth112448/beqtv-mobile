@@ -1955,7 +1955,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       return;
     }
     if (trailerPreviewLink) {
-      const trailerKey = `${detailData?.url || "__detail__"}::trailer::${trailerPreviewLink.url}`;
+      const trailerKey = `trailer::${trailerPreviewLink.url}`;
       if (lockedPreview?.sessionKey !== trailerKey) {
         setLockedPreview({
           sessionKey: trailerKey,
@@ -1968,12 +1968,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const isSer = Boolean(detailData?.episodes && detailData.episodes.length > 0);
     const candidates = isSer ? seriesPreviewLinks : links;
     if (candidates.length > 0) {
+      const stableTitleKey = (detailData?.name || "").trim().toLowerCase() || "__detail__";
       setLockedPreview({
-        sessionKey: detailData?.url || "__detail__",
+        sessionKey: `preview::${stableTitleKey}`,
         links: candidates
       });
     }
-  }, [detailData?.episodes, detailData?.url, detailVisible, links, lockedPreview, seriesPreviewLinks, trailerPreviewLink]);
+  }, [detailData?.episodes, detailData?.name, detailVisible, links, lockedPreview, seriesPreviewLinks, trailerPreviewLink]);
   const [curatedResolvingSource, setCuratedResolvingSource] = useState(false);
   const [curatedSourceMessage, setCuratedSourceMessage] = useState("");
   const [curatedCastLine, setCuratedCastLine] = useState("");
@@ -5297,9 +5298,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         setSelectedEpisodeName("");
         setSelectedSeason("all");
         setPlotExpanded(false);
-        setHeroPreviewMuted(true);
-        setHeroPreviewPlaying(false);
-        setSeriesPreviewLinks([]);
+        if (!fromManualSwitch) {
+          setHeroPreviewMuted(true);
+          setHeroPreviewPlaying(false);
+          setSeriesPreviewLinks([]);
+          setTrailerPreviewLink(null);
+        }
         setCuratedResolvingSource(false);
         setCuratedSourceMessage("");
         setCuratedCastLine("");
@@ -5449,9 +5453,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       setSelectedEpisodeName("");
       setSelectedSeason("all");
       setPlotExpanded(false);
-      setHeroPreviewMuted(true);
-      setHeroPreviewPlaying(false);
-      setSeriesPreviewLinks([]);
+      if (!fromManualSwitch) {
+        setHeroPreviewMuted(true);
+        setHeroPreviewPlaying(false);
+        setSeriesPreviewLinks([]);
+        setTrailerPreviewLink(null);
+      }
 
       const playLiveDirectly = async (
         loaded: LoadResponse,
@@ -12944,6 +12951,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                           isTvLayout={isTvLayout}
                           sessionKey={lockedPreview?.sessionKey ?? detailData.url}
                           onVideoActiveChange={setHeroPreviewPlaying}
+                          onAllCandidatesFailed={() => {
+                            if (trailerPreviewLink) {
+                              setTrailerPreviewLink(null);
+                            }
+                            setLockedPreview(null);
+                          }}
                         />
 
                         {/* Smooth Top + Left + Bottom Fade into theme.background (single static SVG across TV/WSA/mobile) */}

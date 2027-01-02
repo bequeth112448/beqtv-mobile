@@ -311,6 +311,7 @@ type HeroPreviewPlayerProps = {
   isTvLayout?: boolean;
   sessionKey?: string;
   onVideoActiveChange?: (playing: boolean) => void;
+  onAllCandidatesFailed?: () => void;
 };
 
 /**
@@ -330,7 +331,8 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
   muted,
   isTvLayout,
   sessionKey,
-  onVideoActiveChange
+  onVideoActiveChange,
+  onAllCandidatesFailed
 }: HeroPreviewPlayerProps) {
   const tvMode = Boolean(isTvLayout || Platform.isTV);
   const [appForeground, setAppForeground] = useState(
@@ -452,12 +454,26 @@ export const HeroPreviewPlayer = React.memo(function HeroPreviewPlayer({
     setVideoReady(ready);
   }, []);
 
+  const onAllCandidatesFailedRef = useRef(onAllCandidatesFailed);
+  onAllCandidatesFailedRef.current = onAllCandidatesFailed;
+  const linksRef = useRef(links);
+  linksRef.current = links;
+
   const handleCandidateFail = React.useCallback(() => {
     if (!parentMountedRef.current) return;
     setVideoReady(false);
     setLockedCandidate(curr => {
       if (curr?.url) {
-        setFailedUrls(prev => (prev.includes(curr.url) ? prev : [...prev, curr.url]));
+        setFailedUrls(prev => {
+          const next = prev.includes(curr.url) ? prev : [...prev, curr.url];
+          const remaining = linksRef.current.some(
+            l => l?.url && !isUnsupportedProtocolUrl(l.url) && !next.includes(l.url)
+          );
+          if (!remaining) {
+            onAllCandidatesFailedRef.current?.();
+          }
+          return next;
+        });
       }
       return null;
     });
