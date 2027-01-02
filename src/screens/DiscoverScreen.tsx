@@ -1622,36 +1622,27 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const tv = useTvScale(isTvLayout);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const isLandscape = screenWidth > screenHeight;
-  const nativeHardware = useMemo(() => getNativeDeviceHardwareInfo(), []);
   const adaptivePerf = useMemo(
     () =>
-      getAdaptivePerfProfile({
-        isTv: isTvOrWsaDevice(),
-        screenWidth,
-        screenHeight,
-        pixelRatio: PixelRatio.get(),
-        memoryClassMb: nativeHardware?.memoryClassMb,
-        cpuCores: nativeHardware?.cpuCores,
-        isLowRamDevice: nativeHardware?.isLowRamDevice
-      }),
-    [nativeHardware, screenHeight, screenWidth]
+      // Always run the same full-speed profile on every device (phones, Android TV, WSA)
+      // so TV never gets throttled down below phone speed.
+      getAdaptivePerfProfile(
+        {
+          isTv: false,
+          screenWidth: Math.max(screenWidth, 1080),
+          screenHeight: Math.max(screenHeight, 2400),
+          pixelRatio: Math.max(PixelRatio.get(), 2)
+        },
+        0
+      ),
+    [screenHeight, screenWidth]
   );
   const adaptivePerfRef = useRef(adaptivePerf);
   adaptivePerfRef.current = adaptivePerf;
   useEffect(() => {
-    // TV search is network/DEX bound; JS stall pressure (often caused by our own freezes) must not
-    // push it into the 'low' tier (2 DEX lanes) which makes provider discovery slow and flaky.
-    const effectiveTier =
-      isTvOrWsaDevice() && adaptivePerf.tier === "low" && !nativeHardware?.isLowRamDevice
-        ? "mid"
-        : adaptivePerf.tier;
-    configureSearchSchedulerForTier(effectiveTier);
-    setCatalogCacheLimits(
-      isTvOrWsaDevice()
-        ? { maxPlugins: 60, maxIndexItems: 1500 }
-        : { maxPlugins: 250, maxIndexItems: 5000 }
-    );
-  }, [adaptivePerf.tier, nativeHardware?.isLowRamDevice]);
+    configureSearchSchedulerForTier("high");
+    setCatalogCacheLimits({ maxPlugins: 250, maxIndexItems: 5000 });
+  }, []);
 
   useEffect(() => {
     void warmResolvedSourceCache();
@@ -4940,13 +4931,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               priority: shouldAutoPlay ? "critical" : "high",
               tag: `cs-probe-${reqId}`,
               isCancelled,
-              maxQueueWaitMs: isTvLayout ? 5500 : 4000
+              maxQueueWaitMs: 4000
             },
             () =>
               probeStreamReachable(
                 mapped.url,
                 mapped.headers,
-                isTvLayout ? 3200 : 2400,
+                2400,
                 isLiveStream,
                 skipProbeCache
               )
@@ -6283,7 +6274,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         const seenPluginIds = new Set<string>(
           allBundledSources.map(a => a.pluginId)
         );
-        const deadline = Date.now() + (isTvLayout ? 22000 : 16000);
+        const deadline = Date.now() + 16000;
 
         const rawPool: InstalledPlugin[] = [];
         const seenPoolIds = new Set<string>();
@@ -6331,9 +6322,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           Math.max(isLowTier ? 3 : 5, perf.altVerifyWorkers),
           10
         );
-        const searchTimeoutMs = isTvLayout ? 5500 : 2800;
-        const loadTimeoutMs = isTvLayout ? 6500 : 3800;
-        const probeTimeoutMs = isTvLayout ? 9500 : 8500;
+        const searchTimeoutMs = 2800;
+        const loadTimeoutMs = 3800;
+        const probeTimeoutMs = 8500;
 
         beginBgVerify();
         void (async () => {
@@ -8017,31 +8008,26 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       };
 
-      const isTvWsa = isTvOrWsaDevice();
       const warmNativeTargets = nativeBatchTargets.filter(p => isDexPluginWarm(p.id));
       const coldRamNativeTargets = nativeBatchTargets.filter(p => !isDexPluginWarm(p.id));
 
       const runDetailNativeBatch = async () => {
         if (nativeBatchTargets.length === 0 || hasEnoughResolvedSources()) return;
         const maxBatch = getSearchSchedulerLimits().maxNativeBatch;
-        // Wave 1: warm-in-RAM .cs3 plugins run immediately without touching Kotlin loadMutex,
-        // unlocking the Play button in ~0.4-1.2s on both Android TV and phones.
+        // Wave 1: warm-in-RAM .cs3 plugins run immediately without touching Kotlin loadMutex.
         const wave1Promise = runNativeBatchSubset(
           warmNativeTargets,
           "batch-warm",
           maxBatch,
-          isTvWsa ? 5500 : 4200
+          4500
         );
         // Wave 2: not-yet-in-RAM .cs3 plugins share Kotlin's global loadMutex.
-        // Run them in controlled chunks with a generous timeout so queued plugins never
-        // expire while waiting behind loadMutex (fixes TV starvation & missed sources).
+        // Run them in controlled chunks identically across phones, TV, and WSA.
         const runWave2 = async () => {
           if (coldRamNativeTargets.length === 0) return;
-          const chunkSize = isTvWsa ? 8 : 14;
-          const wave2Concurrency = isTvWsa
-            ? Math.min(8, maxBatch)
-            : Math.min(14, maxBatch);
-          const wave2TimeoutMs = isTvWsa ? 8500 : 5500;
+          const chunkSize = 14;
+          const wave2Concurrency = Math.min(14, maxBatch);
+          const wave2TimeoutMs = 6000;
           for (let i = 0; i < coldRamNativeTargets.length; i += chunkSize) {
             if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || hasEnoughResolvedSources()) {
               return;
@@ -8088,21 +8074,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         ]);
       })();
 
-      // Expand disk-persisted bundles in parallel without stealing loadMutex from Wave 1 on TV
+      // Expand disk-persisted bundles in parallel at full phone speed on every device
       let diskWarmPromise: Promise<void> = Promise.resolve();
       if (diskWarmPool.length > 0) {
         diskWarmPromise = (async () => {
           if (seenWarmIds.size >= 3) {
             await Promise.race([
               warmPassPromise,
-              new Promise<void>(resolve => setTimeout(resolve, isTvWsa ? 650 : 250))
+              new Promise<void>(resolve => setTimeout(resolve, 250))
             ]);
           }
           if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
             return;
           }
           let dIdx = 0;
-          const dWorkers = Math.min(isCuratedLowTier || isTvWsa ? 3 : 6, diskWarmPool.length);
+          const dWorkers = Math.min(6, diskWarmPool.length);
           await Promise.all(
             Array.from({ length: dWorkers }, async () => {
               while (dIdx < diskWarmPool.length && !isPastMatchDeadline()) {
@@ -8130,23 +8116,21 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         })();
       }
 
-      // Download & search uninstalled repo bundles in background AFTER warmPassPromise (or
-      // short fallback timer) so cold .cs3 downloads/unzips never choke CPU, network, or
-      // Kotlin loadMutex while the user is still waiting for the Play button to unlock.
+      // Download & search uninstalled repo bundles at full phone speed on every device
       let coldPromise: Promise<void> = Promise.resolve();
       if (coldUninstalledPool.length > 0) {
         coldPromise = (async () => {
           if (seenWarmIds.size >= 2) {
             await Promise.race([
               warmPassPromise,
-              new Promise<void>(resolve => setTimeout(resolve, isTvWsa ? 2500 : 800))
+              new Promise<void>(resolve => setTimeout(resolve, 600))
             ]);
           }
           if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) {
             return;
           }
           let coldIdx = 0;
-          const coldWorkerCount = Math.min(isCuratedLowTier || isTvWsa ? 3 : 5, coldUninstalledPool.length);
+          const coldWorkerCount = Math.min(5, coldUninstalledPool.length);
           await Promise.all(
             Array.from({ length: coldWorkerCount }, async () => {
               while (coldIdx < coldUninstalledPool.length && !isPastMatchDeadline()) {
@@ -8208,7 +8192,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               variant2,
               batchReqId,
               getSearchSchedulerLimits().maxNativeBatch,
-              isTvOrWsaDevice() ? 4500 : 3400,
+              3400,
               event => {
                 if (detailReqIdRef.current !== reqId || isPastMatchDeadline()) return;
                 const plugin = byId.get(event.pluginId);
