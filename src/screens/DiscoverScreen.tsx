@@ -6467,6 +6467,14 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   const isBetterSeries =
                     loadedQuality > bestSeriesQuality ||
                     (loadedQuality === bestSeriesQuality && epCount > bestSeriesEpCount);
+                  if (playable.length > 0 && detailPreviewEnabled) {
+                    setSeriesPreviewLinks(prev => {
+                      const seen = new Set(prev.map(l => l.url));
+                      const extras = playable.filter(l => l?.url && !seen.has(l.url));
+                      if (extras.length === 0) return prev;
+                      return [...prev, ...extras].slice(0, 8);
+                    });
+                  }
                   if (
                     playable.length > 0 &&
                     !lockedWorkingProviderKey &&
@@ -7655,16 +7663,20 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
               merged,
               loadedCheck.quality
             );
-            if (didWin && detailPreviewEnabled && winnerCandId === myCandId) {
+            if (detailPreviewEnabled) {
               void checkProviderPlayableLinks(next.plugin, prov, loaded, 6000)
                 .then(probe => {
                   if (
                     detailReqIdRef.current === reqId &&
-                    winnerCandId === myCandId &&
                     probe.status === "ok" &&
                     probe.links.length > 0
                   ) {
-                    setSeriesPreviewLinks(probe.links);
+                    setSeriesPreviewLinks(prev => {
+                      const seen = new Set(prev.map(l => l.url));
+                      const extras = probe.links.filter(l => l?.url && !seen.has(l.url));
+                      if (extras.length === 0) return prev;
+                      return [...prev, ...extras].slice(0, 8);
+                    });
                   }
                 })
                 .catch(() => {});
