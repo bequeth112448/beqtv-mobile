@@ -80,13 +80,21 @@ type NativeCloudStreamDexModule = {
     maxConcurrency: number,
     perPluginTimeoutMs: number
   ) => Promise<string>;
+  resolveTitleStream?: (
+    pluginKeysJson: string,
+    query: string,
+    requestId: string,
+    maxConcurrency: number,
+    perPluginTimeoutMs: number,
+    targetType: string
+  ) => Promise<string>;
   cancelRequest?: (requestId: string) => void;
   cancelRequestsByPrefix?: (prefix: string) => void;
   load(pluginId: string, url: string): Promise<string>;
   loadLinks(pluginId: string, data: string): Promise<string>;
   loadLinksStream?: (pluginId: string, data: string, requestId: string) => Promise<string>;
   addListener?: (
-    eventName: "onLinkFound" | "onSearchBatchResult",
+    eventName: "onLinkFound" | "onSearchBatchResult" | "onResolveResult",
     listener: (payload: {
       requestId?: string;
       linkJson?: string;
@@ -94,6 +102,9 @@ type NativeCloudStreamDexModule = {
       ok?: boolean;
       elapsedMs?: number;
       itemsJson?: string;
+      searchItemJson?: string;
+      loadResponseJson?: string;
+      linksJson?: string;
       error?: string;
     }) => void
   ) => { remove(): void };
@@ -415,6 +426,117 @@ export async function searchNativeBatch(
   } finally {
     try {
       subscription.remove();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export type NativeResolveTitleEvent = {
+  pluginId: string;
+  searchItem: SearchResponseItem;
+  loadResponse: LoadResponse;
+  links: ExtractorLink[];
+};
+
+export function hasNativeResolveTitleStream(): boolean {
+  const mod = getNativeModule();
+  return Boolean(
+    mod &&
+      typeof mod.resolveTitleStream === "function" &&
+      typeof mod.addListener === "function" &&
+      typeof mod.cancelRequest === "function"
+  );
+}
+
+export async function resolveTitleStreamNative(
+  pluginIds: string[],
+  query: string,
+  requestId: string,
+  maxConcurrency: number,
+  perPluginTimeoutMs: number,
+  targetType: "Movie" | "TvSeries",
+  handlers: {
+    onSearchResult?: (event: NativeSearchBatchEvent) => void;
+    onResolveResult?: (event: NativeResolveTitleEvent) => void;
+  },
+  schedOpts?: NativeScheduleOptions
+): Promise<NativeSearchBatchSummary[]> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.resolveTitleStream !== "function" || typeof mod.addListener !== "function") {
+    throw new Error("Native resolveTitleStream bu APK sürümünde desteklenmiyor.");
+  }
+  if (pluginIds.length === 0) return [];
+  if (schedOpts?.isCancelled?.()) return [];
+
+  const limits = getSearchSchedulerLimits();
+  const clampedConcurrency = Math.max(1, Math.min(maxConcurrency, limits.maxNativeBatch));
+  const searchSub = mod.addListener("onSearchBatchResult", payload => {
+    if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
+    markDexPluginWarm(payload.pluginId);
+    let items: SearchResponseItem[] = [];
+    if (payload.ok && payload.itemsJson) {
+      try {
+        const parsed = JSON.parse(payload.itemsJson);
+        if (Array.isArray(parsed)) items = parsed as SearchResponseItem[];
+      } catch {
+        items = [];
+      }
+    }
+    handlers.onSearchResult?.({
+      pluginId: payload.pluginId,
+      ok: Boolean(payload.ok),
+      elapsedMs: Number(payload.elapsedMs || 0),
+      items,
+      error: payload.error
+    });
+  });
+
+  const resolveSub = mod.addListener("onResolveResult", payload => {
+    if (!payload || payload.requestId !== requestId || !payload.pluginId) return;
+    markDexPluginWarm(payload.pluginId);
+    try {
+      const searchItem = payload.searchItemJson
+        ? (JSON.parse(payload.searchItemJson) as SearchResponseItem)
+        : null;
+      const loadResponse = payload.loadResponseJson
+        ? (JSON.parse(payload.loadResponseJson) as LoadResponse)
+        : null;
+      const links = payload.linksJson
+        ? (JSON.parse(payload.linksJson) as ExtractorLink[])
+        : [];
+      if (searchItem && loadResponse) {
+        handlers.onResolveResult?.({
+          pluginId: payload.pluginId,
+          searchItem,
+          loadResponse,
+          links: Array.isArray(links) ? links : []
+        });
+      }
+    } catch {
+      // ignore malformed single event
+    }
+  });
+
+  try {
+    const raw = await mod.resolveTitleStream(
+      JSON.stringify(pluginIds),
+      query,
+      requestId,
+      clampedConcurrency,
+      perPluginTimeoutMs,
+      targetType
+    );
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as NativeSearchBatchSummary[]) : [];
+  } finally {
+    try {
+      searchSub.remove();
+    } catch {
+      // ignore
+    }
+    try {
+      resolveSub.remove();
     } catch {
       // ignore
     }

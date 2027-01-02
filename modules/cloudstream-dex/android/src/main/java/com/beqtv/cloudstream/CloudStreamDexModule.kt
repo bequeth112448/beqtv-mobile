@@ -97,7 +97,7 @@ class CloudStreamDexModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CloudStreamDex")
-    Events("onLinkFound", "onSearchBatchResult")
+    Events("onLinkFound", "onSearchBatchResult", "onResolveResult")
 
     Function("isAvailable") {
       true
@@ -495,6 +495,165 @@ class CloudStreamDexModule : Module() {
       activeJobs[requestId] = job
     }
 
+    AsyncFunction("resolveTitleStream") {
+      pluginKeysJson: String,
+      query: String,
+      requestId: String,
+      maxConcurrency: Int,
+      perPluginTimeoutMs: Int,
+      targetType: String,
+      promise: Promise ->
+      val job = scope.launch {
+        try {
+          val parsed = JSONArray(pluginKeysJson)
+          val keys = mutableListOf<String>()
+          for (i in 0 until parsed.length()) {
+            val k = parsed.optString(i, "").trim()
+            if (k.isNotEmpty()) keys.add(k)
+          }
+          if (keys.isEmpty()) {
+            promise.resolve("[]")
+            return@launch
+          }
+          val safeConcurrency = maxConcurrency.coerceIn(1, 20)
+          val safeTimeoutMs = perPluginTimeoutMs.coerceIn(800, 12_000).toLong()
+          val semaphore = Semaphore(safeConcurrency)
+          val isMovieTarget = targetType.equals("Movie", ignoreCase = true)
+          val summaries = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
+
+          coroutineScope {
+            keys.map { pluginKey ->
+              async {
+                semaphore.withPermit {
+                  try {
+                    val api = withTimeoutOrNull(10_000L) {
+                      resolveMainApi(pluginKey)
+                    } ?: return@withPermit
+
+                    val searchStarted = System.currentTimeMillis()
+                    val items = withTimeoutOrNull(safeTimeoutMs) {
+                      try {
+                        api.search(query, 1)?.items
+                      } catch (cancel: CancellationException) {
+                        throw cancel
+                      } catch (_: NotImplementedError) {
+                        api.search(query)
+                      } catch (_: Throwable) {
+                        api.search(query)
+                      }.orEmpty()
+                    } ?: return@withPermit
+
+                    val elapsedMs = (System.currentTimeMillis() - searchStarted).coerceAtLeast(0L)
+                    val topItems = items.take(60)
+                    val serializedItems = topItems.map { serializeSearchItem(it) }
+                    summaries.add(
+                      mapOf(
+                        "pluginId" to pluginKey,
+                        "ok" to true,
+                        "elapsedMs" to elapsedMs,
+                        "count" to serializedItems.size
+                      )
+                    )
+                    try {
+                      sendEvent(
+                        "onSearchBatchResult",
+                        mapOf(
+                          "requestId" to requestId,
+                          "pluginId" to pluginKey,
+                          "ok" to true,
+                          "elapsedMs" to elapsedMs,
+                          "itemsJson" to gson.toJson(serializedItems)
+                        )
+                      )
+                    } catch (_: Throwable) {
+                      // Event bridge may detach if screen closes
+                    }
+
+                    // Filter candidate matching target type and title similarity directly inside Kotlin
+                    val normQuery = query.lowercase().replace(Regex("[^a-z0-9\\p{L}]+"), " ").trim()
+                    val firstHit = topItems.firstOrNull { cand ->
+                      val ct = mapContentType(cand.type)
+                      val typeOk = if (isMovieTarget) {
+                        ct == "Movie" || ct == "Other"
+                      } else {
+                        ct == "TvSeries" || ct == "Anime" || ct == "Other"
+                      }
+                      if (!typeOk) return@firstOrNull false
+                      val normName = cand.name.lowercase().replace(Regex("[^a-z0-9\\p{L}]+"), " ").trim()
+                      normQuery.isNotEmpty() && (normName == normQuery || normName.contains(normQuery) || normQuery.contains(normName))
+                    } ?: return@withPermit
+
+                    val loaded = withTimeoutOrNull(8_000L) {
+                      api.load(firstHit.url)
+                    } ?: return@withPermit
+
+                    val loadMap = serializeLoadResponse(loaded)
+                    val loadJson = gson.toJson(loadMap)
+                    val linksList = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
+                    val dataUrl = (loadMap["dataUrl"] as? String).orEmpty()
+
+                    if (isMovieTarget && dataUrl.isNotEmpty()) {
+                      val seenUrls = ConcurrentHashMap.newKeySet<String>()
+                      withTimeoutOrNull(8_000L) {
+                        api.loadLinks(
+                          data = dataUrl,
+                          isCasting = false,
+                          subtitleCallback = {},
+                          callback = { link: ExtractorLink ->
+                            val cleanUrl = link.url.trim()
+                            if (cleanUrl.isNotEmpty() && seenUrls.add(cleanUrl)) {
+                              val qualityLabel = Qualities.getStringByInt(link.quality).ifBlank { null }
+                              linksList.add(
+                                mapOf(
+                                  "name" to link.name.ifBlank { link.source.ifBlank { "Kaynak" } },
+                                  "source" to link.source.ifBlank { link.name.ifBlank { api.name } },
+                                  "url" to cleanUrl,
+                                  "quality" to qualityLabel,
+                                  "isM3u8" to link.isM3u8,
+                                  "headers" to link.getAllHeaders()
+                                )
+                              )
+                            }
+                          }
+                        )
+                      }
+                    }
+
+                    try {
+                      sendEvent(
+                        "onResolveResult",
+                        mapOf(
+                          "requestId" to requestId,
+                          "pluginId" to pluginKey,
+                          "searchItemJson" to gson.toJson(serializeSearchItem(firstHit)),
+                          "loadResponseJson" to loadJson,
+                          "linksJson" to gson.toJson(linksList.toList())
+                        )
+                      )
+                    } catch (_: Throwable) {
+                      // Event bridge may detach if screen closes
+                    }
+                  } catch (cancel: CancellationException) {
+                    throw cancel
+                  } catch (_: Throwable) {
+                    // Best-effort per plugin
+                  }
+                }
+              }
+            }.awaitAll()
+          }
+          promise.resolve(gson.toJson(summaries.toList()))
+        } catch (cancel: CancellationException) {
+          promise.reject("CS3_RESOLVE_CANCELLED", "Çözümleme iptal edildi", cancel)
+        } catch (err: Throwable) {
+          promise.reject("CS3_RESOLVE_ERROR", formatThrowableChain(err, "Toplu çözümleme başarısız"), err)
+        } finally {
+          activeJobs.remove(requestId)
+        }
+      }
+      activeJobs[requestId] = job
+    }
+
     Function("cancelRequest") { requestId: String ->
       activeJobs.remove(requestId)?.cancel()
     }
@@ -515,66 +674,7 @@ class CloudStreamDexModule : Module() {
           val loaded = withTimeoutOrNull(10_000L) {
             api.load(url)
           } ?: throw IllegalStateException("İçerik zaman aşımına uğradı veya yüklenemedi")
-
-          val normalizedType = mapContentType(loaded.type)
-          val ratingStr = loaded.score?.toStringNull(0.1, 10, 1)
-
-          val result = mutableMapOf<String, Any?>(
-            "name" to loaded.name,
-            "url" to loaded.url,
-            "type" to normalizedType,
-            "posterUrl" to loaded.posterUrl,
-            "posterHeaders" to loaded.posterHeaders,
-            "backgroundPosterUrl" to loaded.backgroundPosterUrl,
-            "plot" to loaded.plot,
-            "year" to loaded.year,
-            "rating" to ratingStr,
-            "tags" to loaded.tags
-          )
-
-          when (loaded) {
-            is MovieLoadResponse -> {
-              result["dataUrl"] = loaded.dataUrl.ifBlank { loaded.url }
-            }
-            is LiveStreamLoadResponse -> {
-              result["type"] = "Live"
-              result["dataUrl"] = loaded.dataUrl.ifBlank { loaded.url }
-            }
-            is TorrentLoadResponse -> {
-              result["dataUrl"] = loaded.torrent ?: loaded.magnet ?: loaded.url
-            }
-            is TvSeriesLoadResponse -> {
-              result["episodes"] = loaded.episodes.mapIndexed { idx, ep ->
-                serializeEpisode(ep, idx + 1, null)
-              }
-            }
-            is AnimeLoadResponse -> {
-              val nonEmptyEntries = loaded.episodes.entries.filter { it.value.isNotEmpty() }
-              val showPrefix = nonEmptyEntries.size > 1
-              val flatEpisodes = mutableListOf<Map<String, Any?>>()
-              for ((status, epList) in nonEmptyEntries) {
-                val prefix = if (!showPrefix) {
-                  null
-                } else {
-                  when (status) {
-                    DubStatus.Dubbed -> "Dublaj"
-                    DubStatus.Subbed -> "Altyazı"
-                    DubStatus.None -> null
-                  }
-                }
-                epList.forEachIndexed { idx, ep ->
-                  flatEpisodes.add(serializeEpisode(ep, idx + 1, prefix))
-                }
-              }
-              if (flatEpisodes.isNotEmpty()) {
-                result["episodes"] = flatEpisodes
-              } else {
-                result["dataUrl"] = loaded.url
-              }
-            }
-          }
-
-          promise.resolve(gson.toJson(result))
+          promise.resolve(gson.toJson(serializeLoadResponse(loaded)))
         } catch (err: Throwable) {
           promise.reject("CS3_LOAD_ERROR", formatThrowableChain(err, "Detaylar alınamadı"), err)
         }
@@ -952,5 +1052,64 @@ class CloudStreamDexModule : Module() {
       "posterUrl" to ep.posterUrl,
       "description" to ep.description
     )
+  }
+
+  private fun serializeLoadResponse(loaded: com.lagradost.cloudstream3.LoadResponse): Map<String, Any?> {
+    val normalizedType = mapContentType(loaded.type)
+    val ratingStr = loaded.score?.toStringNull(0.1, 10, 1)
+    val result = mutableMapOf<String, Any?>(
+      "name" to loaded.name,
+      "url" to loaded.url,
+      "type" to normalizedType,
+      "posterUrl" to loaded.posterUrl,
+      "posterHeaders" to loaded.posterHeaders,
+      "backgroundPosterUrl" to loaded.backgroundPosterUrl,
+      "plot" to loaded.plot,
+      "year" to loaded.year,
+      "rating" to ratingStr,
+      "tags" to loaded.tags
+    )
+    when (loaded) {
+      is MovieLoadResponse -> {
+        result["dataUrl"] = loaded.dataUrl.ifBlank { loaded.url }
+      }
+      is LiveStreamLoadResponse -> {
+        result["type"] = "Live"
+        result["dataUrl"] = loaded.dataUrl.ifBlank { loaded.url }
+      }
+      is TorrentLoadResponse -> {
+        result["dataUrl"] = loaded.torrent ?: loaded.magnet ?: loaded.url
+      }
+      is TvSeriesLoadResponse -> {
+        result["episodes"] = loaded.episodes.mapIndexed { idx, ep ->
+          serializeEpisode(ep, idx + 1, null)
+        }
+      }
+      is AnimeLoadResponse -> {
+        val nonEmptyEntries = loaded.episodes.entries.filter { it.value.isNotEmpty() }
+        val showPrefix = nonEmptyEntries.size > 1
+        val flatEpisodes = mutableListOf<Map<String, Any?>>()
+        for ((status, epList) in nonEmptyEntries) {
+          val prefix = if (!showPrefix) {
+            null
+          } else {
+            when (status) {
+              DubStatus.Dubbed -> "Dublaj"
+              DubStatus.Subbed -> "Altyazı"
+              DubStatus.None -> null
+            }
+          }
+          epList.forEachIndexed { idx, ep ->
+            flatEpisodes.add(serializeEpisode(ep, idx + 1, prefix))
+          }
+        }
+        if (flatEpisodes.isNotEmpty()) {
+          result["episodes"] = flatEpisodes
+        } else {
+          result["dataUrl"] = loaded.url
+        }
+      }
+    }
+    return result
   }
 }

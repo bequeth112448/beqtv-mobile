@@ -8054,21 +8054,42 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         }
       };
 
-      const warmNativeTargets = nativeBatchTargets.filter(p => isDexPluginWarm(p.id));
-      const coldRamNativeTargets = nativeBatchTargets.filter(p => !isDexPluginWarm(p.id));
+      const sprintTargets = nativeBatchTargets.slice(0, 6);
+      const restNativeTargets = nativeBatchTargets.slice(6);
+      const warmNativeTargets = restNativeTargets.filter(p => isDexPluginWarm(p.id));
+      const coldRamNativeTargets = restNativeTargets.filter(p => !isDexPluginWarm(p.id));
 
       const runDetailNativeBatch = async () => {
         if (nativeBatchTargets.length === 0 || hasEnoughResolvedSources()) return;
         const maxBatch = getSearchSchedulerLimits().maxNativeBatch;
-        // Wave 1: warm-in-RAM .cs3 plugins run immediately without touching Kotlin loadMutex.
+        // Fast-6 Sprint: race the top 6 fastest/warmest plugins first so the CPU
+        // isn't saturated and the Play button unlocks as fast as possible.
+        const sprintPromise = runNativeBatchSubset(
+          sprintTargets,
+          "batch-sprint6",
+          Math.min(6, maxBatch),
+          4500
+        );
+        if (restNativeTargets.length === 0) {
+          await sprintPromise;
+          return;
+        }
+        await Promise.race([
+          sprintPromise,
+          new Promise<void>(resolve => setTimeout(resolve, 220))
+        ]);
+        if (detailReqIdRef.current !== reqId || isPastMatchDeadline() || hasEnoughResolvedSources()) {
+          await sprintPromise;
+          return;
+        }
+        // Remaining warm-in-RAM .cs3 plugins run immediately without touching loadMutex.
         const wave1Promise = runNativeBatchSubset(
           warmNativeTargets,
           "batch-warm",
           maxBatch,
           4500
         );
-        // Wave 2: not-yet-in-RAM .cs3 plugins share Kotlin's global loadMutex.
-        // Run them in controlled chunks identically across phones, TV, and WSA.
+        // Remaining cold-in-RAM .cs3 plugins run in controlled chunks so queued plugins never starve.
         const runWave2 = async () => {
           if (coldRamNativeTargets.length === 0) return;
           const chunkSize = 14;
@@ -8088,12 +8109,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           }
         };
 
-        if (warmNativeTargets.length >= 4) {
-          await wave1Promise;
-          await runWave2();
-        } else {
-          await Promise.all([wave1Promise, runWave2()]);
-        }
+        await Promise.all([sprintPromise, wave1Promise, runWave2()]);
       };
 
       const warmPassPromise = (async () => {

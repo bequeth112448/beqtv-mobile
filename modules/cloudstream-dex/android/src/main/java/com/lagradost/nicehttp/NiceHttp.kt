@@ -291,9 +291,14 @@ suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont 
 
 open class Requests(
   var baseClient: OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(8, TimeUnit.SECONDS)
-    .readTimeout(12, TimeUnit.SECONDS)
-    .writeTimeout(10, TimeUnit.SECONDS)
+    .connectionPool(okhttp3.ConnectionPool(24, 5, TimeUnit.MINUTES))
+    .dispatcher(okhttp3.Dispatcher().apply {
+      maxRequests = 96
+      maxRequestsPerHost = 12
+    })
+    .connectTimeout(6, TimeUnit.SECONDS)
+    .readTimeout(10, TimeUnit.SECONDS)
+    .writeTimeout(8, TimeUnit.SECONDS)
     .followRedirects(true)
     .followSslRedirects(true)
     .build(),
@@ -327,22 +332,29 @@ open class Requests(
     verify: Boolean = true,
     responseParser: ResponseParser? = this.responseParser
   ): NiceResponse {
-    val clientBuilder = baseClient.newBuilder()
-      .followRedirects(allowRedirects)
-      .followSslRedirects(allowRedirects)
+    val needsCustomClient =
+      !allowRedirects || timeout > 0 || !verify || interceptor != null
+    val effectiveClient: OkHttpClient = if (!needsCustomClient) {
+      baseClient
+    } else {
+      val clientBuilder = baseClient.newBuilder()
+        .followRedirects(allowRedirects)
+        .followSslRedirects(allowRedirects)
 
-    if (timeout > 0) {
-      clientBuilder
-        .callTimeout(timeout, TimeUnit.SECONDS)
-        .connectTimeout(timeout, TimeUnit.SECONDS)
-        .readTimeout(timeout, TimeUnit.SECONDS)
-        .writeTimeout(timeout, TimeUnit.SECONDS)
-    }
-    if (!verify) {
-      clientBuilder.ignoreAllSSLErrors()
-    }
-    if (interceptor != null) {
-      clientBuilder.addInterceptor(interceptor)
+      if (timeout > 0) {
+        clientBuilder
+          .callTimeout(timeout, TimeUnit.SECONDS)
+          .connectTimeout(timeout, TimeUnit.SECONDS)
+          .readTimeout(timeout, TimeUnit.SECONDS)
+          .writeTimeout(timeout, TimeUnit.SECONDS)
+      }
+      if (!verify) {
+        clientBuilder.ignoreAllSSLErrors()
+      }
+      if (interceptor != null) {
+        clientBuilder.addInterceptor(interceptor)
+      }
+      clientBuilder.build()
     }
 
     val mergedHeaders = defaultHeaders + headers
@@ -365,7 +377,7 @@ open class Requests(
       responseParser = responseParser
     )
 
-    val response = clientBuilder.build().newCall(req).awaitResponse()
+    val response = effectiveClient.newCall(req).awaitResponse()
     return NiceResponse(response, responseParser)
   }
 
