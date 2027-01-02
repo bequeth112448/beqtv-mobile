@@ -69,12 +69,13 @@ class CloudStreamDexModule : Module() {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val loadMutex = Mutex()
+  private val pluginLocks = ConcurrentHashMap<String, Mutex>()
   private val gson = Gson()
   private val loadedBundles = ConcurrentHashMap<String, LoadedPluginBundle>()
   private val activeJobs = ConcurrentHashMap<String, Job>()
   private val httpClient = OkHttpClient.Builder()
-    .connectTimeout(8, TimeUnit.SECONDS)
-    .readTimeout(12, TimeUnit.SECONDS)
+    .connectTimeout(6, TimeUnit.SECONDS)
+    .readTimeout(10, TimeUnit.SECONDS)
     .followRedirects(true)
     .followSslRedirects(true)
     .build()
@@ -372,8 +373,11 @@ class CloudStreamDexModule : Module() {
                 semaphore.withPermit {
                   val started = System.currentTimeMillis()
                   try {
+                    val api = withTimeoutOrNull(10_000L) {
+                      resolveMainApi(pluginKey)
+                    } ?: throw IllegalStateException("Eklenti zaman aşımına uğradı")
+                    val searchStarted = System.currentTimeMillis()
                     val items = withTimeoutOrNull(safeTimeoutMs) {
-                      val api = resolveMainApi(pluginKey)
                       try {
                         api.search(query, 1)?.items
                       } catch (cancel: CancellationException) {
@@ -384,7 +388,7 @@ class CloudStreamDexModule : Module() {
                         api.search(query)
                       }.orEmpty()
                     }
-                    val elapsedMs = (System.currentTimeMillis() - started).coerceAtLeast(0L)
+                    val elapsedMs = (System.currentTimeMillis() - searchStarted).coerceAtLeast(0L)
                     if (items == null) {
                       val errMsg = "timeout"
                       summaries.add(
@@ -500,7 +504,9 @@ class CloudStreamDexModule : Module() {
       scope.launch {
         try {
           val api = resolveMainApi(pluginKey)
-          val loaded = api.load(url) ?: throw IllegalStateException("İçerik yüklenemedi")
+          val loaded = withTimeoutOrNull(10_000L) {
+            api.load(url)
+          } ?: throw IllegalStateException("İçerik zaman aşımına uğradı veya yüklenemedi")
 
           val normalizedType = mapContentType(loaded.type)
           val ratingStr = loaded.score?.toStringNull(0.1, 10, 1)
@@ -574,7 +580,7 @@ class CloudStreamDexModule : Module() {
           val seenUrls = ConcurrentHashMap.newKeySet<String>()
           val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
 
-          withTimeoutOrNull(7_000L) {
+          withTimeoutOrNull(9_000L) {
             api.loadLinks(
               data = data,
               isCasting = false,
@@ -605,13 +611,13 @@ class CloudStreamDexModule : Module() {
     }
 
     AsyncFunction("loadLinksStream") { pluginKey: String, data: String, requestId: String, promise: Promise ->
-      scope.launch {
+      val job = scope.launch {
         try {
           val api = resolveMainApi(pluginKey)
           val seenUrls = ConcurrentHashMap.newKeySet<String>()
           val links = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
 
-          withTimeoutOrNull(7_000L) {
+          withTimeoutOrNull(9_000L) {
             api.loadLinks(
               data = data,
               isCasting = false,
@@ -645,10 +651,15 @@ class CloudStreamDexModule : Module() {
             )
           }
           promise.resolve(gson.toJson(links.toList()))
+        } catch (cancel: CancellationException) {
+          promise.reject("CS3_LINKS_CANCELLED", "Link araması iptal edildi", cancel)
         } catch (err: Throwable) {
           promise.reject("CS3_LINKS_ERROR", formatThrowableChain(err, "Yayın linkleri alınamadı"), err)
+        } finally {
+          activeJobs.remove(requestId)
         }
       }
+      activeJobs[requestId] = job
     }
 
     AsyncFunction("removeCs3") { pluginKey: String, promise: Promise ->
@@ -696,11 +707,9 @@ class CloudStreamDexModule : Module() {
   ): LoadedPluginBundle {
     loadedBundles[cleanId]?.let { return it }
 
-    return loadMutex.withLock {
+    val pluginLock = pluginLocks.getOrPut(cleanId) { Mutex() }
+    return pluginLock.withLock {
       loadedBundles[cleanId]?.let { return@withLock it }
-
-      CloudStreamApp.context = reactContext
-      CommonActivity.setActivityInstance(appContext.currentActivity)
 
       val dir = pluginDir(cleanId)
       val cs3File = File(dir, "plugin.cs3")
@@ -720,8 +729,6 @@ class CloudStreamDexModule : Module() {
 
       val parentClassLoader = CloudStreamDexModule::class.java.classLoader
       val loader: ClassLoader = if (cs3File.exists()) {
-        // Match official CloudStream's PathClassLoader on read-only .cs3 archive
-        // so both multi-dex classes*.dex AND embedded archive resources resolve cleanly
         PathClassLoader(cs3File.absolutePath, parentClassLoader)
       } else {
         val dexPath = dexFiles.joinToString(File.pathSeparator) { it.absolutePath }
@@ -744,100 +751,112 @@ class CloudStreamDexModule : Module() {
       val sourceTag = cs3File.absolutePath
       val sourceUrl = File(dir, ".source_url").takeIf { it.exists() }?.readText()?.trim()
 
-      APIHolder.allProviders.withLock {
-        val stale = filter { it.sourcePlugin == sourceTag }
-        removeAll(stale)
-        stale.forEach { APIHolder.removePluginMapping(it) }
+      val clazz = try {
+        loader.loadClass(pluginClassName)
+      } catch (_: ClassNotFoundException) {
+        if (dexFiles.isNotEmpty()) {
+          val optDir = File(dir, "opt").apply { mkdirs() }
+          val fallbackDex = DexClassLoader(
+            dexFiles.joinToString(File.pathSeparator) { it.absolutePath },
+            optDir.absolutePath,
+            null,
+            parentClassLoader
+          )
+          fallbackDex.loadClass(pluginClassName)
+        } else {
+          throw ClassNotFoundException(pluginClassName)
+        }
+      }
+      val instance = clazz.getDeclaredConstructor().newInstance()
+      val pluginResources = if (instance is Plugin && requiresResources && cs3File.exists()) {
+        buildPluginResources(cs3File)
+      } else {
+        null
       }
 
-      PluginManager.registerOnlinePluginData(
-        PluginData(
-          internalName = manifestName.ifBlank { cleanId },
-          url = sourceUrl,
-          isOnline = true,
-          filePath = sourceTag,
-          version = manifestVersion
+      loadMutex.withLock {
+        loadedBundles[cleanId]?.let { return@withLock it }
+
+        CloudStreamApp.context = reactContext
+        CommonActivity.setActivityInstance(appContext.currentActivity)
+
+        APIHolder.allProviders.withLock {
+          val stale = filter { it.sourcePlugin == sourceTag }
+          removeAll(stale)
+          stale.forEach { APIHolder.removePluginMapping(it) }
+        }
+
+        PluginManager.registerOnlinePluginData(
+          PluginData(
+            internalName = manifestName.ifBlank { cleanId },
+            url = sourceUrl,
+            isOnline = true,
+            filePath = sourceTag,
+            version = manifestVersion
+          )
         )
-      )
 
-      BasePlugin.currentLoadingPluginPath = sourceTag
-      RepositoryManager.beginRepoCapture()
-      if (awaitAsyncJobs) {
-        Coroutines.beginJobTracking()
-      }
-
-      val addedRepos: List<RepositoryData>
-      try {
-        val clazz = try {
-          loader.loadClass(pluginClassName)
-        } catch (_: ClassNotFoundException) {
-          if (dexFiles.isNotEmpty()) {
-            val optDir = File(dir, "opt").apply { mkdirs() }
-            val fallbackDex = DexClassLoader(
-              dexFiles.joinToString(File.pathSeparator) { it.absolutePath },
-              optDir.absolutePath,
-              null,
-              parentClassLoader
-            )
-            fallbackDex.loadClass(pluginClassName)
-          } else {
-            throw ClassNotFoundException(pluginClassName)
-          }
-        }
-        val instance = clazz.getDeclaredConstructor().newInstance()
-
-        when (instance) {
-          is Plugin -> {
-            instance.filename = sourceTag
-            PluginManager.plugins[sourceTag] = instance
-            if (requiresResources && cs3File.exists()) {
-              instance.resources = buildPluginResources(cs3File)
-            }
-            instance.load(reactContext)
-          }
-          is BasePlugin -> {
-            instance.filename = sourceTag
-            PluginManager.plugins[sourceTag] = instance
-            instance.load()
-          }
-          is MainAPI -> {
-            instance.sourcePlugin = sourceTag
-            APIHolder.allProviders.add(instance)
-            APIHolder.addPluginMapping(instance)
-          }
-          else -> {
-            throw IllegalStateException("Desteklenmeyen eklenti sınıfı: $pluginClassName")
-          }
-        }
-
+        BasePlugin.currentLoadingPluginPath = sourceTag
+        RepositoryManager.beginRepoCapture()
         if (awaitAsyncJobs) {
-          withTimeoutOrNull(12_000L) {
-            Coroutines.awaitTrackedJobs()
-          }
+          Coroutines.beginJobTracking()
         }
-        addedRepos = RepositoryManager.drainCapturedRepos()
-      } finally {
-        BasePlugin.currentLoadingPluginPath = null
-      }
 
-      val registeredApis = APIHolder.allProviders.withLock {
-        filter { it.sourcePlugin == sourceTag }
-      }
-
-      val sortedApis = registeredApis.sortedWith(
-        compareByDescending<MainAPI> { it.hasMainPage }
-          .thenByDescending {
-            manifestName.isNotBlank() && it.name.contains(manifestName, ignoreCase = true)
+        val addedRepos: List<RepositoryData>
+        try {
+          when (instance) {
+            is Plugin -> {
+              instance.filename = sourceTag
+              PluginManager.plugins[sourceTag] = instance
+              if (pluginResources != null) {
+                instance.resources = pluginResources
+              }
+              instance.load(reactContext)
+            }
+            is BasePlugin -> {
+              instance.filename = sourceTag
+              PluginManager.plugins[sourceTag] = instance
+              instance.load()
+            }
+            is MainAPI -> {
+              instance.sourcePlugin = sourceTag
+              APIHolder.allProviders.add(instance)
+              APIHolder.addPluginMapping(instance)
+            }
+            else -> {
+              throw IllegalStateException("Desteklenmeyen eklenti sınıfı: $pluginClassName")
+            }
           }
-      )
 
-      val bundle = LoadedPluginBundle(
-        apis = sortedApis,
-        addedRepos = addedRepos,
-        manifestName = manifestName
-      )
-      loadedBundles[cleanId] = bundle
-      bundle
+          if (awaitAsyncJobs) {
+            withTimeoutOrNull(12_000L) {
+              Coroutines.awaitTrackedJobs()
+            }
+          }
+          addedRepos = RepositoryManager.drainCapturedRepos()
+        } finally {
+          BasePlugin.currentLoadingPluginPath = null
+        }
+
+        val registeredApis = APIHolder.allProviders.withLock {
+          filter { it.sourcePlugin == sourceTag }
+        }
+
+        val sortedApis = registeredApis.sortedWith(
+          compareByDescending<MainAPI> { it.hasMainPage }
+            .thenByDescending {
+              manifestName.isNotBlank() && it.name.contains(manifestName, ignoreCase = true)
+            }
+        )
+
+        val bundle = LoadedPluginBundle(
+          apis = sortedApis,
+          addedRepos = addedRepos,
+          manifestName = manifestName
+        )
+        loadedBundles[cleanId] = bundle
+        bundle
+      }
     }
   }
 
