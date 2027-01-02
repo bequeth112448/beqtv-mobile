@@ -16,7 +16,7 @@ type ResolvedSourceStore = {
 };
 
 const CACHE_FILE = new ExpoFile(Paths.document, "beqtv-resolved-sources-v1.json");
-const MAX_SOURCES_PER_KEY = 12;
+const MAX_SOURCES_PER_KEY = 30;
 const TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const SAVE_DEBOUNCE_MS = 1800;
 
@@ -200,4 +200,33 @@ export function recordResolvedSourceForTitle(
   if (!changed) return;
   trimResolvedSourceEntriesToBudget();
   scheduleDiskFlush();
+}
+
+export function removeResolvedSourceForTitle(
+  titles: Array<string | undefined>,
+  type: "Movie" | "TvSeries",
+  pluginId: string,
+  url: string
+): void {
+  if (!pluginId || !url) return;
+  let changed = false;
+  for (const rawTitle of titles) {
+    if (!rawTitle) continue;
+    const key = buildResolvedSourceKey(rawTitle, type);
+    if (!key) continue;
+    const existing = memoryEntries[key];
+    if (!existing || existing.length === 0) continue;
+    const filtered = existing.filter(r => !(r.pluginId === pluginId && r.url === url));
+    if (filtered.length !== existing.length) {
+      if (filtered.length > 0) {
+        memoryEntries[key] = filtered;
+      } else {
+        delete memoryEntries[key];
+      }
+      changed = true;
+    }
+  }
+  if (changed) {
+    scheduleDiskFlush();
+  }
 }
