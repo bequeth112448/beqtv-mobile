@@ -169,16 +169,8 @@ export class SearchScheduler {
    * Protects low-RAM Android TVs from loading dozens of DexClassLoaders during automated background scans.
    * Already-warm DEX plugins and user-initiated critical/high actions are generously allowed.
    */
-  canLoadDexPlugin(pluginId: string, priority: SearchPriority = "normal"): boolean {
-    const base = baseDexPluginId(pluginId);
-    if (!base) return false;
-    if (priority === "critical") return true;
-    if (this.warmDexBaseIds.has(base)) return true;
-    const cap =
-      priority === "high"
-        ? this.limits.dexSessionHighCap
-        : this.limits.dexSessionSoftCap;
-    return this.warmDexBaseIds.size < cap;
+  canLoadDexPlugin(pluginId: string, _priority: SearchPriority = "normal"): boolean {
+    return Boolean(baseDexPluginId(pluginId));
   }
 
   schedule<T>(opts: ScheduleTaskOptions, fn: () => Promise<T>): Promise<T> {

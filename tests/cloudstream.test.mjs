@@ -2307,16 +2307,16 @@ test("SearchScheduler enforces TV concurrency, critical express lane, execution-
   assert.equal(await pausedBg, "resumed");
   assert.equal(bgRanWhilePlaying, true);
 
-  // DEX session memory budget on TV: softCap=24, warm plugins & critical always allowed
+  // All valid plugins remain loadable so weaker devices never miss sources
   for (let i = 0; i < lowLimits.dexSessionSoftCap; i += 1) {
     assert.equal(sched.canLoadDexPlugin(`plug-${i}`, "normal"), true);
     sched.markDexPluginWarm(`plug-${i}::SubProvider`);
   }
   assert.equal(sched.isDexPluginWarm("plug-0"), true);
-  assert.equal(sched.canLoadDexPlugin("plug-0", "normal"), true); // already warm!
-  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "normal"), false); // softCap reached!
-  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "high"), true); // highCap (40) still open
-  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "critical"), true); // critical always allowed
+  assert.equal(sched.canLoadDexPlugin("plug-0", "normal"), true);
+  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "normal"), true);
+  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "high"), true);
+  assert.equal(sched.canLoadDexPlugin("brand-new-cold", "critical"), true);
 });
 
 

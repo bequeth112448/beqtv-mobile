@@ -3811,15 +3811,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           preferredVideoLangRef.current
         ).sort((a, b) => (priorityScore(b) + getPluginHealthScore(b.id)) - (priorityScore(a) + getPluginHealthScore(a.id)))
       : Array.from(fastTargetsMap.values());
-    const maxColdPerSearch = perf.coldSearchCap;
     const sortedColdTargets = isUnified
       ? filterPluginsByVideoLang(
           coldTargets.filter(t => !isPluginCircuitOpen(t.plugin.id)),
           t => t.plugin,
           preferredVideoLangRef.current
-        )
-          .sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
-          .slice(0, maxColdPerSearch)
+        ).sort((a, b) => priorityScore(b.plugin) - priorityScore(a.plugin))
       : [];
 
     if (fastTargets.length === 0 && sortedColdTargets.length === 0) {
@@ -6340,7 +6337,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         beginBgVerify();
         void (async () => {
           try {
-            const MAX_ENRICHER_ALTS = isLowTier ? 10 : 24;
+            const MAX_ENRICHER_ALTS = Number.MAX_SAFE_INTEGER;
             // Stage 2: decoupled verification queue so slow load/probe calls never block plugin discovery
             const verifyQueue: Array<{ candPlugin: InstalledPlugin; match: SearchResponseItem }> = [];
             const verifyTasks: Promise<void>[] = [];
@@ -6544,11 +6541,10 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const rawNativePool = useNativeBatch
               ? pool.filter(p => p.runtimeType === "cs3-dex")
               : [];
-            const MAX_ENRICHER_NATIVE_PLUGINS = 48;
             const nativePool = [
               ...rawNativePool.filter(p => isDexPluginWarm(p.id)),
               ...rawNativePool.filter(p => !isDexPluginWarm(p.id))
-            ].slice(0, MAX_ENRICHER_NATIVE_PLUGINS);
+            ];
             const jsPool = useNativeBatch
               ? pool.filter(p => p.runtimeType !== "cs3-dex")
               : pool;
@@ -7249,8 +7245,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let resolverAttempts = 0;
       const isCuratedLowTier = adaptivePerfRef.current.tier === "low";
       const MAX_RESOLVERS = isCuratedLowTier ? 3 : 4;
-      const TARGET_RESOLVED_ALTS = isCuratedLowTier ? 10 : 24;
-      const MAX_RESOLVER_ATTEMPTS = isCuratedLowTier ? 16 : 32;
+      const TARGET_RESOLVED_ALTS = Number.MAX_SAFE_INTEGER;
+      const MAX_RESOLVER_ATTEMPTS = Number.MAX_SAFE_INTEGER;
       const activeResolverPromises = new Set<Promise<void>>();
       const activeCuratedBatchReqIds = new Set<string>();
       const hasEnoughResolvedSources = () =>
@@ -7783,16 +7779,12 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const variant1 = queryVariants[0];
       const useDetailNativeBatch = hasNativeSearchBatch();
-      const MAX_DETAIL_NATIVE_BATCH = 48;
       const nativeBatchTargets: InstalledPlugin[] = [];
       if (useDetailNativeBatch) {
         for (let i = readyQueue.length - 1; i >= 0; i -= 1) {
           if (readyQueue[i].runtimeType === "cs3-dex") {
             nativeBatchTargets.unshift(readyQueue.splice(i, 1)[0]);
           }
-        }
-        if (nativeBatchTargets.length > MAX_DETAIL_NATIVE_BATCH) {
-          nativeBatchTargets.splice(MAX_DETAIL_NATIVE_BATCH);
         }
       }
 
