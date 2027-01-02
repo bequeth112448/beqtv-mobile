@@ -5402,6 +5402,7 @@ export default function App() {
         setPlayerError("");
         setPlayerStatusHint("");
         setIsBuffering(true);
+        playbackSourceRef.current = source;
         setPlaybackSource(source);
       },
       addRepo: (rawUrl: string) => appHandlersRef.current.handleAddRepo(rawUrl).catch(() => {}),

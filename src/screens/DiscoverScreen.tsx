@@ -1581,6 +1581,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       activeMovieStreamTitleRef.current = "";
       activeMovieStreamDataRef.current = null;
       activeMovieStreamResumeAtRef.current = 0;
+      activeEpisodeStreamRef.current = null;
+      streamAltEpisodeToPlayerRef.current = null;
     }
   }, [isPlayerActive]);
   const catalogCacheEnabledRef = useRef(catalogCacheEnabled);
@@ -1596,6 +1598,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const activeMovieStreamDataRef = useRef<LoadResponse | null>(null);
   const streamedMovieAltKeysRef = useRef<Set<string>>(new Set());
   const movieStreamReqIdRef = useRef<number>(0);
+  const activeEpisodeStreamRef = useRef<{
+    reqId: number;
+    currentPluginId: string;
+    activeUrl: string;
+    seenKeys: Set<string>;
+  } | null>(null);
+  const streamAltEpisodeToPlayerRef = useRef<((entry: UnifiedAltSourceEntry) => void) | null>(null);
   const [catalogCacheReady, setCatalogCacheReady] = useState(false);
   const episodeProgressRef = useRef(episodeProgress);
   episodeProgressRef.current = episodeProgress;
@@ -5720,6 +5729,9 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         setDetailAltSources(prev =>
           prev.some(e => `${e.pluginId}@@${e.url}` === key) ? prev : [...prev, entry]
         );
+        if (activeEpisodeStreamRef.current) {
+          streamAltEpisodeToPlayerRef.current?.(entry);
+        }
       };
 
       const promoteVerifiedWorkingProvider = (
@@ -7270,7 +7282,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         if (collectedAltKeys.has(altKey)) return;
         collectedAltKeys.add(altKey);
         const hasLoadedEps = Boolean(loaded?.episodes && loaded.episodes.length > 0);
-        collectedAltSources.push({
+        const altEntry: UnifiedAltSourceEntry = {
           pluginId: plugin.id,
           pluginName: plugin.name,
           pluginLanguage: plugin.language,
@@ -7293,9 +7305,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             extractYearFromTitle(match.name) ??
             item.year,
           rating: loaded?.rating || match.rating || item.rating
-        });
+        };
+        collectedAltSources.push(altEntry);
         if (detailReqIdRef.current === reqId) {
           setDetailAltSources([...collectedAltSources]);
+          if (activeEpisodeStreamRef.current) {
+            streamAltEpisodeToPlayerRef.current?.(altEntry);
+          }
           if (hasEnoughResolvedSources()) {
             cancelCuratedBatches();
           }
@@ -8360,22 +8376,209 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     const appendAltEpisodeSourcesInBg = () => {
       if (isStrictPin || !activeData || !onAppendSources) return;
       const currentPluginId = detailPluginIdRef.current || "";
-      const candidatesMap = new Map<string, UnifiedAltSourceEntry>();
-      const pushCand = (alt: UnifiedAltSourceEntry) => {
+      const seenKeys = new Set<string>();
+      activeEpisodeStreamRef.current = {
+        reqId,
+        currentPluginId,
+        activeUrl: activeData.url,
+        seenKeys
+      };
+      const isSingleEp = (activeData.episodes?.length || 0) === 1;
+      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 2 : 4;
+      const pendingQueue: UnifiedAltSourceEntry[] = [];
+      let activeWorkers = 0;
+
+      const processSingleAlt = async (alt: UnifiedAltSourceEntry) => {
+        try {
+          let altPlugin = findPluginById(alt.pluginId);
+          if (!altPlugin) {
+            const baseId = alt.pluginId.split("::")[0];
+            for (const repo of repos) {
+              const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
+              if (match) {
+                const loadedSubs = await withTimeout(
+                  loadTempRepoProviders(match, repo, { timeoutMs: 3200 }),
+                  3800
+                );
+                altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
+                break;
+              }
+            }
+          }
+          if (!altPlugin || linksReqIdRef.current !== reqId) return;
+          const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3200);
+          const altDetailKey = `${altPlugin.id}@@${alt.url}`;
+          const altLoaded =
+            detailCacheRef.current.get(altDetailKey) ||
+            (await withTimeout(altProv.load(alt.url, bridge), 3800));
+          cacheDetail(altDetailKey, altLoaded);
+          if (linksReqIdRef.current !== reqId) return;
+
+          const epTargetType: ContentType | undefined =
+            activeData.type === "Movie"
+              ? "Movie"
+              : activeData.type === "TvSeries" || activeData.type === "Anime"
+                ? "TvSeries"
+                : (activeData.episodes?.length || 0) > 1
+                  ? "TvSeries"
+                  : activeData.type;
+          const epTargetYear = activeData.year ?? extractYearFromTitle(activeData.name);
+          const epTargetTitles = [activeData.name, curatedTargetRef.current?.originalTitle];
+          if (
+            !isValidLoadedCandidate(
+              epTargetTitles,
+              epTargetType,
+              epTargetYear,
+              altLoaded,
+              alt.name
+            ).ok
+          ) {
+            return;
+          }
+
+          const eps = altLoaded.episodes || [];
+          let matchedEp: EpisodeItem | undefined;
+          if (typeof episode.season === "number" && typeof episode.episode === "number") {
+            matchedEp = eps.find(
+              e => e.season === episode.season && e.episode === episode.episode
+            );
+          }
+          if (!matchedEp && typeof episode.episode === "number") {
+            const tOk = episode.season === undefined || episode.season === 1;
+            matchedEp = eps.find(
+              e => e.episode === episode.episode && tOk && (e.season === undefined || e.season === 1)
+            );
+          }
+          if (!matchedEp && episode.name.trim()) {
+            const tn = episode.name.trim().toLowerCase();
+            matchedEp = eps.find(e => e.name.trim().toLowerCase() === tn);
+          }
+          if (!matchedEp && isSingleEp && eps.length === 1) matchedEp = eps[0];
+          const targetDataUrl = matchedEp?.data
+            ? matchedEp.data
+            : isSingleEp && altLoaded.dataUrl
+              ? altLoaded.dataUrl
+              : "";
+          if (!targetDataUrl || linksReqIdRef.current !== reqId) return;
+
+          const emitLinks = (rawList: ExtractorLink[]) => {
+            if (linksReqIdRef.current !== reqId || rawList.length === 0) return;
+            const eligible = rawList.filter(
+              l => l?.url && !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
+            );
+            if (eligible.length === 0) return;
+            const mapped = eligible.map((l, idx) => ({
+              ...mapLinkToSource(
+                { ...altLoaded, name: activeData.name },
+                {
+                  ...l,
+                  pluginId: l.pluginId || altPlugin!.id,
+                  pluginName: l.pluginName || altPlugin!.name,
+                  pluginLanguage: l.pluginLanguage || altPlugin!.language
+                },
+                idx,
+                matchedEp || episode,
+                altPlugin!.name,
+                resumeAtSeconds
+              ),
+              showTitle: activeData.name,
+              season: episode.season ?? matchedEp?.season,
+              episode: episode.episode ?? matchedEp?.episode,
+              episodeName: episode.name || matchedEp?.name
+            }));
+            onAppendSourcesRef.current?.(mapped);
+          };
+
+          const altLinksKey = `${altPlugin.id}@@${targetDataUrl}`;
+          const cachedAltLinks = linksCacheRef.current.get(altLinksKey);
+          if (cachedAltLinks && cachedAltLinks.length > 0) {
+            emitLinks(cachedAltLinks);
+            return;
+          }
+
+          if (altPlugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
+            const streamed = await loadNativeLinksStream(
+              altPlugin.id,
+              targetDataUrl,
+              link => emitLinks([link]),
+              {
+                priority: "high",
+                isCancelled: () => linksReqIdRef.current !== reqId,
+                execTimeoutMs: 6500
+              }
+            );
+            if (streamed.length > 0) {
+              const ranked = rankSourcesForPlayback(
+                streamed.map(l => ({
+                  ...l,
+                  pluginId: l.pluginId || altPlugin!.id,
+                  pluginName: l.pluginName || altPlugin!.name,
+                  pluginLanguage: l.pluginLanguage || altPlugin!.language,
+                  serverName: l.name || l.source
+                })),
+                preferredVideoLangRef.current
+              );
+              cacheLinks(altLinksKey, ranked);
+              emitLinks(ranked);
+            }
+          } else {
+            const raw = await withTimeout(altProv.loadLinks(targetDataUrl, bridge), 5500);
+            if (raw.length > 0) {
+              const ranked = rankSourcesForPlayback(
+                raw.map(l => ({
+                  ...l,
+                  pluginId: l.pluginId || altPlugin!.id,
+                  pluginName: l.pluginName || altPlugin!.name,
+                  pluginLanguage: l.pluginLanguage || altPlugin!.language,
+                  serverName: l.name || l.source
+                })),
+                preferredVideoLangRef.current
+              );
+              cacheLinks(altLinksKey, ranked);
+              emitLinks(ranked);
+            }
+          }
+        } catch {
+          // Alternate source enrichment is strictly best-effort
+        }
+      };
+
+      const pumpQueue = () => {
+        while (
+          activeWorkers < maxWorkers &&
+          pendingQueue.length > 0 &&
+          linksReqIdRef.current === reqId
+        ) {
+          const next = pendingQueue.shift()!;
+          activeWorkers += 1;
+          void processSingleAlt(next).finally(() => {
+            activeWorkers -= 1;
+            pumpQueue();
+          });
+        }
+      };
+
+      const enqueueAlt = (alt: UnifiedAltSourceEntry) => {
+        if (linksReqIdRef.current !== reqId) return;
         if (!alt?.pluginId || !alt?.url) return;
         if (alt.pluginId === currentPluginId && alt.url === activeData.url) return;
         if (alt.type === "Live") return;
         const k = `${alt.pluginId}@@${alt.url}`;
-        if (candidatesMap.has(k) || failedDetailSourceKeysRef.current.includes(k)) return;
-        candidatesMap.set(k, alt);
+        if (seenKeys.has(k) || failedDetailSourceKeysRef.current.includes(k)) return;
+        seenKeys.add(k);
+        pendingQueue.push(alt);
+        pumpQueue();
       };
-      for (const alt of detailAltSourcesRef.current) pushCand(alt);
-      for (const alt of bundledCompatAltSourcesRef.current) pushCand(alt);
+
+      streamAltEpisodeToPlayerRef.current = enqueueAlt;
+
+      for (const alt of detailAltSourcesRef.current) enqueueAlt(alt);
+      for (const alt of bundledCompatAltSourcesRef.current) enqueueAlt(alt);
       for (const rec of getResolvedSourcesForTitle(
         [activeData.name, curatedTargetRef.current?.originalTitle],
         "TvSeries"
       )) {
-        pushCand({
+        enqueueAlt({
           pluginId: rec.pluginId,
           pluginName: rec.pluginName,
           repoName: "",
@@ -8385,171 +8588,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           year: rec.year
         });
       }
-      const alts = Array.from(candidatesMap.values());
-      if (alts.length === 0) return;
-      const isSingleEp = (activeData.episodes?.length || 0) === 1;
-      const maxWorkers = adaptivePerfRef.current.tier === "low" ? 2 : 4;
-      let cursor = 0;
-
-      void Promise.all(
-        Array.from({ length: Math.min(maxWorkers, alts.length) }, async () => {
-          while (cursor < alts.length && linksReqIdRef.current === reqId) {
-            const alt = alts[cursor++];
-            try {
-              let altPlugin = findPluginById(alt.pluginId);
-              if (!altPlugin) {
-                const baseId = alt.pluginId.split("::")[0];
-                for (const repo of repos) {
-                  const match = (repo.plugins || []).find(p => p.id.split("::")[0] === baseId);
-                  if (match) {
-                    const loadedSubs = await withTimeout(
-                      loadTempRepoProviders(match, repo, { timeoutMs: 3200 }),
-                      3800
-                    );
-                    altPlugin = loadedSubs.find(p => p.id === alt.pluginId) || loadedSubs[0];
-                    break;
-                  }
-                }
-              }
-              if (!altPlugin || linksReqIdRef.current !== reqId) continue;
-              const altProv = await withTimeout(getOrLoadProvider(altPlugin), 3200);
-              const altDetailKey = `${altPlugin.id}@@${alt.url}`;
-              const altLoaded =
-                detailCacheRef.current.get(altDetailKey) ||
-                (await withTimeout(altProv.load(alt.url, bridge), 3800));
-              cacheDetail(altDetailKey, altLoaded);
-              if (linksReqIdRef.current !== reqId) return;
-
-              const epTargetType: ContentType | undefined =
-                activeData.type === "Movie"
-                  ? "Movie"
-                  : activeData.type === "TvSeries" || activeData.type === "Anime"
-                    ? "TvSeries"
-                    : (activeData.episodes?.length || 0) > 1
-                      ? "TvSeries"
-                      : activeData.type;
-              const epTargetYear = activeData.year ?? extractYearFromTitle(activeData.name);
-              const epTargetTitles = [activeData.name, curatedTargetRef.current?.originalTitle];
-              if (
-                !isValidLoadedCandidate(
-                  epTargetTitles,
-                  epTargetType,
-                  epTargetYear,
-                  altLoaded,
-                  alt.name
-                ).ok
-              ) {
-                continue;
-              }
-
-              const eps = altLoaded.episodes || [];
-              let matchedEp: EpisodeItem | undefined;
-              if (typeof episode.season === "number" && typeof episode.episode === "number") {
-                matchedEp = eps.find(
-                  e => e.season === episode.season && e.episode === episode.episode
-                );
-              }
-              if (!matchedEp && typeof episode.episode === "number") {
-                const tOk = episode.season === undefined || episode.season === 1;
-                matchedEp = eps.find(
-                  e => e.episode === episode.episode && tOk && (e.season === undefined || e.season === 1)
-                );
-              }
-              if (!matchedEp && episode.name.trim()) {
-                const tn = episode.name.trim().toLowerCase();
-                matchedEp = eps.find(e => e.name.trim().toLowerCase() === tn);
-              }
-              if (!matchedEp && isSingleEp && eps.length === 1) matchedEp = eps[0];
-              const targetDataUrl = matchedEp?.data
-                ? matchedEp.data
-                : isSingleEp && altLoaded.dataUrl
-                  ? altLoaded.dataUrl
-                  : "";
-              if (!targetDataUrl || linksReqIdRef.current !== reqId) continue;
-
-              const emitLinks = (rawList: ExtractorLink[]) => {
-                if (linksReqIdRef.current !== reqId || rawList.length === 0) return;
-                const eligible = rawList.filter(
-                  l => l?.url && !isStreamMarkedUnplayable(l.url) && !isUnsupportedProtocolUrl(l.url)
-                );
-                if (eligible.length === 0) return;
-                const mapped = eligible.map((l, idx) => ({
-                  ...mapLinkToSource(
-                    { ...altLoaded, name: activeData.name },
-                    {
-                      ...l,
-                      pluginId: l.pluginId || altPlugin!.id,
-                      pluginName: l.pluginName || altPlugin!.name,
-                      pluginLanguage: l.pluginLanguage || altPlugin!.language
-                    },
-                    idx,
-                    matchedEp || episode,
-                    altPlugin!.name,
-                    resumeAtSeconds
-                  ),
-                  showTitle: activeData.name,
-                  season: episode.season ?? matchedEp?.season,
-                  episode: episode.episode ?? matchedEp?.episode,
-                  episodeName: episode.name || matchedEp?.name
-                }));
-                onAppendSources(mapped);
-              };
-
-              const altLinksKey = `${altPlugin.id}@@${targetDataUrl}`;
-              const cachedAltLinks = linksCacheRef.current.get(altLinksKey);
-              if (cachedAltLinks && cachedAltLinks.length > 0) {
-                emitLinks(cachedAltLinks);
-                continue;
-              }
-
-              if (altPlugin.runtimeType === "cs3-dex" && hasNativeLinkStreaming()) {
-                const streamed = await loadNativeLinksStream(
-                  altPlugin.id,
-                  targetDataUrl,
-                  link => emitLinks([link]),
-                  {
-                    priority: "high",
-                    isCancelled: () => linksReqIdRef.current !== reqId,
-                    execTimeoutMs: 6500
-                  }
-                );
-                if (streamed.length > 0) {
-                  const ranked = rankSourcesForPlayback(
-                    streamed.map(l => ({
-                      ...l,
-                      pluginId: l.pluginId || altPlugin!.id,
-                      pluginName: l.pluginName || altPlugin!.name,
-                      pluginLanguage: l.pluginLanguage || altPlugin!.language,
-                      serverName: l.name || l.source
-                    })),
-                    preferredVideoLangRef.current
-                  );
-                  cacheLinks(altLinksKey, ranked);
-                  emitLinks(ranked);
-                }
-              } else {
-                const raw = await withTimeout(altProv.loadLinks(targetDataUrl, bridge), 5500);
-                if (raw.length > 0) {
-                  const ranked = rankSourcesForPlayback(
-                    raw.map(l => ({
-                      ...l,
-                      pluginId: l.pluginId || altPlugin!.id,
-                      pluginName: l.pluginName || altPlugin!.name,
-                      pluginLanguage: l.pluginLanguage || altPlugin!.language,
-                      serverName: l.name || l.source
-                    })),
-                    preferredVideoLangRef.current
-                  );
-                  cacheLinks(altLinksKey, ranked);
-                  emitLinks(ranked);
-                }
-              }
-            } catch {
-              // Alternate source enrichment is strictly best-effort
-            }
-          }
-        })
-      );
     };
 
     const cached = rawCached?.filter(
