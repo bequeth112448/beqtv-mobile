@@ -6328,7 +6328,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         beginBgVerify();
         void (async () => {
           try {
-            const MAX_ENRICHER_ALTS = isLowTier ? 5 : 8;
+            const MAX_ENRICHER_ALTS = isLowTier ? 10 : 24;
             // Stage 2: decoupled verification queue so slow load/probe calls never block plugin discovery
             const verifyQueue: Array<{ candPlugin: InstalledPlugin; match: SearchResponseItem }> = [];
             const verifyTasks: Promise<void>[] = [];
@@ -6532,7 +6532,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
             const rawNativePool = useNativeBatch
               ? pool.filter(p => p.runtimeType === "cs3-dex")
               : [];
-            const MAX_ENRICHER_NATIVE_PLUGINS = 20;
+            const MAX_ENRICHER_NATIVE_PLUGINS = 48;
             const nativePool = [
               ...rawNativePool.filter(p => isDexPluginWarm(p.id)),
               ...rawNativePool.filter(p => !isDexPluginWarm(p.id))
@@ -7237,8 +7237,8 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       let resolverAttempts = 0;
       const isCuratedLowTier = adaptivePerfRef.current.tier === "low";
       const MAX_RESOLVERS = isCuratedLowTier ? 3 : 4;
-      const TARGET_RESOLVED_ALTS = isCuratedLowTier ? 4 : 6;
-      const MAX_RESOLVER_ATTEMPTS = 10;
+      const TARGET_RESOLVED_ALTS = isCuratedLowTier ? 10 : 24;
+      const MAX_RESOLVER_ATTEMPTS = isCuratedLowTier ? 16 : 32;
       const activeResolverPromises = new Set<Promise<void>>();
       const activeCuratedBatchReqIds = new Set<string>();
       const hasEnoughResolvedSources = () =>
@@ -7767,7 +7767,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
 
       const variant1 = queryVariants[0];
       const useDetailNativeBatch = hasNativeSearchBatch();
-      const MAX_DETAIL_NATIVE_BATCH = 24;
+      const MAX_DETAIL_NATIVE_BATCH = 48;
       const nativeBatchTargets: InstalledPlugin[] = [];
       if (useDetailNativeBatch) {
         for (let i = readyQueue.length - 1; i >= 0; i -= 1) {
@@ -8504,7 +8504,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   targetDataUrl,
                   link => emitLinks([link]),
                   {
-                    priority: "normal",
+                    priority: "high",
                     isCancelled: () => linksReqIdRef.current !== reqId,
                     execTimeoutMs: 6500
                   }
@@ -9181,7 +9181,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   altLoaded.dataUrl,
                   link => emitLinks([link]),
                   {
-                    priority: "normal",
+                    priority: "high",
                     isCancelled: () => movieStreamReqIdRef.current !== streamReqId,
                     execTimeoutMs: 6500
                   }
