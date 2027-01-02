@@ -36,6 +36,7 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,7 +68,8 @@ class CloudStreamDexModule : Module() {
     val manifestName: String
   )
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
   private val loadMutex = Mutex()
   private val pluginLocks = ConcurrentHashMap<String, Mutex>()
   private val gson = Gson()
@@ -149,33 +151,39 @@ class CloudStreamDexModule : Module() {
             if (!resp.isSuccessful) {
               throw IllegalStateException("HTTP ${resp.code}")
             }
-            val bytes = resp.body?.bytes() ?: throw IllegalStateException("Boş .cs3 dosyası")
-            FileOutputStream(cs3File).use { it.write(bytes) }
+            val bodyStream = resp.body?.byteStream() ?: throw IllegalStateException("Boş .cs3 dosyası")
+            FileOutputStream(cs3File).use { fos ->
+              bodyStream.copyTo(fos)
+            }
+          }
 
-            ZipInputStream(bytes.inputStream()).use { zis ->
-              var entry = zis.nextEntry
-              while (entry != null) {
-                val entryName = entry.name
-                if (!entry.isDirectory) {
-                  if (entryName == "resources.arsc") {
-                    hasResources = true
+          if (!cs3File.exists() || cs3File.length() == 0L) {
+            throw IllegalStateException("Boş .cs3 dosyası")
+          }
+
+          ZipInputStream(cs3File.inputStream().buffered()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+              val entryName = entry.name
+              if (!entry.isDirectory) {
+                if (entryName == "resources.arsc") {
+                  hasResources = true
+                }
+                if (
+                  entryName == "manifest.json" ||
+                  (entryName.startsWith("classes") && entryName.endsWith(".dex") && !entryName.contains("/"))
+                ) {
+                  val outFile = File(dir, entryName)
+                  FileOutputStream(outFile).use { fos ->
+                    zis.copyTo(fos)
                   }
-                  if (
-                    entryName == "manifest.json" ||
-                    (entryName.startsWith("classes") && entryName.endsWith(".dex") && !entryName.contains("/"))
-                  ) {
-                    val outFile = File(dir, entryName)
-                    FileOutputStream(outFile).use { fos ->
-                      zis.copyTo(fos)
-                    }
-                    if (entryName.endsWith(".dex")) {
-                      outFile.setReadOnly()
-                    }
+                  if (entryName.endsWith(".dex")) {
+                    outFile.setReadOnly()
                   }
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
               }
+              zis.closeEntry()
+              entry = zis.nextEntry
             }
           }
 
@@ -416,7 +424,7 @@ class CloudStreamDexModule : Module() {
                         // Event bridge may detach if screen closes
                       }
                     } else {
-                      val serialized = items.map { serializeSearchItem(it) }
+                      val serialized = items.take(60).map { serializeSearchItem(it) }
                       val itemsJson = gson.toJson(serialized)
                       summaries.add(
                         mapOf(
@@ -707,9 +715,13 @@ class CloudStreamDexModule : Module() {
   ): LoadedPluginBundle {
     loadedBundles[cleanId]?.let { return it }
 
-    val pluginLock = pluginLocks.getOrPut(cleanId) { Mutex() }
+      val pluginLock = pluginLocks.getOrPut(cleanId) { Mutex() }
     return pluginLock.withLock {
       loadedBundles[cleanId]?.let { return@withLock it }
+
+      // Ensure global context references are set before any plugin init{} executes in parallel
+      CloudStreamApp.context = reactContext
+      CommonActivity.setActivityInstance(appContext.currentActivity)
 
       val dir = pluginDir(cleanId)
       val cs3File = File(dir, "plugin.cs3")
