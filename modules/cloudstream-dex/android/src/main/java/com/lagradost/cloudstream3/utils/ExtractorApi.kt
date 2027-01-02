@@ -302,7 +302,8 @@ abstract class ExtractorApi {
   ) {
     try {
       getUrl(url, referer, subtitleCallback, callback)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+      if (e is CancellationException) throw e
       logError(e)
     }
   }
@@ -359,7 +360,7 @@ suspend fun loadExtractor(
           emitted = true
           callback(link)
         }
-      } catch (e: Exception) {
+      } catch (e: Throwable) {
         if (e is CancellationException) throw e
         logError(e)
       }
@@ -384,7 +385,7 @@ suspend fun loadExtractor(
             emitted = true
             callback(link)
           }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
           if (e is CancellationException) throw e
           logError(e)
         }

@@ -91,7 +91,27 @@ class NiceResponse(
 ) {
   private val cachedBytes: ByteArray by lazy {
     try {
-      okhttpResponse.body?.bytes() ?: ByteArray(0)
+      okhttpResponse.use { resp ->
+        val body = resp.body ?: return@use ByteArray(0)
+        val maxBytes = 6 * 1024 * 1024
+        val contentLength = resp.header("content-length")?.toLongOrNull() ?: -1L
+        if (contentLength > maxBytes) {
+          return@use ByteArray(0)
+        }
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        body.byteStream().use { input ->
+          while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) break
+            out.write(buf, 0, read)
+          }
+        }
+        out.toByteArray()
+      }
     } catch (_: Throwable) {
       ByteArray(0)
     }

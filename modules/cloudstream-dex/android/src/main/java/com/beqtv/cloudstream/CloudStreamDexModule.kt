@@ -68,7 +68,19 @@ class CloudStreamDexModule : Module() {
     val manifestName: String
   )
 
-  private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+  private val exceptionHandler = CoroutineExceptionHandler { _, err ->
+    try {
+      val file = File(reactContext.filesDir, "last_native_crash.txt")
+      val text = buildString {
+        appendLine("time=${System.currentTimeMillis()}")
+        appendLine(formatThrowableChain(err, "Uncaught native coroutine error"))
+        appendLine(err.stackTraceToString().take(4000))
+      }
+      file.writeText(text)
+    } catch (_: Throwable) {
+      // ignore logging error
+    }
+  }
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
   private val loadMutex = Mutex()
   private val pluginLocks = ConcurrentHashMap<String, Mutex>()
@@ -101,6 +113,15 @@ class CloudStreamDexModule : Module() {
 
     Function("isAvailable") {
       true
+    }
+
+    Function("getLastNativeCrash") {
+      try {
+        val file = File(reactContext.filesDir, "last_native_crash.txt")
+        if (file.exists()) file.readText().take(4000) else ""
+      } catch (_: Throwable) {
+        ""
+      }
     }
 
     Function("getDeviceHardwareInfo") {
