@@ -5979,7 +5979,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                   }
                   // If the user already pressed Play for this movie, stream newly found links live into the player!
                   if (
-                    isPlayerActiveRef.current &&
                     activeMovieStreamDataRef.current &&
                     activeMovieStreamTitleRef.current === activeMovieStreamDataRef.current.name &&
                     activeMovieStreamDataRef.current.name === (detailDataRef.current?.name || item.name)
@@ -6490,7 +6489,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                     publishMergedLinks();
                   }
                   if (
-                    isPlayerActiveRef.current &&
                     activeMovieStreamDataRef.current &&
                     activeMovieStreamTitleRef.current === activeMovieStreamDataRef.current.name &&
                     validAltLinks.length > 0
@@ -6541,8 +6539,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
                 activeVerify < verifyConcurrency &&
                 verifyQueue.length > 0 &&
                 detailReqIdRef.current === reqId &&
-                Date.now() < deadline &&
-                verifiedAltMap.size < 16
+                Date.now() < deadline
               ) {
                 const next = verifyQueue.shift()!;
                 activeVerify += 1;
@@ -7484,7 +7481,6 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
           );
           setLinks(rankedLinks);
           if (
-            isPlayerActiveRef.current &&
             activeMovieStreamDataRef.current &&
             activeMovieStreamTitleRef.current === activeMovieStreamDataRef.current.name
           ) {
@@ -8885,6 +8881,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       episodes: activeData?.episodes,
       resumeAtSeconds: resumeAtSeconds > 5 ? resumeAtSeconds : undefined
     });
+    appendAltEpisodeSourcesInBg();
 
     setLinks([]);
     setLoadingLinks(true);
@@ -9262,7 +9259,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       setLinks(extracted);
       if (extracted.length === 0) {
         onResolveStreamFailed("Bu bölüm için oynatılabilir kaynak bulunamadı.");
-      } else {
+      } else if (activeEpisodeStreamRef.current?.reqId !== reqId) {
         appendAltEpisodeSourcesInBg();
       }
     } catch (err) {

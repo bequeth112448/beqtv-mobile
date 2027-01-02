@@ -5394,7 +5394,27 @@ export default function App() {
         setIsPip(false);
         lastSavedAtRef.current = 0;
         setDrawerOpen(false);
-        setAvailableSources(candidates);
+        setAvailableSources(prev => {
+          const prevSame = prev.filter(
+            s => s.url && isSameSeriesOrEpisodeSource(source, s)
+          );
+          if (prevSame.length === 0) return candidates;
+          const seen = new Set(candidates.map(s => s.url));
+          const merged = [...candidates, ...prevSame.filter(s => !seen.has(s.url))];
+          const ranked = rankSourcesForPlayback(
+            merged,
+            settingsRef.current.preferredVideoLang
+          );
+          return source.url
+            ? prioritizePreferredSource(ranked, {
+                url: source.url,
+                pluginId: source.pluginId,
+                pluginName: source.pluginName,
+                serverName: source.serverName,
+                subtitle: source.subtitle
+              })
+            : ranked;
+        });
         if (episodesList) {
           setActiveEpisodes(episodesList);
         }
