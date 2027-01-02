@@ -822,6 +822,9 @@ class CloudStreamDexModule : Module() {
       // Ensure global context references are set before any plugin init{} executes in parallel
       CloudStreamApp.context = reactContext
       CommonActivity.setActivityInstance(appContext.currentActivity)
+      com.lagradost.cloudstream3.app.configureHttpCache(
+        File(reactContext.cacheDir, "cs3_http_cache")
+      )
 
       val dir = pluginDir(cleanId)
       val cs3File = File(dir, "plugin.cs3")

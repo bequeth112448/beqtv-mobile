@@ -3,11 +3,15 @@
 package com.lagradost.cloudstream3
 
 import com.lagradost.cloudstream3.mvvm.logError
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 @Throws(CancellationException::class)
@@ -78,3 +82,21 @@ suspend fun <R> runAllAsync(
     }
   }.awaitAll()
 }
+
+/** Upstream CloudStream amap with stronger cancellation guarantee (joins each job on cancel). */
+@Throws
+suspend fun <A, B> Collection<A>.cmap(f: suspend (A) -> B): List<B> =
+  with(CoroutineScope(currentCoroutineContext())) {
+    map { async { f(it) } }.map { deferred ->
+      try {
+        Result.success(deferred.await())
+      } catch (e: CancellationException) {
+        withContext(NonCancellable) {
+          deferred.join()
+        }
+        Result.failure(e)
+      } catch (t: Throwable) {
+        Result.failure(t)
+      }
+    }.map { it.getOrThrow() }
+  }

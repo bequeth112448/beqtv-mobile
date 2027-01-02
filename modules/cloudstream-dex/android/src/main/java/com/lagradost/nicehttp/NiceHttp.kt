@@ -313,6 +313,25 @@ open class Requests(
   var defaultTimeOut: Long = 0L,
   var responseParser: ResponseParser? = null
 ) {
+  @Volatile
+  private var diskCacheAttached = false
+
+  fun configureHttpCache(cacheDir: java.io.File, maxSizeBytes: Long = 24L * 1024L * 1024L) {
+    if (diskCacheAttached || maxSizeBytes <= 0L) return
+    synchronized(this) {
+      if (diskCacheAttached) return
+      try {
+        if (!cacheDir.exists()) cacheDir.mkdirs()
+        baseClient = baseClient.newBuilder()
+          .cache(okhttp3.Cache(cacheDir, maxSizeBytes))
+          .build()
+        diskCacheAttached = true
+      } catch (_: Throwable) {
+        // Ignore cache init errors on restricted storage
+      }
+    }
+  }
+
   open suspend fun custom(
     method: String,
     url: String,
