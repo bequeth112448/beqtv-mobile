@@ -188,6 +188,7 @@ import {
   removeResolvedSourceForTitle,
   warmResolvedSourceCache
 } from "../resolvedSourceCache";
+import { resolveYoutubeTrailerLink } from "../trailerResolver";
 import {
   canLoadDexPlugin,
   cancelScheduledTasksByTag,
@@ -1943,6 +1944,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   const [heroPreviewMuted, setHeroPreviewMuted] = useState(true);
   const [heroPreviewPlaying, setHeroPreviewPlaying] = useState(false);
   const [seriesPreviewLinks, setSeriesPreviewLinks] = useState<ExtractorLink[]>([]);
+  const [trailerPreviewLink, setTrailerPreviewLink] = useState<ExtractorLink | null>(null);
   const [lockedPreview, setLockedPreview] = useState<{
     sessionKey: string;
     links: ExtractorLink[];
@@ -1950,6 +1952,16 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
   useEffect(() => {
     if (!detailVisible) {
       setLockedPreview(null);
+      return;
+    }
+    if (trailerPreviewLink) {
+      const trailerKey = `${detailData?.url || "__detail__"}::trailer::${trailerPreviewLink.url}`;
+      if (lockedPreview?.sessionKey !== trailerKey) {
+        setLockedPreview({
+          sessionKey: trailerKey,
+          links: [trailerPreviewLink]
+        });
+      }
       return;
     }
     if (lockedPreview) return;
@@ -1961,7 +1973,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         links: candidates
       });
     }
-  }, [detailData?.episodes, detailData?.url, detailVisible, links, lockedPreview, seriesPreviewLinks]);
+  }, [detailData?.episodes, detailData?.url, detailVisible, links, lockedPreview, seriesPreviewLinks, trailerPreviewLink]);
   const [curatedResolvingSource, setCuratedResolvingSource] = useState(false);
   const [curatedSourceMessage, setCuratedSourceMessage] = useState("");
   const [curatedCastLine, setCuratedCastLine] = useState("");
@@ -7224,6 +7236,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
       setHeroPreviewMuted(true);
       setHeroPreviewPlaying(false);
       setSeriesPreviewLinks([]);
+      setTrailerPreviewLink(null);
       setLinks([]);
       setLoadingLinks(false);
       setLoadingDetail(false);
@@ -7244,7 +7257,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         tags: item.genres
       });
 
-      // Task 1: Enrich rich metadata (plot, backdrop, genres, cast) from Cinemeta immediately
+      // Task 1: Enrich rich metadata (plot, backdrop, genres, cast, trailer) from Cinemeta immediately
       void fetchCuratedMeta(curatedType, rawId).then(meta => {
         if (!meta || detailReqIdRef.current !== reqId) return;
         setDetailData(prev => {
@@ -7261,6 +7274,13 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
         });
         if (meta.cast?.length) {
           setCuratedCastLine(`Oyuncular: ${meta.cast.join(", ")}`);
+        }
+        if (detailPreviewEnabled && meta.trailerYoutubeId) {
+          void resolveYoutubeTrailerLink(meta.trailerYoutubeId).then(trailerLink => {
+            if (trailerLink && detailReqIdRef.current === reqId) {
+              setTrailerPreviewLink(trailerLink);
+            }
+          });
         }
       });
 
@@ -9707,6 +9727,7 @@ export const DiscoverScreen = React.memo(function DiscoverScreen({
     cancelScheduledTasksByTag("cs-probe-");
     setHeroPreviewPlaying(false);
     setSeriesPreviewLinks([]);
+    setTrailerPreviewLink(null);
     setDetailAltSources([]);
     setDetailActiveSourceKey("");
     failedDetailSourceKeysRef.current = [];

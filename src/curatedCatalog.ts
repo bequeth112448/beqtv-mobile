@@ -1,3 +1,22 @@
+function isValidYoutubeTrailerId(raw?: unknown): raw is string {
+  return typeof raw === "string" && /^[A-Za-z0-9_-]{8,15}$/.test(raw.trim());
+}
+
+function extractCinemetaTrailerYoutubeId(meta: any): string | undefined {
+  if (!meta || typeof meta !== "object") return undefined;
+  if (Array.isArray(meta.trailerStreams)) {
+    for (const entry of meta.trailerStreams) {
+      if (isValidYoutubeTrailerId(entry?.ytId)) return entry.ytId.trim();
+    }
+  }
+  if (Array.isArray(meta.trailers)) {
+    for (const entry of meta.trailers) {
+      if (isValidYoutubeTrailerId(entry?.source)) return entry.source.trim();
+    }
+  }
+  return undefined;
+}
+
 export type CuratedCatalogItem = {
   id: string;
   rawId?: string;
@@ -17,6 +36,7 @@ export type CuratedMetaDetail = CuratedCatalogItem & {
   cast?: string[];
   director?: string[];
   runtime?: string;
+  trailerYoutubeId?: string;
 };
 
 export type CuratedCatalogSectionLayout = "standard" | "top10" | "wide";
@@ -554,7 +574,8 @@ export async function fetchCuratedMeta(
     director: Array.isArray(meta.director)
       ? meta.director.filter((d: unknown): d is string => typeof d === "string" && d.trim().length > 0).slice(0, 3)
       : undefined,
-    runtime: typeof meta.runtime === "string" && meta.runtime.trim() ? meta.runtime.trim() : undefined
+    runtime: typeof meta.runtime === "string" && meta.runtime.trim() ? meta.runtime.trim() : undefined,
+    trailerYoutubeId: extractCinemetaTrailerYoutubeId(meta)
   };
 
   if (metaCache.size >= 80) {
